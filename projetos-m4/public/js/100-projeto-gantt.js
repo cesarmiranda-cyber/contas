@@ -54,7 +54,7 @@ async function telaProjeto(m) {
   else if (!eq) juntar(m, listaCliente(p));
   else juntar(m, h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Atividade', 'Início', 'Término', '%', 'Responsável', 'Status', ''].map(x => h('th', {}, x)))),
     h('tbody', {}, p.tarefas.map(t => h('tr', { style: 'cursor:pointer', onclick: () => drawer(p, t) }, h('td', {}, t.nome, t.interna && h('span', { class: 'muted small' }, ' (oculta ao cliente)')), h('td', {}, fmt(t.inicio)), h('td', {}, fmt(t.fim)), h('td', {}, t.progresso + '%'), h('td', {}, t.responsavel || '—'),
-      h('td', {}, chip(corS(t.status), t.status.rotulo), t.aguardaCliente && t.progresso < 100 && h('div', {}, chip('amarelo', t.respondidoEm ? 'Cliente respondeu' : 'Aguardando cliente'))), h('td', {}, t.progresso < 100 && h('button', { class: 'btn sm', title: 'Marca a atividade como concluída (100%)', onclick: e => { e.stopPropagation(); concluirTarefa(t); } }, '✓ Concluir'), ' ', h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); modalTarefa(p, t); } }, 'Editar'))))))));
+      h('td', {}, chip(corS(t.status), t.status.rotulo), t.aguardaCliente && t.progresso < 100 && h('div', {}, chip('amarelo', t.respondidoEm ? 'Cliente respondeu' : 'Aguardando cliente'))), h('td', {}, t.progresso < 100 && h('button', { class: 'btn sm', title: 'Marca a atividade como concluída (100%)', onclick: e => { e.stopPropagation(); concluirTarefa(p, t); } }, '✓ Concluir'), ' ', h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); modalTarefa(p, t); } }, 'Editar'))))))));
 }
 function gantt(p) {
   const eq = U.tipo === 'equipe';

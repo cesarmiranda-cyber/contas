@@ -64,6 +64,24 @@ function reagendar(tarefas, cal = CAL_CORRIDOS) {
   return mudou;
 }
 
+// Atividades “coladas” na anterior: começam exatamente no mínimo que as dependências permitem (sem folga combinada).
+function coladas(tarefas, cal = CAL_CORRIDOS) {
+  const byId = new Map(tarefas.map(t => [t.id, t])); const out = new Set();
+  for (const t of tarefas) { let min = null; for (const d of t.deps || []) { const p = byId.get(d.de); if (!p) continue; const c = minimoDep(p, d.tipo, d.lag, cal); if (min === null || c > min) min = c; } if (min && t.inicio === min) out.add(t.id); }
+  return out;
+}
+// Puxa para trás (adianta) as atividades coladas que ainda não começaram, quando a anterior terminou mais cedo. Nunca antes de hoje. Mantém a duração. Retorna ids alterados.
+function adiantar(tarefas, cal, hoje, coladasIds) {
+  const byId = new Map(tarefas.map(t => [t.id, t])); const mudou = []; const piso = cal.proximoUtil(hoje);
+  for (const t of ordenar(tarefas)) {
+    if (!coladasIds.has(t.id) || (+t.progresso || 0) > 0) continue;
+    let min = null; for (const d of t.deps || []) { const p = byId.get(d.de); if (!p) continue; const c = minimoDep(p, d.tipo, d.lag, cal); if (min === null || c > min) min = c; }
+    if (!min) continue; const novo = min > piso ? min : piso; if (novo >= t.inicio) continue;
+    const dur = cal.diffUteis(t.inicio, t.fim); t.inicio = novo; t.fim = cal.somaUteis(novo, dur); mudou.push(t.id);
+  }
+  return mudou;
+}
+
 // Status (cor) para o cliente: verde = no prazo, amarelo = alerta, vermelho = atrasado.
 function status(t, tarefas, hoje) {
   const p = +t.progresso || 0;
@@ -100,4 +118,4 @@ function resumo(tarefas, hoje) {
   return r;
 }
 
-module.exports = { isDate, addDays, diffDays, hojeSP, ordenar, reagendar, status, resumo, calendario, feriadosBR, minimoDep, baseDep, normalizar, CAL_CORRIDOS };
+module.exports = { isDate, addDays, diffDays, hojeSP, ordenar, reagendar, coladas, adiantar, status, resumo, calendario, feriadosBR, minimoDep, baseDep, normalizar, CAL_CORRIDOS };

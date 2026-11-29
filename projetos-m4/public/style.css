@@ -261,3 +261,4 @@ input[type=file]{padding:7px 10px;background:#fff}input[type=file]::file-selecto
 .dot.concluida{background:var(--concluida)}
 .g-bloco.concluida{background:var(--concluida)} .g-bloco.concluida .pg{background:rgba(255,255,255,.18)}
 .ordem-seq{padding-left:20px;max-height:280px;overflow:auto;margin:8px 0}.ordem-seq li{margin:3px 0}
+.seq-lin{display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--linha)}.seq-lin.off{opacity:.5}.seq-n{width:22px;height:22px;border-radius:50%;background:var(--concluida-bg);color:var(--concluida);font-weight:700;font-size:12px;display:inline-flex;align-items:center;justify-content:center;flex:none}

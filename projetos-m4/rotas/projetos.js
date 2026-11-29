@@ -1,7 +1,7 @@
 'use strict';
 // Projetos, atividades, arquivos, aprovação de entrega e documentos.
 module.exports = ctx => {
-  const { A, Audit, MAX_FILE, ROT_APROV, S, ajustesDe, aplicarModelo, aplicarTarefas, assinar, bad, calDe, crypto, db, depsBloqueio, desfazerDe, enviarArquivo, exigir, fs, http, lerProjeto, lerTarefa, logAprov, modeloPorId, nomeCliente, nomeTarefa, podeVer, projetoDe, projetoView, proximoCodigo, reg, regUnico, registraReagendadas, rota, send, snapT, store, str, tarefaAcessivel, tarefasDe, validarProjeto } = ctx;
+  const { hoje, A, Audit, MAX_FILE, ROT_APROV, S, ajustesDe, aplicarModelo, aplicarTarefas, assinar, bad, calDe, crypto, db, depsBloqueio, desfazerDe, enviarArquivo, exigir, fs, http, lerProjeto, lerTarefa, logAprov, modeloPorId, nomeCliente, nomeTarefa, podeVer, projetoDe, projetoView, proximoCodigo, reg, regUnico, registraReagendadas, rota, send, snapT, store, str, tarefaAcessivel, tarefasDe, validarProjeto } = ctx;
 rota('GET', '/api/projetos', async (req, res, _m, _b, u) => {
   exigir(u); const lista = db.projetos.filter(p => podeVer(u, p)).map(p => projetoView(p, u, false));
   send(res, 200, { projetos: lista.sort((a, b) => a.nome.localeCompare(b.nome)) });
@@ -77,7 +77,12 @@ rota('PATCH', '/api/tarefas/([0-9a-f]+)', async (req, res, m, b, u) => {
     if (bloq.length && modo === 'remover') d.deps = depsAtuais.filter(x => !bloq.some(y => y.de === x.de));
     if (bloq.length && modo === 'defasagem') d.deps = depsAtuais.map(x => { const y = bloq.find(z => z.de === x.de); if (!y) return x; const lag = calT.diffUteis(y.base, d.inicio); if (lag < -365) throw bad(400, 'A defasagem ficaria menor que -365 dias. Remova a dependência.'); return { ...x, lag }; });
   }
-  const pedia = !!t.aguardaCliente, antesT = snapT(t), snaps = new Map(tarefasDe(t.projetoId).map(x => [x.id, snapT(x)])); const mudou = aplicarTarefas(t.projetoId, () => Object.assign(t, d));
+  const pedia = !!t.aguardaCliente, antesT = snapT(t), snaps = new Map(tarefasDe(t.projetoId).map(x => [x.id, snapT(x)])); const adianta = b.adiantar === true && d.progresso >= 100 && (+t.progresso || 0) < 100; // concluída antes do prazo: encerra hoje e puxa as seguintes
+  const mudou = aplicarTarefas(t.projetoId, () => {
+    const col = adianta ? S.coladas(tarefasDe(t.projetoId), calT) : null; Object.assign(t, d); if (!adianta) return;
+    const hojeU = calT.ativo ? calT.anteriorUtil(hoje()) : hoje(); if (t.fim > hojeU) t.fim = hojeU > t.inicio ? hojeU : t.inicio;
+    return S.adiantar(tarefasDe(t.projetoId), calT, hoje(), col);
+  });
   if (d.requerAprovacao === false) t.aprovacao = null;
   if (d.aguardaCliente === false) t.respondidoEm = null;
   if (d.aguardaCliente && !pedia) { t.respondidoEm = null; reg(u, 'pediu_cliente', t.nome, t.projetoId, { tarefaId: t.id, interna: !!t.interna, diff: [{ campo: 'Pedido ao cliente', de: '—', para: t.pedido || '(sem texto)' }] }); }

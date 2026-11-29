@@ -141,10 +141,10 @@ const calDe = p => S.calendario({ diasUteis: !!(p && p.diasUteis), extras: (p &&
 function aplicarTarefas(pid, mexe) {
   const antes = tarefasDe(pid).map(t => JSON.stringify(t)); const bkp = new Map(tarefasDe(pid).map(t => [t.id, { ...t }]));
   try {
-    mexe(); const all = tarefasDe(pid); const ids = new Set(all.map(t => t.id));
+    const extra = mexe(); const all = tarefasDe(pid); const ids = new Set(all.map(t => t.id));
     for (const t of all) { t.deps = (t.deps || []).filter(d => d.de !== t.id && ids.has(d.de)); if (t.fim < t.inicio) throw bad(400, 'O término não pode ser antes do início.'); }
     const cal = calDe(projetoDe(pid)); const normal = S.normalizar(all, cal); // em dias úteis: início/término caem em dia útil
-    const reag = S.reagendar(all, cal); return [...new Set([...normal, ...reag])];
+    const reag = S.reagendar(all, cal); return [...new Set([...(Array.isArray(extra) ? extra : []), ...normal, ...reag])];
   } catch (e) { // desfaz
     db.tarefas = db.tarefas.filter(t => t.projetoId !== pid || bkp.has(t.id)); for (const t of db.tarefas) if (bkp.has(t.id)) Object.assign(t, bkp.get(t.id)); void antes; throw e;
   }

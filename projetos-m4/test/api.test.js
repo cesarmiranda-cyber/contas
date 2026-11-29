@@ -640,3 +640,25 @@ test('concluir atividade e encadear em sequência', async () => {
   assert.ok((await call('GET', '/api/logs', null, EQ)).j.logs.some(l => l.acao === 'editou_tarefa' && l.motivo === 'atividades encadeadas em sequência'));
   assert.strictEqual((await call('POST', `/api/projetos/${p.id}/encadear`, { ids: [a, a] }, EQ)).s, 400);
 });
+
+test('concluir antes do prazo: encerra hoje e adianta só as seguintes coladas que não começaram', async () => {
+  const S = require('../lib/schedule'); const hoje = S.hojeSP(), d = n => S.addDays(hoje, n);
+  const p = (await call('POST', '/api/projetos', { nome: 'Adianta' }, EQ)).j.projeto;
+  const mk = (nome, i, f, deps) => call('POST', `/api/projetos/${p.id}/tarefas`, { nome, inicio: d(i), fim: d(f), interna: false, ...(deps ? { deps } : {}) }, EQ).then(r => r.j.tarefa);
+  const a = await mk('A', -1, 4), b = await mk('B', 5, 7), c = await mk('C', 8, 9), x = await mk('X', 5, 6), dd = await mk('D', 20, 21);
+  const liga = (id, de, lag = 0) => call('PATCH', '/api/tarefas/' + id, { deps: [{ de, tipo: 'FS', lag }] }, EQ);
+  await liga(b, a); await liga(c, b); await liga(x, a); await liga(dd, c, 5); // D tem folga combinada de 5 dias
+  await call('PATCH', '/api/tarefas/' + x, { progresso: 30 }, EQ); // X já começou: não deve ser puxada
+  const get = async () => new Map((await call('GET', '/api/projetos/' + p.id, null, EQ)).j.projeto.tarefas.map(t => [t.id, t]));
+  const antes = await get(); assert.strictEqual(antes.get(b).inicio, d(5)); assert.strictEqual(antes.get(dd).inicio, d(20));
+  const r = await call('PATCH', '/api/tarefas/' + a, { progresso: 100, adiantar: true }, EQ); assert.strictEqual(r.s, 200); const t = await get();
+  assert.strictEqual(t.get(a).fim, hoje); assert.strictEqual(t.get(a).status.codigo, 'concluida');
+  assert.strictEqual(t.get(b).inicio, d(1)); assert.strictEqual(t.get(b).fim, d(3)); // manteve a duração (3 dias) e começa logo depois
+  assert.strictEqual(t.get(c).inicio, d(4)); assert.strictEqual(t.get(c).fim, d(5));
+  assert.strictEqual(t.get(x).inicio, d(5)); // já em andamento: ficou
+  assert.strictEqual(t.get(dd).inicio, d(20)); // folga combinada: ficou
+  assert.ok((await call('GET', '/api/logs', null, EQ)).j.logs.some(l => l.acao === 'reagendada_dependencia' && l.detalhe === 'B'));
+  // sem “adiantar” só conclui e mantém as datas
+  const a2 = await mk('A2', -1, 4), b2 = await mk('B2', 5, 7); await liga(b2, a2); await call('PATCH', '/api/tarefas/' + a2, { progresso: 100 }, EQ); const t2 = await get();
+  assert.strictEqual(t2.get(a2).fim, d(4)); assert.strictEqual(t2.get(b2).inicio, d(5));
+});

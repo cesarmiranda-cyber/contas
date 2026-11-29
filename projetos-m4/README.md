@@ -38,3 +38,9 @@ Arrastar o bloco move as datas; as pontas mudam início/término; arrastar do c�
 - **Esqueci a senha**: a equipe gera uma senha provisória (Clientes → “Nova senha”), exibida uma vez; o cliente é obrigado a trocá-la antes de usar o portal.
 - **Visibilidade**: o cliente só vê o que a equipe marcar. Atividades novas (e as criadas por modelo) nascem **ocultas**; marque “Visível ao cliente” ou use “Mostrar ao cliente” no projeto. Comentários e anexos têm “Só a equipe vê”. O histórico antigo de atividade oculta também some para o cliente.
 - Cabeçalhos: HSTS, CSP (sem objetos, `base-uri` e `form-action` fechados), Permissions-Policy, COOP e `nosniff`.
+
+## Concluir e encadear atividades
+
+- **Concluir**: botão “✓ Concluir” (lista e painel da atividade) leva a 100%; concluída tem cor azul própria (verde = no prazo). “Reabrir” volta a 90%.
+- **Concluída antes do prazo**: o sistema pergunta se encerra hoje e adianta as seguintes. Só se movem as atividades coladas (começam exatamente no mínimo permitido pela dependência) que ainda não têm andamento; folgas combinadas ficam, nada passa para antes de hoje e a duração é mantida (`lib/schedule.js`: `coladas`/`adiantar`).
+- **Encadear em sequência**: escolha as atividades e a ordem (↑ ↓); cada uma passa a começar quando a anterior termina. Nunca cria ciclo, não duplica ligações e fica no registro (dá para desfazer).
