@@ -1,7 +1,7 @@
 // ---------- início do cliente: acesso direto a Projetos e Suporte ----------
 async function telaInicio(m) {
   const ini = await api('GET', '/api/inicio'); const pj = ini.projetos, sp = ini.suporte; const abre = i => go({ nome: 'projeto', id: i.projetoId, abrir: i.tarefaId });
-  const lin = (i, extra) => h('div', { class: 'lin-ativ', tabindex: 0, role: 'button', onclick: () => abre(i), onkeydown: e => e.key === 'Enter' && abre(i) }, h('i', { class: 'dot ' + i.status.cor }), h('div', { class: 'grow' }, h('b', {}, i.tarefa), h('div', { class: 'muted small' }, `${i.projeto} · ${extra}`)), h('span', { class: 'muted small' }, i.progresso + '%'));
+  const lin = (i, extra) => h('div', { class: 'lin-ativ', tabindex: 0, role: 'button', onclick: () => abre(i), onkeydown: e => e.key === 'Enter' && abre(i) }, h('i', { class: 'dot ' + corS(i.status) }), h('div', { class: 'grow' }, h('b', {}, i.tarefa), h('div', { class: 'muted small' }, `${i.projeto} · ${extra}`)), h('span', { class: 'muted small' }, i.progresso + '%'));
   const cardProj = h('section', { class: 'card acesso' }, h('div', { class: 'ac-topo' }, h('span', { class: 'ac-ico azul' }, icone('projetos')), h('h2', { class: 'grow' }, 'Projetos'), pj.total === 0 && chip('amarelo', 'Aguardando ativação')),
     pj.total === 0 ? h('p', { class: 'muted' }, 'A equipe Manda4 vai vincular você ao seu projeto. Assim que for ativado, o cronograma e o status aparecem aqui.')
       : [h('div', { class: 'ac-num' }, h('b', {}, pj.progresso + '%'), h('span', { class: 'muted' }, ` concluído${pj.total > 1 ? ' em média' : ''} · ${pj.total} projeto(s)`)), h('div', { class: 'bar' }, h('i', { style: `width:${pj.progresso}%` })), h('div', { class: 'ac-chips' }, contaChips(pj)),

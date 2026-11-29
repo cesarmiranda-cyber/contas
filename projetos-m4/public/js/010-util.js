@@ -18,6 +18,7 @@ const fmt = s => s ? s.split('-').reverse().join('/') : '';
 const fmtTs = s => new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const DAY = 864e5, ms = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
 const iso = t => new Date(t).toISOString().slice(0, 10);
+const corS = s => (s.codigo === 'concluida' ? 'concluida' : s.cor); // concluída tem cor própria (azul), diferente de “no prazo” (verde)
 const chip = (cor, txt) => h('span', { class: 'chip ' + cor }, txt);
 const COR = { verde: 'No prazo', amarelo: 'Alerta', vermelho: 'Atrasado' };
 const LOGO = () => { const d = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); d.setAttribute('viewBox', '0 0 40 40'); d.setAttribute('aria-hidden', 'true');

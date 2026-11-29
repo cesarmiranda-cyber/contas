@@ -624,3 +624,19 @@ test('cabeçalhos de segurança e limite de tentativas por endereço', async () 
   const r = await fetch(base + '/api/legal'); for (const h of ['strict-transport-security', 'content-security-policy', 'x-content-type-options', 'permissions-policy']) assert.ok(r.headers.get(h), h);
   assert.match(r.headers.get('content-security-policy'), /object-src 'none'/);
 });
+
+test('concluir atividade e encadear em sequência', async () => {
+  const p = (await call('POST', '/api/projetos', { nome: 'Sequência' }, EQ)).j.projeto;
+  const mk = (nome, inicio, fim) => call('POST', `/api/projetos/${p.id}/tarefas`, { nome, inicio, fim, interna: false }, EQ).then(r => r.j.tarefa);
+  const a = await mk('Levantamento', '2026-03-02', '2026-03-04'), b = await mk('Configuração', '2026-03-03', '2026-03-06'), c = await mk('Treinamento', '2026-03-03', '2026-03-05');
+  assert.strictEqual((await call('POST', `/api/projetos/${p.id}/encadear`, {})).s, 401); // sem login
+  const r = await call('POST', `/api/projetos/${p.id}/encadear`, {}, EQ); assert.strictEqual(r.s, 200); assert.strictEqual(r.j.novas, 2);
+  const get = async () => new Map((await call('GET', '/api/projetos/' + p.id, null, EQ)).j.projeto.tarefas.map(t => [t.id, t]));
+  let t = await get(); assert.ok(t.get(c).inicio > t.get(a).fim, 'a seguinte só começa depois que a anterior termina'); assert.ok(t.get(b).inicio > t.get(c).fim); // ordem pelas datas: início, depois término
+  assert.strictEqual((await call('POST', `/api/projetos/${p.id}/encadear`, {}, EQ)).j.novas, 0); // repetir não duplica
+  // concluir: 100% → status concluída
+  assert.strictEqual((await call('PATCH', '/api/tarefas/' + a, { progresso: 100 }, EQ)).s, 200); t = await get(); assert.strictEqual(t.get(a).status.codigo, 'concluida'); assert.strictEqual(t.get(a).progresso, 100);
+  assert.strictEqual((await call('PATCH', '/api/tarefas/' + a, { progresso: 90 }, EQ)).s, 200); assert.notStrictEqual((await get()).get(a).status.codigo, 'concluida'); // reabrir
+  assert.ok((await call('GET', '/api/logs', null, EQ)).j.logs.some(l => l.acao === 'editou_tarefa' && l.motivo === 'atividades encadeadas em sequência'));
+  assert.strictEqual((await call('POST', `/api/projetos/${p.id}/encadear`, { ids: [a, a] }, EQ)).s, 400);
+});

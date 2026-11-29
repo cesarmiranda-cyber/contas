@@ -17,9 +17,9 @@ function ficha(p) {
 const SITUACAO = { pausado: 'Projeto pausado', concluido: 'Projeto concluído' };
 function listaCliente(p) {
   const concl = t => t.status.codigo === 'concluida'; const aprP = t => t.aprovacao && t.aprovacao.estado === 'pendente'; const grupos = [['Precisam de você', t => (t.aguardaCliente && !concl(t)) || aprP(t)], ['Em andamento', t => !concl(t) && !(t.aguardaCliente) && t.inicio <= p.hoje], ['Próximas', t => !concl(t) && !(t.aguardaCliente) && t.inicio > p.hoje], ['Concluídas', t => concl(t) && !aprP(t)]];
-  const linha = t => h('div', { class: 'ativ', tabindex: 0, role: 'button', onclick: () => drawer(p, t), onkeydown: e => e.key === 'Enter' && drawer(p, t) }, h('i', { class: 'dot ' + t.status.cor }),
+  const linha = t => h('div', { class: 'ativ', tabindex: 0, role: 'button', onclick: () => drawer(p, t), onkeydown: e => e.key === 'Enter' && drawer(p, t) }, h('i', { class: 'dot ' + corS(t.status) }),
     h('div', { class: 'grow' }, h('b', {}, t.nome), h('div', { class: 'muted small' }, `${fmt(t.inicio)} → ${fmt(t.fim)}${t.responsavel ? ' · ' + t.responsavel : ''}`), h('div', { class: 'bar mini' }, h('i', { style: `width:${t.progresso}%` }))),
-    h('div', { class: 'ativ-dir' }, chip(aprP(t) ? 'amarelo' : t.status.cor, aprP(t) ? 'Aguardando sua aprovação' : t.aprovacao && t.aprovacao.estado === 'aprovada' ? 'Entrega aprovada' : t.aguardaCliente && !concl(t) ? 'Aguardando você' : t.status.rotulo), h('span', { class: 'muted small' }, `${t.progresso}%${t.itens ? ` · ${t.itens} registro(s)` : ''}`)));
+    h('div', { class: 'ativ-dir' }, chip(aprP(t) ? 'amarelo' : corS(t.status), aprP(t) ? 'Aguardando sua aprovação' : t.aprovacao && t.aprovacao.estado === 'aprovada' ? 'Entrega aprovada' : t.aguardaCliente && !concl(t) ? 'Aguardando você' : t.status.rotulo), h('span', { class: 'muted small' }, `${t.progresso}%${t.itens ? ` · ${t.itens} registro(s)` : ''}`)));
   return h('div', {}, grupos.map(([nome, f]) => { const l = p.tarefas.filter(f).sort((a, b) => a.inicio.localeCompare(b.inicio)); return l.length ? h('div', { class: 'card grupo-ativ' }, h('h3', {}, `${nome} `, h('span', { class: 'muted small' }, `(${l.length})`)), l.map(linha)) : null; }));
 }
 async function documentosProjeto(p) {
@@ -50,11 +50,11 @@ async function telaProjeto(m) {
   if (aba === 'relatorios') { if (view.relSemana) m.classList.add('relatorio-aberto'); return juntar(m, await relatoriosProjeto(p)); }
   if (aba === 'historico') return juntar(m, await historicoProjeto(p)); if (aba === 'docs') return juntar(m, await documentosProjeto(p)); if (aba === 'dados') return juntar(m, ficha(p));
   if (!p.tarefas.length) return juntar(m, h('div', { class: 'card vazio' }, 'Nenhuma atividade cadastrada ainda.'));
-  if (aba === 'gantt') juntar(m, h('div', { class: 'legenda small' }, h('span', { class: 'chip verde' }, 'No prazo'), h('span', { class: 'chip amarelo' }, 'Alerta'), h('span', { class: 'chip vermelho' }, 'Atrasado'), h('span', { class: 'muted' }, eq ? 'Arraste o bloco para mover as datas · arraste as pontas para mudar início/término · arraste do círculo de uma atividade até outra para criar a dependência · clique na seta para remover' : 'Passe o mouse para detalhes · clique para abrir · para pedir mudança de prazo, abra a atividade')), gantt(p));
+  if (aba === 'gantt') juntar(m, h('div', { class: 'legenda small' }, h('span', { class: 'chip verde' }, 'No prazo'), h('span', { class: 'chip amarelo' }, 'Alerta'), h('span', { class: 'chip vermelho' }, 'Atrasado'), h('span', { class: 'chip concluida' }, '✓ Concluída'), eq && p.tarefas.length > 1 && h('button', { class: 'btn sm', title: 'A próxima atividade passa a começar quando a anterior termina', onclick: () => modalEncadear(p) }, '🔗 Encadear em sequência'), h('span', { class: 'muted' }, eq ? 'Arraste o bloco para mover as datas · arraste as pontas para mudar início/término · arraste do círculo de uma atividade até outra para criar a dependência · clique na seta para remover' : 'Passe o mouse para detalhes · clique para abrir · para pedir mudança de prazo, abra a atividade')), gantt(p));
   else if (!eq) juntar(m, listaCliente(p));
   else juntar(m, h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Atividade', 'Início', 'Término', '%', 'Responsável', 'Status', ''].map(x => h('th', {}, x)))),
     h('tbody', {}, p.tarefas.map(t => h('tr', { style: 'cursor:pointer', onclick: () => drawer(p, t) }, h('td', {}, t.nome, t.interna && h('span', { class: 'muted small' }, ' (oculta ao cliente)')), h('td', {}, fmt(t.inicio)), h('td', {}, fmt(t.fim)), h('td', {}, t.progresso + '%'), h('td', {}, t.responsavel || '—'),
-      h('td', {}, chip(t.status.cor, t.status.rotulo), t.aguardaCliente && t.progresso < 100 && h('div', {}, chip('amarelo', t.respondidoEm ? 'Cliente respondeu' : 'Aguardando cliente'))), h('td', {}, h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); modalTarefa(p, t); } }, 'Editar'))))))));
+      h('td', {}, chip(corS(t.status), t.status.rotulo), t.aguardaCliente && t.progresso < 100 && h('div', {}, chip('amarelo', t.respondidoEm ? 'Cliente respondeu' : 'Aguardando cliente'))), h('td', {}, t.progresso < 100 && h('button', { class: 'btn sm', title: 'Marca a atividade como concluída (100%)', onclick: e => { e.stopPropagation(); concluirTarefa(t); } }, '✓ Concluir'), ' ', h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); modalTarefa(p, t); } }, 'Editar'))))))));
 }
 function gantt(p) {
   const eq = U.tipo === 'equipe';
@@ -84,8 +84,8 @@ function gantt(p) {
   juntar(cv, svg, h('div', { class: 'g-hoje', style: `left:${x(p.hoje) + DW / 2}px` }));
   for (const t of ts) {
     const i = pos.get(t.id).i, w = Math.max(DW, x(t.fim) + DW - x(t.inicio));
-    const b = h('div', { class: 'g-bloco ' + t.status.cor + ((t.aguardaCliente && t.progresso < 100) || (t.aprovacao && t.aprovacao.estado === 'pendente') ? ' aguarda' : '') + (t.aprovacao && t.aprovacao.estado === 'aprovada' ? ' aprovada' : ''), style: `left:${x(t.inicio)}px;width:${w - 2}px;top:${48 + i * RH + 9}px`, tabindex: 0, role: 'button', 'aria-label': `${t.nome}: ${t.status.rotulo}`, onclick: eq ? undefined : () => drawer(p, t), onkeydown: e => e.key === 'Enter' && drawer(p, t) },
-      h('div', { class: 'miolo' }, h('div', { class: 'pg', style: `width:${t.progresso}%` }), h('span', {}, w > 90 ? `${t.nome}` : '')), eq && h('i', { class: 'alca esq', title: 'Arraste para mudar o início' }), eq && h('i', { class: 'alca dir', title: 'Arraste para mudar o término' }),
+    const b = h('div', { class: 'g-bloco ' + corS(t.status) + ((t.aguardaCliente && t.progresso < 100) || (t.aprovacao && t.aprovacao.estado === 'pendente') ? ' aguarda' : '') + (t.aprovacao && t.aprovacao.estado === 'aprovada' ? ' aprovada' : ''), style: `left:${x(t.inicio)}px;width:${w - 2}px;top:${48 + i * RH + 9}px`, tabindex: 0, role: 'button', 'aria-label': `${t.nome}: ${t.status.rotulo}`, onclick: eq ? undefined : () => drawer(p, t), onkeydown: e => e.key === 'Enter' && drawer(p, t) },
+      h('div', { class: 'miolo' }, h('div', { class: 'pg', style: `width:${t.progresso}%` }), h('span', {}, (t.status.codigo === 'concluida' ? '✓ ' : '') + (w > 90 ? `${t.nome}` : ''))), eq && h('i', { class: 'alca esq', title: 'Arraste para mudar o início' }), eq && h('i', { class: 'alca dir', title: 'Arraste para mudar o término' }),
       eq && h('i', { class: 'cx ini', title: 'Arraste até outra atividade: as duas começam juntas' }), eq && h('i', { class: 'cx fim', title: 'Arraste até outra atividade: ela só começa quando esta terminar' }));
     b.dataset.id = t.id;
     if (eq) { arrasto(b, t, p, DW); for (const cx of b.querySelectorAll('.cx')) conecta(cx, b, t, p, cv, svg, NS); }
@@ -93,7 +93,7 @@ function gantt(p) {
     juntar(cv, b);
   }
   const nomes = h('div', { class: 'g-nomes' }, h('div', { class: 'g-head' }, h('select', { style: 'width:auto;padding:3px 6px;font-size:12px', onchange: e => { view.dw = +e.target.value; view.scrollX = null; render(); } }, [[26, 'Dias'], [10, 'Semanas'], [4, 'Meses']].map(([v, t]) => h('option', { value: v, selected: v === DW }, t)))),
-    ts.map(t => h('div', { class: 'g-nome', title: t.nome, onclick: () => drawer(p, t) }, h('i', { class: 'dot ' + t.status.cor }), h('span', {}, t.nome))));
+    ts.map(t => h('div', { class: 'g-nome', title: t.nome, onclick: () => drawer(p, t) }, h('i', { class: 'dot ' + corS(t.status) }), h('span', {}, t.nome))));
   const sc = h('div', { class: 'g-scroll' }, cv); setTimeout(() => { sc.scrollLeft = view.scrollX != null ? view.scrollX : Math.max(0, x(p.hoje) - 160); sc.addEventListener('scroll', () => { view.scrollX = sc.scrollLeft; }); }, 0); // mantém a posição após cada ajuste
   return h('div', { class: 'gantt' }, nomes, sc);
 }
@@ -199,7 +199,7 @@ function arrasto(b, t, p, DW) {
   b.addEventListener('pointerdown', iniciar); for (const al of b.querySelectorAll('.alca')) al.addEventListener('pointerdown', iniciar);
 }
 function tip(e, t) {
-  $tip.replaceChildren(h('b', {}, t.nome), chip(t.status.cor, t.status.rotulo), t.aguardaCliente && t.progresso < 100 && h('div', { style: 'margin-top:4px;color:#ffd33d' }, (U.tipo === 'equipe' ? 'Aguardando o cliente: ' : 'Aguardando você: ') + (t.pedido || 'retorno pendente')), h('div', {}, `${fmt(t.inicio)} → ${fmt(t.fim)} · ${t.progresso}%`), h('div', {}, 'Quem está trabalhando: ' + (t.responsavel || 'a definir')), t.itens ? h('div', {}, `${t.itens} registro(s) · clique para abrir`) : h('div', {}, 'Clique para abrir'));
+  $tip.replaceChildren(h('b', {}, t.nome), chip(corS(t.status), t.status.rotulo), t.aguardaCliente && t.progresso < 100 && h('div', { style: 'margin-top:4px;color:#ffd33d' }, (U.tipo === 'equipe' ? 'Aguardando o cliente: ' : 'Aguardando você: ') + (t.pedido || 'retorno pendente')), h('div', {}, `${fmt(t.inicio)} → ${fmt(t.fim)} · ${t.progresso}%`), h('div', {}, 'Quem está trabalhando: ' + (t.responsavel || 'a definir')), t.itens ? h('div', {}, `${t.itens} registro(s) · clique para abrir`) : h('div', {}, 'Clique para abrir'));
   $tip.hidden = false; const w = $tip.offsetWidth; $tip.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + 'px'; $tip.style.top = Math.min(e.clientY + 14, innerHeight - $tip.offsetHeight - 8) + 'px';
 }
 

@@ -52,6 +52,19 @@ rota('POST', '/api/projetos/([0-9a-f]+)/tarefas', async (req, res, m, b, u) => {
   if (t.aguardaCliente) reg(u, 'pediu_cliente', t.nome, p.id, { tarefaId: t.id, interna: !!t.interna, diff: [{ campo: 'Pedido ao cliente', de: '—', para: t.pedido || '(sem texto)' }] });
   registraReagendadas(u, mudou, snaps, t); store.save(); send(res, 201, { tarefa: t.id, reagendadas: mudou, ajustes: ajustesDe(mudou) });
 });
+// Liga as atividades em sequência (a próxima começa quando a anterior termina). Segue a ordem das datas ou a lista de ids enviada.
+rota('POST', '/api/projetos/([0-9a-f]+)/encadear', async (req, res, m, b, u) => {
+  exigir(u, 'equipe'); const p = projetoDe(m[1]); if (!p) throw bad(404, 'Projeto não encontrado.');
+  const todas = tarefasDe(p.id); let ts = todas.slice().sort((x, y) => x.inicio.localeCompare(y.inicio) || x.fim.localeCompare(y.fim) || (x.ordem || 0) - (y.ordem || 0));
+  if (Array.isArray(b.ids) && b.ids.length) { const por = new Map(todas.map(t => [t.id, t])); ts = b.ids.map(id => por.get(String(id))); if (ts.some(t => !t) || new Set(ts).size !== ts.length) throw bad(400, 'Atividades inválidas.'); }
+  if (ts.length < 2) throw bad(400, 'São necessárias ao menos 2 atividades para encadear.');
+  const alcanca = (de, alvo, vistos = new Set()) => { if (de.id === alvo || vistos.has(de.id)) return de.id === alvo; vistos.add(de.id); return (de.deps || []).some(d => { const o = todas.find(x => x.id === d.de); return o && alcanca(o, alvo, vistos); }); }; // evita ciclo
+  const snaps = new Map(todas.map(x => [x.id, snapT(x)])); let novas = 0;
+  const mudou = aplicarTarefas(p.id, () => { for (let i = 1; i < ts.length; i++) { const ant = ts[i - 1], at = ts[i]; if ((at.deps || []).some(d => d.de === ant.id) || alcanca(ant, at.id)) continue; at.deps = [...(at.deps || []), { de: ant.id, tipo: 'FS', lag: 0 }]; novas++; } });
+  if (!novas) return send(res, 200, { ok: true, novas: 0, reagendadas: [] });
+  for (const t of tarefasDe(p.id)) { const a = snaps.get(t.id); const dt = Audit.diff(a, t, Audit.CAMPOS_TAREFA, nomeTarefa); if (dt.length) reg(u, 'editou_tarefa', t.nome, p.id, { tarefaId: t.id, interna: !!t.interna, diff: dt, snap: { inicio: t.inicio, fim: t.fim }, desfazer: desfazerDe('tarefa', t.id, a, t, Audit.UNDO_TAREFA), motivo: 'atividades encadeadas em sequência' }); }
+  store.save(); send(res, 200, { ok: true, novas, reagendadas: mudou, ajustes: ajustesDe(mudou) });
+});
 rota('PATCH', '/api/tarefas/([0-9a-f]+)', async (req, res, m, b, u) => {
   exigir(u, 'equipe'); const t = db.tarefas.find(x => x.id === m[1]); if (!t) throw bad(404, 'Tarefa não encontrada.');
   const d = lerTarefa(b, true);

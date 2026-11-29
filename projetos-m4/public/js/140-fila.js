@@ -9,7 +9,7 @@ async function telaFila(m) {
     ['O cliente respondeu', 'Você pediu uma informação e o cliente respondeu. Falta a equipe agir.', f.clienteRespondeu, i => tarefa(i, `respondeu ${rel(i.respondidoEm)}`, chip('verde', 'Respondeu'))],
     ['Ajustes pedidos pelo cliente', 'O cliente não aprovou a entrega e pediu mudanças.', f.ajustes, i => tarefa(i, `“${i.comentario}”`, chip('vermelho', 'Ajustes'))],
     ['Atrasadas', 'Atividades com o término vencido.', f.atrasadas, i => tarefa(i, '', chip('vermelho', `${i.diasAtraso} dia(s) de atraso`))],
-    ['Vencem nos próximos 7 dias', 'Atenção ao prazo.', f.vencemEm7, i => tarefa(i, '', chip(i.status.cor, `${i.progresso}%`))],
+    ['Vencem nos próximos 7 dias', 'Atenção ao prazo.', f.vencemEm7, i => tarefa(i, '', chip(corS(i.status), `${i.progresso}%`))],
     ['Aguardando o cliente', 'Pedimos algo ao cliente e ele ainda não respondeu.', f.aguardandoCliente, i => tarefa(i, i.pedido, chip('amarelo', 'Aguardando'))],
     ['Aguardando aprovação do cliente', 'Entregas enviadas para aprovação.', f.aguardandoAprovacao, i => tarefa(i, `enviada ${rel(i.desde)}`, chip('amarelo', 'Aguardando aprovação'))]];
   juntar(m, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Minha fila'), h('label', { class: 'nota-chk', style: 'font-weight:500' }, h('input', { type: 'checkbox', style: 'width:auto', checked: st.meus, onchange: e => { st.meus = e.target.checked; render(); } }), 'Só os meus')),

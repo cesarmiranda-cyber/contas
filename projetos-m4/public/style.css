@@ -254,3 +254,10 @@ input[type=file]{padding:7px 10px;background:#fff}input[type=file]::file-selecto
 .aviso-login{background:#fff4e5;color:#8a4b00;padding:10px 12px;border-radius:10px;margin-top:12px;border:1px solid #ffd9a8}
 .selo-int{background:#fff4e5;color:#8a4b00;border-radius:6px;padding:1px 6px;font-size:12px;font-weight:600}
 .senha-prov{font:600 22px/1.2 ui-monospace,Menlo,monospace;background:#f1f5f9;border-radius:10px;padding:14px;text-align:center;letter-spacing:1px;user-select:all;margin:10px 0}
+
+/* atividade concluída: azul próprio (verde = no prazo) */
+:root{--concluida:#3d6fb6;--concluida-bg:#e3edf9}
+.chip.concluida{background:var(--concluida-bg);color:var(--concluida)}
+.dot.concluida{background:var(--concluida)}
+.g-bloco.concluida{background:var(--concluida)} .g-bloco.concluida .pg{background:rgba(255,255,255,.18)}
+.ordem-seq{padding-left:20px;max-height:280px;overflow:auto;margin:8px 0}.ordem-seq li{margin:3px 0}
