@@ -17,6 +17,12 @@ async function nmJson(m, u, b, { semRedirect } = {}) {
   const r = await nmFetch(u, { method: m, body: b }), j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.auth && !semRedirect) { NM.paraLogin(); throw new Error('Sessão expirada. Faça login novamente.'); }
   if (r.status === 403 && j.trocarSenha && !semRedirect) { location.href = '/'; throw new Error('Defina uma nova senha.'); }
+  const bruto = String((j.error && typeof j.error === 'object' ? (j.error.message || '') : j.error) || j.message || '');
+  if (/Black Hole app subdomain|Authentication required/i.test(bruto)) {   // resposta do gateway do Vibe+, não do app: a sessão do Bitrix24 expirou
+    try { const k = 'nm.reauth', ag = Date.now(); if (ag - Number(sessionStorage.getItem(k) || 0) > 60000) { sessionStorage.setItem(k, String(ag)); setTimeout(() => location.reload(), 600); } } catch { /* sem armazenamento */ }
+    throw new Error('A sessão do Bitrix24 expirou. Estou recarregando a página; se o erro continuar, abra o aplicativo de novo pelo menu do Bitrix24.');
+  }
+  if (/did not get a response from the app in time/i.test(bruto)) throw new Error('O servidor demorou mais que o limite para responder. A operação pode ter sido concluída: confira antes de repetir.');
   if (!r.ok) { const m = j.error && typeof j.error === 'object' ? (j.error.message || j.error.description || JSON.stringify(j.error)) : (j.error || j.message); throw new Error(m || ('Erro ' + r.status)); }
   return j;
 }
