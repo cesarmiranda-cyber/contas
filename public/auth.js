@@ -35,3 +35,6 @@ async function nmBaixar(url, nome) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = m ? decodeURIComponent(m[1]) : (nome || 'arquivo'); document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
+
+// Mantém a sessão do Vibe+/Bitrix24 viva enquanto a aba está aberta (a sessão do gateway expira sem uso e derruba as chamadas).
+try { setInterval(() => { if (!document.hidden && NM.token) nmFetch('/api/auth/me').catch(() => {}); }, 6 * 60 * 1000); } catch { /* sem timers */ }
