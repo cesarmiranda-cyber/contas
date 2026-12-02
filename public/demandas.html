@@ -50,6 +50,7 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface)
 .rq{border-collapse:collapse}.rq td{vertical-align:top}
 .gv-bk{position:fixed;inset:0;background:#0007;z-index:20}
 #gav{position:fixed;top:0;right:0;bottom:0;width:min(580px,100vw);background:var(--surface);color:var(--ink);border-left:1px solid var(--line);z-index:21;overflow:auto;padding:18px 20px 28px;box-shadow:-8px 0 30px #0004}
+#gav{width:min(640px,100vw)}
 #gav.larga{width:min(940px,100vw)}
 @media(max-width:820px){#ftpes,#ftpes tbody,#ftver,#ftver tbody,#fting,#fting tbody{display:block}#ftpes tr:first-child,#ftver tr:first-child,#fting tr:first-child{display:none}#ftpes tr,#ftver tr,#fting tr{display:grid;grid-template-columns:1fr 1fr;gap:6px;border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px}#ftpes td,#ftver td,#fting td{padding:0;display:block}#ftpes input,#ftpes select,#ftver input,#ftver select,#fting input,#fting select{width:100%!important;max-width:none!important}#ftpes td:first-child,#ftver td:nth-child(3),#fting td:first-child{grid-column:1/-1}}
 #gav .top{display:flex;gap:8px;align-items:center;margin-bottom:10px}#gav .top .sp{flex:1}
@@ -97,7 +98,7 @@ let ME = {}, AREAS = {}, K = '', Q = null, FIL = { q: '', resp: '', atraso: fals
 const AREA_DE = { multas: 'multas', rotulagem: 'rotulagem', manuais: 'manuais', solicitacoes: 'solicitacoes', suplementos: 'suplementos', fichas: 'fichas', tabelas: 'fichas' };
 function aviso(t, erro) { $('#msg').innerHTML = t ? `<p class="msg ${erro ? 'e' : ''}">${h(t)}</p>` : ''; if (t) scrollTo(0, 0); }
 const guarda = f => async (...a) => { try { aviso(''); return await f(...a); } catch (e) { if (e.message !== 'cancelado') aviso(e.message || String(e), true); } };
-function gav(html) { $('#gav').classList.remove('larga'); $('#gav').innerHTML = html; $('#gav').hidden = false; $('#gbk').hidden = false; $('#gav').scrollTop = 0; $('#gav').querySelectorAll('[data-x]').forEach(b => b.onclick = gavFecha); }
+function gav(html) { $('#gav').classList.toggle('larga', K === 'fichas'); $('#gav').innerHTML = html; $('#gav').hidden = false; $('#gbk').hidden = false; $('#gav').scrollTop = 0; $('#gav').querySelectorAll('[data-x]').forEach(b => b.onclick = gavFecha); }
 function gavFecha() { $('#gav').hidden = true; $('#gbk').hidden = true; $('#gav').innerHTML = ''; }
 $('#gbk').onclick = gavFecha; addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#gav').hidden) gavFecha(); });
 const topo = () => '<div class="top"><span class="sp"></span><button class="btn" data-x aria-label="Fechar">✕</button></div>';
