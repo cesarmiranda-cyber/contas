@@ -414,3 +414,31 @@ test('pré-cadastro de cliente: cria a empresa no Bitrix24, recusa duplicada e C
   await assert.rejects(call('POST', '/empresas/pre-cadastro', { nome: 'Outra Empresa', cnpj: '11111111111111' }), /CNPJ inválido/);
   await assert.rejects(call('POST', '/empresas/pre-cadastro', { nome: 'BK Anhaia' }), /Já existe/);
 });
+
+test('ficha técnica: automações (empresa, logo, nutri, etapas, checklist, anteriores, Bitrix, aviso de laudo)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake(), chamadas = [];
+  const orig = bitrix.call.bind(bitrix); bitrix.call = async (m, p) => { chamadas.push([m, p]); return orig(m, p); };
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64').toString('base64');
+  const { lerZip } = require('../lib/zip'), midias = b64 => lerZip(Buffer.from(b64, 'base64')).filter(e => /^word\/media\//.test(e.nome)).length;
+  const a = await call('POST', '/fichas/negocios', { titulo: 'Ficha A', empresaId: '5', responsavel: '10' });
+  const info0 = await call('GET', `/fichas/negocios/${a.id}/ficha-comercial`); assert.equal(info0.empresa.nome, 'BK Anhaia'); assert.equal(info0.logoEmpresa, false);
+  const hojeIso = R.todayBR(), em7 = F.somaDias(hojeIso, 7);
+  const ga = await call('POST', `/fichas/negocios/${a.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%', cliente: 'BK', edicao: '01', laudoValidade: em7, nutri: { base: 'solido', porcao: '10', v100: { carbo: '60', prot: '20', gordTot: '10', fibras: '30', sodio: '5', acucTot: '2', acucAdic: '0', gordSat: '5', gordTrans: '0' } } }, imagens: { logo: png } });
+  assert.ok(Array.isArray(ga.alertasNutri)); assert.equal(midias(ga.dados), 1);   // o logo entrou
+  const doc = lerZip(Buffer.from(ga.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8'); assert.match(doc, /Informação Nutricional/); assert.match(doc, /Por porção de 10 g/);
+  let x = await call('GET', `/fichas/negocios/${a.id}`); assert.equal(x.etapa, 'f4', 'gerar a ficha leva para a Revisão interna'); assert.ok(x.checklist.find(c => /Ficha técnica elaborada/.test(c.t)).ok);
+  assert.equal((await call('GET', `/fichas/negocios/${a.id}/ficha-comercial`)).logoEmpresa, true);
+  // segunda ficha do mesmo cliente: logo guardado entra sozinho; anteriores sugere a primeira; nova edição sobe o número
+  const b = await call('POST', '/fichas/negocios', { titulo: 'Ficha B', empresaId: '5' });
+  const gb = await call('POST', `/fichas/negocios/${b.id}/ficha-comercial`, { dados: { produto: 'Outro produto' } }); assert.equal(midias(gb.dados), 1);
+  const ant = await call('GET', `/fichas/anteriores?negocioId=${b.id}`); assert.equal(ant.fichas[0].id, a.id); assert.equal(ant.fichas[0].mesmoCliente, true);
+  assert.equal((await call('GET', `/fichas/negocios/${b.id}/ficha-anterior/${a.id}`)).proximaEdicao, '02');
+  // Bitrix: anexa o último Word ao negócio
+  await call('POST', `/fichas/negocios/${a.id}/enviar-bitrix`, {}); const tl = chamadas.find(([m]) => m === 'crm.timeline.comment.add'); assert.ok(tl && tl[1].fields.FILES[0][0].endsWith('.docx'));
+  // aviso do laudo (7 dias)
+  const av = await api.avisar(); assert.ok(av.enviados.some(e => /laudo microbiológico vence em 7 dia/.test(e.msg)), JSON.stringify(av));
+  // cliente aprovou: conclui e marca o checklist
+  x = await call('POST', `/fichas/negocios/${a.id}/cliente-aprovou`, {}, { nome: 'Ana' }); assert.equal(x.etapa, 'f6'); assert.ok(x.checklist.find(c => /validada por e-mail/.test(c.t)).ok);
+});
