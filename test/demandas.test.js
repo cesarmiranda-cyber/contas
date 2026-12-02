@@ -457,3 +457,15 @@ test('responsáveis técnicos: só o administrador cadastra; assinatura vai para
   const info = await call('GET', `/fichas/negocios/${f.id}/ficha-comercial`); assert.deepEqual(info.dados.aprovadores, [rid]);   // id inexistente descartado
   await call('DELETE', `/fichas/responsaveis/${rid}`, null, adm); assert.equal((await call('GET', '/fichas/responsaveis')).responsaveis.length, 0);
 });
+
+test('dossiê de aprovação em Word: linha do tempo, aprovação e selo de integridade', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake();
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
+  const n = await call('POST', '/multas/negocios', { titulo: 'Defesa loja 12', empresaId: '5' });
+  await call('POST', `/multas/negocios/${n.id}/nota`, { texto: 'Cliente enviou o auto' }, { nome: 'Ana' });
+  const g = await call('GET', `/multas/negocios/${n.id}/dossie-word`), { lerZip } = require('../lib/zip');
+  assert.match(g.nome, /^Dossiê de aprovação - Defesa loja 12\.docx$/);
+  const t = lerZip(Buffer.from(g.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
+  assert.match(t, /Dossiê de aprovação/); assert.match(t, /Defesa loja 12/); assert.match(t, /Cliente enviou o auto/); assert.match(t, /[0-9a-f]{64}/);
+});
