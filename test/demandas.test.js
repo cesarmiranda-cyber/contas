@@ -393,8 +393,14 @@ test('ficha técnica feita pela equipe: dados, Word gerado e "cliente aprovou" v
   assert.match(g.nome, /Cacau 30 pct\.docx$/); assert.ok(!/%/.test(g.nome)); assert.ok(Buffer.from(g.dados, 'base64').length > 1000);
   let x = await call('GET', `/fichas/negocios/${n.id}`);
   assert.deepEqual(falta(x), ['Laudos microbiológicos', 'Aprovação do cliente (e-mail)']);
+  const pdf = Buffer.from('%PDF-1.4 teste').toString('base64');
+  await call('POST', `/fichas/negocios/${n.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%' }, anexos: { micro: [{ nome: 'laudo.pdf', dados: pdf }] } });
+  const info = await call('GET', `/fichas/negocios/${n.id}/ficha-comercial`); assert.equal(info.anexos.length, 1); assert.equal(info.anexos[0].sec, 'micro');
+  const baixado = await call('GET', `/fichas/negocios/${n.id}/anexo/${info.anexos[0].id}`); assert.equal(baixado.mime, 'application/pdf'); assert.equal(Buffer.from(baixado.dados, 'base64').toString(), '%PDF-1.4 teste');
+  await assert.rejects(call('POST', `/fichas/negocios/${n.id}/ficha-comercial`, { dados: { produto: 'X' }, anexos: { micro: [{ nome: 'x.exe', dados: Buffer.from('MZ').toString('base64') }] } }), /PNG, JPG ou PDF/);
+  x = await call('GET', `/fichas/negocios/${n.id}`); assert.deepEqual(falta(x), ['Aprovação do cliente (e-mail)']);
   x = await call('POST', `/fichas/negocios/${n.id}/cliente-aprovou`, {}, { nome: 'Ana' });
-  assert.deepEqual(falta(x), ['Laudos microbiológicos']);
+  assert.deepEqual(falta(x), []);
 });
 
 test('pré-cadastro de cliente: cria a empresa no Bitrix24, recusa duplicada e CNPJ inválido', async () => {
