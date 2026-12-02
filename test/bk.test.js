@@ -379,3 +379,12 @@ test('ficha técnica: declaração de glúten/lactose e alergênicos montada soz
   assert.match(y, /TEXTO PRÓPRIO/); assert.ok(!/CONTÉM GLÚTEN/.test(y));
   assert.ok(!/GLÚTEN\./.test(xml(FT.gerar({ produto: 'P', alergenicos: {} }))));   // sem marcar, não declara
 });
+
+test('ficha técnica: análises (micro, físico-química, matéria estranha) com texto, imagem embutida e PDF citado', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const ent = lerZip(FT.gerar({ produto: 'P', fisicoquimica: 'Umidade 4%', materiaEstranha: 'Ausente' }, {}, [{ sec: 'micro', nome: 'l.pdf', buf: Buffer.from('%PDF-1.4') }, { sec: 'fq', nome: 'f.png', buf: png }]));
+  const x = ent.find(e => e.nome === 'word/document.xml').dados.toString('utf8');
+  assert.match(x, /ANÁLISE FÍSICO-QUÍMICA/); assert.match(x, /MATÉRIAS ESTRANHAS/); assert.match(x, /Laudo\(s\) em arquivo separado: l\.pdf/); assert.ok(ent.some(e => /^word\/media\//.test(e.nome)));
+  assert.ok(!/FÍSICO-QUÍMICA/.test(lerZip(FT.gerar({ produto: 'P' })).find(e => e.nome === 'word/document.xml').dados.toString('utf8')));   // sem dados, a seção não aparece
+});
