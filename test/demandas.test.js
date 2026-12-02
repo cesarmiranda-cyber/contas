@@ -387,7 +387,8 @@ test('ficha técnica feita pela equipe: dados, Word gerado e "cliente aprovou" v
   const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
   const n = await call('POST', '/fichas/negocios', { titulo: 'Ficha comercial cacau 30%' });
   const falta = x => x.documentos.filter(d => !d.url && !d.auto).map(d => d.nome);
-  assert.equal(falta(n).length, 4);
+  assert.equal(falta(n).length, 4); assert.equal(n.pelaEquipe, true);
+  const c = await call('POST', '/fichas/negocios', { titulo: 'Ficha para o cliente preencher', via: 'cliente' }); assert.ok(!c.pelaEquipe);
   const g = await call('POST', `/fichas/negocios/${n.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%', cliente: 'Cliente X', alergenicos: { Soja: 'pode' } } });
   assert.match(g.nome, /Cacau 30%/); assert.ok(Buffer.from(g.dados, 'base64').length > 1000);
   let x = await call('GET', `/fichas/negocios/${n.id}`);
