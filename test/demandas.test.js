@@ -396,3 +396,15 @@ test('ficha técnica feita pela equipe: dados, Word gerado e "cliente aprovou" v
   x = await call('POST', `/fichas/negocios/${n.id}/cliente-aprovou`, {}, { nome: 'Ana' });
   assert.deepEqual(falta(x), ['Laudos microbiológicos']);
 });
+
+test('pré-cadastro de cliente: cria a empresa no Bitrix24, recusa duplicada e CNPJ inválido', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake(), adds = [];
+  const orig = bitrix.call.bind(bitrix); bitrix.call = async (m, p) => { if (m === 'crm.company.add') { adds.push(p.fields); return { result: '77' }; } return orig(m, p); };
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir, cnpjApi: require('../lib/cnpj').createCnpj() });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, {})).json; };
+  const r = await call('POST', '/empresas/pre-cadastro', { nome: 'Produtos da Fazenda Ltda', cidade: 'Campinas', uf: 'sp' });
+  assert.equal(r.id, '77'); assert.equal(adds.length, 1); assert.match(adds[0].TITLE, /Fazenda/);
+  await assert.rejects(call('POST', '/empresas/pre-cadastro', { nome: 'X' }), /mínimo de 3/);
+  await assert.rejects(call('POST', '/empresas/pre-cadastro', { nome: 'Outra Empresa', cnpj: '11111111111111' }), /CNPJ inválido/);
+  await assert.rejects(call('POST', '/empresas/pre-cadastro', { nome: 'BK Anhaia' }), /Já existe/);
+});

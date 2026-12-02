@@ -53,7 +53,7 @@ const bx = createBxEmpresas({ bitrix }), funil = createBxFunil({ bitrix }), cnpj
 const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json') });
 const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, excluir: id => bkApi.empresaIds().has(String(id)) });
 const bkApiRef = {};
-const demApi = createDemandasApi({ bitrix, bx, funil, fin, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR });
+const demApi = createDemandasApi({ bitrix, bx, funil, fin, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
 const bkApi = createBkApi({ fin, empresas, bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'bk-unidades.json') });
 bkApiRef.v = bkApi;
 const settings = createSettingsApi({ secrets, asaas: asaasBase, bitrix, store, svc });
