@@ -297,3 +297,59 @@ test('BK funil 18: gerar documentos dos modelos no card, anexar no Bitrix24 e en
   const g2 = await call('POST', `/api/bk/kanban/301/modelos/${up.modelo.id}/gerar`, { valores: { ...v2.valores, observacao_livre: 'ok' }, anexar: false }), x = require('../lib/zip').lerZip(Buffer.from((await call('GET', `/api/bk/kanban/jobs/${g2.job}/arquivo/0`)).dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8'); assert.match(x, /Unidade FS Cajamar \(BKN 28209\) — ok/);
   assert.equal((await call('GET', '/api/bk/kanban/modelos')).modelos.length, 5); await call('DELETE', `/api/bk/kanban/modelos/${up.modelo.id}`); await assert.rejects(call('DELETE', '/api/bk/kanban/modelos/carta-defesa'), /não encontrado/); assert.equal((await call('GET', '/api/bk/kanban/modelos')).modelos.length, 4);
 });
+
+test('BK funil 18: nova solicitação pelo app, prazo padrão, não conforme + devolver, cobertura de documentos, avisos, indicadores e CPF', async () => {
+  const st = fakeFunil18(), { api, call } = apiFunil18(st), calls = [], orig = st.bitrix.call.bind(st.bitrix);
+  st.bitrix.call = async (m, p) => { if (m === 'im.notify.personal.add') { calls.push(p); return { result: 1 }; } if (m === 'crm.deal.add') { const id = String(900 + st.deals.length); st.deals.push({ ID: id, ...p.fields, DATE_CREATE: new Date().toISOString(), DATE_MODIFY: new Date().toISOString() }); return { result: id }; } if (m === 'crm.stagehistory.list') return { result: { items: [{ OWNER_ID: '301', STAGE_ID: 'C18:NEW', CREATED_TIME: '2026-11-01T10:00:00+00:00' }, { OWNER_ID: '301', STAGE_ID: 'C18:UC_L', CREATED_TIME: '2026-11-03T10:00:00+00:00' }, { OWNER_ID: '301', STAGE_ID: 'C18:WON', CREATED_TIME: '2026-11-08T10:00:00+00:00' }] } }; return orig(m, p); };
+  await call('POST', '/api/bk/importar', { csv: 'BKN;Unidade BK;CNPJ;Cidade;Estado\n28209;FS Cajamar;13574594112318;Cajamar;SP\n' });
+  st.uf.get('UF_CRM_1795613816').LIST.push({ ID: '534', VALUE: 'PGR' }, { ID: '536', VALUE: 'PCMSO' }, { ID: '548', VALUE: 'Treinamento de boas práticas' });
+  await call('POST', '/api/bk/kanban/preparar', { simular: false }); const tipos = st.uf.get('UF_CRM_BK_TIPO_SERV').LIST, T = n => tipos.find(t => t.VALUE === n).ID, un = api.unidades()[0];
+  await assert.rejects(call('PUT', '/api/bk/kanban/prazos-padrao', { prazos: { ASO: 5 } }, { perfil: 'financeiro' }), /administrador/); await assert.rejects(call('PUT', '/api/bk/kanban/prazos-padrao', { prazos: { ASO: 999 } }), /entre 1 e 365/);
+  await call('PUT', '/api/bk/kanban/prazos-padrao', { prazos: { ASO: 10, PGR: '15', 'Licença sanitária': '' } });
+  const nova = await call('POST', '/api/bk/kanban/nova', { unidadeId: un.id, tipos: [T('ASO'), T('PGR'), T('Defesa')], observacao: 'urgente' }, { nome: 'Ana', perfil: 'admin', bitrixId: '10' });
+  const d1 = st.deals.find(x => x.ID === nova.id), hj = require('../lib/rules').todayBR(); assert.equal(d1.TITLE, 'BKN 28209 — FS Cajamar'); assert.equal(d1.STAGE_ID, 'C18:NEW'); assert.equal(d1.UF_CRM_BK_CIDADE, 'Cajamar'); assert.equal(d1.ASSIGNED_BY_ID, '10'); assert.equal(d1.UF_CRM_BK_PRAZOS, `ASO: ${require('../lib/feriados').somaDias(hj, 10).split('-').reverse().join('/')}\nPGR: ${require('../lib/feriados').somaDias(hj, 15).split('-').reverse().join('/')}`);
+  await assert.rejects(call('POST', '/api/bk/kanban/nova', { unidadeId: 'x', tipos: [T('ASO')] }), /Escolha a unidade/); await assert.rejects(call('POST', '/api/bk/kanban/nova', { unidadeId: un.id, tipos: [] }), /ao menos um tipo/);
+  await call('PUT', `/api/bk/kanban/${nova.id}/tipos`, { tipos: [T('ASO'), T('PGR'), T('Defesa'), T('PCMSO')] }); assert.equal(d1.UF_CRM_BK_PRAZOS.split('\n').length, 2);   // PCMSO e Defesa não têm prazo padrão: nada inventado
+  await call('PUT', '/api/bk/kanban/prazos-padrao', { prazos: { PCMSO: 7 } }); const rp = await call('POST', `/api/bk/kanban/${nova.id}/prazos/padrao`, {}); assert.equal(rp.aplicados, 1); assert.match(d1.UF_CRM_BK_PRAZOS, /PCMSO: /);
+  // título genérico ganha o BKN
+  st.deals.push({ ID: '950', TITLE: 'Negócio #950', CATEGORY_ID: '18', STAGE_ID: 'C18:NEW', COMPANY_ID: '5', UF_CRM_BK_BKN: '28209', UF_CRM_BK_TIPO_SERV: [T('ASO')], DATE_CREATE: new Date().toISOString(), DATE_MODIFY: new Date().toISOString() });
+  let k = await call('GET', '/api/bk/kanban'); assert.equal(st.deals.find(x => x.ID === '950').TITLE, 'BKN 28209 — FS Cajamar'); assert.equal(k.prazosPadrao.PCMSO, 7);
+  // checklist: não conforme com motivo, auditoria, devolver ao cliente
+  st.deals.find(x => x.ID === nova.id).STAGE_ID = 'C18:UC_V'; const ck = (await call('GET', '/api/bk/kanban')).cards.find(c => c.id === nova.id).checklist; const chave = ck.grupos[0].itens[0].chave, chave2 = ck.grupos[1].itens[0].chave;
+  await assert.rejects(call('PUT', `/api/bk/kanban/${nova.id}/checklist`, { naoConformes: { 'ASO › inventado': 'x' } }), /inválido/);
+  await call('PUT', `/api/bk/kanban/${nova.id}/checklist`, { feitos: [chave2], naoConformes: { [chave]: 'Exame vencido em 2025' } }, { nome: 'Rafael', perfil: 'admin' });
+  assert.equal(d1.UF_CRM_BK_CHECK_NC, `${chave} :: Exame vencido em 2025`); k = await call('GET', '/api/bk/kanban'); const c1 = k.cards.find(c => c.id === nova.id); assert.equal(c1.checklist.naoConformes, 1); assert.equal(c1.checklist.grupos[0].itens[0].nc, 'Exame vencido em 2025'); assert.equal(c1.checklist.grupos[0].itens[0].feito, false);
+  await assert.rejects(call('POST', `/api/bk/kanban/${nova.id}/mover`, { etapa: 'C18:UC_E' }), /Checklist de verificação incompleto/);
+  const dev = await call('POST', `/api/bk/kanban/${nova.id}/devolver`, {}, { nome: 'Rafael', perfil: 'admin' }); assert.equal(d1.STAGE_ID, 'C18:UC_L'); assert.match(dev.mensagem, /Exame vencido em 2025/); assert.ok(st.comentarios.some(c => /devolvido ao Levantamento/i.test(c)));
+  const hist = await call('GET', `/api/bk/kanban/${nova.id}/historico`); assert.ok(hist.auditoria.some(a => /Rafael/.test(a.por) && /Não conforme/.test(a.texto)));
+  await call('PUT', `/api/bk/kanban/${nova.id}/checklist`, { feitos: [chave, chave2] }); assert.equal(d1.UF_CRM_BK_CHECK_NC || '', '');   // corrigido: o não conforme sai
+  // documentos por tipo: quando todos têm documento, o card vai sozinho do Levantamento para a Verificação
+  const b64 = Buffer.from('x').toString('base64'); d1.UF_CRM_BK_TIPO_SERV = [T('ASO'), T('PGR')]; d1.STAGE_ID = 'C18:UC_L';
+  const r1 = await call('POST', `/api/bk/kanban/${nova.id}/documentos/anexar`, { campo: 'recebidos', tipo: 'ASO', arquivos: [{ nome: 'aso.pdf', dados: b64 }] }); assert.equal(r1.avancouPara, ''); assert.equal(d1.STAGE_ID, 'C18:UC_L');
+  await assert.rejects(call('POST', `/api/bk/kanban/${nova.id}/documentos/anexar`, { campo: 'recebidos', tipo: 'Defesa', arquivos: [{ nome: 'x.pdf', dados: b64 }] }), /não está neste negócio/);
+  const r2 = await call('POST', `/api/bk/kanban/${nova.id}/documentos/anexar`, { campo: 'recebidos', tipo: 'PGR', arquivos: [{ nome: 'pgr.pdf', dados: b64 }] }); assert.equal(r2.avancouPara, 'Verfiicação Documentação'); assert.equal(d1.STAGE_ID, 'C18:UC_V');
+  k = await call('GET', '/api/bk/kanban'); assert.equal(k.cards.find(c => c.id === nova.id).checklist.grupos[0].docs, 1);
+  // envio registrado
+  await assert.rejects(call('POST', `/api/bk/kanban/${nova.id}/envio`, { para: '' }), /para quem/); const env = await call('POST', `/api/bk/kanban/${nova.id}/envio`, { para: 'Ana Gerente', observacao: 'por e-mail', finalizar: true }); assert.equal(env.moveuPara, 'Finalizada'); assert.equal(d1.STAGE_ID, 'C18:WON');
+  // avisos: novo, prazo e parado; uma vez só
+  d1.STAGE_ID = 'C18:UC_L'; d1.ASSIGNED_BY_ID = '10'; d1.UF_CRM_BK_PRAZOS = `ASO: ${require('../lib/feriados').somaDias(hj, 1).split('-').reverse().join('/')}\nPGR: ${require('../lib/feriados').somaDias(hj, -2).split('-').reverse().join('/')}`; d1.DATE_MODIFY = `${require('../lib/feriados').somaDias(hj, -6)}T10:00:00+00:00`;
+  const sim = await call('POST', '/api/bk/kanban/avisar', {}); assert.ok(sim.enviados.some(e => /Nova solicitação/.test(e.msg)) && sim.enviados.some(e => /ASO em 1 dia/.test(e.msg)) && sim.enviados.some(e => /PGR venceu há 2/.test(e.msg)) && sim.enviados.some(e => /parado há 6/.test(e.msg))); assert.equal(calls.length, 0);
+  const real = await call('POST', '/api/bk/kanban/avisar', { simular: false }); assert.ok(real.enviados.length >= 4); assert.equal(calls.length, real.enviados.length); assert.equal(calls[0].USER_ID, '10'); assert.equal((await call('POST', '/api/bk/kanban/avisar', { simular: false })).enviados.length, 0);
+  // indicadores
+  const ind = await call('GET', '/api/bk/kanban/indicadores'); assert.ok(ind.abertas >= 1 && ind.porEtapa.length === 6 && Array.isArray(ind.porTipo) && ind.criadasMes.length === 6); assert.equal(ind.tempos.ate_finalizar, 7); assert.equal(ind.tempos.porEtapa.find(e => e.nome === 'Solicitação').dias, 2);
+  // CPF: dígitos conferidos e repetidos
+  const { cpfValido } = require('../lib/bkModelos'); assert.ok(cpfValido('123.456.789-09') && cpfValido('98765432100') && !cpfValido('123.456.789-00') && !cpfValido('11111111111'));
+  d1.UF_CRM_BK_TIPO_SERV = [T('Treinamento de boas práticas')]; await assert.rejects(call('POST', `/api/bk/kanban/${nova.id}/modelos/certificado-bpm/gerar`, { valores: { participantes: 'Ana; 123.456.789-00' } }), /CPF inválido para Ana/); await assert.rejects(call('POST', `/api/bk/kanban/${nova.id}/modelos/certificado-bpm/gerar`, { valores: { participantes: 'Ana; 123.456.789-09\nAna B; 12345678909' } }), /CPF repetido/);
+});
+
+test('BK: anexo interrompido é retomado depois de reiniciar o servidor', async () => {
+  const st = fakeFunil18(), { createBxEmpresas } = require('../lib/bxEmpresas'), { createBxFunil } = require('../lib/bxFunil'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-')), fin = createFinStore(dir);
+  st.deals.push({ ID: '301', TITLE: 'BKN 55 — Loja', CATEGORY_ID: '18', STAGE_ID: 'C18:UC_E', COMPANY_ID: '5' });
+  const mk = () => createBkApi({ fin, bitrix: st.bitrix, bx: createBxEmpresas({ bitrix: st.bitrix }), funil: createBxFunil({ bitrix: st.bitrix }), store: { log() {} }, dir });
+  let api = mk(); await api.handle('POST', '/api/bk/kanban/preparar', new URL('http://x/api/bk/kanban/preparar'), async () => ({ simular: false }), { perfil: 'admin' });
+  fs.writeFileSync(path.join(dir, 'bk.json'), JSON.stringify({ unidades: [], historico: [], medicoes: [], avisos: {}, jobsPend: { j1: { negocio: '301', mid: 'certificado-bpm', valores: { participantes: 'Ana; 123.456.789-09\nBeto; 98765432100\nCaio; 11144477735', curso: 'Curso', cargaHoraria: '04:00', cidade: 'São Paulo', dataIso: '2026-11-27' }, usuario: 'Ana', anexados: 1, criado: 1 } } }));
+  api = mk(); assert.equal(await api.retomarJobs(), 1);
+  for (let i = 0; i < 200 && (st.deals[0].UF_CRM_BK_DOCS_NUTRI || []).length < 2; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(st.deals[0].UF_CRM_BK_DOCS_NUTRI.length, 2); assert.equal(st.deals[0].UF_CRM_BK_DOCS_NUTRI[1].nome, 'Certificado BPM - Caio.pdf');   // o primeiro já estava anexado: só os que faltavam
+  assert.equal(await api.retomarJobs(), 0);
+});
