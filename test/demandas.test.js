@@ -380,3 +380,18 @@ test('movimentação automática: só com prova objetiva; sugestões de um cliqu
   const mb = await call('POST', '/manuais/negocios/701/cobranca', { valor: 800 }); assert.equal((await call('POST', '/gestao/sincronia', {})).automatico.filter(x => x.processo === 'manuais').length, 0);
   fin.receber.put({ ...fin.receber.get(mb.cobranca.entrada.id), status: 'pago', pagoEm: '2026-11-10' }); const s6 = await call('POST', '/gestao/sincronia', {}); assert.deepEqual(s6.automatico.filter(x => x.processo === 'manuais').map(x => x.para), ['Entregue']); assert.equal(bitrix.deals.find(x => x.ID === '701').STAGE_ID, 'C4:W');
 });
+
+test('ficha técnica feita pela equipe: dados, Word gerado e "cliente aprovou" valem como documentos', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake();
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
+  const n = await call('POST', '/fichas/negocios', { titulo: 'Ficha comercial cacau 30%' });
+  const falta = x => x.documentos.filter(d => !d.url && !d.auto).map(d => d.nome);
+  assert.equal(falta(n).length, 4);
+  const g = await call('POST', `/fichas/negocios/${n.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%', cliente: 'Cliente X', alergenicos: { Soja: 'pode' } } });
+  assert.match(g.nome, /Cacau 30%/); assert.ok(Buffer.from(g.dados, 'base64').length > 1000);
+  let x = await call('GET', `/fichas/negocios/${n.id}`);
+  assert.deepEqual(falta(x), ['Laudos microbiológicos', 'Aprovação do cliente (e-mail)']);
+  x = await call('POST', `/fichas/negocios/${n.id}/cliente-aprovou`, {}, { nome: 'Ana' });
+  assert.deepEqual(falta(x), ['Laudos microbiológicos']);
+});
