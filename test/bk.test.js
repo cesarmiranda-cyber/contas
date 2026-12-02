@@ -400,3 +400,16 @@ test('ficha técnica: lupa da rotulagem frontal no fim da seção 8 (formato e n
   assert.ok(!/ALTO EM/.test(txt(FT.gerar({ produto: 'P' }))));   // sem formato escolhido, sem lupa
   assert.match(txt(FT.gerar({ produto: 'P', frontalLayout: 'vertical', frontalNutrientes: 'gordSat', rotulagemFrontal: 'Texto próprio' })), /Texto próprio/);
 });
+
+test('ficha técnica: seções 16 a 19 (registro, contato, controle de versão com tabela e aprovação com assinatura)', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const b = FT.gerar({ produto: 'P', edicao: '02', contatoEmail: 'a@b.com', contatoSite: 'https://x.com.br', contatoTelefone: '(11) 2358-9308',
+    versoes: [{ versao: '01', data: '2024-06-24', alteracao: 'Emissão inicial', elaboracao: 'Nutri Mix', revisorId: 'r1' }, { versao: '02', data: '2026-12-04', alteracao: 'Novo rótulo', elaboracao: 'Nutri Mix', revisorId: '' }], aprovadores: ['r1', 'r2'] }, {}, [],
+    { r1: { nome: 'Rafael Silva Araújo', cargo: 'Nutricionista', crn: '79995', buf: png }, r2: { nome: 'Dra. Cristiane Ferreira', cargo: 'Nutricionista', crn: '24305' } });
+  const t = lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
+  assert.match(t, /Registro nos órgãos competentes/i); assert.match(t, /isento de registro na ANVISA/); assert.match(t, /graodeouro|a@b\.com/); assert.match(t, /Controle de versão/i); assert.match(t, /24\/06\/2024/); assert.match(t, /Emissão inicial/); assert.match(t, /Novo rótulo/);
+  assert.match(t, /Rafael Silva Araújo/); assert.match(t, /Dra\. Cristiane Ferreira/); assert.match(t, /CRN 79995/); assert.match(t, /Aprovação/i);
+  assert.ok(lerZip(b).some(e => /^word\/media\//.test(e.nome)), 'assinatura embutida');
+  const h = lerZip(b).find(e => e.nome === 'word/header1.xml').dados.toString('utf8'); assert.ok(!/Revisão/.test(h), 'cabeçalho sem registro de revisão');
+});

@@ -442,3 +442,18 @@ test('ficha técnica: automações (empresa, logo, nutri, etapas, checklist, ant
   // cliente aprovou: conclui e marca o checklist
   x = await call('POST', `/fichas/negocios/${a.id}/cliente-aprovou`, {}, { nome: 'Ana' }); assert.equal(x.etapa, 'f6'); assert.ok(x.checklist.find(c => /validada por e-mail/.test(c.t)).ok);
 });
+
+test('responsáveis técnicos: só o administrador cadastra; assinatura vai para o Word da ficha', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake();
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
+  const adm = { perfil: 'admin', nome: 'Adm' }, png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64').toString('base64');
+  await assert.rejects(call('POST', '/fichas/responsaveis', { nome: 'Rafael Araújo' }, { perfil: 'editor' }), /administrador/);
+  const l = await call('POST', '/fichas/responsaveis', { nome: 'Rafael Silva Araújo', crn: '79995', assinatura: png }, adm); assert.equal(l.responsaveis.length, 1); assert.equal(l.responsaveis[0].temAssinatura, true); const rid = l.responsaveis[0].id;
+  const f = await call('POST', '/fichas/negocios', { titulo: 'Ficha R' });
+  const g = await call('POST', `/fichas/negocios/${f.id}/ficha-comercial`, { dados: { produto: 'P', versoes: [{ versao: '01', data: '2026-12-04', alteracao: 'Emissão inicial', elaboracao: 'Nutri Mix', revisorId: rid }], aprovadores: [rid, 'inexistente'] } });
+  const { lerZip } = require('../lib/zip'), ent = lerZip(Buffer.from(g.dados, 'base64')), t = ent.find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<[^>]+>/g, ' ');
+  assert.match(t, /Rafael Silva Araújo/); assert.ok(ent.some(e => /^word\/media\//.test(e.nome)));
+  const info = await call('GET', `/fichas/negocios/${f.id}/ficha-comercial`); assert.deepEqual(info.dados.aprovadores, [rid]);   // id inexistente descartado
+  await call('DELETE', `/fichas/responsaveis/${rid}`, null, adm); assert.equal((await call('GET', '/fichas/responsaveis')).responsaveis.length, 0);
+});
