@@ -357,8 +357,8 @@ test('BK: anexo interrompido é retomado depois de reiniciar o servidor', async 
 test('ficha técnica comercial: gera docx válido com campos e alergênicos', () => {
   const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
   const buf = FT.gerar({ produto: 'Cumaru', cliente: 'Empório', validadeMeses: 12, alergenicos: { Trigo: 'pode' } });
-  const x = lerZip(buf).find(e => e.nome === 'word/document.xml').dados.toString('utf8');
-  assert.match(x, /IDENTIFICAÇÃO DO PRODUTO/); assert.match(x, /validade de 12 meses/); assert.match(x, />X</);
+  const x = lerZip(buf).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
+  assert.match(x, /Identificação do produto/i); assert.match(x, /validade de 12 meses/); assert.match(x, /\nX\n/);
   assert.throws(() => FT.gerar({ produto: '' }), /nome do produto/);
 });
 
@@ -366,7 +366,7 @@ test('ficha técnica: pesos com unidade e várias linhas (e compatível com os c
   const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
   const xml = b => lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8');
   const x = xml(FT.gerar({ produto: 'P', pesos: [{ rotulo: 'Peso do pacote', valor: '500', un: 'g' }, { rotulo: 'Peso do pacote', valor: '1', un: 'kg' }, { rotulo: 'Volume', valor: '', un: 'mL' }] }));
-  assert.match(x, /Peso do pacote: <\/w:t>/); assert.match(x, />500 g</); assert.match(x, />1 kg</); assert.ok(!/Volume/.test(x));
+  assert.match(x, /Peso do pacote/); assert.match(x, />500 g</); assert.match(x, />1 kg</); assert.ok(!/Volume/.test(x));
   assert.match(xml(FT.gerar({ produto: 'P', pesoCaixa: '10kg' })), />10kg</);
 });
 
@@ -385,6 +385,18 @@ test('ficha técnica: análises (micro, físico-química, matéria estranha) com
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   const ent = lerZip(FT.gerar({ produto: 'P', fisicoquimica: 'Umidade 4%', materiaEstranha: 'Ausente' }, {}, [{ sec: 'micro', nome: 'l.pdf', buf: Buffer.from('%PDF-1.4') }, { sec: 'fq', nome: 'f.png', buf: png }]));
   const x = ent.find(e => e.nome === 'word/document.xml').dados.toString('utf8');
-  assert.match(x, /ANÁLISE FÍSICO-QUÍMICA/); assert.match(x, /MATÉRIAS ESTRANHAS/); assert.match(x, /Laudo\(s\) em arquivo separado: l\.pdf/); assert.ok(ent.some(e => /^word\/media\//.test(e.nome)));
-  assert.ok(!/FÍSICO-QUÍMICA/.test(lerZip(FT.gerar({ produto: 'P' })).find(e => e.nome === 'word/document.xml').dados.toString('utf8')));   // sem dados, a seção não aparece
+  assert.match(x, /Análise físico-química/i); assert.match(x, /matérias estranhas/i); assert.match(x, /Laudo\(s\) em arquivo separado: <\/w:t><\/w:r><w:r>.*l\.pdf/); assert.ok(ent.some(e => /^word\/media\//.test(e.nome)));
+  assert.ok(!/físico-química/i.test(lerZip(FT.gerar({ produto: 'P' })).find(e => e.nome === 'word/document.xml').dados.toString('utf8')));   // sem dados, a seção não aparece
+});
+
+test('ficha técnica: lupa da rotulagem frontal no fim da seção 8 (formato e nutrientes escolhidos) e texto automático', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+  const txt = b => lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
+  const b = FT.gerar({ produto: 'P', frontalLayout: 'quadrada', frontalNutrientes: 'acucAdic,sodio' });
+  const t = txt(b);
+  assert.match(t, /ALTO EM/); assert.match(t, /AÇÚCAR ADICIONADO/); assert.match(t, /SÓDIO/); assert.ok(!/GORDURA SATURADA/.test(t));
+  assert.match(t, /ultrapassa os limites da IN 75\/2020 para açúcar adicionado e sódio, portanto irá receber a lupa frontal/);
+  assert.ok(lerZip(b).some(e => /^word\/media\/.*\.png$/.test(e.nome)), 'ícone da lupa embutido');
+  assert.ok(!/ALTO EM/.test(txt(FT.gerar({ produto: 'P' }))));   // sem formato escolhido, sem lupa
+  assert.match(txt(FT.gerar({ produto: 'P', frontalLayout: 'vertical', frontalNutrientes: 'gordSat', rotulagemFrontal: 'Texto próprio' })), /Texto próprio/);
 });

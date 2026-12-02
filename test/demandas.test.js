@@ -427,7 +427,7 @@ test('ficha técnica: automações (empresa, logo, nutri, etapas, checklist, ant
   const hojeIso = R.todayBR(), em7 = F.somaDias(hojeIso, 7);
   const ga = await call('POST', `/fichas/negocios/${a.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%', cliente: 'BK', edicao: '01', laudoValidade: em7, nutri: { base: 'solido', porcao: '10', v100: { carbo: '60', prot: '20', gordTot: '10', fibras: '30', sodio: '5', acucTot: '2', acucAdic: '0', gordSat: '5', gordTrans: '0' } } }, imagens: { logo: png } });
   assert.ok(Array.isArray(ga.alertasNutri)); assert.equal(midias(ga.dados), 1);   // o logo entrou
-  const doc = lerZip(Buffer.from(ga.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8'); assert.match(doc, /Informação Nutricional/); assert.match(doc, /Por porção de 10 g/);
+  const doc = lerZip(Buffer.from(ga.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8'); assert.match(doc, /Informação nutricional/); assert.match(doc, /Por porção de 10 g/);
   let x = await call('GET', `/fichas/negocios/${a.id}`); assert.equal(x.etapa, 'f4', 'gerar a ficha leva para a Revisão interna'); assert.ok(x.checklist.find(c => /Ficha técnica elaborada/.test(c.t)).ok);
   assert.equal((await call('GET', `/fichas/negocios/${a.id}/ficha-comercial`)).logoEmpresa, true);
   // segunda ficha do mesmo cliente: logo guardado entra sozinho; anteriores sugere a primeira; nova edição sobe o número
