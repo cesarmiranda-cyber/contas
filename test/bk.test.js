@@ -353,3 +353,11 @@ test('BK: anexo interrompido é retomado depois de reiniciar o servidor', async 
   assert.equal(st.deals[0].UF_CRM_BK_DOCS_NUTRI.length, 2); assert.equal(st.deals[0].UF_CRM_BK_DOCS_NUTRI[1].nome, 'Certificado BPM - Caio.pdf');   // o primeiro já estava anexado: só os que faltavam
   assert.equal(await api.retomarJobs(), 0);
 });
+
+test('ficha técnica comercial: gera docx válido com campos e alergênicos', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+  const buf = FT.gerar({ produto: 'Cumaru', cliente: 'Empório', validadeMeses: 12, alergenicos: { Trigo: 'pode' } });
+  const x = lerZip(buf).find(e => e.nome === 'word/document.xml').dados.toString('utf8');
+  assert.match(x, /IDENTIFICAÇÃO DO PRODUTO/); assert.match(x, /validade de 12 meses/); assert.match(x, />X</);
+  assert.throws(() => FT.gerar({ produto: '' }), /nome do produto/);
+});

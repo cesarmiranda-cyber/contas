@@ -243,7 +243,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname.startsWith('/api/settings/integracoes')) return send(res, 200, await integ.handle(req.method, u.pathname, () => readBody(req, 100000)));
     if (u.pathname.startsWith('/api/dem/')) {
-      const r = await demApi.handle(req.method, u.pathname, u, () => readBody(req, 1e6), req.user);
+      const r = await demApi.handle(req.method, u.pathname, u, () => readBody(req, /\/ficha-comercial$/.test(u.pathname) ? 30e6 : 1e6), req.user);
       return r ? send(res, 200, r.json) : send(res, 404, { error: 'não encontrado' });
     }
     if (u.pathname.startsWith('/api/car/')) {
