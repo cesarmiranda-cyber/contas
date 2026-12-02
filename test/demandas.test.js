@@ -390,7 +390,7 @@ test('ficha técnica feita pela equipe: dados, Word gerado e "cliente aprovou" v
   assert.equal(falta(n).length, 4); assert.equal(n.pelaEquipe, true);
   const c = await call('POST', '/fichas/negocios', { titulo: 'Ficha para o cliente preencher', via: 'cliente' }); assert.ok(!c.pelaEquipe);
   const g = await call('POST', `/fichas/negocios/${n.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%', cliente: 'Cliente X', alergenicos: { Soja: 'pode' } } });
-  assert.match(g.nome, /Cacau 30%/); assert.ok(Buffer.from(g.dados, 'base64').length > 1000);
+  assert.match(g.nome, /Cacau 30 pct\.docx$/); assert.ok(!/%/.test(g.nome)); assert.ok(Buffer.from(g.dados, 'base64').length > 1000);
   let x = await call('GET', `/fichas/negocios/${n.id}`);
   assert.deepEqual(falta(x), ['Laudos microbiológicos', 'Aprovação do cliente (e-mail)']);
   x = await call('POST', `/fichas/negocios/${n.id}/cliente-aprovou`, {}, { nome: 'Ana' });
