@@ -361,3 +361,11 @@ test('ficha técnica comercial: gera docx válido com campos e alergênicos', ()
   assert.match(x, /IDENTIFICAÇÃO DO PRODUTO/); assert.match(x, /validade de 12 meses/); assert.match(x, />X</);
   assert.throws(() => FT.gerar({ produto: '' }), /nome do produto/);
 });
+
+test('ficha técnica: pesos com unidade e várias linhas (e compatível com os campos antigos)', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+  const xml = b => lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8');
+  const x = xml(FT.gerar({ produto: 'P', pesos: [{ rotulo: 'Peso do pacote', valor: '500', un: 'g' }, { rotulo: 'Peso do pacote', valor: '1', un: 'kg' }, { rotulo: 'Volume', valor: '', un: 'mL' }] }));
+  assert.match(x, /Peso do pacote: <\/w:t>/); assert.match(x, />500 g</); assert.match(x, />1 kg</); assert.ok(!/Volume/.test(x));
+  assert.match(xml(FT.gerar({ produto: 'P', pesoCaixa: '10kg' })), />10kg</);
+});
