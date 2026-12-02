@@ -369,3 +369,13 @@ test('ficha técnica: pesos com unidade e várias linhas (e compatível com os c
   assert.match(x, /Peso do pacote: <\/w:t>/); assert.match(x, />500 g</); assert.match(x, />1 kg</); assert.ok(!/Volume/.test(x));
   assert.match(xml(FT.gerar({ produto: 'P', pesoCaixa: '10kg' })), />10kg</);
 });
+
+test('ficha técnica: declaração de glúten/lactose e alergênicos montada sozinha; texto livre prevalece; resultado do teste na seção 12', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+  const xml = b => lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8');
+  const x = xml(FT.gerar({ produto: 'P', gluten: 'nao', lactose: 'contem', analiseGluten: '< 20 ppm', alergenicos: { Trigo: 'pode', Soja: 'pode', 'Leites de todas as espécies de animais mamíferos': 'sim' } }));
+  assert.match(x, /NÃO CONTÉM GLÚTEN\. CONTÉM LACTOSE\./); assert.match(x, /ALÉRGICOS: CONTÉM LEITE\./); assert.match(x, /PODE CONTER TRIGO, SOJA\./); assert.match(x, /Resultado da análise de glúten: &lt; 20 ppm/);
+  const y = xml(FT.gerar({ produto: 'P', gluten: 'contem', declaracaoAlergenicos: 'texto próprio' }));
+  assert.match(y, /TEXTO PRÓPRIO/); assert.ok(!/CONTÉM GLÚTEN/.test(y));
+  assert.ok(!/GLÚTEN\./.test(xml(FT.gerar({ produto: 'P', alergenicos: {} }))));   // sem marcar, não declara
+});
