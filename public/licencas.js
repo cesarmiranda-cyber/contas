@@ -31,7 +31,7 @@
   const html = `
   <main id="viewLic" hidden>
     <div class="toolbar" style="padding:0 0 14px"><div class="mini" style="max-width:700px">Cada licença do Bitrix24 revendida: dados do cliente, vencimento, o que pagamos ao Bitrix, o que cobramos (com parcelas) e as comissões. Os botões lançam o <b>Contas a pagar</b> (Bitrix e comissões) e o <b>Contas a receber</b> (que emite a cobrança no Asaas).</div>
-      <div style="display:flex;gap:8px"><button class="btn" id="lcRef">Atualizar</button><button class="btn pri" id="lcNova">Nova licença</button></div></div>
+      <div style="display:flex;gap:8px"><button class="btn" id="lcSync" title="Importa e sincroniza com os cards do funil do Bitrix24">Funil do Bitrix24</button><button class="btn" id="lcRef">Atualizar</button><button class="btn pri" id="lcNova">Nova licença</button></div></div>
     <section class="kpis" id="lcKpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))"></section>
     <section class="card"><div class="tw"><table><thead><tr><th>Cliente</th><th>Vencimento</th><th class="num">Pago ao Bitrix</th><th class="num">A receber</th><th class="num">Comissões</th><th class="num">Margem</th><th>Lançamentos</th><th></th></tr></thead><tbody id="lcRows"></tbody></table></div>
     <div class="empty" id="lcEmpty" style="display:none"><b>Nenhuma licença cadastrada</b>Clique em <i>Nova licença</i> para começar.</div></section>
@@ -51,6 +51,12 @@
       <div class="r2"><div><label>Vencimento da 1ª parcela</label><input id="lcPV" type="date"></div><div><label>Forma</label><select id="lcForma">${opt(FORMAS)}</select></div></div></div>
     ${comHtml('lcCom')}<label>Observações</label><textarea id="lcObs"></textarea><div class="res" id="lcRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="lcCancel">Cancelar</button><button class="btn pri" id="lcOk">Salvar</button></div></form></dialog>
+  <dialog id="dSync" class="big"><form method="dialog"><h2>Sincronizar com o funil do Bitrix24</h2><p class="dlg-sub">Cada card do funil vira uma licença. Mudou no card → atualiza o app; mudou no app → atualiza o card (a cada ~3 min e ao salvar). Dados do cliente vêm da empresa do card.</p>
+    <div class="dlg-scroll"><div class="r2"><div><label>Funil dos clientes</label><select id="syFunil"></select></div><div><label>Campo → informação da licença</label><span class="mini">Escolha qual campo do card guarda cada dado</span></div></div>
+    <div id="syMap"></div>
+    <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label></div>
+    <div id="syUlt" class="mini" style="margin-top:10px"></div><div class="res" id="syRes"></div></div>
+    <div class="foot"><button type="button" class="btn" id="syClose">Fechar</button><button type="button" class="btn pri" id="syOk">Salvar e sincronizar agora</button></div></form></dialog>
   <dialog id="dServ" class="big"><form method="dialog"><h2>Serviços / apps dos parceiros</h2><p class="dlg-sub">Custo = o que pagamos ao parceiro por unidade/mês · Preço = o que cobramos do cliente (pode ser ajustado em cada assinatura).</p>
     <div class="dlg-scroll"><table><thead><tr><th>Serviço</th><th>Parceiro</th><th class="num">Custo</th><th class="num">Preço</th><th>Paga dia</th><th></th></tr></thead><tbody id="svRows"></tbody></table>
     <div class="lcgrp"><b id="svTit">Novo serviço</b><div class="r2"><div><label>Nome</label><input id="svNome" maxlength="100"></div><div><label>Parceiro cadastrado</label><select id="svPar"></select></div></div>
@@ -80,13 +86,13 @@
   // ---------------- licenças
   window.loadLic = async () => { if (await carregar()) renderLic(); };
   function renderLic() {
-    const a = L.licencas.filter(l => l.status !== 'cancelada'), venc30 = a.filter(l => l.diasParaVencer >= 0 && l.diasParaVencer <= 30);
+    const a = L.licencas.filter(l => l.status !== 'cancelada'), venc30 = a.filter(l => l.diasParaVencer !== null && l.diasParaVencer >= 0 && l.diasParaVencer <= 30);
     $('#lcKpis').innerHTML = kpi('Licenças ativas', a.length) + kpi('Vencem em 30 dias', venc30.length) + kpi('A receber (total)', brl(a.reduce((s, l) => s + l.valorCliente, 0))) + kpi('Pago ao Bitrix', brl(a.reduce((s, l) => s + l.custoBitrix, 0))) + kpi('Margem', brl(a.reduce((s, l) => s + l.margem, 0)));
     $('#lcEmpty').style.display = L.licencas.length ? 'none' : 'block';
     $('#lcRows').innerHTML = L.licencas.map(l => {
-      const s = l.situacaoLanc, dv = l.diasParaVencer, vc = l.status === 'cancelada' ? pill('Cancelada', 'c-gray') : dv < 0 ? pill(`Vencida há ${-dv}d`, 'c-red') : dv <= 30 ? pill(`Vence em ${dv}d`, 'c-amber') : '';
+      const s = l.situacaoLanc, dv = l.diasParaVencer, vc = l.status === 'cancelada' ? pill('Cancelada', 'c-gray') : dv === null ? pill('Sem vencimento', 'c-amber') : dv < 0 ? pill(`Vencida há ${-dv}d`, 'c-red') : dv <= 30 ? pill(`Vence em ${dv}d`, 'c-amber') : '';
       return `<tr style="${l.status === 'cancelada' ? 'opacity:.6' : ''}"><td><b>${esc(l.cliente.empresa)}</b><small class="mut" style="display:block">${esc(fmtDoc(l.cliente.cnpj))} · ${esc(l.cliente.urlBitrix || 'sem URL')}</small><small class="mut" style="display:block">${esc([l.cliente.contato, l.cliente.telefone, l.cliente.email].filter(Boolean).join(' · '))}</small></td>
-      <td>${dbr(l.vencimento)} ${vc}<div class="mini">${esc(l.produto)}</div></td><td class="num">${brl(l.custoBitrix)}<div class="mini">${l.pagoBitrixEm ? 'pago ' + dbr(l.pagoBitrixEm) : 'não pago'}</div></td>
+      <td>${dbr(l.vencimento)} ${vc}<div class="mini">${esc(l.produto)}</div>${l.dealId ? `<div class="mini"><a href="https://${esc(L.portal)}/crm/deal/details/${l.dealId}/" target="_blank" rel="noopener">Card #${l.dealId}</a>${l.etapa ? ' · ' + esc(l.etapa) : ''}${l.dealRemovido ? ' · <b style="color:#b42318">card removido</b>' : ''}</div>` : ''}</td><td class="num">${brl(l.custoBitrix)}<div class="mini">${l.pagoBitrixEm ? 'pago ' + dbr(l.pagoBitrixEm) : 'não pago'}</div></td>
       <td class="num val">${brl(l.valorCliente)}<div class="mini">${l.parcelas}x</div></td><td class="num">${brl(l.comissaoTotal)}</td><td class="num"><b>${brl(l.margem)}</b></td>
       <td><div class="chk">${pill('Bitrix ' + (s.bitrix ? '✓' : '—'), s.bitrix ? 'c-green' : 'c-gray')}${pill('Cobrança ' + (s.cobranca ? '✓' : '—'), s.cobranca ? 'c-green' : 'c-gray')}${l.comissoes.length ? pill('Comissão ' + (s.comissoes ? '✓' : '—'), s.comissoes ? 'c-green' : 'c-gray') : ''}</div></td>
       <td><div class="acts"><button class="btn sm" data-lc="editar" data-id="${l.id}">Editar</button>${s.bitrix ? '' : `<button class="btn sm" data-lc="bitrix" data-id="${l.id}" title="Lança o que foi pago ao Bitrix24 no Contas a pagar">Lançar pagamento Bitrix</button>`}${s.cobranca ? '' : `<button class="btn sm pri" data-lc="cobranca" data-id="${l.id}" title="Cria as parcelas a receber; o Asaas emite a cobrança">Gerar cobrança</button>`}${l.comissoes.length && !s.comissoes ? `<button class="btn sm" data-lc="comissoes" data-id="${l.id}">Lançar comissões</button>` : ''}${s.bitrix || s.cobranca || s.comissoes ? '' : `<button class="btn sm dng" data-lc="excluir" data-id="${l.id}">Excluir</button>`}</div></td></tr>`;
@@ -103,7 +109,7 @@
   $('#lcRef').onclick = window.loadLic; $('#lcCancel').onclick = () => $('#dLic').close();
   $('#lcOk').onclick = async e => {
     e.preventDefault(); const b = { cliente: getCli('lc'), produto: val('lcProd'), vencimento: val('lcVenc'), custoBitrix: val('lcCusto'), pagoBitrixEm: val('lcPagoEm'), valorCliente: val('lcValor'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom') };
-    try { await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast('Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); }
+    try { const r = await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast(r.avisoSync ? 'Licença salva, mas o card não foi atualizado: ' + r.avisoSync : 'Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-addcom]'); if (b) comRow(b.dataset.addcom); });
   $('#lcRows').onclick = async e => {
@@ -116,6 +122,23 @@
       if (a === 'comissoes') { if (!confirm(`Lançar ${l.comissoes.length} comissão(ões) no Contas a pagar (${brl(l.comissaoTotal)})?`)) return; await api('POST', `/api/lic/licencas/${id}/comissoes`, {}); toast('Comissões lançadas'); }
       window.loadLic();
     } catch (x) { toast(x.message); }
+  };
+
+    // ---------------- sincronização com o funil
+  let SY = null;
+  const compat = (tipo, a) => ({ text: ['string', 'enumeration', 'url', 'char', 'crm_status'], money: ['money', 'double', 'integer'], date: ['date', 'datetime'], int: ['integer', 'double'] }[a] || []).includes(tipo);
+  function renderSync() {
+    $('#syFunil').innerHTML = SY.funis.map(f => `<option value="${esc(f.id)}" ${f.id === SY.config.categoria ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
+    $('#syMap').innerHTML = Object.keys(SY.atributos).map(a => `<div class="r2" style="margin-top:6px"><div><label style="margin:0">${esc(SY.rotulos[a])}</label></div><div><select data-sy="${a}"><option value="">— não sincronizar —</option>${SY.campos.filter(f => compat(f.tipo, SY.atributos[a]) || f.name === SY.config.map[a]).map(f => `<option value="${esc(f.name)}" ${f.name === SY.config.map[a] ? 'selected' : ''}>${esc(f.label)}${f.somenteLeitura ? ' (só leitura)' : ''}</option>`).join('')}</select></div></div>`).join('');
+    $('#syAtivo').checked = SY.config.ativo; $('#syPerd').checked = SY.config.incluirPerdidos;
+    const u = SY.ultimo; $('#syUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) no funil · ${u.importadas} importada(s) · ${u.doApp} atualizada(s) pelo card · ${u.doCard} enviada(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
+  }
+  $('#lcSync').onclick = async () => { try { SY = await api('GET', '/api/lic/sync'); if (SY.aviso) return toast(SY.aviso + ' Abra Configurações e informe o webhook.'); renderSync(); res('syRes', ''); $('#dSync').showModal(); } catch (x) { toast(x.message); } };
+  $('#syClose').onclick = () => $('#dSync').close();
+  $('#syOk').onclick = async e => {
+    e.preventDefault(); const map = {}; document.querySelectorAll('[data-sy]').forEach(s => { map[s.dataset.sy] = s.value; });
+    try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, map }); const r = await api('POST', '/api/lic/sync/rodar', {});
+      SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); } catch (x) { err('syRes')(x); }
   };
 
   // ---------------- serviços

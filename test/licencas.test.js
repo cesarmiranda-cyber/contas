@@ -55,3 +55,60 @@ test('apps: agrupa por cliente (1 cobrança) e por parceiro (1 conta a pagar), i
   assert.equal(r2.feito.receber.length, 0); assert.equal(r2.feito.pagar.length, 0); assert.equal(r2.feito.pulado, 3);
   await assert.rejects(() => w.lic.faturar({ competencia: '2026-13' }), /Competência/);
 });
+
+// ---- sincronização com o funil do Bitrix ----
+function fakeBitrix(deals) {
+  const calls = [];
+  const b = {
+    enabled: true, base: 'https://x.bitrix24.com.br/rest/1/t', calls,
+    async call(m, p = {}) {
+      calls.push([m, p]);
+      switch (m) {
+        case 'crm.deal.fields': return { result: { TITLE: { type: 'string', title: 'Título' }, OPPORTUNITY: { type: 'double', title: 'Valor' }, CLOSEDATE: { type: 'date', title: 'Fechamento' }, UF_CRM_CUSTO: { type: 'money', formLabel: 'Custo Bitrix' }, UF_CRM_URL: { type: 'string', formLabel: 'URL' } } };
+        case 'crm.dealcategory.list': return { result: [] };
+        case 'crm.status.list': return { result: [{ STATUS_ID: 'NEW', NAME: 'Novo' }, { STATUS_ID: 'LOSE', NAME: 'Perdido' }] };
+        case 'crm.company.list': return { result: (p.filter?.ID || []).map(id => ({ ID: id, TITLE: 'Empresa ' + id, UF_CRM_CNPJ: '11.222.333/0001-81', EMAIL: [{ VALUE: 'e@x.com' }], PHONE: [{ VALUE: '1199' }] })) };
+        case 'crm.contact.list': case 'crm.requisite.list': return { result: [] };
+        case 'crm.deal.get': return { result: deals.find(d => d.ID == p.id) };
+        case 'crm.deal.update': { const d = deals.find(x => x.ID == p.id); Object.assign(d, p.fields); return { result: true }; }
+        default: return { result: true };
+      }
+    },
+    async listAll(m, p) { return deals.filter(d => String(d.CATEGORY_ID) === String(p.filter.CATEGORY_ID)); },
+  };
+  return b;
+}
+test('sync com funil: importa cards, card→app, app→card e cancelamento', async () => {
+  const w = world([]);
+  const deals = [
+    { ID: '1', TITLE: 'Bitrix Pro — Acme', CATEGORY_ID: '0', COMPANY_ID: '10', CONTACT_ID: '0', STAGE_ID: 'NEW', OPPORTUNITY: '1500', CLOSEDATE: '2027-02-10T00:00:00+03:00', UF_CRM_CUSTO: '900|BRL', UF_CRM_URL: 'https://acme.bitrix24.com.br/' },
+    { ID: '2', TITLE: 'Outro funil', CATEGORY_ID: '5', COMPANY_ID: '11' },
+    { ID: '3', TITLE: 'Perdido', CATEGORY_ID: '0', COMPANY_ID: '12', STAGE_ID: 'LOSE', STAGE_SEMANTIC_ID: 'F', OPPORTUNITY: '10' },
+  ];
+  const bitrix = fakeBitrix(deals);
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  l.sync.salvar({ ativo: true, map: { custoBitrix: 'UF_CRM_CUSTO', urlBitrix: 'UF_CRM_URL' } });
+  let r = await l.runSync();
+  assert.equal(r.importadas, 1); assert.equal(w.store.lic.licencas.length, 1);
+  let x = w.store.lic.licencas[0];
+  assert.equal(x.valorCliente, 1500); assert.equal(x.custoBitrix, 900); assert.equal(x.vencimento, '2027-02-10'); assert.equal(x.cliente.urlBitrix, 'acme.bitrix24.com.br'); assert.equal(x.cliente.empresa, 'Empresa 10'); assert.equal(x.etapa, 'Novo');
+  // card mudou → app muda
+  deals[0].OPPORTUNITY = '1800'; deals[0].CLOSEDATE = '2027-03-01';
+  r = await l.runSync(); assert.equal(r.doApp, 1); x = w.store.lic.licencas[0]; assert.equal(x.valorCliente, 1800); assert.equal(x.vencimento, '2027-03-01');
+  // app mudou → card muda (na hora, ao salvar)
+  await l.editarLicenca(x.id, { valorCliente: 2000, custoBitrix: 950 });
+  assert.equal(deals[0].OPPORTUNITY, 2000); assert.equal(deals[0].UF_CRM_CUSTO, '950|BRL');
+  r = await l.runSync(); assert.equal(r.doApp, 0); assert.equal(r.doCard, 0);   // estável: nada a fazer
+  // card perdido → licença cancelada; reaberto → volta
+  deals[0].STAGE_SEMANTIC_ID = 'F'; await l.runSync(); assert.equal(w.store.lic.licencas[0].status, 'cancelada');
+  deals[0].STAGE_SEMANTIC_ID = 'S'; await l.runSync(); assert.equal(w.store.lic.licencas[0].status, 'ativa');
+  // card apagado
+  deals.splice(0, 1); r = await l.runSync(); assert.equal(r.removidas, 1);
+});
+test('sync: licença criada no app cria o card no funil configurado', async () => {
+  const w = world([]); const deals = []; const bitrix = fakeBitrix(deals);
+  bitrix.call = (orig => async (m, p) => { if (m === 'crm.deal.add') { deals.push({ ID: '9', ...p.fields }); return { result: '9' }; } if (m === 'crm.company.list' && p.filter?.TITLE) return { result: [{ ID: '4' }] }; return orig(m, p); })(bitrix.call);
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc }); l.sync.salvar({ ativo: true, categoria: '0' });
+  const c = await l.criarLicenca(lic);
+  assert.equal(c.avisoSync, ''); assert.equal(deals.length, 1); assert.equal(deals[0].CATEGORY_ID, '0'); assert.equal(deals[0].OPPORTUNITY, 1200); assert.equal(w.store.lic.licencas[0].dealId, 9);
+});

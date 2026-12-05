@@ -287,6 +287,8 @@ server.listen(PORT, () => {
   console.log(`Contas a Receber em :${PORT} · Asaas ${asaas.enabled ? asaas.env : 'DESLIGADO (configure em Configurações)'} · sync a cada ${SYNC_MIN} min`);
   setTimeout(() => svc.sync().then(r => console.log('sync inicial', JSON.stringify(r))).catch(e => console.error(e)), 5000);
   setInterval(() => svc.sync().catch(e => console.error('sync', e.message)), SYNC_MIN * 60 * 1000);
+  const LIC_MIN = +process.env.LIC_SYNC_MINUTES || 3;
+  setTimeout(() => lic.tick(), 15000); setInterval(() => lic.tick(), LIC_MIN * 60 * 1000);
   const QUICK_MIN = +process.env.QUICK_MINUTES || 2;
   setInterval(() => svc.quick().catch(e => console.error('quick', e.message)), QUICK_MIN * 60 * 1000);
 });
