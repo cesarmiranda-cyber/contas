@@ -1421,6 +1421,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
   async function aquecer() {
     if (!baseDash || Date.now() - baseEm > 300e3) baseDashboard().catch(() => {});
     try { const { map } = await campos(); await memo('cards-abertos', 0, () => cardsAbertos()); await memo('cards-fechados', 0, () => listarItens({ entityTypeId: F.ETYPE.fila, filter: { stageId: [...(map.etapas.concluidas || []), map.etapas.naoRealizada].filter(Boolean), '>updatedTime': R.brIso(new Date(Date.now() - 120 * 864e5)) }, select: ['*', 'uf*'] })); } catch { /* o próximo ciclo tenta de novo */ }
+    try { await listarVisitasPag({ uid: 0, bearer: null, escopo: 'todas', status: 'abertas', page: 1, size: 1 }); } catch { /* aquecimento é opcional */ }   // deixa nomes e equipes em memória: o primeiro acesso de verdade não espera
   }
   async function varrer() {
     if (!store.config.ativo) return { pausado: true };
