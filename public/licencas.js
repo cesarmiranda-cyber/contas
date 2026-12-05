@@ -9,7 +9,7 @@
   .mnuL{position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid var(--line,#e3e6ea);border-radius:10px;box-shadow:0 8px 24px rgba(16,24,40,.14);padding:6px;z-index:20;min-width:230px;display:flex;flex-direction:column}
   .mnuL button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:7px;font:inherit;font-size:13px;cursor:pointer}.mnuL button:hover{background:#f2f4f7}.mnuL button.dng{color:#b42318}
   @media(max-width:1100px){table.lctab{table-layout:auto}td.acao .acts{flex-wrap:wrap}}
-.chk{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.chk .pill{cursor:default}dialog.big{max-width:720px;width:96vw}.dlg-scroll{max-height:70vh;overflow:auto;padding-right:4px}`;
+.chk{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.chk>label{display:flex;gap:8px;align-items:center;flex:1 1 230px;margin:0;font-weight:500}.chk>label input[type=checkbox]{width:auto;flex:none;margin:0}.chk .pill{cursor:default}dialog.big{max-width:720px;width:96vw}.dlg-scroll{max-height:70vh;overflow:auto;padding-right:4px}`;
   document.head.appendChild(dlgCss);
   const num = v => Number(v || 0);
   const FORMAS = [['UNDEFINED', 'Cliente escolhe'], ['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CREDIT_CARD', 'Cartão']];
