@@ -38,7 +38,7 @@
   </main>
   <main id="viewApps" hidden>
     <div class="toolbar" style="padding:0 0 14px"><div class="mini" style="max-width:700px">Serviços mensais de parceiros (ex.: FaleFácil). Pagamos <b>um valor por parceiro</b> (somando todos os clientes) e cobramos <b>cada cliente na sua data</b>, com todos os serviços dele numa só cobrança. Use <b>Fechar mês</b> para gerar tudo da competência (não duplica).</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="xaServ">Serviços / apps</button><button class="btn" id="xaFechar">Fechar mês</button><button class="btn pri" id="xaNova">Nova assinatura</button></div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="xaSync" title="Importa e sincroniza com os cards do funil de apps">Funil do Bitrix24</button><button class="btn" id="xaServ">Serviços / apps</button><button class="btn" id="xaFechar">Fechar mês</button><button class="btn pri" id="xaNova">Nova assinatura</button></div></div>
     <section class="kpis" id="xaKpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))"></section>
     <section class="card"><div class="tw"><table><thead><tr><th>Cliente</th><th>Serviços</th><th class="num">Mensal</th><th class="num">Custo</th><th class="num">Margem</th><th>Cobra dia</th><th>Situação</th><th></th></tr></thead><tbody id="xaRows"></tbody></table></div>
     <div class="empty" id="xaEmpty" style="display:none"><b>Nenhuma assinatura de app</b>Cadastre primeiro os <i>Serviços / apps</i> e depois as assinaturas dos clientes.</div></section>
@@ -57,6 +57,11 @@
     <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syVenc"> Importar só cards com vencimento preenchido</label></div>
     <div id="syUlt" class="mini" style="margin-top:10px"></div><div class="res" id="syRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="syClose">Fechar</button><button type="button" class="btn pri" id="syOk">Salvar e sincronizar agora</button></div></form></dialog>
+  <dialog id="dAsync" class="big"><form method="dialog"><h2>Sincronizar apps com o funil do Bitrix24</h2><p class="dlg-sub">Cada card é um serviço de um cliente; cards da mesma empresa viram uma única assinatura. Preço e renovação: mudou no card → atualiza o app; mudou no app → atualiza o card. O serviço (campo “App”) vira o catálogo; o <b>custo</b> de cada serviço você informa em <i>Serviços / apps</i>.</p>
+    <div class="dlg-scroll"><label>Funil dos apps</label><select id="saFunil"></select><div id="saMap"></div>
+    <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="saAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="saPerd"> Importar também cards perdidos</label></div>
+    <div id="saUlt" class="mini" style="margin-top:10px"></div><div class="res" id="saRes"></div></div>
+    <div class="foot"><button type="button" class="btn" id="saClose">Fechar</button><button type="button" class="btn pri" id="saOk">Salvar e sincronizar agora</button></div></form></dialog>
   <dialog id="dServ" class="big"><form method="dialog"><h2>Serviços / apps dos parceiros</h2><p class="dlg-sub">Custo = o que pagamos ao parceiro por unidade/mês · Preço = o que cobramos do cliente (pode ser ajustado em cada assinatura).</p>
     <div class="dlg-scroll"><table><thead><tr><th>Serviço</th><th>Parceiro</th><th class="num">Custo</th><th class="num">Preço</th><th>Paga dia</th><th></th></tr></thead><tbody id="svRows"></tbody></table>
     <div class="lcgrp"><b id="svTit">Novo serviço</b><div class="r2"><div><label>Nome</label><input id="svNome" maxlength="100"></div><div><label>Parceiro cadastrado</label><select id="svPar"></select></div></div>
@@ -141,6 +146,23 @@
       SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); } catch (x) { err('syRes')(x); }
   };
 
+    // ---------------- sincronização dos apps com o funil
+  let SA = null;
+  const compatA = { preco: ['money', 'double', 'integer'], servico: ['enumeration', 'string'], renovacao: ['date', 'datetime'], urlBitrix: ['string', 'url'] };
+  function renderSA() {
+    $('#saFunil').innerHTML = SA.funis.map(f => `<option value="${esc(f.id)}" ${f.id === SA.config.categoria ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
+    $('#saMap').innerHTML = Object.keys(SA.rotulos).map(k => `<div class="r2" style="margin-top:6px"><div><label style="margin:0">${esc(SA.rotulos[k])}</label></div><div><select data-sa="${k}"><option value="">— não sincronizar —</option>${SA.campos.filter(f => compatA[k].includes(f.tipo) || f.name === SA.config.map[k]).map(f => `<option value="${esc(f.name)}" ${f.name === SA.config.map[k] ? 'selected' : ''}>${esc(f.label)}${f.somenteLeitura ? ' (só leitura)' : ''}</option>`).join('')}</select></div></div>`).join('');
+    $('#saAtivo').checked = SA.config.ativo; $('#saPerd').checked = SA.config.incluirPerdidos;
+    const u = SA.ultimo; $('#saUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) · ${u.importados} item(ns) importado(s) em ${u.assinaturas} assinatura(s) nova(s) · ${u.doApp} atualizado(s) pelo card · ${u.doCard} enviado(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
+  }
+  $('#xaSync').onclick = async () => { try { SA = await api('GET', '/api/lic/appsync'); if (SA.aviso) return toast(SA.aviso + ' Abra Configurações e informe o webhook.'); renderSA(); res('saRes', ''); $('#dAsync').showModal(); } catch (x) { toast(x.message); } };
+  $('#saClose').onclick = () => $('#dAsync').close();
+  $('#saOk').onclick = async e => {
+    e.preventDefault(); const map = {}; document.querySelectorAll('[data-sa]').forEach(s => { map[s.dataset.sa] = s.value; });
+    try { res('saRes', 'Sincronizando…', true); await api('PUT', '/api/lic/appsync', { categoria: val('saFunil'), ativo: $('#saAtivo').checked, incluirPerdidos: $('#saPerd').checked, map }); const r = await api('POST', '/api/lic/appsync/rodar', {});
+      SA = await api('GET', '/api/lic/appsync'); renderSA(); res('saRes', `Pronto: ${r.importados} item(ns) importado(s), ${r.assinaturas} assinatura(s) nova(s), ${r.doApp} atualizado(s) pelo card, ${r.doCard} enviado(s) ao card.`, true); window.loadApps(); } catch (x) { err('saRes')(x); }
+  };
+
   // ---------------- serviços
   let svId = null;
   function renderServ() {
@@ -164,13 +186,13 @@
     $('#xaKpis').innerHTML = kpi('Assinaturas ativas', a.length) + kpi('Receita mensal', brl(a.reduce((s, x) => s + x.mensal, 0))) + kpi('Custo mensal (parceiros)', brl(a.reduce((s, x) => s + x.custoMensal, 0))) + kpi('Margem mensal', brl(a.reduce((s, x) => s + x.margem, 0)));
     $('#xaEmpty').style.display = L.assinaturas.length ? 'none' : 'block';
     $('#xaRows').innerHTML = L.assinaturas.map(x => `<tr style="${x.ativa ? '' : 'opacity:.6'}"><td><b>${esc(x.cliente.empresa)}</b><small class="mut" style="display:block">${esc(fmtDoc(x.cliente.cnpj))}${x.cliente.urlBitrix ? ' · ' + esc(x.cliente.urlBitrix) : ''}</small></td>
-      <td>${x.itensDet.map(i => `${esc(i.nome || '?')} × ${i.qtd}`).join('<br>')}</td><td class="num val">${brl(x.mensal)}</td><td class="num">${brl(x.custoMensal)}</td><td class="num"><b>${brl(x.margem)}</b></td><td>dia ${x.diaCobranca}</td>
+      <td>${x.itensDet.map(i => `<span style="${i.encerrado ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(i.nome || '?')} × ${i.qtd}${i.dealId ? ` · ${brl(i.precoUnit)}` : ''}</span>${i.dealId ? ` <a class="mini" href="https://${esc(L.portal)}/crm/deal/details/${i.dealId}/" target="_blank" rel="noopener" title="${esc(i.etapa || '')}">#${i.dealId}</a>` : ''}`).join('<br>')}</td><td class="num val">${brl(x.mensal)}</td><td class="num">${brl(x.custoMensal)}</td><td class="num"><b>${brl(x.margem)}</b></td><td>dia ${x.diaCobranca}</td>
       <td>${x.ativa ? pill('Ativa', 'c-green') : pill('Encerrada', 'c-gray')}${x.faturadoMes ? ' ' + pill('Faturada no mês', 'c-blue') : ''}</td>
       <td><div class="acts"><button class="btn sm" data-ap="e" data-id="${x.id}">Editar</button><button class="btn sm dng" data-ap="x" data-id="${x.id}">Excluir</button></div></td></tr>`).join('');
   }
   let asId = null;
   function itemRow(i = {}) {
-    const d = document.createElement('div'); d.className = 'lcrow';
+    const d = document.createElement('div'); d.className = 'lcrow'; if (i.dealId) d.dataset.deal = i.dealId;
     d.innerHTML = `<select class="iS">${L.servicos.filter(s => s.ativo !== false).map(s => `<option value="${s.id}" ${i.servicoId === s.id ? 'selected' : ''}>${esc(s.nome)} — ${esc(PARC.find(p => p.id == s.parceiroId)?.nome || s.fornecedor)} (${brl(s.precoUnit)})</option>`).join('')}</select>
       <input class="iQ" type="number" min="1" value="${i.qtd || 1}" title="Quantidade"><input class="iP" type="number" step="0.01" min="0" value="${i.preco ?? ''}" placeholder="Preço un. (padrão)"><button type="button" class="btn sm dng">×</button>`;
     d.querySelector('button').onclick = () => d.remove(); $('#asItens').appendChild(d);
@@ -185,7 +207,7 @@
   $('#xaNova').onclick = async () => { if (!PARC.length && !L.servicos.length) await carregar(); abrirAss(null); };
   $('#asAddIt').onclick = () => itemRow(); $('#asCancel').onclick = () => $('#dAss').close();
   $('#asOk').onclick = async e => {
-    e.preventDefault(); const itens = [...$('#asItens').children].map(r => ({ servicoId: r.querySelector('.iS').value, qtd: r.querySelector('.iQ').value, preco: r.querySelector('.iP').value }));
+    e.preventDefault(); const itens = [...$('#asItens').children].map(r => ({ servicoId: r.querySelector('.iS').value, qtd: r.querySelector('.iQ').value, preco: r.querySelector('.iP').value, dealId: r.dataset.deal || undefined }));
     try { await api(asId ? 'PUT' : 'POST', '/api/lic/assinaturas' + (asId ? '/' + asId : ''), { cliente: getCli('as'), itens, diaCobranca: val('asDia'), forma: val('asForma'), inicio: val('asIni'), fim: val('asFim'), comissoes: getCom('asCom'), ativa: $('#asAtiva').checked }); $('#dAss').close(); toast('Assinatura salva'); window.loadApps(); } catch (x) { err('asRes')(x); }
   };
   $('#xaRows').onclick = async e => { const b = e.target.closest('[data-ap]'); if (!b) return; const a = L.assinaturas.find(x => x.id === b.dataset.id);

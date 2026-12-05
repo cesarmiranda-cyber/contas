@@ -112,3 +112,30 @@ test('sync: licença criada no app cria o card no funil configurado', async () =
   const c = await l.criarLicenca(lic);
   assert.equal(c.avisoSync, ''); assert.equal(deals.length, 1); assert.equal(deals[0].CATEGORY_ID, '0'); assert.equal(deals[0].OPPORTUNITY, 1200); assert.equal(w.store.lic.licencas[0].dealId, 9);
 });
+
+test('sync de apps: agrupa cards por empresa, 3 vias em preço, encerra item perdido e não fatura encerrado', async () => {
+  const w = world([]);
+  const deals = [
+    { ID: '1', TITLE: 'a.bitrix24.com.br', CATEGORY_ID: '54', COMPANY_ID: '10', STAGE_ID: 'ZAP', OPPORTUNITY: '40', UF_CRM_APP: ['5'], UF_CRM_REN: '2026-12-25T00:00:00+03:00', DATE_CREATE: '2026-01-10T10:00:00+03:00' },
+    { ID: '2', TITLE: 'a.bitrix24.com.br', CATEGORY_ID: '54', COMPANY_ID: '10', STAGE_ID: 'ZAP', OPPORTUNITY: '89', UF_CRM_APP: ['6'], UF_CRM_REN: '2026-12-25T00:00:00+03:00', DATE_CREATE: '2026-01-10T10:00:00+03:00' },
+    { ID: '3', TITLE: 'Sem empresa', CATEGORY_ID: '54', COMPANY_ID: '0', STAGE_ID: 'ZAP', OPPORTUNITY: '50', UF_CRM_APP: ['5'], UF_CRM_REN: '2026-12-10', DATE_CREATE: '2026-02-01T10:00:00+03:00' },
+  ];
+  const bitrix = fakeBitrix(deals);
+  const orig = bitrix.call;
+  bitrix.call = async (m, p = {}) => m === 'crm.deal.fields' ? { result: { OPPORTUNITY: { type: 'double', title: 'Valor' }, UF_CRM_APP: { type: 'enumeration', isMultiple: true, formLabel: 'App', items: [{ ID: '5', VALUE: 'MandaZap' }, { ID: '6', VALUE: 'Fale Facil Chat' }] }, UF_CRM_REN: { type: 'date', formLabel: 'Renovação' }, UF_CRM_URL: { type: 'string', formLabel: 'URL' } } } : orig(m, p);
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  l.appsync.salvar({ ativo: true, categoria: '54', map: { preco: 'OPPORTUNITY', servico: 'UF_CRM_APP', renovacao: 'UF_CRM_REN', urlBitrix: '' } });
+  let r = await l.runAppSync(); assert.equal(r.importados, 3); assert.equal(r.assinaturas, 2);
+  const A = w.store.lic.assinaturas, ac = A.find(a => a.syncKey === 'C10');
+  assert.equal(ac.itens.length, 2); assert.equal(ac.diaCobranca, 25); assert.deepEqual(w.store.lic.servicos.map(s => s.nome).sort(), ['Fale Facil Chat', 'MandaZap']);
+  assert.equal(l.listar().assinaturas.find(a => a.syncKey === 'C10').mensal, 129);
+  // card mudou o preço → app muda; app muda preço → card muda
+  deals[0].OPPORTUNITY = '45'; r = await l.runAppSync(); assert.equal(r.doApp, 1); assert.equal(ac.itens[0].preco, 45);
+  await l.salvarAssinatura({ cliente: { empresa: ac.cliente.empresa }, itens: ac.itens.map(i => ({ servicoId: i.servicoId, qtd: 1, preco: i.dealId == 2 ? 95 : i.preco, dealId: i.dealId })), inicio: ac.inicio, diaCobranca: 25, ativa: true }, ac.id);
+  assert.equal(deals[1].OPPORTUNITY, 95);
+  r = await l.runAppSync(); assert.equal(r.doApp, 0); assert.equal(r.doCard, 0);
+  // card perdido: item encerrado e fora da cobrança
+  deals[1].STAGE_SEMANTIC_ID = 'F'; await l.runAppSync();
+  assert.equal(l.listar().assinaturas.find(a => a.syncKey === 'C10').mensal, 45);
+  assert.equal(l.planoFaturamento('2026-12').receber.find(x => x.assinaturaId === ac.id).total, 45);
+});
