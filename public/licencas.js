@@ -1,7 +1,7 @@
 /* Telas "Licenças Bitrix24" e "Assinaturas de apps". Usa os helpers do index.html ($, esc, api, brl, dbr, toast, showView). */
 (function () {
   const dlgCss = document.createElement('style');
-  dlgCss.textContent = `.lcrow{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin-top:6px;align-items:end}.lcgrp{border:1px solid var(--line,#e3e6ea);border-radius:10px;padding:10px;margin:8px 0}
+  dlgCss.textContent = `#toast[popover]{top:auto;right:auto;margin:0;border:0;overflow:visible;width:max-content;max-width:min(560px,90vw);white-space:normal}.lcrow{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin-top:6px;align-items:end}.lcgrp{border:1px solid var(--line,#e3e6ea);border-radius:10px;padding:10px;margin:8px 0}
   .lcbar{display:flex;gap:12px;align-items:center;margin:0 0 10px}.lcbar input{flex:1;max-width:520px}.chipsf{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
   .chipf{border:1px solid var(--line,#e3e6ea);background:#fff;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;color:inherit}.chipf span{opacity:.6;margin-left:4px}.chipf.on{background:#4f46e5;border-color:#4f46e5;color:#fff}.chipf.on span{opacity:.85}
   table.lctab{table-layout:fixed;width:100%}table.lctab .chk .pill{font-size:11px;padding:2px 8px}table.lctab td{vertical-align:top;padding-top:12px;padding-bottom:12px;overflow-wrap:anywhere}.vals div{display:flex;justify-content:space-between;gap:8px;font-size:13px}.vals span{color:#667085}.vals .mg{border-top:1px solid var(--line,#e3e6ea);margin-top:3px;padding-top:3px}
@@ -93,7 +93,18 @@
   document.getElementById('viewRec').insertAdjacentHTML('afterend', html);
   const kpi = (l, v, s) => `<div class="card kpi"><div><div class="eyebrow">${l}</div><div class="v">${v}</div><div class="s">${s || ''}</div></div></div>`;
   const pill = (t, c) => `<span class="pill ${c}">${t}</span>`;
-  const res = (id, m, ok) => { const e = $('#' + id); e.textContent = m || ''; e.className = 'res' + (m ? (ok ? ' ok' : ' err') : ''); };
+
+  // Feedback visível mesmo com janela (dialog) aberta e dentro do iframe do Bitrix24 (que pode bloquear confirm()).
+  (function () {
+    const t = document.getElementById('toast'); if (t) t.setAttribute('popover', 'manual');   // popover = camada superior, acima das janelas modais
+    window.toast = m => { if (!t) return; t.textContent = m; try { t.hidePopover(); } catch { /* fechado */ } try { t.showPopover(); } catch { /* sem suporte */ } t.classList.add('show'); clearTimeout(window.__tt); window.__tt = setTimeout(() => { t.classList.remove('show'); try { t.hidePopover(); } catch { /* fechado */ } }, 5200); };
+  })();
+  const dAsk = document.createElement('dialog'); dAsk.id = 'dAsk'; dAsk.style.maxWidth = '460px';
+  dAsk.innerHTML = '<form method="dialog" style="padding:6px"><h2 style="font-size:17px;margin:0 0 8px">Confirmar</h2><p id="askMsg" style="white-space:pre-line;margin:0 0 14px"></p><div class="foot"><button type="button" class="btn" id="askNo">Cancelar</button><button type="button" class="btn pri" id="askYes">Confirmar</button></div></form>';
+  document.body.appendChild(dAsk);
+  const ask = msg => new Promise(ok => { $('#askMsg').textContent = msg; const fim = v => { dAsk.close(); ok(v); }; $('#askYes').onclick = () => fim(true); $('#askNo').onclick = () => fim(false); dAsk.oncancel = () => ok(false); dAsk.showModal(); });
+  const busy = (btn, on, txt) => { if (on) { btn.dataset.t = btn.textContent; btn.textContent = txt; btn.disabled = true; } else { btn.textContent = btn.dataset.t || btn.textContent; btn.disabled = false; } };
+  const res = (id, m, ok) => { const e = $('#' + id); e.textContent = m || ''; e.className = 'res' + (m ? (ok ? ' ok' : ' err') : ''); if (m) e.scrollIntoView({ block: 'nearest' }); };
   const err = id => x => res(id, x.message, false);
 
   async function carregar() {
@@ -153,10 +164,10 @@
     try {
       if (a === 'editar') return abrirLic(l);
       if (a === 'vincular') return abrirVinc(l);
-      if (a === 'excluir') { if (!confirm('Excluir esta licença?')) return; await api('DELETE', '/api/lic/licencas/' + id); toast('Licença excluída'); }
-      if (a === 'bitrix') { const pg = l.pagoBitrixEm ? ` (já pago em ${dbr(l.pagoBitrixEm)})` : ' — sem data de pagamento: fica como conta a pagar em aberto'; if (!confirm(`Lançar ${brl(l.custoBitrix)} no Contas a pagar para o Bitrix24${pg}?`)) return; const r = await api('POST', `/api/lic/licencas/${id}/bitrix`, {}); toast(r.pago ? 'Pagamento ao Bitrix lançado e baixado' : 'Conta a pagar criada'); }
-      if (a === 'cobranca') { if (!confirm(`Gerar ${l.parcelas} parcela(s) a receber de ${brl(l.valorCliente)} para ${l.cliente.empresa}? O Asaas emite a cobrança na próxima sincronização.`)) return; const r = await api('POST', `/api/lic/licencas/${id}/cobranca`, {}); toast(`${r.ids.length} parcela(s) criada(s) em Contas a receber`); }
-      if (a === 'comissoes') { if (!confirm(`Lançar ${l.comissoes.length} comissão(ões) no Contas a pagar (${brl(l.comissaoTotal)})?`)) return; await api('POST', `/api/lic/licencas/${id}/comissoes`, {}); toast('Comissões lançadas'); }
+      if (a === 'excluir') { if (!await ask('Excluir esta licença?')) return; await api('DELETE', '/api/lic/licencas/' + id); toast('Licença excluída'); }
+      if (a === 'bitrix') { const pg = l.pagoBitrixEm ? ` (já pago em ${dbr(l.pagoBitrixEm)})` : ' — sem data de pagamento: fica como conta a pagar em aberto'; if (!await ask(`Lançar ${brl(l.custoBitrix)} no Contas a pagar para o Bitrix24${pg}?`)) return; const r = await api('POST', `/api/lic/licencas/${id}/bitrix`, {}); toast(r.pago ? 'Pagamento ao Bitrix lançado e baixado' : 'Conta a pagar criada'); }
+      if (a === 'cobranca') { if (!await ask(`Gerar ${l.parcelas} parcela(s) a receber de ${brl(l.valorCliente)} para ${l.cliente.empresa}? O Asaas emite a cobrança na próxima sincronização.`)) return; const r = await api('POST', `/api/lic/licencas/${id}/cobranca`, {}); toast(`${r.ids.length} parcela(s) criada(s) em Contas a receber`); }
+      if (a === 'comissoes') { if (!await ask(`Lançar ${l.comissoes.length} comissão(ões) no Contas a pagar (${brl(l.comissaoTotal)})?`)) return; await api('POST', `/api/lic/licencas/${id}/comissoes`, {}); toast('Comissões lançadas'); }
       window.loadLic();
     } catch (x) { toast(x.message); }
   };
@@ -214,7 +225,7 @@
   $('#vnOk').onclick = async () => { const ids = [...document.querySelectorAll('#vnRows [data-g]:checked:not(:disabled)')].flatMap(c => vnGrupos[+c.dataset.g].ids);
     if (!ids.length) return res('vnRes', 'Marque ao menos uma cobrança livre.', false);
     try { await api('POST', `/api/lic/licencas/${vnLic.id}/vincular`, { ids }); toast(`${ids.length} cobrança(s) vinculada(s)`); dVin.close(); window.loadLic(); } catch (x) { err('vnRes')(x); } };
-  $('#vnDes').onclick = async () => { if (!confirm('Desvincular todas as cobranças desta licença? As cobranças continuam no Contas a receber.')) return;
+  $('#vnDes').onclick = async () => { if (!await ask('Desvincular todas as cobranças desta licença? As cobranças continuam no Contas a receber.')) return;
     try { await api('POST', `/api/lic/licencas/${vnLic.id}/desvincular`, { ids: vnLic.lanc.cobranca }); toast('Cobranças desvinculadas'); dVin.close(); window.loadLic(); } catch (x) { err('vnRes')(x); } };
 
   // ---------------- sincronização com o funil
@@ -238,8 +249,8 @@
   $('#syClose').onclick = () => $('#dSync').close();
   $('#syOk').onclick = async e => {
     e.preventDefault(); const map = {}; document.querySelectorAll('[data-sy]').forEach(s => { map[s.dataset.sy] = s.value; });
-    try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, etapas: etapasSel('syEtapas'), map }); const r = await api('POST', '/api/lic/sync/rodar', {});
-      SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); } catch (x) { err('syRes')(x); }
+    busy($('#syOk'), true, 'Sincronizando…'); try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, etapas: etapasSel('syEtapas'), map }); const r = await api('POST', '/api/lic/sync/rodar', {});
+      SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); toast(`Funil sincronizado: ${r.importadas} nova(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card${r.foraDasEtapas ? `, ${r.foraDasEtapas} fora das etapas` : ''}`); } catch (x) { err('syRes')(x); toast(x.message); } finally { busy($('#syOk'), false); }
   };
 
     // ---------------- sincronização dos apps com o funil
@@ -256,8 +267,8 @@
   $('#saClose').onclick = () => $('#dAsync').close();
   $('#saOk').onclick = async e => {
     e.preventDefault(); const map = {}; document.querySelectorAll('[data-sa]').forEach(s => { map[s.dataset.sa] = s.value; });
-    try { res('saRes', 'Sincronizando…', true); await api('PUT', '/api/lic/appsync', { categoria: val('saFunil'), ativo: $('#saAtivo').checked, incluirPerdidos: $('#saPerd').checked, etapas: etapasSel('saEtapas'), map }); const r = await api('POST', '/api/lic/appsync/rodar', {});
-      SA = await api('GET', '/api/lic/appsync'); renderSA(); res('saRes', `Pronto: ${r.importados} item(ns) importado(s), ${r.assinaturas} assinatura(s) nova(s), ${r.doApp} atualizado(s) pelo card, ${r.doCard} enviado(s) ao card.`, true); window.loadApps(); } catch (x) { err('saRes')(x); }
+    busy($('#saOk'), true, 'Sincronizando…'); try { res('saRes', 'Sincronizando…', true); await api('PUT', '/api/lic/appsync', { categoria: val('saFunil'), ativo: $('#saAtivo').checked, incluirPerdidos: $('#saPerd').checked, etapas: etapasSel('saEtapas'), map }); const r = await api('POST', '/api/lic/appsync/rodar', {});
+      SA = await api('GET', '/api/lic/appsync'); renderSA(); res('saRes', `Pronto: ${r.importados} item(ns) importado(s), ${r.assinaturas} assinatura(s) nova(s), ${r.doApp} atualizado(s) pelo card, ${r.doCard} enviado(s) ao card.`, true); window.loadApps(); toast(`Funil sincronizado: ${r.importados} item(ns) novo(s), ${r.doApp} atualizado(s) pelo card, ${r.doCard} enviado(s) ao card`); } catch (x) { err('saRes')(x); toast(x.message); } finally { busy($('#saOk'), false); }
   };
 
   // ---------------- serviços
@@ -274,7 +285,7 @@
     try { await api(svId ? 'PUT' : 'POST', '/api/lic/servicos' + (svId ? '/' + svId : ''), { nome: val('svNome'), parceiroId: val('svPar'), fornecedor: val('svForn'), diaPagto: val('svDia'), custoUnit: val('svCusto'), precoUnit: val('svPreco') }); await carregar(); renderServ(); limparServ(); renderApps(); toast('Serviço salvo'); } catch (x) { err('svRes')(x); }
   };
   $('#svRows').onclick = async e => { const b = e.target.closest('[data-sv]'); if (!b) return; const s = L.servicos.find(x => x.id === b.dataset.id); if (b.dataset.sv === 'e') return limparServ(s);
-    if (!confirm('Excluir este serviço?')) return; try { await api('DELETE', '/api/lic/servicos/' + s.id); await carregar(); renderServ(); renderApps(); } catch (x) { res('svRes', x.message, false); } };
+    if (!await ask('Excluir este serviço?')) return; try { await api('DELETE', '/api/lic/servicos/' + s.id); await carregar(); renderServ(); renderApps(); } catch (x) { res('svRes', x.message, false); } };
 
   // ---------------- assinaturas de apps
   window.loadApps = async () => { if (await carregar()) renderApps(); };
@@ -309,7 +320,7 @@
   };
   $('#xaRows').onclick = async e => { const b = e.target.closest('[data-ap]'); if (!b) return; const a = L.assinaturas.find(x => x.id === b.dataset.id);
     if (b.dataset.ap === 'e') return abrirAss(a);
-    if (!confirm('Excluir esta assinatura?')) return; try { await api('DELETE', '/api/lic/assinaturas/' + a.id); toast('Assinatura excluída'); window.loadApps(); } catch (x) { toast(x.message); } };
+    if (!await ask('Excluir esta assinatura?')) return; try { await api('DELETE', '/api/lic/assinaturas/' + a.id); toast('Assinatura excluída'); window.loadApps(); } catch (x) { toast(x.message); } };
 
   // ---------------- fechar mês
   const mesAtual = () => R_today().slice(0, 7);
