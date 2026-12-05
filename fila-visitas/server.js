@@ -132,12 +132,37 @@ let agendada = null;
 const acorda = () => { if (agendada) return; agendada = setTimeout(() => { agendada = null; svc.varrer().catch(e => store.log('erro', `varredura: ${e.message}`)); }, 1500); };
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+// Transcrição de voz: o navegador manda o áudio gravado (base64); a Vibe transcreve (cobrança por duração do áudio).
+const MIN_AUDIO = 800, MAX_AUDIO = 14e6;
+async function transcrever(audio, mime) {
+  if (!process.env.VIBE_APP_KEY) throw Object.assign(new Error('Servidor sem VIBE_APP_KEY.'), { status: 500 });
+  const buf = Buffer.from(String(audio || ''), 'base64');
+  if (buf.length < MIN_AUDIO) throw Object.assign(new Error('Áudio muito curto. Segure um pouco mais e fale perto do microfone.'), { status: 400 });
+  if (buf.length > MAX_AUDIO) throw Object.assign(new Error('Áudio longo demais. Grave em partes de até 5 minutos.'), { status: 413 });
+  const tipo = String(mime || 'audio/webm').split(';')[0].replace(/[^a-z0-9/+.-]/gi, '') || 'audio/webm';
+  const ext = /mp4|m4a|aac/.test(tipo) ? 'm4a' : /ogg/.test(tipo) ? 'ogg' : /wav/.test(tipo) ? 'wav' : 'webm';
+  const fd = new FormData();
+  fd.append('file', new Blob([buf], { type: tipo }), `voz.${ext}`);
+  fd.append('model', 'bitrix/bitrixgpt-6.0-transcribe');
+  fd.append('language', 'pt');
+  fd.append('response_format', 'json');
+  const r = await fetch('https://vibecode.bitrix24.com/v1/ai/audio/transcriptions', { method: 'POST', headers: { 'X-Api-Key': process.env.VIBE_APP_KEY }, body: fd, signal: AbortSignal.timeout(90000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { store.log('erro', `Transcrição: ${r.status} ${JSON.stringify(j).slice(0, 200)}`); throw Object.assign(new Error(r.status === 402 ? 'Conta sem saldo para transcrição de voz.' : 'Não consegui transcrever agora. Tente de novo ou digite.'), { status: 502 }); }
+  return { texto: String(j.text || '').trim() };
+}
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/events' && req.method === 'POST') {
       if (EVENT_TOKEN && u.searchParams.get('token') !== EVENT_TOKEN) return send(res, 403, { error: 'token inválido' });
       await readBody(req).catch(() => ({})); acorda(); return send(res, 200, { ok: true });
+    }
+    if (u.pathname === '/api/transcrever' && req.method === 'POST') {
+      const id = await quem(req, u);
+      if (!id.uid) throw nega('Entre pelo Bitrix24 para usar a transcrição de voz.');
+      const b = await readBody(req, 18e6);
+      return send(res, 200, await transcrever(b.audio, b.mime));
     }
     const key = `${req.method} ${u.pathname}`;
     if (routes[key]) {

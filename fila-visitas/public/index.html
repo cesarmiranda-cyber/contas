@@ -318,6 +318,14 @@ body.wide main{padding-top:12px}
 .ck-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;max-height:210px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--sf)}
 .ck{display:flex;gap:9px;align-items:flex-start;padding:6px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent}.ck:hover{background:var(--sf2)}.ck:has(input:checked){background:var(--brandbg);border-color:color-mix(in srgb,var(--brand) 35%,transparent)}
 .ck input{width:auto;margin-top:3px}.ck span{display:flex;flex-direction:column;line-height:1.25}.ck i{font-style:normal;color:#64748b;font-size:12px}.ck small{color:#64748b;font-size:11.5px}
+
+.voz{position:relative}.voz textarea{padding-right:46px}
+.voz .mic{position:absolute;top:6px;right:6px;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--sf2);color:var(--ink2);cursor:pointer;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0}
+.voz .mic:hover{background:var(--brandbg);color:var(--brand)}
+.voz .mic.rec{background:#d93025;border-color:#d93025;color:#fff;animation:vozp 1.1s infinite}
+.voz .mic.busy{opacity:.6;cursor:wait}
+.voz .vst{font-size:12px;color:var(--mut);margin-top:3px;min-height:0}.voz .vst.err{color:#d93025}
+@keyframes vozp{0%{box-shadow:0 0 0 0 rgba(217,48,37,.5)}100%{box-shadow:0 0 0 9px rgba(217,48,37,0)}}
 </style>
 </head>
 <body>
@@ -1444,6 +1452,52 @@ function dashDesenha() {
 }
 
 init();
+
+// ---- Ditado por voz: botão de microfone em cada campo de texto das janelas ----
+(() => {
+  const ok = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  let ativo = null;                                     // { rec, stream, btn, ta, st, chunks, timer }
+  const tipo = () => ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  const msg = (a, t, err) => { a.st.textContent = t || ''; a.st.className = 'vst' + (err ? ' err' : ''); };
+  const b64 = blob => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1] || ''); f.onerror = rej; f.readAsDataURL(blob); });
+  function limpa() { if (!ativo) return; clearInterval(ativo.timer); try { ativo.stream.getTracks().forEach(t => t.stop()); } catch {} ativo.btn.classList.remove('rec'); ativo = null; }
+  async function inicia(btn, ta, st) {
+    if (ativo) { if (ativo.btn === btn) return para(); para(); }
+    const a = { btn, ta, st, chunks: [] };
+    try { a.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { msg(a, /denied|permission|notallowed/i.test(e.name + e.message) ? 'Microfone bloqueado. Permita o microfone para este site ou aplicativo, ou use o microfone do teclado do celular.' : 'Não consegui acessar o microfone.', true); return; }
+    const t = tipo(); a.rec = new MediaRecorder(a.stream, t ? { mimeType: t } : undefined);
+    a.rec.ondataavailable = e => { if (e.data && e.data.size) a.chunks.push(e.data); };
+    a.rec.onstop = async () => {
+      const blob = new Blob(a.chunks, { type: a.rec.mimeType || t || 'audio/webm' }); const sec = a.t0 ? Math.round((Date.now() - a.t0) / 1000) : 0;
+      clearInterval(a.timer); try { a.stream.getTracks().forEach(x => x.stop()); } catch {} btn.classList.remove('rec'); if (ativo === a) ativo = null;
+      if (a.cancelado) return;
+      btn.classList.add('busy'); btn.disabled = true; msg(a, 'Transcrevendo…');
+      try {
+        const r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type } });
+        if (!r.texto) { msg(a, 'Não entendi o áudio. Tente de novo falando mais perto.', true); }
+        else { const v = ta.value; ta.value = v && !/\s$/.test(v) ? v + ' ' + r.texto : v + r.texto; ta.dispatchEvent(new Event('input', { bubbles: true })); msg(a, `Transcrito (${sec}s). Revise o texto antes de salvar.`); }
+      } catch (e) { msg(a, e.message || 'Falha na transcrição.', true); }
+      btn.classList.remove('busy'); btn.disabled = false;
+    };
+    a.t0 = Date.now(); a.rec.start(); btn.classList.add('rec'); ativo = a;
+    a.timer = setInterval(() => { const s = Math.round((Date.now() - a.t0) / 1000); msg(a, `Gravando ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} — toque no microfone para parar`); if (s >= 300) para(); }, 500); msg(a, 'Gravando… toque no microfone para parar');
+  }
+  function para() { if (ativo && ativo.rec && ativo.rec.state !== 'inactive') ativo.rec.stop(); }
+  function decora(ta) {
+    if (ta.dataset.voz || ta.id === 'mnr' || ta.closest('.voz')) return; ta.dataset.voz = '1';
+    const w = document.createElement('div'); w.className = 'voz'; ta.parentNode.insertBefore(w, ta); w.appendChild(ta);
+    const st = document.createElement('div'); st.className = 'vst';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'mic'; b.title = ok ? 'Falar em vez de digitar' : 'Seu navegador não permite gravar áudio aqui'; b.setAttribute('aria-label', 'Gravar áudio'); b.textContent = '🎤';
+    if (!ok) { b.disabled = true; b.style.opacity = .4; }
+    b.addEventListener('click', e => { e.preventDefault(); inicia(b, ta, st); });
+    w.appendChild(b); w.appendChild(st);
+  }
+  const varre = () => document.querySelectorAll('#sheet textarea').forEach(decora);
+  varre();
+  new MutationObserver(varre).observe(document.getElementById('sheet'), { childList: true, subtree: true });
+  document.getElementById('m').addEventListener('click', e => { if (ativo && e.target.id === 'm') { ativo.cancelado = true; para(); } });
+})();
 </script>
 </body>
 </html>
