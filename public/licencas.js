@@ -99,10 +99,7 @@
     const t = document.getElementById('toast'); if (t) t.setAttribute('popover', 'manual');   // popover = camada superior, acima das janelas modais
     window.toast = m => { if (!t) return; t.textContent = m; try { t.hidePopover(); } catch { /* fechado */ } try { t.showPopover(); } catch { /* sem suporte */ } t.classList.add('show'); clearTimeout(window.__tt); window.__tt = setTimeout(() => { t.classList.remove('show'); try { t.hidePopover(); } catch { /* fechado */ } }, 5200); };
   })();
-  const dAsk = document.createElement('dialog'); dAsk.id = 'dAsk'; dAsk.style.maxWidth = '460px';
-  dAsk.innerHTML = '<form method="dialog" style="padding:6px"><h2 style="font-size:17px;margin:0 0 8px">Confirmar</h2><p id="askMsg" style="white-space:pre-line;margin:0 0 14px"></p><div class="foot"><button type="button" class="btn" id="askNo">Cancelar</button><button type="button" class="btn pri" id="askYes">Confirmar</button></div></form>';
-  document.body.appendChild(dAsk);
-  const ask = msg => new Promise(ok => { $('#askMsg').textContent = msg; const fim = v => { dAsk.close(); ok(v); }; $('#askYes').onclick = () => fim(true); $('#askNo').onclick = () => fim(false); dAsk.oncancel = () => ok(false); dAsk.showModal(); });
+  const ask = window.ask;
   const busy = (btn, on, txt) => { if (on) { btn.dataset.t = btn.textContent; btn.textContent = txt; btn.disabled = true; } else { btn.textContent = btn.dataset.t || btn.textContent; btn.disabled = false; } };
   const res = (id, m, ok) => { const e = $('#' + id); e.textContent = m || ''; e.className = 'res' + (m ? (ok ? ' ok' : ' err') : ''); if (m) e.scrollIntoView({ block: 'nearest' }); };
   const err = id => x => res(id, x.message, false);

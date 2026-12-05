@@ -709,6 +709,18 @@ const safeUrl=u=>/^https?:\/\//i.test(String(u||'').trim())?String(u).trim():'#'
 // CSV: protege contra fórmulas do Excel (= + @ e - que não seja número) em textos vindos do Bitrix/usuários.
 const csvq=v=>{let t=String(v??'');if(/^[=+@\t\r]/.test(t)||/^-(?!\d[\d.,]*$)/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
 let BX_HOST='manda4.bitrix24.com.br';
+// confirm()/prompt() nativos são bloqueados dentro do iframe do Bitrix24 (retornam vazio sem mostrar nada): os botões pareciam "não fazer nada".
+(function(){
+  const d=document.createElement('dialog');d.id='dAsk';d.style.maxWidth='460px';
+  d.innerHTML='<form method="dialog" style="padding:6px"><h2 style="font-size:17px;margin:0 0 8px">Confirmar</h2><p id="askMsg" style="white-space:pre-line;margin:0 0 12px"></p><input id="askIn" style="display:none;width:100%;margin-bottom:12px"><div class="foot"><button type="button" class="btn" id="askNo">Cancelar</button><button type="button" class="btn pri" id="askYes">Confirmar</button></div></form>';
+  document.body.appendChild(d);
+  const abrir=(msg,txt,sim)=>new Promise(ok=>{const i=d.querySelector('#askIn');d.querySelector('#askMsg').textContent=msg;i.style.display=txt?'block':'none';i.value='';d.querySelector('#askYes').textContent=sim||'Confirmar';
+    let fim=false;const f=v=>{if(fim)return;fim=true;d.close();ok(v)};
+    d.querySelector('#askYes').onclick=()=>f(txt?i.value.trim():true);d.querySelector('#askNo').onclick=()=>f(txt?null:false);d.oncancel=()=>f(txt?null:false);i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();f(i.value.trim())}};
+    d.showModal();if(txt)i.focus()});
+  window.ask=(m,sim)=>abrir(m,false,sim);window.askText=m=>abrir(m,true,'OK');
+})();
+window.addEventListener('unhandledrejection',e=>{try{toast((e.reason&&e.reason.message)||'Falha inesperada')}catch{}});
 async function api(m,u,b){let r;try{r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined})}catch{throw new Error('Sem conexão com o servidor. Verifique a internet e tente de novo.')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`Erro ${r.status} do servidor${r.status>=502?' (indisponível, tente em instantes)':''}`);return j}
 async function load(){try{S=await api('GET','/api/state'+(SCOPE?'?'+SCOPE:''));const CANON={open:'C90:NEW',soon:'C90:PREPAYMENT_INVOIC',late:'C90:PREPARATION',paid:'C90:WON',canc:'C90:LOSE'};S.deals.forEach(d=>{if(d.sit&&CANON[d.sit])d.stageId=CANON[d.sit]});   // a lista usa a situação calculada pela data (a etapa no Bitrix pode estar fora do padrão)
 $('#banner').style.display='none';if(S.bitrixHost)BX_HOST=S.bitrixHost;render();if(SCOPE&&typeof loadDash==='function')loadDash($('#scopedDash'),{})}catch(e){$('#sub').innerHTML='<span class="dot err"></span>Erro: '+esc(e.message);if(/não configurado/i.test(e.message)){$('#bannerTxt').textContent='Falta conectar o Bitrix24. Abra as Configurações e informe o webhook.';$('#banner').style.display='flex'}}}
@@ -865,14 +877,14 @@ $('#rows').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b)return;c
   if(a==='vincular-grupo'){b.closest('details')&&(b.closest('details').open=false);const k=b.dataset.k,its=S.deals.filter(x=>gKey(x)===k),mst=k[0]==='o'?S.deals.find(x=>x.id==k.slice(1)):null;openVinc([...its.map(x=>x.id),...(mst?[mst.id]:[])],(mst||its[0]||{}).cliente,its.length);return}
   if(a==='copy'){copyText(b.dataset.v);return}
   if(a==='baixar'){b.closest('details')&&(b.closest('details').open=false);openBaixa(+id);return}
-  if(a==='desbaixar'){b.closest('details')&&(b.closest('details').open=false);if(!confirm('Desfazer este recebimento? O título volta a ficar em aberto.'))return;try{await api('POST',`/api/deals/${id}/desbaixar`,{});toast('Recebimento desfeito');load()}catch(x){toast(x.message)}return}
+  if(a==='desbaixar'){b.closest('details')&&(b.closest('details').open=false);if(!(await ask('Desfazer este recebimento? O título volta a ficar em aberto.')))return;try{await api('POST',`/api/deals/${id}/desbaixar`,{});toast('Recebimento desfeito');load()}catch(x){toast(x.message)}return}
   if(a==='repasses'){b.closest('details')&&(b.closest('details').open=false);apOrigem=+id;showView('pagar');return}
   if(a==='detalhe'){b.closest('details')&&(b.closest('details').open=false);openDet(id);return}
   if(a==='editar'){b.closest('details')&&(b.closest('details').open=false);openEdit(id);return}
   try{
-    if(a==='cancel'&&!confirm('Cancelar esta cobrança? Se já estiver emitida, será cancelada no Asaas.'))return;
-    if(a==='remind'&&!confirm('Acionar o gatilho de cobrança desta deal agora?'))return;
-    let body;if(a==='doc'){const doc=prompt('CPF ou CNPJ do pagador:');if(!doc)return;body={doc}}
+    if(a==='cancel'&&!(await ask('Cancelar esta cobrança? Se já estiver emitida, será cancelada no Asaas.')))return;
+    if(a==='remind'&&!(await ask('Acionar o gatilho de cobrança desta deal agora?')))return;
+    let body;if(a==='doc'){const doc=(await askText('CPF ou CNPJ do pagador:'));if(!doc)return;body={doc}}
     b.disabled=true;await api('POST',`/api/deals/${id}/${a}`,body);toast('Feito.');load()
   }catch(x){toast(x.message);b.disabled=false}};
 // ---- gerar parcelas ----
@@ -946,15 +958,15 @@ const mBody=()=>({host:$('#mHost').value,port:$('#mPort').value,secure:$('#mSec'
 $('#mSec').onchange=()=>{if(!$('#mPort').value||['465','587'].includes($('#mPort').value))$('#mPort').value=$('#mSec').value==='ssl'?465:587};
 $('#mTest').onclick=e=>busy(e.currentTarget,async()=>{try{await api('POST','/api/settings/email/test',mBody());res($('#mRes'),true,'Conexão com o servidor de e-mail OK.')}catch(x){res($('#mRes'),false,x.message)}});
 $('#mSave').onclick=e=>busy(e.currentTarget,async()=>{try{await api('PUT','/api/settings/email',mBody());toast('E-mail configurado');await loadSettings();res($('#mRes'),true,'Configuração salva. A conexão foi testada com sucesso.')}catch(x){res($('#mRes'),false,x.message)}});
-$('#mSend').onclick=e=>busy(e.currentTarget,async()=>{const para=prompt('Enviar e-mail de teste para qual endereço?');if(!para)return;try{const r=await api('POST','/api/settings/email/enviar-teste',{para});res($('#mRes'),true,`E-mail de teste enviado para ${(r.para||[]).join(', ')}.`)}catch(x){res($('#mRes'),false,x.message)}});
-$('#mDel').onclick=e=>busy(e.currentTarget,async()=>{if(!confirm('Remover a configuração de e-mail? Os envios deixam de funcionar até configurar de novo.'))return;try{await api('DELETE','/api/settings/email');await loadSettings()}catch(x){res($('#mRes'),false,x.message)}});
+$('#mSend').onclick=e=>busy(e.currentTarget,async()=>{const para=(await askText('Enviar e-mail de teste para qual endereço?'));if(!para)return;try{const r=await api('POST','/api/settings/email/enviar-teste',{para});res($('#mRes'),true,`E-mail de teste enviado para ${(r.para||[]).join(', ')}.`)}catch(x){res($('#mRes'),false,x.message)}});
+$('#mDel').onclick=e=>busy(e.currentTarget,async()=>{if(!(await ask('Remover a configuração de e-mail? Os envios deixam de funcionar até configurar de novo.')))return;try{await api('DELETE','/api/settings/email');await loadSettings()}catch(x){res($('#mRes'),false,x.message)}});
 
 $('#aTest').onclick=e=>busy(e.currentTarget,async()=>{try{const r=await api('POST','/api/settings/asaas/test',{apiKey:$('#aKey').value,env:aEnv});res($('#aRes'),true,`Conexão OK${r.nome?` · ${r.nome}`:''} · saldo ${brl(r.saldo)} (${r.env==='production'?'produção':'sandbox'})`)}catch(x){res($('#aRes'),false,x.message)}});
 $('#aSave').onclick=e=>busy(e.currentTarget,async()=>{try{
   if(!$('#aKey').value.trim()&&!CFG.asaas.configured){res($('#aRes'),false,'Informe a chave de API.');return}
   const r=await api('PUT','/api/settings/asaas',{apiKey:$('#aKey').value,env:aEnv,confirmarProducao:$('#aConf').checked});
   toast('Asaas ativado'+(r.nome?` · ${r.nome}`:''));await loadSettings();res($('#aRes'),true,`Salvo e ativo (${aEnv==='production'?'produção':'sandbox'}). Volte ao painel e clique em Sincronizar.`)}catch(x){res($('#aRes'),false,x.message)}});
-$('#aDel').onclick=e=>busy(e.currentTarget,async()=>{if(!confirm('Remover a chave do Asaas? Emissão e conciliação ficam desligadas.'))return;try{await api('DELETE','/api/settings/asaas');toast('Chave removida');loadSettings()}catch(x){toast(x.message)}});
+$('#aDel').onclick=e=>busy(e.currentTarget,async()=>{if(!(await ask('Remover a chave do Asaas? Emissão e conciliação ficam desligadas.')))return;try{await api('DELETE','/api/settings/asaas');toast('Chave removida');loadSettings()}catch(x){toast(x.message)}});
 $('#bTest').onclick=e=>busy(e.currentTarget,async()=>{try{const r=await api('POST','/api/settings/bitrix/test',{webhook:$('#bHook').value});res($('#bRes'),true,`Conexão OK · ${r.host} · ${r.usuario||'usuário'}${r.admin?' (administrador)':''}`)}catch(x){res($('#bRes'),false,x.message)}});
 $('#bSave').onclick=e=>busy(e.currentTarget,async()=>{try{if(!$('#bHook').value.trim()){res($('#bRes'),false,'Cole a URL do novo webhook.');return}
   await api('PUT','/api/settings/bitrix',{webhook:$('#bHook').value});toast('Webhook atualizado');await loadSettings()}catch(x){res($('#bRes'),false,x.message)}});
@@ -1077,7 +1089,7 @@ $('#fNova').onsubmit=async e=>{e.preventDefault();const t=N.tipo,res=$('#nRes');
     if(t==='parcelada'||t==='manual')body.parcelas=$('#nParc').value;
     if(t==='manual'){const rc=recVal('n');if(rc)body.recorrencia=rc}
     if(t==='assinatura'){body.ciclo=$('#nCiclo').value;body.maxCobrancas=$('#nMax').value||undefined;body.fim=$('#nFim').value||undefined}}
-  if(t!=='manual'&&S.asaas.env==='production'&&!confirm('Você está em PRODUÇÃO: isto cria uma cobrança REAL no Asaas e o cliente pode ser notificado. Continuar?'))return;
+  if(t!=='manual'&&S.asaas.env==='production'&&!(await ask('Você está em PRODUÇÃO: isto cria uma cobrança REAL no Asaas e o cliente pode ser notificado. Continuar?')))return;
   const b=$('#nOk');b.disabled=true;
   try{const r=await api('POST','/api/cobrar',body);res.className='res ok';
     res.textContent={avulsa:'Cobrança criada e card gravado no funil.',parcelada:`Parcelamento criado: ${r.parcelas} cards no funil.`,assinatura:'Assinatura criada. Novas cobranças viram cards automaticamente.',link:'Link de pagamento criado.',manual:`Recebimento criado: ${r.parcelas} título(s) no contas a receber.`}[t];
@@ -1101,9 +1113,9 @@ function renderDet(){const d=DET,deal=S.deals.find(x=>x.id==DETID)||{};
    +`<div id="dtRes" class="res"></div>`}
 $('#dtBody').onclick=async e=>{const b=e.target.closest('[data-act]');if(!b)return;const act=b.dataset.act,res=$('#dtRes');res.className='res';b.disabled=true;
   try{
-    if(act==='receber'){if(!confirm(`Registrar recebimento em dinheiro de ${brl($('#rcVal').value)}? Isso baixa a cobrança no Asaas.`)){b.disabled=false;return}
+    if(act==='receber'){if(!(await ask(`Registrar recebimento em dinheiro de ${brl($('#rcVal').value)}? Isso baixa a cobrança no Asaas.`))){b.disabled=false;return}
       await api('POST',`/api/deals/${DETID}/receber`,{data:$('#rcData').value,valor:$('#rcVal').value,notificar:$('#rcNot').checked});toast('Recebimento registrado')}
-    if(act==='estornar'){if(!confirm('Solicitar o estorno desta cobrança no Asaas? Esta ação não pode ser desfeita.')){b.disabled=false;return}
+    if(act==='estornar'){if(!(await ask('Solicitar o estorno desta cobrança no Asaas? Esta ação não pode ser desfeita.'))){b.disabled=false;return}
       await api('POST',`/api/deals/${DETID}/estornar`,{valor:$('#esVal').value,motivo:$('#esMot').value});toast('Estorno solicitado')}
     await load();await loadDet()}
   catch(x){res.className='res bad';res.textContent=x.message;b.disabled=false}};
@@ -1119,7 +1131,7 @@ $('#subRef').onclick=loadSubs;
 const dsb=$('#dSub');
 $('#subRows').onclick=async e=>{const b=e.target.closest('button[data-sa]');if(!b)return;const a=SUBS.find(x=>x.id===b.dataset.id);if(!a)return;
   if(b.dataset.sa==='editar'){subId=a.id;$('#sbHint').textContent=`${a.cliente||''} · ${a.id}`;$('#sbVal').value=a.valor;$('#sbVenc').value=a.proximoVenc||'';$('#sbCiclo').value='';$('#sbForma').value='';$('#sbStatus').value=a.status==='INACTIVE'?'INACTIVE':'ACTIVE';$('#sbPend').checked=false;dsb.showModal()}
-  else{if(!confirm(`Cancelar a assinatura de ${a.cliente||a.id}? As cobranças pendentes dela serão canceladas no Asaas.`))return;b.disabled=true;try{await api('DELETE','/api/assinaturas/'+encodeURIComponent(a.id));toast('Assinatura cancelada');loadSubs()}catch(x){toast(x.message);b.disabled=false}}};
+  else{if(!(await ask(`Cancelar a assinatura de ${a.cliente||a.id}? As cobranças pendentes dela serão canceladas no Asaas.`)))return;b.disabled=true;try{await api('DELETE','/api/assinaturas/'+encodeURIComponent(a.id));toast('Assinatura cancelada');loadSubs()}catch(x){toast(x.message);b.disabled=false}}};
 $('#sbCancel').onclick=()=>dsb.close();
 $('#fSub').onsubmit=async e=>{e.preventDefault();const b=$('#sbOk');b.disabled=true;
   try{await api('PUT','/api/assinaturas/'+encodeURIComponent(subId),{valor:$('#sbVal').value,vencimento:$('#sbVenc').value,ciclo:$('#sbCiclo').value,forma:$('#sbForma').value,status:$('#sbStatus').value,atualizarPendentes:$('#sbPend').checked});dsb.close();toast('Assinatura atualizada');loadSubs()}
@@ -1131,12 +1143,12 @@ const LTIPO={DETACHED:'Avulso',INSTALLMENT:'Parcelado',RECURRENT:'Recorrente'};
 async function loadLinks(){try{LINKS=await api('GET','/api/links')}catch(x){toast(x.message);LINKS=[]}
   $('#linkEmpty').style.display=LINKS.length?'none':'block';
   $('#linkRows').innerHTML=LINKS.map(l=>`<tr><td><b>${esc(l.nome)}</b></td><td>${esc(LTIPO[l.tipo]||l.tipo)}</td><td class="val">${l.valor?brl(l.valor):'<span class="mut">Cliente informa</span>'}</td><td>${esc(FORMA_PT[l.forma]||l.forma)}</td><td>${l.criado?new Date(l.criado).toLocaleDateString('pt-BR'):''}</td><td><div class="acts"><button class="btn sm" data-copy="${esc(l.url)}">Copiar link</button><a class="btn sm" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener">Abrir</a><button class="btn sm" data-lk="${esc(l.id)}" style="color:var(--red)">Remover</button></div></td></tr>`).join('')}
-$('#linkRows').onclick=async e=>{const b=e.target.closest('button[data-lk]');if(!b)return;if(!confirm('Remover este link de pagamento? Quem tiver o link não conseguirá mais pagar por ele.'))return;b.disabled=true;try{await api('DELETE','/api/links/'+encodeURIComponent(b.dataset.lk));toast('Link removido');loadLinks()}catch(x){toast(x.message);b.disabled=false}};
+$('#linkRows').onclick=async e=>{const b=e.target.closest('button[data-lk]');if(!b)return;if(!(await ask('Remover este link de pagamento? Quem tiver o link não conseguirá mais pagar por ele.')))return;b.disabled=true;try{await api('DELETE','/api/links/'+encodeURIComponent(b.dataset.lk));toast('Link removido');loadLinks()}catch(x){toast(x.message);b.disabled=false}};
 
 // ---- carteiras (split) em Configurações ----
 async function loadWallets(){let w=[];try{w=await api('GET','/api/carteiras')}catch{}
   $('#wRows').innerHTML=w.length?w.map(x=>`<tr><td><b>${esc(x.nome)}</b></td><td class="mini">${esc(x.walletId)}</td><td style="text-align:right"><button class="btn sm" data-wd="${esc(x.walletId)}" style="color:var(--red)">Remover</button></td></tr>`).join(''):'<tr><td class="mini" colspan="3">Nenhum recebedor cadastrado.</td></tr>'}
-$('#wRows').onclick=async e=>{const b=e.target.closest('button[data-wd]');if(!b)return;if(!confirm('Remover este recebedor? Lançamentos que já usam o nome dele no campo de split deixarão de emitir até corrigir.'))return;try{await api('DELETE','/api/carteiras/'+encodeURIComponent(b.dataset.wd));loadWallets()}catch(x){toast(x.message)}};
+$('#wRows').onclick=async e=>{const b=e.target.closest('button[data-wd]');if(!b)return;if(!(await ask('Remover este recebedor? Lançamentos que já usam o nome dele no campo de split deixarão de emitir até corrigir.')))return;try{await api('DELETE','/api/carteiras/'+encodeURIComponent(b.dataset.wd));loadWallets()}catch(x){toast(x.message)}};
 $('#wAdd').onclick=async e=>{const b=e.currentTarget;b.disabled=true;try{await api('POST','/api/carteiras',{nome:$('#wNome').value,walletId:$('#wId').value});$('#wNome').value='';$('#wId').value='';res($('#wRes'),true,'Recebedor cadastrado.');loadWallets()}catch(x){res($('#wRes'),false,x.message)}b.disabled=false};
 [dn,dd,dsb].forEach(d=>d.addEventListener('click',e=>{if(e.target===d)d.close()}));
 
@@ -1286,7 +1298,7 @@ const dre2=$('#dRecEd');
 $('#rcRows').onclick=async e=>{const b=e.target.closest('[data-rc]');if(!b)return;const id=b.dataset.id,r=RECS.find(x=>x.id===id),a=b.dataset.rc;if(!r)return;
   try{if(a==='editar'){reId=id;$('#reRes').className='res';$('#reSub').textContent=`${r.tipo==='pagar'?'Conta a pagar':'Recebimento'} · ${r.rotulo}`;$('#reTit').value=r.template.titulo;$('#reVal').value=r.template.valor;$('#reFim').value=r.fim||'';dre2.showModal();return}
     if(a==='pausar'||a==='retomar'){await api('PUT','/api/recorrencias/'+id,{ativa:a==='retomar'});toast(a==='pausar'?'Recorrência pausada: nada novo será gerado':'Recorrência retomada');loadRec();return}
-    if(a==='encerrar'){if(!confirm('Encerrar esta recorrência? Nada novo será gerado e ela não pode ser reativada.'))return;const c=confirm('Cancelar também as ocorrências futuras ainda não pagas?\n\nOK = cancelar as futuras · Cancelar = manter as já geradas');const x=await api('POST',`/api/recorrencias/${id}/encerrar`,{cancelarFuturas:c});toast(`Recorrência encerrada${x.canceladas?` · ${x.canceladas} futura(s) cancelada(s)`:''}`);loadRec()}
+    if(a==='encerrar'){if(!(await ask('Encerrar esta recorrência? Nada novo será gerado e ela não pode ser reativada.')))return;const c=(await ask('Cancelar também as ocorrências futuras ainda não pagas?\n\nOK = cancelar as futuras · Cancelar = manter as já geradas'));const x=await api('POST',`/api/recorrencias/${id}/encerrar`,{cancelarFuturas:c});toast(`Recorrência encerrada${x.canceladas?` · ${x.canceladas} futura(s) cancelada(s)`:''}`);loadRec()}
   }catch(x){toast(x.message)}};
 $('#reCancel').onclick=()=>dre2.close();
 $('#fRecEd').onsubmit=async e=>{e.preventDefault();const b=$('#reOk'),res=$('#reRes');res.className='res';b.disabled=true;
@@ -1385,8 +1397,8 @@ $('#apRows').onclick=async e=>{const b=e.target.closest('[data-ap]');if(!b)retur
   if(a==='vincular'){const c=AP.contas.find(x=>x.id===id);if(c)openVincP([c.id],c.beneficiario,1,c.parceiroId);return}
   if(a==='vincular-grupo'){const its=AP.contas.filter(x=>x.grupo===b.dataset.k&&!x.lote);openVincP(its.map(x=>x.id),(its[0]||{}).beneficiario,its.length,(its[0]||{}).parceiroId);return}
   if(a==='copy'){copyText(b.dataset.v);return}if(a==='ver'){openCdet(id);return}if(a==='mail'){openMailCons(id);return}if(a==='pagar'){openPagar(id);return}if(a==='editar'){openConta(id);return}
-  try{if(a==='cancelar'){const m=prompt('Motivo do cancelamento (opcional):');if(m===null)return;await api('POST',`/api/pagar/contas/${id}/cancelar`,{motivo:m});toast('Conta cancelada')}
-    if(a==='desfazer'){if(!confirm('Desfazer este pagamento? A conta volta a ficar em aberto.'))return;await api('POST',`/api/pagar/contas/${id}/desfazer`,{});toast('Pagamento desfeito')}
+  try{if(a==='cancelar'){const m=(await askText('Motivo do cancelamento (opcional):'));if(m===null)return;await api('POST',`/api/pagar/contas/${id}/cancelar`,{motivo:m});toast('Conta cancelada')}
+    if(a==='desfazer'){if(!(await ask('Desfazer este pagamento? A conta volta a ficar em aberto.')))return;await api('POST',`/api/pagar/contas/${id}/desfazer`,{});toast('Pagamento desfeito')}
     loadPagar()}catch(x){toast(x.message)}};
 
 
@@ -1458,8 +1470,8 @@ function renderCdet(){const d=CDET,c=d.consolidado,aberto=ABERTAS.includes(c.est
 $('#cdClose').onclick=()=>dcd.close();
 $('#cdPay').onclick=()=>{dcd.close();openPagar(CDET.consolidado.id)};
 $('#cdMail').onclick=()=>{dcd.close();openMailCons(CDET.consolidado.id)};
-$('#cdUndo').onclick=async()=>{if(!confirm('Desfazer a consolidação? Os títulos voltam a ficar em aberto individualmente.'))return;try{await api('POST',`/api/pagar/consolidados/${CDET.consolidado.id}/desfazer`,{});dcd.close();toast('Consolidação desfeita');loadPagar()}catch(x){$('#cdRes').className='res bad';$('#cdRes').textContent=x.message}};
-$('#cdRows').onclick=async e=>{const b=e.target.closest('[data-rm]');if(!b)return;if(!confirm('Tirar este título do consolidado? O total é recalculado.'))return;b.disabled=true;
+$('#cdUndo').onclick=async()=>{if(!(await ask('Desfazer a consolidação? Os títulos voltam a ficar em aberto individualmente.')))return;try{await api('POST',`/api/pagar/consolidados/${CDET.consolidado.id}/desfazer`,{});dcd.close();toast('Consolidação desfeita');loadPagar()}catch(x){$('#cdRes').className='res bad';$('#cdRes').textContent=x.message}};
+$('#cdRows').onclick=async e=>{const b=e.target.closest('[data-rm]');if(!b)return;if(!(await ask('Tirar este título do consolidado? O total é recalculado.')))return;b.disabled=true;
   try{const r=await api('POST',`/api/pagar/consolidados/${CDET.consolidado.id}/remover`,{tituloId:+b.dataset.rm});await loadPagar();if(r.cancelado){dcd.close();toast('Último título removido: consolidado cancelado')}else{toast('Título removido');CDET=await api('GET','/api/pagar/consolidados/'+CDET.consolidado.id);renderCdet()}}catch(x){$('#cdRes').className='res bad';$('#cdRes').textContent=x.message;b.disabled=false}};
 $('#cdCsv').onclick=()=>{const d=CDET,c=d.consolidado,q=csvq;const head=['Título','Cliente','Cobrança de origem','Regra','Vencimento original','Valor'];
   const rows=d.itens.map(i=>[i.titulo,i.cliente,i.cobranca||'',i.regra,dbr(i.venc),String(i.valor).replace('.',',')].map(q).join(';'));rows.push(['TOTAL','','','','',String(c.valor).replace('.',',')].map(q).join(';'));
@@ -1512,7 +1524,7 @@ function openPagar(id){const c=AP.contas.find(x=>x.id===id);if(!c)return;pgId=id
   $('#pgData').value=AP.hoje;$('#pgData').max=AP.hoje;$('#pgVal').value=c.valor;$('#pgRef').value='';$('#pgForma').value=(c.forma&&c.forma!=='Split Asaas')?c.forma:(c.pix||(p&&p.pix)?'Pix':'Boleto');dpg.showModal()}
 $('#pgCancel').onclick=()=>dpg.close();
 $('#fPagar').onsubmit=async e=>{e.preventDefault();const b=$('#pgOk'),res=$('#pgRes');res.className='res';
-  if(!confirm(`Confirmar que ${brl($('#pgVal').value)} foi pago em ${dbr($('#pgData').value)}?`))return;b.disabled=true;
+  if(!(await ask(`Confirmar que ${brl($('#pgVal').value)} foi pago em ${dbr($('#pgData').value)}?`)))return;b.disabled=true;
   try{await api('POST',`/api/pagar/contas/${pgId}/pagar`,{data:$('#pgData').value,forma:$('#pgForma').value,valor:$('#pgVal').value,comprovante:$('#pgRef').value});dpg.close();toast('Pagamento registrado');loadPagar()}catch(x){res.className='res bad';res.textContent=x.message}b.disabled=false};
 
 // ---- parceiros ----
@@ -1568,8 +1580,8 @@ const vinOk=()=>{$('#acVOk').disabled=!(accVin&&$('#acVPar').value)};$('#acVPar'
 $('#acAOk').onclick=async()=>{try{ACC=await api('POST','/api/acessos/admins',{userId:accAdm.id});toast('Administrador adicionado');$('#acASel').style.display='none';$('#acAOk').disabled=true;ME=await api('GET','/api/me');renderAcc()}catch(x){toast(x.message)}};
 $('#acVOk').onclick=async()=>{try{ACC=await api('POST','/api/acessos/vinculos',{userId:accVin.id,parceiroId:$('#acVPar').value});toast('Usuário vinculado');$('#acVSel').style.display='none';$('#acVOk').disabled=true;renderAcc()}catch(x){toast(x.message)}};
 $('#viewAcc').onclick=async e=>{const b=e.target.closest('[data-ac]');if(!b)return;const a=b.dataset.ac;
-  try{if(a==='rmadm'){if(!confirm('Remover este administrador?'))return;ACC=await api('DELETE','/api/acessos/admins/'+b.dataset.id);ME=await api('GET','/api/me');if(ME.papel!=='admin'&&!ME.portalAdmin){location.reload();return}}
-    if(a==='rmvin'){if(!confirm('Remover o acesso deste usuário?'))return;ACC=await api('DELETE','/api/acessos/vinculos/'+b.dataset.id)}renderAcc()}catch(x){toast(x.message)}};
+  try{if(a==='rmadm'){if(!(await ask('Remover este administrador?')))return;ACC=await api('DELETE','/api/acessos/admins/'+b.dataset.id);ME=await api('GET','/api/me');if(ME.papel!=='admin'&&!ME.portalAdmin){location.reload();return}}
+    if(a==='rmvin'){if(!(await ask('Remover o acesso deste usuário?')))return;ACC=await api('DELETE','/api/acessos/vinculos/'+b.dataset.id)}renderAcc()}catch(x){toast(x.message)}};
 
 // ================= folha de pagamento =================
 let FOL=null,flMes='';
@@ -1583,7 +1595,7 @@ $('#flMes').onclick=e=>{const b=e.target.closest('button[data-m]');if(b){flMes=r
 $('#flRows').onclick=async e=>{const b=e.target.closest('[data-fl]');if(!b)return;const a=b.dataset.fl,id=+b.dataset.id,c=FOL.colaboradores.find(x=>x.id===id);
   if(a==='add'){showView('pagar');await loadPagar();openConta(null,id);$('#cnCat').value='Pessoas';return}
   if(a==='ver'){openCdet(id);return}if(a==='mail'){showView('pagar');await loadPagar();openMailCons(id);return}
-  if(a==='fechar'){if(!confirm(`Fechar o holerite de ${c.nome} com ${c.soltos.length} lançamentos (${brl(c.itens.filter(i=>c.soltos.includes(i.id)).reduce((s,i)=>s+i.valor,0))})?`))return;
+  if(a==='fechar'){if(!(await ask(`Fechar o holerite de ${c.nome} com ${c.soltos.length} lançamentos (${brl(c.itens.filter(i=>c.soltos.includes(i.id)).reduce((s,i)=>s+i.valor,0))})?`)))return;
     try{const r=await api('POST','/api/pagar/consolidar',{ids:c.soltos,forma:'Pix',obs:'Folha '+rsLbl(FOL.mes)});toast('Holerite fechado');await loadFol();openCdet(r.id)}catch(x){toast(x.message)}}};
 
 // ================= portal do parceiro / colaborador (só o que ele tem a receber) =================
