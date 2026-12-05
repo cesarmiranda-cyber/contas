@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy no servidor Vibe. Obrigatórias: VIBE_APP_KEY, SERVER_ID. BITRIX_WEBHOOK (webhook de entrada do Bitrix24) pode ser definido depois.
-# Opcionais: EVENT_TOKEN, CHANGELOG, BASE_VERSION. Nenhum segredo fica no repositório.
+# Opcional: DEPLOY_KEY (chave que gerencia o servidor, se for diferente da chave do app). EVENT_TOKEN, CHANGELOG, BASE_VERSION. Nenhum segredo fica no repositório.
 set -euo pipefail
 : "${VIBE_APP_KEY:?}" "${SERVER_ID:?}"
 cd "$(dirname "$0")"
@@ -57,4 +57,4 @@ print(json.dumps({
   **({"baseVersionId": os.environ["BASE_VERSION"]} if os.environ.get("BASE_VERSION") else {})}))
 PY
 curl -sS -m 900 -X POST "https://vibecode.bitrix24.com/v1/infra/servers/$SERVER_ID/deploy" \
-  -H "X-Api-Key: $VIBE_APP_KEY" -H "Content-Type: application/json" --data @"$OUT/fila-deploy.json"
+  -H "X-Api-Key: ${DEPLOY_KEY:-$VIBE_APP_KEY}" -H "Content-Type: application/json" --data @"$OUT/fila-deploy.json"
