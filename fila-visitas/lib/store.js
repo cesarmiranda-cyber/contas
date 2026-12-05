@@ -10,7 +10,12 @@ function createStore(dir) {
   const file = path.join(dir, 'state.json');
   let d = { config: {}, historico: [], log: [], bloqueios: [], cards: {}, chaves: {}, snapCards: {}, snapVisitas: {}, snapEmpresas: {}, jobs: {}, lastSweep: null };
   try { d = { ...d, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* primeiro uso */ }
-  const save = () => { const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(d)); fs.renameSync(t, file); };
+  // Gravação em disco agrupada: várias alterações seguidas (varredura, sincronização) viram uma só escrita (~1 MB cada),
+  // em vez de bloquear o servidor a cada alteração. Nada se perde ao desligar: grava ao sair.
+  let pend = null;
+  const flush = () => { if (pend) { clearTimeout(pend); pend = null; } const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(d)); fs.renameSync(t, file); };
+  const save = () => { if (!pend) pend = setTimeout(() => { pend = null; try { flush(); } catch { /* sem disco */ } }, 400); };
+  if (!process.env.NODE_TEST_CONTEXT) { for (const sg of ['SIGTERM', 'SIGINT']) process.once(sg, () => { try { flush(); } catch { /* */ } process.exit(0); }); process.on('exit', () => { try { if (pend) flush(); } catch { /* */ } }); }
   // Arquivos auxiliares (ex.: último cálculo do dashboard): ficam fora do state.json para não pesar a cada gravação.
   const blobFile = nome => path.join(dir, `${String(nome).replace(/[^a-z0-9_-]/gi, '')}.json`);
   return {
@@ -30,6 +35,7 @@ function createStore(dir) {
     snapEmpresa(id) { return d.snapEmpresas[id]; }, setSnapEmpresa(id, v) { d.snapEmpresas[id] = v; save(); },
     addHistorico(h) { d.historico.unshift({ at: new Date().toISOString(), ...h }); save(); },
     get historico() { return d.historico; },
+    flush,
     log(tipo, msg, extra) { d.log.unshift({ at: new Date().toISOString(), tipo, msg, ...(extra || {}) }); d.log.length = Math.min(d.log.length, 1000); save(); },
     get logs() { return d.log; },
     addBloqueio(b) { d.bloqueios.unshift({ at: new Date().toISOString(), ...b }); d.bloqueios.length = Math.min(d.bloqueios.length, 500); save(); },

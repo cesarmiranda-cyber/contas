@@ -19,7 +19,12 @@ const acesso = createAcesso({ apiKey: process.env.VIBE_APP_KEY, log: m => store.
 const svc = createService({ bitrix, store, acesso });
 const EVENT_TOKEN = process.env.EVENT_TOKEN || '';
 
-const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+const zlib = require('zlib');
+const send = (res, code, obj) => {
+  const corpo = Buffer.from(JSON.stringify(obj)), h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (corpo.length > 1400 && /\bgzip\b/.test(res.req?.headers['accept-encoding'] || '')) { const z = zlib.gzipSync(corpo, { level: 5 }); res.writeHead(code, { ...h, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', 'Content-Length': z.length }); return res.end(z); }
+  res.writeHead(code, h); res.end(corpo);
+};
 const readBody = (req, limite = 1e6) => new Promise((ok, no) => {
   let b = '';
   req.on('data', c => { b += c; if (b.length > limite) { no(Object.assign(new Error('Arquivo grande demais: o total dos anexos não pode passar de 25 MB.'), { status: 413 })); req.destroy(); } });
@@ -153,6 +158,8 @@ async function transcrever(audio, mime) {
 }
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
+  const t0 = Date.now();
+  res.on('finish', () => { const ms = Date.now() - t0; if (ms > 1500 && u.pathname.startsWith('/api/')) store.log('lento', `${req.method} ${u.pathname} levou ${(ms / 1000).toFixed(1)}s`); });
   try {
     if (u.pathname === '/events' && req.method === 'POST') {
       if (EVENT_TOKEN && u.searchParams.get('token') !== EVENT_TOKEN) return send(res, 403, { error: 'token inválido' });
