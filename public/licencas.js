@@ -9,7 +9,7 @@
   .mnuL{position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid var(--line,#e3e6ea);border-radius:10px;box-shadow:0 8px 24px rgba(16,24,40,.14);padding:6px;z-index:20;min-width:230px;display:flex;flex-direction:column}
   .mnuL button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:7px;font:inherit;font-size:13px;cursor:pointer}.mnuL button:hover{background:#f2f4f7}.mnuL button.dng{color:#b42318}
   @media(max-width:1100px){table.lctab{table-layout:auto}td.acao .acts{flex-wrap:wrap}}
-.chk{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.chk>label{display:flex;gap:8px;align-items:center;flex:1 1 230px;margin:0;font-weight:500}.chk>label input[type=checkbox]{width:auto;flex:none;margin:0}.chk .pill{cursor:default}dialog.big{max-width:720px;width:96vw}.dlg-scroll{max-height:70vh;overflow:auto;padding-right:4px}`;
+.etgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 12px;max-height:190px;overflow:auto}.etgrid label{display:flex;gap:8px;align-items:center;margin:0;font-weight:500;font-size:13px}.etgrid input{width:auto;flex:none;margin:0}.etgrid .pf{color:#b42318}.etgrid .gn{color:#067647}.chk{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.chk>label{display:flex;gap:8px;align-items:center;flex:1 1 230px;margin:0;font-weight:500}.chk>label input[type=checkbox]{width:auto;flex:none;margin:0}.chk .pill{cursor:default}dialog.big{max-width:720px;width:96vw}.dlg-scroll{max-height:70vh;overflow:auto;padding-right:4px}`;
   document.head.appendChild(dlgCss);
   const num = v => Number(v || 0);
   const FORMAS = [['UNDEFINED', 'Cliente escolhe'], ['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CREDIT_CARD', 'Cartão']];
@@ -64,11 +64,13 @@
   <dialog id="dSync" class="big"><form method="dialog"><h2>Sincronizar com o funil do Bitrix24</h2><p class="dlg-sub">Cada card do funil vira uma licença. Mudou no card → atualiza o app; mudou no app → atualiza o card (a cada ~3 min e ao salvar). Dados do cliente vêm da empresa do card.</p>
     <div class="dlg-scroll"><div class="r2"><div><label>Funil dos clientes</label><select id="syFunil"></select></div><div><label>Campo → informação da licença</label><span class="mini">Escolha qual campo do card guarda cada dado</span></div></div>
     <div id="syMap"></div>
+    <div class="lcgrp" style="margin-top:12px"><b>Etapas a importar</b> <span class="mini">(nenhuma marcada = todas)</span><div style="margin:6px 0"><button type="button" class="btn sm" id="syEtTodas">Marcar todas</button> <button type="button" class="btn sm" id="syEtNenhuma">Limpar</button></div><div id="syEtapas" class="etgrid"></div></div>
     <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syVenc"> Importar só cards com vencimento preenchido</label></div>
     <div id="syUlt" class="mini" style="margin-top:10px"></div><div class="res" id="syRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="syClose">Fechar</button><button type="button" class="btn pri" id="syOk">Salvar e sincronizar agora</button></div></form></dialog>
   <dialog id="dAsync" class="big"><form method="dialog"><h2>Sincronizar apps com o funil do Bitrix24</h2><p class="dlg-sub">Cada card é um serviço de um cliente; cards da mesma empresa viram uma única assinatura. Preço e renovação: mudou no card → atualiza o app; mudou no app → atualiza o card. O serviço (campo “App”) vira o catálogo; o <b>custo</b> de cada serviço você informa em <i>Serviços / apps</i>.</p>
     <div class="dlg-scroll"><label>Funil dos apps</label><select id="saFunil"></select><div id="saMap"></div>
+    <div class="lcgrp" style="margin-top:12px"><b>Etapas a importar</b> <span class="mini">(nenhuma marcada = todas)</span><div style="margin:6px 0"><button type="button" class="btn sm" id="saEtTodas">Marcar todas</button> <button type="button" class="btn sm" id="saEtNenhuma">Limpar</button></div><div id="saEtapas" class="etgrid"></div></div>
     <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="saAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="saPerd"> Importar também cards perdidos</label></div>
     <div id="saUlt" class="mini" style="margin-top:10px"></div><div class="res" id="saRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="saClose">Fechar</button><button type="button" class="btn pri" id="saOk">Salvar e sincronizar agora</button></div></form></dialog>
@@ -216,19 +218,27 @@
     try { await api('POST', `/api/lic/licencas/${vnLic.id}/desvincular`, { ids: vnLic.lanc.cobranca }); toast('Cobranças desvinculadas'); dVin.close(); window.loadLic(); } catch (x) { err('vnRes')(x); } };
 
   // ---------------- sincronização com o funil
+
+  const etapasHtml = (lista, sel) => lista.map(e => `<label class="${e.tipo === 'perdido' ? 'pf' : e.tipo === 'ganho' ? 'gn' : ''}"><input type="checkbox" value="${esc(e.id)}" ${sel.includes(e.id) ? 'checked' : ''}> ${esc(e.nome)}${e.tipo === 'perdido' ? ' (perdido)' : e.tipo === 'ganho' ? ' (ganho)' : ''}</label>`).join('') || '<span class="mini">Sem etapas (funil sem acesso).</span>';
+  const etapasSel = id => [...document.querySelectorAll(`#${id} input:checked`)].map(i => i.value);
+  const etapasBtns = (pre, id) => { $('#' + pre + 'EtTodas').onclick = () => document.querySelectorAll(`#${id} input`).forEach(i => { i.checked = true; }); $('#' + pre + 'EtNenhuma').onclick = () => document.querySelectorAll(`#${id} input`).forEach(i => { i.checked = false; }); };
+  etapasBtns('sy', 'syEtapas'); etapasBtns('sa', 'saEtapas');
+  // ao trocar de funil, recarrega a lista de etapas desse funil
+  async function trocarFunil(selId, listaId, pre, url) { const cat = val(selId); try { const r = await api('GET', url + '?funil=' + encodeURIComponent(cat)); $('#' + listaId).innerHTML = etapasHtml(r.etapasFunil || [], cat === r.config.categoria ? r.config.etapas || [] : []); } catch (x) { toast(x.message); } }
   let SY = null;
   const compat = (tipo, a) => ({ text: ['string', 'enumeration', 'url', 'char', 'crm_status'], money: ['money', 'double', 'integer'], date: ['date', 'datetime'], int: ['integer', 'double'] }[a] || []).includes(tipo);
   function renderSync() {
     $('#syFunil').innerHTML = SY.funis.map(f => `<option value="${esc(f.id)}" ${f.id === SY.config.categoria ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
     $('#syMap').innerHTML = Object.keys(SY.atributos).map(a => `<div class="r2" style="margin-top:6px"><div><label style="margin:0">${esc(SY.rotulos[a])}</label></div><div><select data-sy="${a}"><option value="">— não sincronizar —</option>${SY.campos.filter(f => compat(f.tipo, SY.atributos[a]) || f.name === SY.config.map[a]).map(f => `<option value="${esc(f.name)}" ${f.name === SY.config.map[a] ? 'selected' : ''}>${esc(f.label)}${f.somenteLeitura ? ' (só leitura)' : ''}</option>`).join('')}</select></div></div>`).join('');
+    $('#syEtapas').innerHTML = etapasHtml(SY.etapasFunil || [], SY.config.etapas || []); $('#syFunil').onchange = () => trocarFunil('syFunil', 'syEtapas', 'sy', '/api/lic/sync');
     $('#syAtivo').checked = SY.config.ativo; $('#syPerd').checked = SY.config.incluirPerdidos; $('#syVenc').checked = SY.config.soComVencimento;
-    const u = SY.ultimo; $('#syUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) no funil · ${u.importadas} importada(s)${u.ignorados ? ' · ' + u.ignorados + ' ignorado(s) sem vencimento' : ''} · ${u.doApp} atualizada(s) pelo card · ${u.doCard} enviada(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
+    const u = SY.ultimo; $('#syUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) no funil · ${u.importadas} importada(s)${u.ignorados ? ' · ' + u.ignorados + ' ignorado(s) sem vencimento' : ''}${u.foraDasEtapas ? ' · ' + u.foraDasEtapas + ' fora das etapas escolhidas' : ''} · ${u.doApp} atualizada(s) pelo card · ${u.doCard} enviada(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
   }
   $('#lcSync').onclick = async () => { try { SY = await api('GET', '/api/lic/sync'); if (SY.aviso) return toast(SY.aviso + ' Abra Configurações e informe o webhook.'); renderSync(); res('syRes', ''); $('#dSync').showModal(); } catch (x) { toast(x.message); } };
   $('#syClose').onclick = () => $('#dSync').close();
   $('#syOk').onclick = async e => {
     e.preventDefault(); const map = {}; document.querySelectorAll('[data-sy]').forEach(s => { map[s.dataset.sy] = s.value; });
-    try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, map }); const r = await api('POST', '/api/lic/sync/rodar', {});
+    try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, etapas: etapasSel('syEtapas'), map }); const r = await api('POST', '/api/lic/sync/rodar', {});
       SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); } catch (x) { err('syRes')(x); }
   };
 
@@ -238,6 +248,7 @@
   function renderSA() {
     $('#saFunil').innerHTML = SA.funis.map(f => `<option value="${esc(f.id)}" ${f.id === SA.config.categoria ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
     $('#saMap').innerHTML = Object.keys(SA.rotulos).map(k => `<div class="r2" style="margin-top:6px"><div><label style="margin:0">${esc(SA.rotulos[k])}</label></div><div><select data-sa="${k}"><option value="">— não sincronizar —</option>${SA.campos.filter(f => compatA[k].includes(f.tipo) || f.name === SA.config.map[k]).map(f => `<option value="${esc(f.name)}" ${f.name === SA.config.map[k] ? 'selected' : ''}>${esc(f.label)}${f.somenteLeitura ? ' (só leitura)' : ''}</option>`).join('')}</select></div></div>`).join('');
+    $('#saEtapas').innerHTML = etapasHtml(SA.etapasFunil || [], SA.config.etapas || []); $('#saFunil').onchange = () => trocarFunil('saFunil', 'saEtapas', 'sa', '/api/lic/appsync');
     $('#saAtivo').checked = SA.config.ativo; $('#saPerd').checked = SA.config.incluirPerdidos;
     const u = SA.ultimo; $('#saUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) · ${u.importados} item(ns) importado(s) em ${u.assinaturas} assinatura(s) nova(s) · ${u.doApp} atualizado(s) pelo card · ${u.doCard} enviado(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
   }
@@ -245,7 +256,7 @@
   $('#saClose').onclick = () => $('#dAsync').close();
   $('#saOk').onclick = async e => {
     e.preventDefault(); const map = {}; document.querySelectorAll('[data-sa]').forEach(s => { map[s.dataset.sa] = s.value; });
-    try { res('saRes', 'Sincronizando…', true); await api('PUT', '/api/lic/appsync', { categoria: val('saFunil'), ativo: $('#saAtivo').checked, incluirPerdidos: $('#saPerd').checked, map }); const r = await api('POST', '/api/lic/appsync/rodar', {});
+    try { res('saRes', 'Sincronizando…', true); await api('PUT', '/api/lic/appsync', { categoria: val('saFunil'), ativo: $('#saAtivo').checked, incluirPerdidos: $('#saPerd').checked, etapas: etapasSel('saEtapas'), map }); const r = await api('POST', '/api/lic/appsync/rodar', {});
       SA = await api('GET', '/api/lic/appsync'); renderSA(); res('saRes', `Pronto: ${r.importados} item(ns) importado(s), ${r.assinaturas} assinatura(s) nova(s), ${r.doApp} atualizado(s) pelo card, ${r.doCard} enviado(s) ao card.`, true); window.loadApps(); } catch (x) { err('saRes')(x); }
   };
 

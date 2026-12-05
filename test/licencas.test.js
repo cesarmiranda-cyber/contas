@@ -162,3 +162,15 @@ test('vincular cobranças já existentes (Asaas) à licença: controle de recebi
   const d = await l.desvincularCobrancas(a.id, { ids: [Number(g.ids[0])] }); assert.equal(d.financeiro.qtd, 2);
   await assert.rejects(() => l.vincularCobrancas(a.id, { ids: [999999] }), /não encontrada/);
 });
+
+test('sync: só importa cards das etapas escolhidas (licenças e apps)', async () => {
+  const w = world([]);
+  const deals = [{ ID: '1', TITLE: 'A', CATEGORY_ID: '0', COMPANY_ID: '10', STAGE_ID: 'NEW', OPPORTUNITY: '10', CLOSEDATE: '2027-01-01' }, { ID: '2', TITLE: 'B', CATEGORY_ID: '0', COMPANY_ID: '11', STAGE_ID: 'PREP', OPPORTUNITY: '20', CLOSEDATE: '2027-01-02' }];
+  const l = createLicencas({ store: w.store, bitrix: fakeBitrix(deals), svc: w.svc });
+  const map = { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' };
+  await assert.rejects(async () => l.sync.salvar({ etapas: ['x y'] }), /Etapas/);
+  l.sync.salvar({ ativo: true, map, etapas: ['NEW'] });
+  const est = await l.sync.estado(); assert.deepEqual(est.config.etapas, ['NEW']); assert.ok(est.etapasFunil.some(e => e.id === 'LOSE' && e.tipo === ''));
+  const r = await l.runSync(); assert.equal(r.importadas, 1); assert.equal(r.foraDasEtapas, 1); assert.equal(w.store.lic.licencas[0].dealId, 1);
+  l.sync.salvar({ etapas: [] }); const r2 = await l.runSync(); assert.equal(r2.importadas, 1); assert.equal(w.store.lic.licencas.length, 2);   // vazio = todas
+});
