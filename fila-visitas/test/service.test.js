@@ -982,3 +982,46 @@ test('limparAbertas: prévia não altera; aplicar remove os abertos até a data 
   const novo = cards(w).find(c => c.title.endsWith('| Vendedor') && c.id !== vend.id && c.stageId !== w.stages.removido);
   assert.ok(novo && novo.ufCrm_data > '2026-05-31', 'próxima visita gerada depois da data limite');
 });
+
+test('avisosDoDia: vendedor é avisado do que tem hoje e atrasado; só uma vez por dia; desligado não envia', async () => {
+  const { w, svc, store } = setup();
+  await svc.sincronizarEmpresa(1);
+  const vend = cards(w).find(c => c.title.endsWith('| Vendedor'));
+  vend.ufCrm_data = '2026-05-08'; vend.closedate = '2026-05-08';          // atrasada em relação a 10/05
+  assert.deepEqual(await svc.avisosDoDia(), { pulado: 'desligado' });
+  store.setConfig({ avisosAtivo: true });
+  const r = await svc.avisosDoDia({ forcar: true });
+  assert.ok(r.vendedores >= 1, 'o vendedor recebeu aviso');
+  const n = w.notifs.find(x => +x.USER_ID === 10);
+  assert.match(n.MESSAGE, /atrasada/);
+  assert.match(n.MESSAGE, /Acme/);
+  const antes = w.notifs.length;
+  assert.deepEqual(await svc.avisosDoDia(), { pulado: 'já enviado' });
+  assert.equal(w.notifs.length, antes, 'não repete no mesmo dia');
+});
+
+test('pendências de cadastro: empresa sem classe entra na lista e sai quando corrigida; log não se repete', async () => {
+  const { w, svc, store } = setup();
+  w.companies[1].UF_CRM_MOT_CLASSE = '';
+  await svc.sincronizarEmpresa(1, { forcar: true });
+  const p = svc.listarPendencias();
+  assert.equal(p.length, 1); assert.match(p[0].nome, /Acme/); assert.ok(p[0].itens.length);
+  const n1 = store.logs.filter(x => x.tipo === 'pendencia').length;
+  await svc.sincronizarEmpresa(1, { forcar: true });
+  assert.equal(store.logs.filter(x => x.tipo === 'pendencia').length, n1, 'mesma pendência não polui o log');
+  w.companies[1].UF_CRM_MOT_CLASSE = '1';
+  await svc.sincronizarEmpresa(1, { forcar: true });
+  assert.equal(svc.listarPendencias().filter(x => x.id === 1).length, 0);
+});
+
+test('backup diário do estado: cria uma vez por dia e guarda só as últimas', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-bk-'));
+  const st = createStore(dir); st.setConfig({ x: 1 });
+  assert.match(st.backupDiario('2026-05-01', 3), /state-2026-05-01\.json\.gz/);
+  assert.equal(st.backupDiario('2026-05-01', 3), null, 'não repete no mesmo dia');
+  for (const d of ['2026-05-02', '2026-05-03', '2026-05-04']) st.backupDiario(d, 3);
+  const nomes = st.listaBackups().map(b => b.arquivo);
+  assert.deepEqual(nomes, ['state-2026-05-04.json.gz', 'state-2026-05-03.json.gz', 'state-2026-05-02.json.gz']);
+  const lido = JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir, 'backup', nomes[0]))));
+  assert.equal(lido.config.x, 1);
+});

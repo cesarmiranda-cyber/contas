@@ -326,6 +326,10 @@ body.wide main{padding-top:12px}
 .voz .mic.busy{opacity:.6;cursor:wait}
 .voz .vst{font-size:12px;color:var(--mut);margin-top:3px;min-height:0}.voz .vst.err{color:#d93025}
 @keyframes vozp{0%{box-shadow:0 0 0 0 rgba(217,48,37,.5)}100%{box-shadow:0 0 0 9px rgba(217,48,37,0)}}
+
+.rapidobar{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:13px;background:var(--brandbg);color:var(--brand);border-radius:8px;padding:8px 12px;margin-bottom:10px}
+.rapidobar a{color:var(--brand);font-weight:600;white-space:nowrap}
+.sh-b.rapido .sec.opc{display:none}
 </style>
 </head>
 <body>
@@ -871,12 +875,23 @@ async function registrar(id, edit = null) {
       ${form.gestaoDisponivel ? `<div class="sec"><h4>Gestão</h4><div class="fld wide"><label>Supervisor que acompanhou a visita</label><select id="f_sup"><option value="">— ninguém acompanhou —</option>${(form.supervisores || []).map(x => `<option value="${x.id}" ${x.id === form.supervisorPadraoId && edit ? 'selected' : ''}>${esc(x.nome)}${(x.departamentos || []).length ? ' — ' + esc(x.departamentos.join(', ')) : ''}</option>`).join('')}</select>
         <div class="hint">Supervisores da estrutura de departamentos do Bitrix24. O supervisor escolhido também pode editar este registro.${!edit && form.supervisorPadraoId ? ` <a href="#" id="f_sup_sug">Escolher ${esc(((form.supervisores || []).find(x => x.id === form.supervisorPadraoId) || {}).nome || '')} (chefe do seu departamento)</a>` : ''}</div></div></div>` : ''}
       ${quando ? `<div class="sec"><div class="grid2">${campoHTML(quando)}</div></div>` : ''}
-      ${ordem.map(n => `<div class="sec"><h4>${esc(n)}</h4><div class="grid2">${secoes[n].map(campoHTML).join('')}</div></div>`).join('')}
+      ${ordem.map(n => `<div class="sec opc"><h4>${esc(n)}</h4><div class="grid2">${secoes[n].map(campoHTML).join('')}</div></div>`).join('')}
       ${corpo.length || quando ? '' : '<div class="hint" style="margin:14px 0">O SPA de Registro de Visita não tem campos para preencher.</div>'}
       ${form.resultadoKey || edit ? '' : `<div class="sec"><h4>Resultado</h4><div class="fld wide"><label>Resultado / observações <i>*</i></label><textarea id="f_resultado" rows="4" placeholder="O que foi tratado com o cliente?"></textarea></div></div>`}
       <div class="err" id="er"></div></div>
     <div class="sh-f"><button class="btn" onclick="fecha()">Cancelar</button><button class="btn pri" id="ok">${edit ? 'Salvar alterações' : 'Salvar visita'}</button></div>`);
   ligaAnexos();
+  // Registro rápido: esconde os blocos opcionais (os que não têm campo obrigatório) para o vendedor registrar em poucos toques; um botão mostra tudo.
+  if (!edit) {
+    const opc = [...document.querySelectorAll('#sheet .sec.opc')].filter(el => !el.querySelector('i'));
+    document.querySelectorAll('#sheet .sec.opc').forEach(el => { if (el.querySelector('i')) el.classList.remove('opc'); });
+    if (opc.length) {
+      let rapido; try { const v = localStorage.getItem('fv.rapido'); rapido = v === null ? window.innerWidth < 700 : v === '1'; } catch { rapido = window.innerWidth < 700; }
+      const barra = document.createElement('div'); barra.className = 'rapidobar';
+      const aplica = () => { document.querySelector('#sheet .sh-b').classList.toggle('rapido', rapido); barra.innerHTML = rapido ? `<span>⚡ Registro rápido: ${opc.length} bloco(s) opcionais escondidos</span> <a href="#">Mostrar todos os campos</a>` : `<span>Todos os campos à mostra</span> <a href="#">Registro rápido</a>`; barra.querySelector('a').onclick = e => { e.preventDefault(); rapido = !rapido; try { localStorage.setItem('fv.rapido', rapido ? '1' : '0'); } catch { /* sem armazenamento */ } aplica(); }; };
+      document.querySelector('#sheet .sh-b').prepend(barra); aplica();
+    }
+  }
   if ($('#f_sup_sug')) $('#f_sup_sug').onclick = e => { e.preventDefault(); $('#f_sup').value = String(form.supervisorPadraoId); sujo = true; };
   const contatosMarcados = () => [...document.querySelectorAll('#f_contatos input:checked')].map(x => +x.value);
   // Rascunho: o que o vendedor digita fica guardado neste navegador até a visita ser salva (sobrevive a um fechamento acidental)
@@ -1013,6 +1028,10 @@ async function cfg(d) {
     <div class="fld"><label>Motores: qual par de datas é o oficial?</label><select id="md"><option value="secao" ${c.motoresDatas === 'secao' ? 'selected' : ''}>Campos da seção (Próxima/Última Visita)</option><option value="extra" ${c.motoresDatas === 'extra' ? 'selected' : ''}>Campos extras (Data Próxima Visita / Última Visita)</option></select></div>
     <div class="fld"><label>Motivos de visita não realizada <span class="hint">(um por linha; é a lista que o vendedor escolhe. "Outro" exige texto)</span></label><textarea id="mnr" rows="6">${esc((c.motivosNaoRealizada || []).join('\n'))}</textarea></div>
     <label style="display:block"><input type="checkbox" id="rsc" style="width:auto" ${c.removerSemClasse !== false ? 'checked' : ''}> <b>Remover a visita quando a classe ficar em branco</b> no cadastro da empresa (A, B, C ou Clientes Estratégicos). É automático: o card sai da fila, as tarefas são encerradas e a visita volta a nascer se a classe for preenchida de novo.</label>
+    <label style="display:block"><input type="checkbox" id="fm" style="width:auto" ${c.feriadosMoveis !== false ? 'checked' : ''}> <b>Contar os feriados que mudam de data</b> (Carnaval, Sexta-feira Santa e Corpus Christi) ao distribuir as primeiras visitas em dias úteis</label>
+    <div class="fld"><label>Outros feriados (estaduais e municipais) <span class="hint">um por linha: AAAA-MM-DD vale só naquele dia; MM-DD vale todo ano (ex.: 03-19)</span></label><textarea id="fe" rows="3" placeholder="2027-02-10&#10;07-26">${esc((c.feriadosExtras || []).join('\n'))}</textarea></div>
+    <label style="display:block"><input type="checkbox" id="av" style="width:auto" ${c.avisosAtivo ? 'checked' : ''}> <b>Avisar os vendedores no Bitrix24</b> todo dia útil de manhã (visitas de hoje e atrasadas) e o supervisor com o resumo da equipe. Exige a permissão "im" no webhook.</label>
+    <div class="fld"><label>Link do app no Bitrix24 <span class="hint">(opcional; vai no final do aviso diário)</span></label><input id="la" value="${esc(c.linkApp || '')}" placeholder="https://… (endereço do app dentro do Bitrix24)"></div>
     <label><input type="checkbox" id="rb" style="width:auto" ${c.respeitarBitrix !== false ? 'checked' : ''}> <b>Respeitar as permissões do Bitrix24</b> — o usuário só vê aqui os registros que o Bitrix24 também permite ver (recomendado)</label>
     <div class="fld"><label>Quem enxerga todas as visitas. O chefe do departamento raiz já enxerga tudo.</label><div id="pk_vt"></div></div>
     <div class="fld"><label>Administradores (podem corrigir registros e preparar o Bitrix)</label><div id="pk_ad"></div></div>
@@ -1036,13 +1055,14 @@ async function cfg(d) {
       <button class="btn pri" id="sac">Salvar acessos</button> <span class="hint" id="acout"></span></div>
     <h2>Testar com uma empresa</h2><div class="panel"><p class="hint">Gera a fila de <b>uma</b> empresa só (funciona mesmo com o app desativado). Use o número que aparece na URL da empresa no Bitrix (…/crm/company/details/<b>123</b>/).</p>
       <div style="display:flex;gap:8px"><input id="eid" type="number" inputmode="numeric" placeholder="ID da empresa" style="max-width:200px"><button class="btn pri" id="bt">Gerar fila desta empresa</button></div><pre id="tout" class="hint" style="white-space:pre-wrap"></pre></div>
+    <h2>Pendências de cadastro</h2><div class="hint" style="margin:-6px 0 8px">Empresas que ficam fora da fila até o cadastro ser corrigido no Bitrix (classe em branco, sem responsável…). Some da lista sozinha quando corrigir.</div><div id="pend" class="panel hint">Carregando…</div>
     <h2>Visitas excluídas</h2><div id="exc" class="panel hint">Carregando…</div>
     <h2>Auditoria</h2><div id="aud" class="hint">Carregando…</div>
     <h2>Ações</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b1">Sincronizar todas as empresas</button><button class="btn" id="b2">Rodar job diário agora</button></div><p class="hint" id="out"></p></div>`;
   $('#sv').onclick = async () => {
     const intervalos = {}; document.querySelectorAll('[data-i]').forEach(i => { const [g, k] = i.dataset.i.split('.'); (intervalos[g] ||= {})[k] = +i.value; });
     try {
-      await api('/api/config', { method: 'PUT', body: { visibilidade: (document.querySelector('[name=vis]:checked') || {}).value || 'app', cargosFila: [...document.querySelectorAll('[data-cf]:checked')].map(x => x.dataset.cf), ativo: $('#at').checked, intervalos, horaJob: +$('#hj').value, tarefaAtiva: $('#ta').checked, tarefaHorasUteis: +$('#th').value, atualizarProxima: $('#ap').checked, hierarquiaAuto: $('#ha').checked, respeitarBitrix: $('#rb').checked, motoresDatas: $('#md').value, verTudo: lVt, admins: lAd } });
+      await api('/api/config', { method: 'PUT', body: { visibilidade: (document.querySelector('[name=vis]:checked') || {}).value || 'app', cargosFila: [...document.querySelectorAll('[data-cf]:checked')].map(x => x.dataset.cf), ativo: $('#at').checked, intervalos, horaJob: +$('#hj').value, tarefaAtiva: $('#ta').checked, tarefaHorasUteis: +$('#th').value, atualizarProxima: $('#ap').checked, hierarquiaAuto: $('#ha').checked, respeitarBitrix: $('#rb').checked, removerSemClasse: $('#rsc').checked, feriadosMoveis: $('#fm').checked, feriadosExtras: $('#fe').value.split(/\s+/).filter(Boolean), avisosAtivo: $('#av').checked, linkApp: $('#la').value.trim(), motoresDatas: $('#md').value, verTudo: lVt, admins: lAd } });
       $('#out').textContent = 'Configuração salva.';
     } catch (e) { $('#er').textContent = e.message; $('#er').classList.add('on'); }
   };
@@ -1090,6 +1110,10 @@ async function cfg(d) {
     document.querySelectorAll('[data-rest]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/api/cards/${b.dataset.rest}/restaurar`, { method: 'POST', body: {} }); carregaExcluidas(); } catch (e) { b.disabled = false; alert(e.message); } });
   }).catch(e => { $('#exc').textContent = e.message; });
   carregaExcluidas();
+  api('/api/pendencias').then(({ pendencias }) => {
+    $('#pend').className = 'panel';
+    $('#pend').innerHTML = pendencias.length ? `<div class="hint" style="margin-bottom:6px"><b>${pendencias.length}</b> empresa(s) com pendência</div><div class="tw"><table><tr><th>Empresa</th><th>O que falta</th><th>Desde</th></tr>${pendencias.map(x => `<tr><td>${x.link ? `<a href="${esc(x.link)}" target="_top">${esc(x.nome)}</a>` : esc(x.nome)}</td><td>${x.itens.map(esc).join('<br>')}</td><td>${esc(String(x.desde || '').slice(0, 10).split('-').reverse().join('/'))}</td></tr>`).join('')}</table></div>` : '<span class="hint">Nenhuma pendência. 🎉</span>';
+  }).catch(e => { $('#pend').textContent = e.message; });
   api('/api/log').then(d => { $('#aud').innerHTML = auditoriaHTML(d); }).catch(e => { $('#aud').textContent = e.message; });
   $('#sa').onclick = async () => {
     const alcadas = {}; document.querySelectorAll('[data-al]').forEach(s => { if (!s.value) return; const [d, k] = s.dataset.al.split('.'); (alcadas[d] ||= {})[k] = +s.value; });

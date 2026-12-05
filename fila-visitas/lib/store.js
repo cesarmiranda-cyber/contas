@@ -36,8 +36,22 @@ function createStore(dir) {
     addHistorico(h) { d.historico.unshift({ at: new Date().toISOString(), ...h }); save(); },
     get historico() { return d.historico; },
     flush,
+    // Cópia diária do estado (gzip) em <pasta>/backup, guardando as últimas `manter`. Devolve o nome do arquivo criado (ou null se já existe).
+    backupDiario(hojeIso, manter = 14) {
+      try {
+        const bdir = path.join(dir, 'backup'), alvo = path.join(bdir, `state-${hojeIso}.json.gz`);
+        if (fs.existsSync(alvo)) return null;
+        fs.mkdirSync(bdir, { recursive: true }); flush();
+        const t = alvo + '.tmp'; fs.writeFileSync(t, require('zlib').gzipSync(fs.readFileSync(file))); fs.renameSync(t, alvo);
+        const todos = fs.readdirSync(bdir).filter(f => /^state-\d{4}-\d{2}-\d{2}\.json\.gz$/.test(f)).sort();
+        for (const f of todos.slice(0, Math.max(0, todos.length - manter))) fs.unlinkSync(path.join(bdir, f));
+        return path.basename(alvo);
+      } catch (e) { return { erro: e.message }; }
+    },
+    listaBackups() { try { return fs.readdirSync(path.join(dir, 'backup')).filter(f => f.endsWith('.json.gz')).sort().reverse().map(f => ({ arquivo: f, kb: Math.round(fs.statSync(path.join(dir, 'backup', f)).size / 1024) })); } catch { return []; } },
     log(tipo, msg, extra) { d.log.unshift({ at: new Date().toISOString(), tipo, msg, ...(extra || {}) }); d.log.length = Math.min(d.log.length, 1000); save(); },
     get logs() { return d.log; },
+    filtrarLogs(manter) { const n = d.log.length; d.log = d.log.filter(manter); if (d.log.length !== n) save(); return n - d.log.length; },
     addBloqueio(b) { d.bloqueios.unshift({ at: new Date().toISOString(), ...b }); d.bloqueios.length = Math.min(d.bloqueios.length, 500); save(); },
     get bloqueios() { return d.bloqueios; },
     job(k) { return d.jobs[k]; }, setJob(k, v) { d.jobs[k] = v; save(); },

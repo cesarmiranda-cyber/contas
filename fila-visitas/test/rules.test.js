@@ -66,3 +66,17 @@ test('primeira visita por classe: cai dentro do período da classe, em dia útil
   for (const k of Object.keys(datas)) for (const d of datas[k]) { const dow = new Date(d + 'T12:00:00Z').getUTCDay(); assert.ok(dow !== 0 && dow !== 6); assert.ok(d >= '2026-11-23'); }
   assert.equal(R.primeiraVisitaClasse(cfg, '2026-11-16', 'A', 0), '2026-11-23');
 });
+
+test('feriados móveis e extras entram nos dias úteis', () => {
+  const R2 = require('../lib/rules');
+  R2.setFeriados({ moveis: true, extras: [] });
+  assert.equal(R2.pascoa(2027), '2027-03-28');
+  assert.ok(R2.ehFeriado('2027-02-08') && R2.ehFeriado('2027-02-09'), 'Carnaval');
+  assert.ok(R2.ehFeriado('2027-03-26'), 'Sexta-feira Santa');
+  assert.ok(R2.ehFeriado('2027-05-27'), 'Corpus Christi');
+  assert.ok(!R2.diasUteis('2027-02-08', 2).length, 'segunda e terça de Carnaval não são úteis');
+  R2.setFeriados({ moveis: false, extras: ['2027-02-10', '07-26'] });
+  assert.ok(!R2.ehFeriado('2027-02-08'));
+  assert.ok(R2.ehFeriado('2027-02-10') && R2.ehFeriado('2031-07-26'));
+  R2.setFeriados({ moveis: true, extras: [] });
+});

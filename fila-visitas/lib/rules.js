@@ -33,7 +33,7 @@ const DEFAULT_CONFIG = {
   admins: [],                  // ids que podem corrigir registros de visita
   mapaManual: {},              // sobrescritas do mapeamento de campos
   sweepSegundos: 30,
-  removerSemClasse: true,      // classe (A, B, C ou Estratégicos) em branco no cadastro = cliente sem visitas: o card aberto sai da fila sozinho
+  removerSemClasse: true, feriadosMoveis: true, feriadosExtras: [],      // classe (A, B, C ou Estratégicos) em branco no cadastro = cliente sem visitas: o card aberto sai da fila sozinho
   supervisoresDepts: [],       // departamentos cujos chefes aparecem como supervisor na Gestão (vazio = todos os chefes de departamento)
   supervisoresExtras: [],      // usuários que também aparecem como supervisor (além dos chefes de departamento)
   motivosNaoRealizada: ['Cliente adiou ou cancelou', 'Cliente indisponível / sem agenda', 'Vendedor sem tempo / agenda cheia', 'Vendedor de férias, afastado ou desligado', 'Cliente não responde ao contato', 'Visita feita mas não registrada', 'Cadastro incorreto (empresa ou contato)', 'Outro'],
@@ -65,9 +65,30 @@ function primeiraVisitaData(hojeIso, n = 0) {
 }
 // Dias úteis (seg-sex, sem os feriados nacionais fixos) de `inicioIso` até `inicioIso + janela - 1`.
 const FERIADOS_FIXOS = new Set(['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25']);
+// Feriados que mudam de data a cada ano (Carnaval segunda e terça, Sexta-feira Santa, Corpus Christi) a partir da Páscoa, mais os que a empresa cadastrar
+// (AAAA-MM-DD vale só naquele dia; MM-DD vale todo ano — ex.: feriado municipal).
+function pascoa(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}
+const feriadosMoveisDe = ano => { const p = pascoa(ano); return new Set([addDays(p, -48), addDays(p, -47), addDays(p, -2), addDays(p, 60)]); };
+const _moveis = new Map();
+let _usaMoveis = true, _extras = new Set();
+function setFeriados({ moveis = true, extras = [] } = {}) {
+  _usaMoveis = moveis !== false;
+  _extras = new Set((extras || []).map(x => String(x).trim()).filter(x => /^(\d{4}-)?\d{2}-\d{2}$/.test(x)));
+}
+function ehFeriado(iso) {
+  if (FERIADOS_FIXOS.has(iso.slice(5)) || _extras.has(iso) || _extras.has(iso.slice(5))) return true;
+  if (!_usaMoveis) return false;
+  const ano = +iso.slice(0, 4); if (!_moveis.has(ano)) _moveis.set(ano, feriadosMoveisDe(ano));
+  return _moveis.get(ano).has(iso);
+}
 function diasUteis(inicioIso, janela) {
   const out = [];
-  for (let i = 0; i < janela; i++) { const d = addDays(inicioIso, i), dow = new Date(d + 'T12:00:00Z').getUTCDay(); if (dow !== 0 && dow !== 6 && !FERIADOS_FIXOS.has(d.slice(5))) out.push(d); }
+  for (let i = 0; i < janela; i++) { const d = addDays(inicioIso, i), dow = new Date(d + 'T12:00:00Z').getUTCDay(); if (dow !== 0 && dow !== 6 && !ehFeriado(d)) out.push(d); }
   return out;
 }
 // Primeira visita de empresa nova (sem Última visita): dentro do período da classe (A 30, B 60, C 90 dias), a partir da segunda-feira
@@ -167,6 +188,6 @@ const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLow
 const chaveFila = (empresaId, seg, cargo) => `${empresaId}|${norm(seg)}|${norm(cargo)}`;
 
 module.exports = {
-  primeiraVisitaData, primeiraVisitaClasse, primeiraVisitaEstrategica, diasMarco, addMonths, classeDe, CLASSE_NOME, diasUteis, espalhar, SEGMENTOS, CARGOS, CLASSES, INTERVALOS, DEFAULT_CONFIG, todayBR, hourBR, parseBR, addDays, dayDiff, sameMonth, fmtBR, isoDate,
+  primeiraVisitaData, primeiraVisitaClasse, primeiraVisitaEstrategica, diasMarco, addMonths, classeDe, CLASSE_NOME, diasUteis, setFeriados, ehFeriado, pascoa, espalhar, SEGMENTOS, CARGOS, CLASSES, INTERVALOS, DEFAULT_CONFIG, todayBR, hourBR, parseBR, addDays, dayDiff, sameMonth, fmtBR, isoDate,
   mesLimite, ultimoDiaDoMes, brIso, intervalo, dataProgramada, antecipada, etapaPara, validarReprogramacao, prazoUtil, norm, chaveFila,
 };

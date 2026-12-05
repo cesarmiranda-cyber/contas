@@ -389,7 +389,14 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
       if (cfg.atualizarProxima && !semProxima) await gravarProxima(emp, seg).catch(e => store.log('aviso', `Próxima visita ${emp.nome}/${seg}: ${e.message}`));
     }
     store.setSnapEmpresa(id, snapNovo);
-    if (res.pendencias.length) store.log('pendencia', `Empresa ${emp.nome}: ${res.pendencias.join('; ')}`, { empresa: id });
+    // Pendências de cadastro: ficam numa lista própria (uma linha por empresa, some quando o cadastro é corrigido) e só vão ao log quando mudam.
+    { const pend = { ...(store.job('pendencias') || {}) }, ant = pend[id];
+      if (res.pendencias.length) {
+        const itens = res.pendencias.slice(), mudou = !ant || JSON.stringify(ant.itens) !== JSON.stringify(itens);
+        pend[id] = { id: +id, nome: emp.nome, itens, desde: ant ? ant.desde : new Date().toISOString(), em: new Date().toISOString() };
+        if (mudou) { store.setJob('pendencias', pend); store.log('pendencia', `Empresa ${emp.nome}: ${itens.join('; ')}`, { empresa: id }); }
+      } else if (ant) { delete pend[id]; store.setJob('pendencias', pend); }
+    }
     return res;
   }
   async function cardsAbertosDaEmpresa(id) {
@@ -444,6 +451,50 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     return r;
   }
 
+  // Aviso do dia (opcional, em Configurações): em dia útil, a partir das 07:30, cada vendedor recebe no Bitrix24 quantas visitas tem hoje e quantas estão
+  // atrasadas; cada supervisor recebe o resumo da equipe. Sem a permissão "im" no webhook o Bitrix recusa: registra uma vez e segue sem insistir.
+  async function avisosDoDia({ forcar = false } = {}) {
+    const cfg = store.config;
+    if (!cfg.avisosAtivo && !forcar) return { pulado: 'desligado' };
+    const h = hoje();
+    if (!forcar) {
+      if (store.job('avisos') === h) return { pulado: 'já enviado' };
+      const agora = clock(), dow = new Date(h + 'T12:00:00Z').getUTCDay(), hm = +agora.toLocaleString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }) * 60 + +agora.toLocaleString('en-GB', { timeZone: 'America/Sao_Paulo', minute: '2-digit' });
+      if (dow === 0 || dow === 6 || R.ehFeriado(h) || hm < 7 * 60 + 30) return { pulado: 'fora do horário' };
+    }
+    store.setJob('avisos', h);                                       // marca já: uma falha não repete a cada varredura
+    const cargosAtivos = new Set(['Vendedor', ...(cfg.cargosFila || [])]);
+    const por = new Map();                                           // vendedor -> { hoje: [empresas], atrasadas: [empresas] }
+    for (const it of await cardsAbertos()) {
+      const c = await dadosCard(it);
+      if (!c.responsavel || !c.data || !cargosAtivos.has(c.cargo)) continue;
+      const x = por.get(c.responsavel) || por.set(c.responsavel, { hoje: [], atrasadas: [] }).get(c.responsavel);
+      if (c.data === h) x.hoje.push(c.empresa); else if (c.data < h) x.atrasadas.push(c.empresa);
+    }
+    const lista = l => { const u = [...new Set(l)]; return u.slice(0, 5).join(' · ') + (u.length > 5 ? ` e mais ${u.length - 5}` : ''); };
+    const link = cfg.linkApp ? ` Abra: ${cfg.linkApp}` : '';
+    const res = { vendedores: 0, supervisores: 0, falhas: 0 };
+    const envia = async (uid, msg) => { try { await bitrix.call('im.notify.system.add', { USER_ID: uid, MESSAGE: msg }); return true; } catch (e) { res.falhas++; if (res.falhas === 1) store.log('aviso', `Aviso do dia não enviado (o webhook precisa da permissão "im"): ${e.message}`); return false; } };
+    for (const [uid, x] of por) {
+      if (!x.hoje.length && !x.atrasadas.length) continue;
+      const partes = [];
+      if (x.hoje.length) partes.push(`${x.hoje.length} visita(s) para hoje (${lista(x.hoje)})`);
+      if (x.atrasadas.length) partes.push(`${x.atrasadas.length} atrasada(s) (${lista(x.atrasadas)})`);
+      if (await envia(uid, `Bom dia! Você tem ${partes.join(' e ')}.${link}`)) res.vendedores++;
+      if (res.falhas >= 3) break;                                     // o Bitrix está recusando: não insiste com todo mundo
+    }
+    if (res.falhas < 3) for (const sup of await supervisoresDoBitrix().catch(() => [])) {
+      const time = await equipeDe(sup.id); let hojeN = 0, atrN = 0; const piores = [];
+      for (const [uid, x] of por) if (time.has(+uid) && +uid !== +sup.id) { hojeN += x.hoje.length; atrN += x.atrasadas.length; if (x.atrasadas.length) piores.push([uid, x.atrasadas.length]); }
+      if (!hojeN && !atrN) continue;
+      piores.sort((a, b) => b[1] - a[1]);
+      const nomes = await Promise.all(piores.slice(0, 3).map(async ([uid, n]) => `${await nomeUsuario(+uid)} (${n})`));
+      if (await envia(sup.id, `Resumo da equipe: ${hojeN} visita(s) hoje e ${atrN} atrasada(s).${nomes.length ? ` Mais atrasadas: ${nomes.join(', ')}.` : ''}${link}`)) res.supervisores++;
+      if (res.falhas >= 3) break;
+    }
+    store.log('job', `Avisos do dia: ${res.vendedores} vendedor(es), ${res.supervisores} supervisor(es)${res.falhas ? `, ${res.falhas} falha(s)` : ''}`);
+    return res;
+  }
   // ---------- formulário de registro: todos os campos do SPA 1032 ----------
   const TIPOS = { file: 'arquivo', string: 'texto', char: 'texto', integer: 'numero', double: 'numero', money: 'numero', date: 'data', datetime: 'datahora', boolean: 'sim_nao', enumeration: 'lista', employee: 'usuario', url: 'texto', address: 'texto' };
   // ---------- gestão: supervisor que acompanhou a visita ----------
@@ -1243,6 +1294,11 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     invalida();
     return res;
   }
+  // Cadastros com pendência (sem classe, sem responsável...): empresas que ficam fora da fila até alguém corrigir.
+  function listarPendencias() {
+    const base = (() => { try { return new URL(bitrix.base).origin; } catch { return ''; } })();
+    return Object.values(store.job('pendencias') || {}).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(p => ({ ...p, link: base ? `${base}/crm/company/details/${p.id}/` : '' }));
+  }
   // Rede de segurança: confere de hora em hora as empresas que ainda têm card aberto e sincroniza as que ficaram sem classe.
   async function reconciliarSemClasse() {
     if (store.config.removerSemClasse === false) return { empresas: 0, removidos: 0 };
@@ -1820,6 +1876,6 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     return (r.result?.items || []).slice(0, limit).map(i => ({ id: +i.id, titulo: i.title, responsavel: +i.assignedById, em: i.createdTime }));
   }
 
-  return { campos, lerEmpresa, dadosCard, marcarNaoRealizada, informarMotivo, camposVisita, formEdicao, editarRegistro, supervisoresDoBitrix, sincronizarEmpresa, sincronizarTodas, jobDiario, registrarVisita, reprogramar, corrigirVisita, varrer, listarVisitas, usuarios, departamentos, reconciliarCadastros, listarVisitasPag, encerrarNaoRealizadas, tarefasAbertas, migrarFinalizadas, reconciliarVisitas, historicoVisivel, podeVerCard, podeConfigurar, podeDashboard, acessoRestrito, dashboardDados, registroVisita, verComo, aquecer, previaNovoCiclo, limparAbertas, novoCiclo, reconciliarSemClasse, podeExcluir, excluirCard, restaurarCard, gerarProximaDeExcluida, listarExcluidos, ajustarDatasIniciais, definirParticipantes, listaRamos, visitasRegistradas, isAdmin, nomeUsuario, lerCard, guardarVisitas, guardarCards, cardsAbertos };
+  return { campos, lerEmpresa, dadosCard, marcarNaoRealizada, informarMotivo, camposVisita, formEdicao, editarRegistro, supervisoresDoBitrix, sincronizarEmpresa, sincronizarTodas, jobDiario, registrarVisita, reprogramar, corrigirVisita, varrer, listarVisitas, usuarios, departamentos, reconciliarCadastros, listarVisitasPag, encerrarNaoRealizadas, tarefasAbertas, migrarFinalizadas, reconciliarVisitas, historicoVisivel, podeVerCard, podeConfigurar, podeDashboard, acessoRestrito, dashboardDados, registroVisita, verComo, aquecer, previaNovoCiclo, avisosDoDia, listarPendencias, limparAbertas, novoCiclo, reconciliarSemClasse, podeExcluir, excluirCard, restaurarCard, gerarProximaDeExcluida, listarExcluidos, ajustarDatasIniciais, definirParticipantes, listaRamos, visitasRegistradas, isAdmin, nomeUsuario, lerCard, guardarVisitas, guardarCards, cardsAbertos };
 }
 module.exports = { createService };

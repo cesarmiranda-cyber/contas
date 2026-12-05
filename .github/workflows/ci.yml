@@ -1,0 +1,26 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fila-visitas
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Sintaxe de todos os arquivos
+        run: |
+          for f in server.js lib/*.js; do node --check "$f"; done
+          python3 - <<'PY'
+          import re
+          h = open('public/index.html', encoding='utf-8').read()
+          open('/tmp/ui.js', 'w', encoding='utf-8').write(h[h.rfind('<script>') + 8:h.rfind('</script>')])
+          PY
+          node --check /tmp/ui.js
+      - name: Testes
+        run: npm test
