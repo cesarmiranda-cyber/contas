@@ -103,7 +103,7 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
   deals[0].STAGE_SEMANTIC_ID = 'F'; await l.runSync(); assert.equal(w.store.lic.licencas[0].status, 'cancelada');
   deals[0].STAGE_SEMANTIC_ID = 'S'; await l.runSync(); assert.equal(w.store.lic.licencas[0].status, 'ativa');
   // card apagado
-  deals.splice(0, 1); r = await l.runSync(); assert.equal(r.removidas, 1);
+  deals.splice(0, 1); r = await l.runSync(); assert.equal(r.limpas, 1);
 });
 test('sync: licença criada no app cria o card no funil configurado', async () => {
   const w = world([]); const deals = []; const bitrix = fakeBitrix(deals);
@@ -181,12 +181,23 @@ test('limpar licenças de cards fora do funil: remove só as sem lançamentos', 
   const l = createLicencas({ store: w.store, bitrix: fakeBitrix(deals), svc: w.svc });
   const map = { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' };
   l.sync.salvar({ ativo: true, categoria: '54', map }); await l.runSync();           // importou o card do funil errado
-  l.sync.salvar({ categoria: '0' }); await l.runSync();
-  assert.equal(w.store.lic.licencas.length, 2);
   w.store.lic.licencas.find(x => x.dealId === 9).lanc.cobranca = [77];               // este tem cobrança: deve ficar
+  l.sync.salvar({ categoria: '0' }); const rr = await l.runSync();
+  assert.equal(w.store.lic.licencas.length, 2);
+  assert.equal(rr.removidas, 1);
   w.store.lic.licencas.push({ ...JSON.parse(JSON.stringify(w.store.lic.licencas[0])), id: 'Lx', dealId: 55 });
   const p = await l.handle('POST', { pathname: '/api/lic/sync/limpar' }, async () => ({ dryRun: true }));
   assert.equal(p.orfas, 2); assert.equal(p.removiveis, 1); assert.equal(w.store.lic.licencas.length, 3);
   const r = await l.handle('POST', { pathname: '/api/lic/sync/limpar' }, async () => ({ dryRun: false }));
   assert.equal(r.removidas, 1); assert.deepEqual(w.store.lic.licencas.map(x => x.dealId).sort(), [1, 9]);
+});
+
+test('sync remove sozinha licenças de cards fora do funil (sem lançamentos) quando o funil muda', async () => {
+  const w = world([]);
+  const deals = [{ ID: '1', TITLE: 'A', CATEGORY_ID: '0', COMPANY_ID: '10', STAGE_ID: 'NEW', OPPORTUNITY: '10', CLOSEDATE: '2027-01-01' }, { ID: '9', TITLE: 'Apps', CATEGORY_ID: '54', COMPANY_ID: '11', STAGE_ID: 'NEW', OPPORTUNITY: '20', CLOSEDATE: '2027-01-02' }];
+  const l = createLicencas({ store: w.store, bitrix: fakeBitrix(deals), svc: w.svc });
+  const map = { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' };
+  l.sync.salvar({ ativo: true, categoria: '54', map }); await l.runSync(); assert.equal(w.store.lic.licencas.length, 1);
+  l.sync.salvar({ categoria: '0' }); const r = await l.runSync();
+  assert.equal(r.limpas, 1); assert.deepEqual(w.store.lic.licencas.map(x => x.dealId), [1]);
 });
