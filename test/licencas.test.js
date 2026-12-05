@@ -139,3 +139,26 @@ test('sync de apps: agrupa cards por empresa, 3 vias em preço, encerra item per
   assert.equal(l.listar().assinaturas.find(a => a.syncKey === 'C10').mensal, 45);
   assert.equal(l.planoFaturamento('2026-12').receber.find(x => x.assinaturaId === ac.id).total, 45);
 });
+
+test('catálogo: preço do site, regra de custo Manda4 × valor do cliente e planos editáveis', async () => {
+  const w = await pronto(); const l = createLicencas({ store: w.store, bitrix: {}, svc: w.svc });
+  const c = l.listar().catalogo; assert.ok(c.planos.length >= 30);
+  assert.deepEqual((await l.precificar({ planoId: 'professional', periodo: 'mensal' })).tabela, 1599);
+  const a = await l.precificar({ planoId: 'standard-vibeplus', periodo: 'anual' }); assert.equal(a.tabela, 7920); assert.equal(a.meses, 12);
+  await l.salvarCatalogo({ regras: { descontoParceiroPct: 20, markupPct: 10 } });
+  const b = await l.precificar({ planoId: 'basic', periodo: 'anual' }); assert.equal(b.tabela, 3348); assert.equal(b.custo, 2678.4); assert.equal(b.valor, 3682.8);
+  await assert.rejects(() => l.salvarCatalogo({ regras: { descontoParceiroPct: 120, markupPct: 0 } }), /Desconto/);
+  await assert.rejects(() => l.precificar({ planoId: 'nao-existe' }), /Plano/);
+});
+test('vincular cobranças já existentes (Asaas) à licença: controle de recebimento, sem duplicar em outra licença', async () => {
+  const w = await pronto(); const l = createLicencas({ store: w.store, bitrix: { call: async () => ({ result: [] }) }, svc: w.svc });
+  const g = await w.svc.gerar({ titulo: 'Bitrix Pro — Acme', total: 900, parcelas: 3, primeiroVenc: R.addMonths(R.todayBR(), 1), tipo: 'PARCELADO', forma: 'PIX', doc: '11222333000181', companyId: 5 });
+  const a = await l.criarLicenca(lic), b = await l.criarLicenca({ ...lic, cliente: { ...cli, empresa: 'Outra' } });
+  const busca = await l.cobrancasParaVincular({ q: 'acme' }); assert.ok(busca.grupos.length >= 1);
+  const v = await l.vincularCobrancas(a.id, { ids: g.ids.map(Number) });
+  assert.equal(v.financeiro.qtd, 3); assert.equal(v.financeiro.total, 900); assert.equal(v.financeiro.pagas, 0);
+  await assert.rejects(() => l.vincularCobrancas(b.id, { ids: [Number(g.ids[0])] }), /já está ligada/);
+  await assert.rejects(() => l.gerarCobranca(a.id), /já foi gerada/);
+  const d = await l.desvincularCobrancas(a.id, { ids: [Number(g.ids[0])] }); assert.equal(d.financeiro.qtd, 2);
+  await assert.rejects(() => l.vincularCobrancas(a.id, { ids: [999999] }), /não encontrada/);
+});
