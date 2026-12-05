@@ -9,6 +9,11 @@ Em aberto → Próximo do vencimento → Atrasado → Pago / Cancelado.
 - **Gerar parcelas**: cria N deals (parcelado, à vista ou recorrente mensal) no funil.
 - Campos criados na deal: `UF_CRM_CR_*` (não usa os campos `ASAAS_*`/`M4A_*` do app já instalado).
 
+## Licenças Bitrix24 e assinaturas de apps (menu *Licenciamento*)
+- **Licenças Bitrix24**: cliente (empresa, CNPJ, telefone, e-mail, contato, URL do Bitrix24), vencimento da assinatura, valor pago ao Bitrix, valor/parcelas cobrados do cliente e comissões (% ou R$) para parceiros/funcionários. Botões: **Lançar pagamento Bitrix** (conta a pagar; já baixada se houver data de pagamento), **Gerar cobrança** (parcelas no Contas a receber, empresa criada no Bitrix se não existir; o Asaas emite a cobrança na sincronização) e **Lançar comissões** (contas a pagar). Cada lançamento é feito uma única vez.
+- **Assinaturas de apps** (mensal): catálogo de *Serviços / apps* (parceiro, custo e preço por unidade) e assinaturas por cliente com vários serviços/quantidades e dia de cobrança próprio. **Fechar mês** gera, por competência e sem duplicar: 1 cobrança por cliente (serviços somados), 1 conta a pagar por parceiro (todos os clientes somados, com o detalhe na observação) e as comissões.
+- Cadastros ficam em `DATA_DIR/state.json` (`lic`); código em `lib/licencas.js`, telas em `public/licencas.js`.
+
 ## Contas a pagar, parceiros e repasses
 - **Parceiros/fornecedores** são empresas do Bitrix (tipo Parceiro/Fornecedor) com campos próprios (`UF_CRM_PAR_*`): walletId do Asaas, regra padrão (% ou R$), base (bruto/líquido), prazo de repasse, chave Pix e dados bancários.
 - **Contas a pagar** vivem no funil **Contas a Pagar** (criado pelo app): Aguardando recebimento → A pagar → Vence em breve → Atrasado → Pago/Cancelado (`UF_CRM_CP_*`).

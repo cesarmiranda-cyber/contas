@@ -12,6 +12,7 @@ const { createMailer } = require('./lib/mailer');
 const R = require('./lib/rules');
 const G = require('./lib/gestao');
 const { createAcl } = require('./lib/acl');
+const { createLicencas } = require('./lib/licencas');
 
 // .env opcional (a plataforma de deploy já injeta as variáveis no processo).
 try {
@@ -30,6 +31,7 @@ const bitrix = createBitrix('');
 const asaas = createAsaas({});
 const mailer = createMailer({ secrets });
 const svc = createService({ bitrix, asaas, store, mailer });
+const lic = createLicencas({ store, bitrix, svc });
 const acl = createAcl({ store, bitrix, parceiros: () => svc.pagar.parceiros() });
 const settings = createSettingsApi({ secrets, asaas, bitrix, store, svc, mailer });
 settings.apply(); // credenciais do painel (se houver) ou das variáveis de ambiente
@@ -209,6 +211,10 @@ const server = http.createServer(async (req, res) => {
     if (mpc && req.method === 'GET') {
       const pid = user.papel === 'admin' ? +u.searchParams.get('parceiro') : user.parceiroId;
       return send(res, 200, await svc.pagar.detalhePortal(mpc[1], pid));
+    }
+    if (u.pathname === '/api/lic' || u.pathname.startsWith('/api/lic/')) {
+      const r = await lic.handle(req.method, u, () => readBody(req));
+      if (r !== undefined) return send(res, 200, r);
     }
     if (req.method === 'DELETE' && routes[key]) return send(res, 200, await routes[key](u, {}));
     if (routes[key]) return send(res, 200, await routes[key](u, ['POST', 'PUT'].includes(req.method) ? await readBody(req) : {}));
