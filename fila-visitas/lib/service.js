@@ -1477,7 +1477,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
   async function enxergaTudo(uid) {
     const c = store.config;
     if ((c.admins || []).map(Number).includes(+uid) || (c.verTudo || []).map(Number).includes(+uid)) return true;
-    try { const deps = (await bitrix.call('department.get', {})).result || []; return deps.some(d => !+d.PARENT && +d.UF_HEAD === +uid); } catch { return false; }
+    try { const deps = await departamentosCurto(); return deps.some(d => !+d.PARENT && +d.UF_HEAD === +uid); } catch { return false; }
   }
   // escopo 'auto': vendedor vê os seus; supervisor/coordenador/gerente veem a equipe (quem aparece acima do vendedor na empresa
   // ou chefia o departamento do responsável); diretoria/administração vê tudo.
@@ -1542,7 +1542,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const { map } = await campos();
     const permitidos = await permitidosBitrix(bearer, F.ETYPE.fila);
     const todos = escopo === 'todas' || (escopo === 'auto' && (modoBitrix(permitidos) || await enxergaTudo(uid)));
-    const time = escopo === 'auto' && !todos ? await memo(`equipe:${uid}`, 60e3, () => equipeDe(uid)) : new Set([+uid]);
+    const time = escopo === 'auto' && !todos ? await equipeDe(uid) : new Set([+uid]);
     const abertosL = await memoSWR('cards-abertos', 15e3, () => cardsAbertos());
     const fechadosL = await memoSWR('cards-fechados', 60e3, () => {
       const desde = R.brIso(new Date(Date.now() - 120 * 864e5));
@@ -1768,10 +1768,13 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const time = await equipeDe(uid);
     return todos.filter(h => time.has(+h.autor) || time.has(+h.responsavel));
   }
-  async function equipeDe(uid) {
+  // Estrutura e equipe mudam pouco: ficam em cache por 2 min (a tela não consulta o Bitrix a cada clique).
+  const departamentosCurto = () => memoSWR('deps', 120e3, async () => (await bitrix.call('department.get', {})).result || []);
+  const equipeDe = uid => memoSWR(`equipeDe:${uid}`, 120e3, () => equipeDeBruto(uid));
+  async function equipeDeBruto(uid) {
     const ids = new Set([+uid]);
     try {
-      const deps = (await bitrix.call('department.get', {})).result || [];
+      const deps = await departamentosCurto();
       const filhos = id => deps.filter(d => +d.PARENT === +id).map(d => +d.ID);
       const alvo = []; const pilha = deps.filter(d => +d.UF_HEAD === +uid).map(d => +d.ID);
       while (pilha.length) { const x = pilha.pop(); alvo.push(x); pilha.push(...filhos(x)); }
