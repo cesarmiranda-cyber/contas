@@ -68,6 +68,7 @@ function fakeBitrix(deals) {
         case 'crm.dealcategory.list': return { result: [] };
         case 'crm.status.list': return { result: [{ STATUS_ID: 'NEW', NAME: 'Novo' }, { STATUS_ID: 'LOSE', NAME: 'Perdido' }] };
         case 'crm.company.list': return { result: (p.filter?.ID || []).map(id => ({ ID: id, TITLE: 'Empresa ' + id, UF_CRM_CNPJ: '11.222.333/0001-81', EMAIL: [{ VALUE: 'e@x.com' }], PHONE: [{ VALUE: '1199' }] })) };
+        case 'crm.company.get': return { result: { ID: p.id, TITLE: 'Empresa ' + p.id, EMAIL: [{ ID: '1', VALUE: 'e@x.com' }], PHONE: [{ ID: '2', VALUE: '1199' }] } };
         case 'crm.contact.list': case 'crm.requisite.list': return { result: [] };
         case 'crm.deal.get': return { result: deals.find(d => d.ID == p.id) };
         case 'crm.deal.update': { const d = deals.find(x => x.ID == p.id); Object.assign(d, p.fields); return { result: true }; }
@@ -98,6 +99,11 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
   // app mudou → card muda (na hora, ao salvar)
   await l.editarLicenca(x.id, { valorCliente: 2000, custoBitrix: 950 });
   assert.equal(deals[0].OPPORTUNITY, 2000); assert.equal(deals[0].UF_CRM_CUSTO, '950|BRL');
+  // dados do cliente editados no app vão para a empresa do card e não voltam ao valor antigo
+  bitrix.calls.length = 0;
+  await l.editarLicenca(x.id, { cliente: { ...x.cliente, empresa: 'Acme Nova', telefone: '1188887777' } });
+  const up = bitrix.calls.find(c => c[0] === 'crm.company.update');
+  assert.ok(up && up[1].fields.TITLE === 'Acme Nova' && up[1].fields.PHONE[0].VALUE === '1188887777' && up[1].fields.PHONE[0].ID === '2');
   r = await l.runSync(); assert.equal(r.doApp, 0); assert.equal(r.doCard, 0);   // estável: nada a fazer
   // card perdido → licença cancelada; reaberto → volta
   deals[0].STAGE_SEMANTIC_ID = 'F'; await l.runSync(); assert.equal(w.store.lic.licencas[0].status, 'cancelada');
