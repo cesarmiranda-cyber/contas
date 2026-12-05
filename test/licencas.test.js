@@ -87,7 +87,7 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
   ];
   const bitrix = fakeBitrix(deals);
   const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
-  l.sync.salvar({ ativo: true, map: { custoBitrix: 'UF_CRM_CUSTO', urlBitrix: 'UF_CRM_URL' } });
+  l.sync.salvar({ ativo: true, map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: 'UF_CRM_CUSTO', urlBitrix: 'UF_CRM_URL' } });
   let r = await l.runSync();
   assert.equal(r.importadas, 1); assert.equal(w.store.lic.licencas.length, 1);
   let x = w.store.lic.licencas[0];
@@ -108,7 +108,7 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
 test('sync: licença criada no app cria o card no funil configurado', async () => {
   const w = world([]); const deals = []; const bitrix = fakeBitrix(deals);
   bitrix.call = (orig => async (m, p) => { if (m === 'crm.deal.add') { deals.push({ ID: '9', ...p.fields }); return { result: '9' }; } if (m === 'crm.company.list' && p.filter?.TITLE) return { result: [{ ID: '4' }] }; return orig(m, p); })(bitrix.call);
-  const l = createLicencas({ store: w.store, bitrix, svc: w.svc }); l.sync.salvar({ ativo: true, categoria: '0' });
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc }); l.sync.salvar({ ativo: true, categoria: '0', map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' } });
   const c = await l.criarLicenca(lic);
   assert.equal(c.avisoSync, ''); assert.equal(deals.length, 1); assert.equal(deals[0].CATEGORY_ID, '0'); assert.equal(deals[0].OPPORTUNITY, 1200); assert.equal(w.store.lic.licencas[0].dealId, 9);
 });

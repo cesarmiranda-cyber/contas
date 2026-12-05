@@ -54,7 +54,7 @@
   <dialog id="dSync" class="big"><form method="dialog"><h2>Sincronizar com o funil do Bitrix24</h2><p class="dlg-sub">Cada card do funil vira uma licença. Mudou no card → atualiza o app; mudou no app → atualiza o card (a cada ~3 min e ao salvar). Dados do cliente vêm da empresa do card.</p>
     <div class="dlg-scroll"><div class="r2"><div><label>Funil dos clientes</label><select id="syFunil"></select></div><div><label>Campo → informação da licença</label><span class="mini">Escolha qual campo do card guarda cada dado</span></div></div>
     <div id="syMap"></div>
-    <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label></div>
+    <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syVenc"> Importar só cards com vencimento preenchido</label></div>
     <div id="syUlt" class="mini" style="margin-top:10px"></div><div class="res" id="syRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="syClose">Fechar</button><button type="button" class="btn pri" id="syOk">Salvar e sincronizar agora</button></div></form></dialog>
   <dialog id="dServ" class="big"><form method="dialog"><h2>Serviços / apps dos parceiros</h2><p class="dlg-sub">Custo = o que pagamos ao parceiro por unidade/mês · Preço = o que cobramos do cliente (pode ser ajustado em cada assinatura).</p>
@@ -130,14 +130,14 @@
   function renderSync() {
     $('#syFunil').innerHTML = SY.funis.map(f => `<option value="${esc(f.id)}" ${f.id === SY.config.categoria ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
     $('#syMap').innerHTML = Object.keys(SY.atributos).map(a => `<div class="r2" style="margin-top:6px"><div><label style="margin:0">${esc(SY.rotulos[a])}</label></div><div><select data-sy="${a}"><option value="">— não sincronizar —</option>${SY.campos.filter(f => compat(f.tipo, SY.atributos[a]) || f.name === SY.config.map[a]).map(f => `<option value="${esc(f.name)}" ${f.name === SY.config.map[a] ? 'selected' : ''}>${esc(f.label)}${f.somenteLeitura ? ' (só leitura)' : ''}</option>`).join('')}</select></div></div>`).join('');
-    $('#syAtivo').checked = SY.config.ativo; $('#syPerd').checked = SY.config.incluirPerdidos;
-    const u = SY.ultimo; $('#syUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) no funil · ${u.importadas} importada(s) · ${u.doApp} atualizada(s) pelo card · ${u.doCard} enviada(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
+    $('#syAtivo').checked = SY.config.ativo; $('#syPerd').checked = SY.config.incluirPerdidos; $('#syVenc').checked = SY.config.soComVencimento;
+    const u = SY.ultimo; $('#syUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) no funil · ${u.importadas} importada(s)${u.ignorados ? ' · ' + u.ignorados + ' ignorado(s) sem vencimento' : ''} · ${u.doApp} atualizada(s) pelo card · ${u.doCard} enviada(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
   }
   $('#lcSync').onclick = async () => { try { SY = await api('GET', '/api/lic/sync'); if (SY.aviso) return toast(SY.aviso + ' Abra Configurações e informe o webhook.'); renderSync(); res('syRes', ''); $('#dSync').showModal(); } catch (x) { toast(x.message); } };
   $('#syClose').onclick = () => $('#dSync').close();
   $('#syOk').onclick = async e => {
     e.preventDefault(); const map = {}; document.querySelectorAll('[data-sy]').forEach(s => { map[s.dataset.sy] = s.value; });
-    try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, map }); const r = await api('POST', '/api/lic/sync/rodar', {});
+    try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, map }); const r = await api('POST', '/api/lic/sync/rodar', {});
       SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); } catch (x) { err('syRes')(x); }
   };
 
