@@ -629,6 +629,7 @@ async function telaCfg() {
     <h4 style="margin:14px 0 4px">Fila (SPA de cards)</h4><div class="row2">${[['data', 'Data programada'], ['vendedor', 'Vendedor (vazio = responsável do card)'], ['segmento', 'Segmento'], ['classe', 'Classe'], ['cargo', 'Cargo']].map(([k, t]) => `<label class="f"><span>${t} · detectado: <b>${esc(info.fila[k] || 'não encontrado')}</b></span><select data-mapa="${k}"><option value="">(automático)</option>${info.disponiveis.map(d => `<option value="${esc(d.key)}" ${info.mapa[k] === d.key ? 'selected' : ''}>${esc(d.label)} · ${esc(d.key)}${d.type ? ' (' + esc(d.type) + ')' : ''}</option>`).join('')}</select></label>`).join('')}</div>
     <h4 style="margin:14px 0 4px">Registro de visita (SPA de registros)</h4><div class="row2">${[['data', 'Data/hora da visita'], ['fatos', 'Fatos e dados'], ['interesses', 'Interesses'], ['sentimentos', 'Sentimentos'], ['valores', 'Valores'], ['populacao', 'População de motores'], ['regime', 'Regime de trabalho'], ['oportunidades', 'Oportunidades futuras'], ['antecipada', 'Reunião antecipada'], ['resultado', 'Resultado / observações'], ['acompanhamento', 'Acompanhamento'], ['anexos', 'Anexos'], ['supervisor', 'Supervisor que acompanhou'], ['idFila', 'ID Fila (liga ao card)'], ['segmento', 'Segmento']].map(([k, t]) => `<label class="f"><span>${t} · detectado: <b>${esc(info.visitaDetectada[k] || 'não encontrado')}</b></span><select data-mapav="${k}"><option value="">(automático)</option>${info.disponiveisVisita.map(d => `<option value="${esc(d.key)}" ${info.mapaVisita[k] === d.key ? 'selected' : ''}>${esc(d.label)} · ${esc(d.key)}${d.type ? ' (' + esc(d.type) + ')' : ''}</option>`).join('')}</select></label>`).join('')}</div>
     <div class="foot" style="margin:12px 0 0;padding:0;background:none;border:0;position:static"><button class="btn pri" id="c_mapa">Salvar mapeamento</button></div></div>` : ''}
+  ${S.eu.webhook && S.eu.podeExcluir ? `<div class="sec"><h3>Visitas excluídas</h3><div class="mut">Cards que foram para Removido pelo botão Excluir. Dá para restaurar.</div><div class="acoes" style="border:0;padding:0;margin:10px 0"><button class="btn" id="b_excl">Ver visitas excluídas</button></div></div>` : ''}
   ${S.eu.webhook ? `<div class="sec" id="sec_diag"><h3>Diagnóstico das datas de visita (cadastro das empresas)</h3><div class="mut">Somente leitura. Mostra, por segmento, quantas empresas têm vendedor, classe, última e próxima visita, e qual intervalo existe de fato entre as duas datas (a regra que a automação atual aplica).</div>
     <div class="acoes" style="border:0;padding:0;margin:10px 0"><button class="btn" id="c_diag">Rodar diagnóstico</button><button class="btn pri" id="c_ultima">Cadastrar Última visita (lista)</button></div><div id="diag_out"></div></div>` : ''}
   ${S.eu.webhook ? `<div class="sec" id="sec_aud"><h3>Auditoria do processo (fila → registro → próxima visita)</h3>
@@ -696,6 +697,7 @@ async function telaCfg() {
       finally { if (vivo()) b.disabled = false; }
     };
     $('#c_diag').onclick = () => rodarDiag(false);
+    if ($('#b_excl')) $('#b_excl').onclick = telaExcluidos;
     $('#c_ultima').onclick = abrirUltimas;
     api('/api/jobs/diagnostico').then(j => { if (!vivo() || S.irDiag) return; if (j.status === 'concluido') mostra(j.resultado, j.fim); else if (j.status === 'rodando') rodarDiag(true); }).catch(() => {});
     if (S.irDiag) { S.irDiag = false; $('#sec_diag').scrollIntoView(); rodarDiag(false); }
@@ -769,5 +771,11 @@ async function telaCfg() {
 
 (async () => {
   try { S.eu = await api('/api/eu'); } catch (e) { $('#app').innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`; return; }
+  // ?so=cfg: usado pela aba Configurações da tela principal (fv.html), que embute este painel num quadro, sem cabeçalho nem abas.
+  if (new URLSearchParams(location.search).get('so') === 'cfg') {
+    document.body.classList.add('so-cfg');
+    if (!S.eu.config) { $('#app').innerHTML = '<div class="aviso erro">Somente quem tem acesso à configuração pode ver esta tela.</div>'; return; }
+    S.aba = 'cfg';
+  }
   tabs(); render();
 })();

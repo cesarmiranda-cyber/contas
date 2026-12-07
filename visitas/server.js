@@ -96,6 +96,13 @@ const ids = v => (Array.isArray(v) ? v.map(String).filter(x => /^\d{1,12}$/.test
 
 const routes = {
   'GET /api/eu': async (u, b, user) => ({ veTudo: await svc.veTudo(user), acesso: await svc.temAcesso(user).catch(() => true), id: user.id, nome: user.nome, papel: user.papel, config: user.config, podeExcluir: svc.podeExcluir(user), hoje: svc.hoje(), webhook: bitrix.enabled, portal: (() => { try { return new URL(bitrix.base).origin; } catch { return ''; } })(), ativo: store.ativo }),
+  // ---- Interface "Registro de Visitas" (public/fv.html): mesmos dados do app, nos formatos que ela espera ----
+  'GET /api/fv/eu': async (u, b, user) => ({ verificado: true, uid: +user.id, id: user.id, nome: user.nome, admin: !!user.config, podeConfig: !!user.config, podeDashboard: true, podeExcluir: svc.podeExcluir(user), veTudo: await svc.veTudo(user),
+    acesso: await svc.temAcesso(user).catch(() => true), webhook: bitrix.enabled, portal: svc.portal(), hoje: svc.hoje(), ativo: store.ativo }),
+  'GET /api/fv/usuarios': async () => { exigeBitrix(); return svc.usuariosFv(); },
+  'GET /api/fv/visitas': async (u, b, user) => { exigeBitrix(); return svc.listarFv(user, Object.fromEntries(u.searchParams)); },
+  'GET /api/fv/historico': async (u, b, user) => { exigeBitrix(); return svc.historicoFv(user); },
+  'GET /api/fv/dashboard': async (u, b, user) => { exigeBitrix(); return svc.dashboardFv(user, Object.fromEntries(u.searchParams)); },
   'GET /api/config': async (u, b, user) => { exigeConfig(user); return { config: store.config, webhook: bitrix.enabled, motivosPadrao: R.MOTIVOS }; },
   'PUT /api/config': async (u, body, user) => {
     exigeConfig(user);
@@ -144,10 +151,17 @@ const routes = {
 const cardRoutes = {
   form: (id, b, user) => svc.formCard(id, user), registro: (id, b, user) => svc.registroDoCard(id, user),
   registrar: (id, b, user) => svc.registrar(id, b, user), reprogramar: (id, b, user) => svc.reprogramar(id, b, user), reverter: (id, b, user) => svc.reverter(id, user),
-  participantes: (id, b, user) => svc.participantes(id, b.contatos, user), excluir: (id, b, user) => svc.excluir(id, { gerarProxima: b.gerarProxima !== false }, user),
+  participantes: (id, b, user) => svc.participantes(id, b.ids, user), excluir: (id, b, user) => svc.excluir(id, { gerarProxima: b.gerarProxima !== false }, user),
   restaurar: (id, b, user) => svc.restaurar(id, user), proxima: (id, b, user) => svc.proxima(id, user), 'nao-realizada': (id, b, user) => svc.naoRealizada(id, b, user),
 };
 
+// Ações da interface fv sobre um card (mesmas regras de negócio das rotas /api/cards, com as respostas no formato dela).
+const fvCardRoutes = {
+  reprogramar: (id, b, user) => svc.reprogramar(id, { data: b.nova, motivo: b.motivo }, user),
+  participantes: (id, b, user) => svc.participantes(id, b.ids, user),
+  excluir: async (id, b, user) => { const r = await svc.excluir(id, { gerarProxima: b.gerarProxima !== false }, user); return { ...r, proxima: b.gerarProxima === false ? null : { criada: !!r.proximoCard, motivo: r.proximoCard ? '' : 'a empresa/linha está sem classe ou sem responsável' } }; },
+  'nao-realizada': (id, b, user) => svc.naoRealizada(id, b, user), motivo: (id, b, user) => svc.informarMotivo(id, b, user), registro: (id, b, user) => svc.registroFv(id, user),
+};
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = http.createServer(async (req, res) => {
   let u;
@@ -159,7 +173,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname.startsWith('/api/')) {
       const user = usuario(req.headers);
       if (!user) throw bad(401, 'Não consegui identificar seu usuário. Abra o app pelo Bitrix24.');
-      if (u.pathname !== '/api/eu' && !(await svc.temAcesso(user))) throw bad(403, 'Seu departamento não tem acesso a este app. Peça a um administrador.');
+      if (u.pathname !== '/api/eu' && u.pathname !== '/api/fv/eu' && !(await svc.temAcesso(user))) throw bad(403, 'Seu departamento não tem acesso a este app. Peça a um administrador.');
       const w = ['POST', 'PUT', 'DELETE'].includes(req.method);
       limite(user, w);
       if (routes[key]) return send(res, 200, await routes[key](u, w ? await readBody(req) : {}, user));
@@ -171,13 +185,15 @@ const server = http.createServer(async (req, res) => {
         const big = m[2] === 'registrar';
         return send(res, 200, await cardRoutes[m[2]](+m[1], w ? await readBody(req, big ? 30e6 : 1e6) : {}, user));
       }
+      m = u.pathname.match(/^\/api\/fv\/cards\/(\d+)\/([a-z-]+)$/);
+      if (m && fvCardRoutes[m[2]]) { exigeBitrix(); return send(res, 200, await fvCardRoutes[m[2]](+m[1], w ? await readBody(req) : {}, user)); }
       m = u.pathname.match(/^\/api\/registros\/(\d+)\/editar$/);
       if (m && req.method === 'POST') { exigeBitrix(); return send(res, 200, await svc.editarRegistro(+m[1], await readBody(req, 30e6), user)); }
       throw bad(404, 'Rota não encontrada.');
     }
     if (req.method === 'GET') {
       const pub = path.join(__dirname, 'public');
-      const f = path.join(pub, u.pathname === '/' ? 'index.html' : path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ''));
+      const f = path.join(pub, u.pathname === '/' ? 'fv.html' : path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ''));
       if (f.startsWith(pub + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) {
         const e = estatico(f), h = { ...SEC, 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: e.etag, Vary: 'Accept-Encoding' };
         if (req.headers['if-none-match'] === e.etag) { res.writeHead(304, h); return res.end(); }

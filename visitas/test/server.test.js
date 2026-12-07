@@ -30,3 +30,11 @@ test('segurança: busca de usuários e nomes só para quem configura; limite de 
   assert.equal(last, 429);
 });
 test('a regra "só com Última visita" vem ligada por padrão', () => { assert.equal(require('../lib/rules').DEFAULT_CONFIG.exigirUltimaVisita, true); });
+test('/api/fv: exige usuário, identifica o usuário e rejeita rotas inexistentes', async () => {
+  assert.equal((await fetch(base + '/api/fv/visitas')).status, 401);
+  const h = { 'x-vibe-user-id': '5', 'x-vibe-user-role': 'USER' };
+  const eu = await (await fetch(base + '/api/fv/eu', { headers: h })).json(); assert.equal(eu.uid, 5); assert.equal(eu.podeConfig, false); assert.equal(eu.webhook, false);
+  assert.equal((await fetch(base + '/api/fv/visitas', { headers: h })).status, 503);          // sem webhook configurado
+  assert.equal((await fetch(base + '/api/fv/cards/1/inexistente', { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: '{}' })).status, 404);
+  for (const f of ['/fv.js', '/fv.css', '/legado.html']) assert.equal((await fetch(base + f)).status, 200, f);
+});

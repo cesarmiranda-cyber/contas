@@ -6,7 +6,7 @@ const { DEFAULT_CONFIG } = require('./rules');
 function createStore(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, 'state.json');
-  let d = { config: {}, historico: [], log: [], tarefas: {}, snaps: {}, trocas: {}, excluidos: {}, admitidos: [], removidos: [] };
+  let d = { config: {}, historico: [], log: [], tarefas: {}, snaps: {}, trocas: {}, participantes: {}, excluidos: {}, admitidos: [], removidos: [] };
   try { d = { ...d, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; }
   catch (e) { if (e.code !== 'ENOENT') { try { fs.renameSync(file, `${file}.corrompido-${Date.now()}`); } catch { /* sem permissão */ } } }
   d.config = { ...DEFAULT_CONFIG, ...d.config };
@@ -29,6 +29,8 @@ function createStore(dir) {
     setSnap(cardId, v) { if (v) d.snaps[cardId] = v; else delete d.snaps[cardId]; later(); },
     trocas(cardId) { return d.trocas[cardId] || []; },
     addTroca(cardId, t) { (d.trocas[cardId] ||= []).push(t); later(); },
+    participantes(cardId) { return (d.participantes || {})[cardId] || []; },
+    setParticipantes(cardId, ids) { d.participantes ||= {}; if (ids && ids.length) d.participantes[cardId] = ids.map(String); else delete d.participantes[cardId]; flush(); },
     get ativo() { return !!d.config.ativo; },
     admitir(ids) { let n = 0; for (const i of ids) { if (!admitidos.has(String(i))) { admitidos.add(String(i)); n++; } } d.admitidos = [...admitidos]; flush(); return n; },
     admitido: id => admitidos.has(String(id)),

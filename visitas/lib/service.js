@@ -227,12 +227,12 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     return {
       id: +it.id, titulo: it.title, empresaId: +it.companyId || 0, etapa, etapaNome: m.etapaNomes?.[it.stageId] || '', vendedorId: vendedorDe(m, it),
       segmento: lista('segmento'), cargo: lista('cargo') || 'Vendedor', classe: R.classeLetra(lista('classe')), data,
-      motivo: lista('motivo'), detalhe: txt(it[f.detalhe]), alcada: f.alcada ? lista('alcada') : '', criado: it.createdTime || '',
+      motivo: lista('motivo'), detalhe: txt(it[f.detalhe]), alcada: f.alcada ? lista('alcada') : '', criado: it.createdTime || '', atualizado: it.updatedTime || '',
     };
   }
   async function cardsTodos(m, extra = {}) {
     const f = m.fila;
-    const sel = ['id', 'title', 'companyId', 'stageId', 'assignedById', 'createdTime', ...['segmento', 'cargo', 'classe', 'data', 'motivo', 'detalhe', 'vendedor', 'alcada'].map(k => f[k]).filter(Boolean)];
+    const sel = ['id', 'title', 'companyId', 'stageId', 'assignedById', 'createdTime', 'updatedTime', ...['segmento', 'cargo', 'classe', 'data', 'motivo', 'detalhe', 'vendedor', 'alcada'].map(k => f[k]).filter(Boolean)];
     return (await bx.listAll('crm.item.list', { entityTypeId: ETYPE.fila, select: sel, filter: { categoryId: m.categoryId, ...extra }, order: { id: 'ASC' } })).map(i => paraCard(m, i));
   }
   const cardsC = m => cached('cards', 45000, () => cardsTodos(m), 600000);
@@ -379,7 +379,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
   // ---------- ações do vendedor ----------
   async function podeAgir(user, card) {
     const esc = await escopo(user);
-    if (esc && !esc.has(String(card.vendedorId))) throw fail(403, 'Este card não é seu nem da sua equipe.');
+    if (esc && !esc.has(String(card.vendedorId)) && !store.participantes(card.id).includes(String(user.id))) throw fail(403, 'Este card não é seu nem da sua equipe.');
   }
   async function carregar(id, user) {
     const m = await modelo(), card = await umCard(m, id);
@@ -531,10 +531,32 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const { m, card } = await carregar(id, user);
     return { ok: true, proximoCard: await gerarProximo(m, card, card.data && card.data > hoje() ? card.data : hoje()) };
   }
+  // Participantes: usuários que acompanham a visita. A visita continua sendo uma só (qualquer um registra, sem duplicar);
+  // quem é adicionado passa a enxergar o card mesmo sem ser o responsável.
   async function participantes(id, ids, user) {
-    const { card } = await carregar(id, user);
-    store.addTroca(id, { at: new Date().toISOString(), usuario: user.nome || String(user.id), contatos: A(ids).slice(0, 50).map(Number).filter(n => Number.isInteger(n) && n > 0) });
-    const m = await modelo(); void m; void card;
+    await carregar(id, user);
+    const lista = [...new Set(A(ids).map(String).filter(x => /^[1-9]\d{0,11}$/.test(x)))].slice(0, 50);
+    store.setParticipantes(id, lista);
+    store.log('participantes', `Participantes do card ${id} definidos por ${user.nome || user.id}: ${lista.length}`, { card: id });
+    invalidar('dash');
+    const nm = await nomes(lista);
+    return { ok: true, participantes: lista.map(i => ({ id: +i, nome: nm(i) })) };
+  }
+  // Informa (ou corrige) o motivo de um card que já está como Não realizada.
+  async function informarMotivo(id, { motivo, detalhe }, user) {
+    const { m, card } = await carregar(id, user);
+    motivo = txt(motivo).trim(); detalhe = limpa(detalhe, 2000).trim();
+    if (!motivo) throw fail(400, 'Informe o motivo da não realização.');
+    if (!cfg().motivosNaoRealizada.includes(motivo)) throw fail(400, 'Motivo inválido: escolha um da lista.');
+    if (/^outro/i.test(motivo) && !detalhe) throw fail(400, 'Para "Outro", descreva o motivo em Detalhes.');
+    if (card.etapa !== 'NAOREAL') throw fail(409, 'Esta visita não está como não realizada.');
+    const extra = {};
+    if (m.fila.motivo) extra[m.fila.motivo] = escreverLista(itensDe(m.filaFields, m.fila.motivo), motivo);
+    if (m.fila.detalhe) extra[m.fila.detalhe] = detalhe;
+    if (!Object.keys(extra).length) throw fail(422, 'O SPA da fila não tem os campos de motivo. Use "Preparar Bitrix" em Configurações.');
+    await atualizarCard(id, extra);
+    store.log('naoreal', `Motivo informado: ${card.titulo} (${motivo})`, { card: id });
+    invalidar('dash');
     return { ok: true };
   }
 
@@ -597,14 +619,14 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     if (!it) throw fail(404, 'Registro não encontrado.');
     const reg = paraRegistro(m, it), esc = await escopo(user);
     const card = reg.idFila ? await umCard(m, reg.idFila).catch(() => null) : null;
-    const pode = esc === null || (card ? esc.has(String(card.vendedorId)) : false) || reg.criadoPor === String(user.id);
+    const pode = esc === null || (card ? esc.has(String(card.vendedorId)) || store.participantes(card.id).includes(String(user.id)) : false) || reg.criadoPor === String(user.id);
     if (!pode) throw fail(403, 'Você não pode editar este registro.');
     if (!txt(b.fatos).trim()) throw fail(400, 'Preencha "Fatos e dados".');
     const f = camposVisita(m, b);
     if (A(b.contatos).length) f.contactIds = A(b.contatos).slice(0, 50).map(Number).filter(n => Number.isInteger(n) && n > 0);
     if (b.dataHora && /^\d{4}-\d{2}-\d{2}/.test(b.dataHora)) f[m.visita.data] = b.dataHora;
     await bx.call('crm.item.update', { entityTypeId: ETYPE.visita, id: vid, fields: f });
-    store.log('edicao', `Registro #${vid} editado por ${user.nome || user.id}`);
+    store.log('edicao', `Registro #${vid} editado por ${user.nome || user.id}`, { visita: vid, por: user.nome || String(user.id) });
     invalidar('regs', 'dash'); return { ok: true };
   }
   async function contatos(empresaId) {
@@ -614,7 +636,8 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
   async function formCard(id, user) {
     const { m, card } = await carregar(id, user);
     const v = m.visita, opt = k => itensDe(m.visitaFields, v[k]).map(i => i.VALUE);
-    return { card, hoje: hoje(), contatos: await contatos(card.empresaId), supervisores: await supervisores(), trocas: store.trocas(id),
+    const empresa = (await tituloEmpresas([card.empresaId]))(card.empresaId);
+    return { card: { ...card, empresa }, hoje: hoje(), contatos: await contatos(card.empresaId), supervisores: await supervisores(), trocas: store.trocas(id),
       opcoes: { regime: opt('regime'), oportunidades: opt('oportunidades'), antecipada: opt('antecipada'), acompanhamento: opt('acompanhamento'), alcada: opt('alcada') }, motivos: cfg().motivosNaoRealizada,
       campos: { populacao: !!v.populacao, anexos: !!v.anexos, supervisor: !!v.supervisor, regime: !!v.regime, alcada: !!v.alcada }, extras: extrasDef(m) };
   }
@@ -622,7 +645,9 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
   // ---------- listas e dashboard ----------
   async function visiveis(user, cards) {
     const esc = await escopo(user);
-    return esc ? cards.filter(c => esc.has(String(c.vendedorId))) : cards;
+    if (!esc) return cards;
+    const uid = String(user.id);     // além do responsável, enxerga quem foi adicionado como participante da visita
+    return cards.filter(c => esc.has(String(c.vendedorId)) || store.participantes(c.id).includes(uid));
   }
   const cicloDe = cl => { const v = (cfg().intervalos || {})[cl]; return v ? (cl === 'E' ? `${v} meses` : `${v} dias`) : ''; };
   async function listar(user, q = {}) {
@@ -1049,7 +1074,184 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       fila: Object.fromEntries(Object.keys(F.FILA_CAMPOS).map(k => [k, m.fila[k] || null])), visita: Object.fromEntries(Object.keys(F.VISITA_CAMPOS).map(k => [k, m.visita[k] || null])) };
   }
 
-  return { modelo, sync, varrer, listar, dashboard, registros, historico, formCard, registrar, editarRegistro, registroDoCard, reprogramar, reprogramarGrupo, reverter, naoRealizada, excluir, restaurar, proxima, participantes,
+
+  // ================= TELAS DO REGISTRO DE VISITAS (contrato de dados da interface fv.js, rotas /api/fv/*) =================
+  // Situação na linguagem da tela: atrasada | dia | aguardando | finalizado | naorealizada (outras etapas, como Removido, ficam de fora).
+  const sitFv = (c, h) => (c.etapa === 'SUCCESS' || c.etapa === 'ENC' ? 'finalizado' : c.etapa === 'NAOREAL' ? 'naorealizada'
+    : ABERTAS.includes(c.etapa) ? (c.etapa === 'LATE' || (c.data && c.data < h) ? 'atrasada' : c.data === h ? 'dia' : 'aguardando') : null);
+  const RANK_FV = { atrasada: 0, dia: 1, aguardando: 2, finalizado: 3, naorealizada: 4 };
+  const CARGO_CHAVE = { vendedor: 'vendedor', supervisor: 'supervisor', coordenador: 'coordenador', gerente: 'gerente', diretor: 'diretor' };
+  const portal = () => { try { return new URL(bx.base).origin; } catch { return ''; } };
+  const feitoReg = r => r.fatos.trim().length > 0;
+  // Registros do SPA 1032 por card (supervisor que acompanhou, dia real da visita). Só espera o Bitrix quando `esperar`; senão usa o que já
+  // estiver em cache (e dispara a carga em segundo plano), para a lista nunca ficar lenta por causa disso.
+  async function indiceRegistros(m, esperar) {
+    let regs = memo.get('regs')?.v;
+    if (!regs) { const p = registrosC(m); if (esperar) regs = await p; else { p.catch(() => {}); regs = []; } }
+    const idx = new Map();
+    for (const r of regs) if (r.idFila && feitoReg(r) && !idx.has(r.idFila)) idx.set(r.idFila, { supervisor: r.supervisor && /^[1-9]\d*$/.test(r.supervisor) ? r.supervisor : '', dia: dia(r.dataHora) });
+    return idx;
+  }
+  const usuariosFv = () => cached('usuarios', 600000, async () => (await bx.listAll('user.get', { FILTER: { ACTIVE: true } }))
+    .map(u => ({ id: +u.ID, nome: [u.NAME, u.LAST_NAME].filter(Boolean).join(' ') || u.EMAIL || `#${u.ID}` })).sort((a, b) => a.nome.localeCompare(b.nome)));
+  function faixaFv(per, de, ate, h) {
+    if (per === 'hoje') return [h, h];
+    if (per === 'semana') { const dow = (new Date(h + 'T12:00:00Z').getUTCDay() + 6) % 7; return [R.addDays(h, -dow), R.addDays(h, 6 - dow)]; }
+    if (per === 'mes') return [`${h.slice(0, 7)}-01`, R.monthEnd(h)];
+    if (per === 'proximos') return [R.addDays(R.monthEnd(h), 1), '9999-12-31'];
+    if (per === 'custom') return [dia(de) || '0000-01-01', dia(ate) || '9999-12-31'];
+    return null;
+  }
+  async function listarFv(user, q = {}) {
+    const m = await modelo(), h = hoje(), esc = await escopo(user), todos = esc === null;
+    let cards = (await visiveis(user, await cardsC(m))).filter(c => c.etapa !== 'FAIL' && c.etapa !== 'OUTRA');
+    const cu = await comUltima(m, cards); cards = cu.cards; await carregaUltimas(m, cards.map(c => c.empresaId));
+    const status = q.status || 'abertas', per = q.per || '', faixa = faixaFv(per, q.de, q.ate, h);
+    const leves = cards.map(c => ({ c, sit: sitFv(c, h) })).filter(l => l.sit);
+    // Atrasadas de meses anteriores não somem no filtro "este mês" (aqui o atraso não vira "não realizada" sozinho); não realizadas também não.
+    const dentro = l => !faixa || (per === 'mes' && (l.sit === 'naorealizada' || (l.sit === 'atrasada' && l.c.data < faixa[0]))) || !!(l.c.data && l.c.data >= faixa[0] && l.c.data <= faixa[1]);
+    const counts = { abertas: 0, atrasada: 0, dia: 0, aguardando: 0, finalizado: 0, naorealizada: 0 };
+    for (const l of leves) { if (!dentro(l)) continue; counts[l.sit]++; if (ABERTAS.includes(l.c.etapa)) counts.abertas++; }
+    const supIdx = await indiceRegistros(m, !!q.sup);
+    const supDe = c => supIdx.get(String(c.id))?.supervisor || '';
+    const vendIds = [...new Set(leves.map(l => l.c.vendedorId).filter(Boolean))];
+    const nm = await nomes([...vendIds, ...leves.map(l => supDe(l.c)).filter(Boolean)]);
+    const opcoes = {
+      segmentos: [...new Set(leves.map(l => l.c.segmento).filter(Boolean))].sort((a, b) => a.localeCompare(b)), ramos: [], tipos: [],
+      vendedores: [...new Set(leves.filter(l => R.norm(l.c.cargo) === 'vendedor').map(l => l.c.vendedorId).filter(Boolean))].map(id => ({ id: +id, nome: nm(id) })).sort((a, b) => a.nome.localeCompare(b.nome)),
+      responsaveis: vendIds.map(id => ({ id: +id, nome: nm(id) })).sort((a, b) => a.nome.localeCompare(b.nome)),
+      supervisores: [...new Set(leves.map(l => supDe(l.c)).filter(Boolean))].map(id => ({ id: +id, nome: nm(id) })).sort((a, b) => a.nome.localeCompare(b.nome)),
+    };
+    const busca = R.norm(q.q || '');
+    let tit = null;
+    if (busca || q.ord === 'empresa') tit = await tituloEmpresas(leves.map(l => l.c.empresaId));
+    let sel = leves.filter(l => (status === 'todas' || (status === 'abertas' ? ABERTAS.includes(l.c.etapa) : l.sit === status)) && dentro(l)
+      && (!busca || R.norm(tit(l.c.empresaId)).includes(busca)) && (!q.seg || R.norm(l.c.segmento) === R.norm(q.seg)) && (!q.classe || l.c.classe === q.classe)
+      && (!q.resp || String(l.c.vendedorId) === String(q.resp)) && (!q.vend || String(l.c.vendedorId) === String(q.vend))
+      && (!q.sup || (q.sup === 'todos' ? !!supDe(l.c) : supDe(l.c) === String(q.sup))));
+    if (q.cardId) sel = sel.filter(l => String(l.c.id) === String(q.cardId));
+    if (q.soIds) return { ids: sel.map(l => l.c.id), total: sel.length };
+    const dir = +q.dir === -1 ? -1 : 1, ord = q.ord || 'data', nomeCmp = (a, b) => (tit ? tit(a.empresaId).localeCompare(tit(b.empresaId)) : a.titulo.localeCompare(b.titulo));
+    const fechada = l => l.sit === 'finalizado' || l.sit === 'naorealizada';
+    const chaves = {
+      data: (a, b) => (RANK_FV[a.sit] - RANK_FV[b.sit]) || (fechada(a) && fechada(b) ? (b.c.data || '').localeCompare(a.c.data || '') : (a.c.data || '9').localeCompare(b.c.data || '9')) || nomeCmp(a.c, b.c) || a.c.segmento.localeCompare(b.c.segmento),
+      prazo: (a, b) => (a.c.data || '9').localeCompare(b.c.data || '9'), empresa: (a, b) => nomeCmp(a.c, b.c), segmento: (a, b) => a.c.segmento.localeCompare(b.c.segmento),
+      cargo: (a, b) => a.c.cargo.localeCompare(b.c.cargo), classe: (a, b) => String(a.c.classe).localeCompare(String(b.c.classe)),
+      responsavel: (a, b) => String(a.c.vendedorId ? nm(a.c.vendedorId) : '').localeCompare(String(b.c.vendedorId ? nm(b.c.vendedorId) : '')),
+      ultima: (a, b) => (ultDados.get(chaveUlt(a.c))?.ultima || '').localeCompare(ultDados.get(chaveUlt(b.c))?.ultima || ''),
+    };
+    sel.sort((a, b) => (chaves[ord] || chaves.data)(a, b) * dir);
+    const total = sel.length, size = Math.max(1, Math.min(+q.size || 20, 5000));
+    let paginas = Math.max(1, Math.ceil(total / size)), pagina = Math.min(Math.max(1, +q.page || 1), paginas), fatia, colunas = null;
+    if (q.kanban) {             // Kanban: as primeiras `size` visitas de CADA coluna (senão as atrasadas ocupariam a página inteira)
+      colunas = {}; fatia = [];
+      for (const k of Object.keys(RANK_FV)) { const g = sel.filter(l => l.sit === k); colunas[k] = g.length; fatia.push(...g.slice(0, size)); }
+      paginas = 1; pagina = 1;
+    } else fatia = sel.slice((pagina - 1) * size, pagina * size);
+    // só a página corrente busca empresa e nomes no Bitrix
+    const t2 = await tituloEmpresas(fatia.map(l => l.c.empresaId)), partIds = [...new Set(fatia.flatMap(l => store.participantes(l.c.id)))], nm2 = await nomes(partIds);
+    const nReprog = new Map(); for (const x of store.historico) nReprog.set(String(x.card), (nReprog.get(String(x.card)) || 0) + 1);
+    const base = portal();
+    const visitas = fatia.map(({ c, sit }) => {
+      const u = ultDados.get(chaveUlt(c))?.ultima || '', fechado = sit === 'finalizado' || sit === 'naorealizada', cg = CARGO_CHAVE[R.norm(c.cargo)], resp = c.vendedorId ? nm(c.vendedorId) : 'Sem responsável';
+      const sup = supDe(c);
+      return { id: c.id, empresaId: c.empresaId, empresa: t2(c.empresaId), titulo: c.titulo, segmento: c.segmento, cargo: c.cargo, classe: c.classe, data: c.data, situacao: sit,
+        responsavel: +c.vendedorId || 0, responsavelNome: resp, supervisorId: sup ? +sup : null, supervisorNome: sup ? nm(sup) : '', segmentoEmpresa: '', tipoEmpresa: '',
+        motivoNR: sit === 'naorealizada' ? c.motivo : '', detalheNR: sit === 'naorealizada' ? c.detalhe : '',
+        encerradoEm: sit === 'finalizado' ? (supIdx.get(String(c.id))?.dia || dia(c.atualizado) || null) : null,
+        dias: !fechado && c.data ? R.dayDiff(h, c.data) : null, ultima: u || null, diasDesdeUltima: u ? Math.max(0, R.dayDiff(u, h)) : null, ciclo: cicloDe(c.classe),
+        livre: c.classe === 'E', altMin: h, altMax: R.addDays(h, 730),
+        equipe: cg && c.vendedorId ? { [cg]: resp } : {}, participantes: store.participantes(c.id).map(i => ({ id: +i, nome: nm2(i) })), reprogramacoes: nReprog.get(String(c.id)) || 0,
+        urlEmpresa: base && c.empresaId ? `${base}/crm/company/details/${c.empresaId}/` : null, urlCard: base ? `${base}/crm/type/${ETYPE.fila}/details/${c.id}/` : null };
+    });
+    return { hoje: h, bitrix: false, visao: todos ? 'tudo' : 'minhas', ocultos: cu.ocultos, total, pagina, paginas, tamanho: size, colunas, counts, opcoes, visitas, motivosNR: cfg().motivosNaoRealizada || [] };
+  }
+  // Histórico de alterações de data (Visita Alterada), no formato da tela.
+  async function historicoFv(user) {
+    const m = await modelo(), vis = new Map((await visiveis(user, await cardsC(m))).map(c => [String(c.id), c]));
+    const base = store.historico.filter(h => vis.has(String(h.card)));
+    const tit = await tituloEmpresas(base.map(h => vis.get(String(h.card)).empresaId));
+    return { reprogramacoes: base.map(h => { const c = vis.get(String(h.card)); return { at: h.at, card: +h.card, empresaId: c.empresaId, empresa: tit(c.empresaId), segmento: h.segmento || c.segmento, cargo: c.cargo, anterior: h.de || h.para, nova: h.para, motivo: h.motivo || '—', autorNome: h.usuario || 'Usuário', responsavelId: h.vendedorId || '' }; }), base: portal() || null };
+  }
+  async function nomesContatos(ids) {
+    const falta = [...new Set(ids.map(String))].filter(i => !memo.get(`ct:${i}`));
+    for (let i = 0; i < falta.length; i += 50) {
+      const lote = falta.slice(i, i + 50), r = await bx.call('crm.contact.list', { filter: { ID: lote }, select: ['ID', 'NAME', 'LAST_NAME'] }).catch(() => ({ result: [] }));
+      for (const c of r.result || []) memo.set(`ct:${c.ID}`, { at: Date.now(), v: [c.NAME, c.LAST_NAME].filter(Boolean).join(' ') || `Contato ${c.ID}` });
+    }
+    return id => memo.get(`ct:${id}`)?.v || `Contato ${id}`;
+  }
+  // Dados em nível de linha para o dashboard (a tela agrega e filtra). O cálculo é igual para todos e fica em cache; cada pessoa recebe só o seu recorte.
+  async function baseDashFv(m) {
+    return cached('dash', 30000, async () => {
+      const h = hoje(), corte = R.addMonths(`${h.slice(0, 7)}-01`, -13);
+      let todos = (await cardsC(m)).filter(c => c.etapa !== 'FAIL' && c.etapa !== 'OUTRA');
+      todos = (await comUltima(m, todos)).cards;
+      const cards0 = todos.filter(c => { const s = sitFv(c, h); return s && (ABERTAS.includes(c.etapa) || (c.data || '9') >= corte); });
+      const regsAll = (await registrosC(m)).filter(r => feitoReg(r) && dia(r.dataHora) >= corte);
+      const ids = [...cards0.map(c => c.vendedorId), ...regsAll.map(r => r.responsavelId || ''), ...regsAll.map(r => r.supervisor)].filter(x => /^[1-9]\d*$/.test(String(x)));
+      const nm = await nomes(ids), nome = id => (/^[1-9]\d*$/.test(String(id)) ? nm(String(id)) : 'Sem responsável');
+      const tit = await tituloEmpresas([...cards0.map(c => c.empresaId), ...regsAll.map(r => r.empresaId)].filter(Boolean));
+      const porId = new Map(); const cards = [];
+      for (const c of cards0) {
+        const sit = sitFv(c, h), cg = c.vendedorId || '';
+        const o = { ramo: '', vendedor: cg ? nome(cg) : '', id: c.id, empresaId: c.empresaId, empresa: tit(c.empresaId), segmento: c.segmento, cargo: c.cargo, classe: c.classe, tipo: '', resp: +cg || 0, respNome: nome(cg),
+          criado: dia(c.criado) || null, encerradoEm: sit === 'finalizado' ? (dia(c.atualizado) || null) : null, motivo: sit === 'naorealizada' ? c.motivo : '', detalhe: sit === 'naorealizada' ? c.detalhe : '',
+          supervisorId: null, supervisorNome: '', vendedorId: +cg || null, data: c.data, situacao: sit, dias: c.data ? R.dayDiff(h, c.data) : null, _v: cg, _p: store.participantes(c.id) };
+        cards.push(o); porId.set(String(c.id), o);
+      }
+      const nEdit = new Map(); for (const l of store.logs) if (l.type === 'edicao' && l.visita) nEdit.set(String(l.visita), (nEdit.get(String(l.visita)) || 0) + 1);
+      const cids = [...new Set(regsAll.flatMap(r => r.contatos))].slice(0, 2000), cn = await nomesContatos(cids);
+      const visitas = [];
+      for (const r of regsAll) {
+        const c = porId.get(String(r.idFila)), d0 = dia(r.dataHora), prog = c?.data || null, resp = c ? c._v : txt(r.responsavelId), ant = txt(r.antecipada).toLowerCase();
+        const v = { contatoIds: r.contatos, editada: nEdit.get(String(r.id)) || 0, card: r.idFila && /^\d+$/.test(r.idFila) ? +r.idFila : null, supervisor: +r.supervisor || null, supervisorNome: +r.supervisor ? nome(r.supervisor) : '', ramo: '',
+          vendedor: nome(resp), id: r.id, empresaId: r.empresaId || null, empresa: tit(r.empresaId), quando: r.dataHora, dia: d0, resp: +resp || 0, respNome: nome(resp), segmento: c ? c.segmento : r.segmento,
+          antecipada: ant ? /^(sim|y|true|1)/.test(ant) : null, programada: prog, desvio: prog && d0 ? R.dayDiff(prog, d0) : null, cargo: c?.cargo || r.alcada || '', contatos: r.contatos.map(i => cn(i)), _v: resp };
+        visitas.push(v);
+        if (c) Object.assign(c, { visitaId: r.id, visitaDia: d0, desvio: v.desvio, antecipada: v.antecipada, supAcomp: v.supervisorNome, contatos: v.contatos, editada: v.editada, registrou: v.respNome, encerradoEm: c.situacao === 'finalizado' ? d0 : c.encerradoEm, supervisorId: v.supervisor, supervisorNome: v.supervisorNome });
+      }
+      const todosCards = new Map((await cardsC(m)).map(c => [String(c.id), c]));
+      const hist = store.historico.filter(x => todosCards.has(String(x.card)));
+      const tH = await tituloEmpresas(hist.map(x => todosCards.get(String(x.card)).empresaId));
+      const reprog = hist.map(x => { const c = todosCards.get(String(x.card)); return { ramo: '', vendedor: x.usuario || '', card: +x.card, empresaId: c.empresaId, empresa: tH(c.empresaId), at: x.at, segmento: x.segmento || c.segmento, cargo: c.cargo, quem: x.usuario || 'Usuário', dias: x.de && x.para ? R.dayDiff(x.de, x.para) : 0, motivo: x.motivo || '—' }; });
+      const edicoes = store.logs.filter(l => l.type === 'edicao' && l.visita).map(l => ({ at: l.at, visita: l.visita, card: null, empresa: '', por: l.por || '', campos: [] }));
+      const removidas = store.logs.filter(l => l.type === 'exclusao' && l.card).map(l => { const c = todosCards.get(String(l.card)); return { at: l.at, tipo: 'manual', empresa: c ? tH(c.empresaId) || c.titulo : '', linha: c ? c.segmento : '', por: (/ por (.+)$/.exec(l.msg || '') || [])[1] || '' }; });
+      return { base: portal() || null, hoje: h, geradoEm: new Date().toISOString(), cards, visitas, reprog, edicoes, removidas };
+    }, 300000);
+  }
+  async function dashboardFv(user, q = {}) {
+    const m = await modelo(); if (q.novo === '1') invalidar('dash', 'cards', 'regs');
+    const b = await baseDashFv(m), esc = await escopo(user), uid = String(user.id), todos = esc === null;
+    const cards = b.cards.filter(c => todos || esc.has(String(c._v)) || c._p.includes(uid)), ids = new Set(cards.map(c => String(c.id)));
+    const vis = new Map((await visiveis(user, await cardsC(m))).map(c => [String(c.id), c]));
+    const strip = ({ _v, _p, ...x }) => x, okVisita = v => todos || (v.card ? vis.has(String(v.card)) : esc.has(String(v._v)));
+    return { base: b.base, hoje: b.hoje, geradoEm: b.geradoEm, visao: todos ? 'tudo' : 'equipe', cards: cards.map(strip),
+      visitas: b.visitas.filter(okVisita).map(strip), reprog: b.reprog.filter(r => todos || vis.has(String(r.card))),
+      edicoes: todos ? b.edicoes : b.edicoes.filter(e => b.visitas.some(v => +v.id === +e.visita && okVisita(v))), removidas: todos ? b.removidas : [] };
+  }
+  // Registro de uma visita no formato de leitura da tela (ver/editar): cabeçalho, contatos, supervisor e os campos preenchidos.
+  async function registroFv(id, user) {
+    const { m, card } = await carregar(id, user);
+    const r = await bx.call('crm.item.list', { entityTypeId: ETYPE.visita, select: camposSel(m), filter: { [m.visita.idFila]: String(id) }, order: { id: 'ASC' } });
+    const regs = (r.result?.items || []).map(it => paraRegistro(m, it)), emp = (await tituloEmpresas([card.empresaId]))(card.empresaId);
+    const out = [], base = portal(), ocultos = new Set(['createdTime', 'createdBy', 'contactIds']);
+    for (const reg of regs) {
+      const vr = await valoresRegistros(m, [reg]), val = vr.valores(reg), nm = await nomes([reg.criadoPor, reg.supervisor].filter(Boolean));
+      let contatos = [];
+      if (reg.contatos.length) {
+        const cr = await bx.call('crm.contact.list', { filter: { ID: reg.contatos }, select: ['ID', 'NAME', 'LAST_NAME', 'POST', 'PHONE'] }).catch(() => ({ result: [] }));
+        contatos = (cr.result || []).filter(c => reg.contatos.includes(+c.ID)).map(c => ({ nome: [c.NAME, c.LAST_NAME].filter(Boolean).join(' ') || `Contato ${c.ID}`, cargo: c.POST || '', telefones: A(c.PHONE).map(p => p?.VALUE).filter(Boolean) }));
+      }
+      out.push({ id: reg.id, titulo: 'Registro de visita', quando: reg.dataHora || null, por: reg.criadoPor ? nm(reg.criadoPor) : '', urlRegistro: base ? `${base}/crm/type/${ETYPE.visita}/details/${reg.id}/` : null,
+        podeEditar: true, contatos, supervisor: /^[1-9]\d*$/.test(reg.supervisor) ? { id: +reg.supervisor, nome: nm(reg.supervisor) } : null,
+        edicoes: store.logs.filter(l => l.type === 'edicao' && String(l.visita) === String(reg.id)).map(l => ({ por: l.por || '', at: l.at, mudancas: [] })),
+        campos: vr.colunas.filter(c => !ocultos.has(c.k)).map(c => ({ titulo: c.label, texto: val[c.k], tipo: 'texto', destaque: /fatos|resultado/i.test(c.label) })).filter(c => c.texto) });
+    }
+    return { card: { id: card.id, empresa: emp, segmento: card.segmento, cargo: card.cargo }, registros: out, contatosHistorico: [] };
+  }
+
+  return { modelo, sync, varrer, listar, dashboard, registros, historico, formCard, registrar, editarRegistro, registroDoCard, reprogramar, reprogramarGrupo, reverter, naoRealizada, excluir, restaurar, proxima, participantes, informarMotivo, listarFv, historicoFv, dashboardFv, registroFv, usuariosFv, portal,
     veTudo, admitirAgendados, criarEtapa, restaurarRemovidos, preparar, camposInfo, diagnosticoDatas, reconciliar, auditoria, corrigirAuditoria, semUltima, salvarUltimas, supervisores, temAcesso, resetModelo: () => { modeloC = null; ultDados.clear(); ultEmp.clear(); invalidar(); }, aquecer, nomes, departamentos, podeExcluir, contatos, invalidar, hoje, _t: { gerarProximo, paraCard } };
 }
 module.exports = { createService, ABERTAS };

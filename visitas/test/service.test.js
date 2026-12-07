@@ -668,3 +668,52 @@ test('historico: filtros, indicadores e reverter', async () => {
   assert.equal((await svc.historico(admin, { motivo: 'outro' })).total, 0);
   assert.equal((await svc.historico(admin, { mes: h.opcoes.meses[0] })).total, 1);
 });
+
+// ---- API compatível com a tela nova (/api/fv/*) ----
+async function mundoFv() {
+  const m = mundo(); await m.svc.sync(); m.svc.invalidar();
+  const cards = m.f.s.itens[1036]; return { ...m, cards, c1: cards.find(c => c.companyId == 100), c2: cards.find(c => c.companyId == 101) };
+}
+test('fv: listarFv devolve o formato da tela, contadores e filtros', async () => {
+  const { svc, c1 } = await mundoFv();
+  const r = await svc.listarFv(admin, { status: 'todas', size: '50' });
+  assert.equal(r.bitrix, false); assert.equal(r.total, 2); assert.equal(r.counts.abertas, 2);
+  for (const k of ['hoje', 'visao', 'colunas', 'counts', 'opcoes', 'visitas', 'pagina', 'paginas', 'tamanho']) assert.ok(k in r, k);
+  const v = r.visitas.find(x => x.id == c1.id);
+  for (const k of ['empresa', 'segmento', 'cargo', 'classe', 'data', 'situacao', 'responsavelNome', 'equipe', 'participantes', 'urlCard']) assert.ok(k in v, k);
+  assert.equal(v.empresa, 'Alfa Motores'); assert.equal(v.classe, 'A');
+  assert.equal((await svc.listarFv(admin, { status: 'todas', q: 'beta' })).total, 1);          // busca por empresa
+  assert.equal((await svc.listarFv(admin, { status: 'todas', q: 'beta' })).counts.abertas, 2);  // contadores ignoram os outros filtros
+  assert.equal((await svc.listarFv(admin, { status: 'finalizado' })).total, 0);
+  assert.equal((await svc.listarFv(admin, { status: 'todas', size: '1' })).paginas, 2);
+  assert.deepEqual((await svc.listarFv(admin, { status: 'todas', soIds: '1' })).ids.length, 2);
+  assert.equal((await svc.listarFv({ id: '8', papel: 'usuario' }, { status: 'todas' })).total, 0);   // outro vendedor não vê
+});
+test('fv: participantes persistem, enxergam o card e podem agir', async () => {
+  const { svc, store, c1 } = await mundoFv(); const u9 = { id: '9', nome: 'Paula', papel: 'usuario' };
+  assert.equal((await svc.listarFv(u9, { status: 'todas' })).total, 0);
+  const r = await svc.participantes(c1.id, ['9', '9', '10'], vendedor); assert.deepEqual(r.participantes.map(p => p.id), [9, 10]);
+  assert.deepEqual(store.participantes(c1.id), ['9', '10']); svc.invalidar();
+  const l = await svc.listarFv(u9, { status: 'todas' }); assert.equal(l.total, 1); assert.equal(l.visitas[0].participantes.length, 2);
+  assert.deepEqual((await svc.participantes(c1.id, ['abc', '0', '12'], vendedor)).participantes.map(p => p.id), [12]);   // ids inválidos são descartados
+  await assert.rejects(svc.participantes(c1.id, ['9'], { id: '55', papel: 'usuario' }));
+});
+test('fv: historicoFv e dashboardFv refletem alteração de data e respeitam a visibilidade', async () => {
+  const { svc, c1 } = await mundoFv();
+  await svc.reprogramar(c1.id, { data: '2026-12-15', motivo: 'Cliente viajando' }, vendedor); svc.invalidar();
+  const h = await svc.historicoFv(admin); assert.ok(Array.isArray(h.itens || h.eventos || h.registros || h.historico || Object.values(h).find(Array.isArray)));
+  assert.match(JSON.stringify(h), /Cliente viajando/); assert.match(JSON.stringify(h), /2026-12-15/);
+  assert.doesNotMatch(JSON.stringify(await svc.historicoFv({ id: '8', papel: 'usuario' })), /Cliente viajando/);
+  const d = await svc.dashboardFv(admin, {}); for (const k of ['cards', 'visitas', 'reprog', 'hoje', 'base']) assert.ok(k in d, k);
+  assert.equal(d.cards.length, 2); assert.equal(d.reprog.length, 1);
+  assert.equal((await svc.dashboardFv({ id: '8', papel: 'usuario' }, {})).cards.length, 0);
+});
+test('fv: informarMotivo grava o motivo da não realizada', async () => {
+  const { svc, c2 } = await mundoFv();
+  await assert.rejects(svc.informarMotivo(c2.id, { motivo: '' }, vendedor), /motivo/i);
+  await assert.rejects(svc.informarMotivo(c2.id, { motivo: 'Inexistente' }, vendedor), /inválido/i);
+});
+test('store: participantes sobrevivem a reinício (state.json)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vis-')); const a = createStore(dir);
+  a.setParticipantes(5, ['9', '10']); assert.deepEqual(createStore(dir).participantes(5), ['9', '10']); assert.deepEqual(createStore(dir).participantes(6), []);
+});

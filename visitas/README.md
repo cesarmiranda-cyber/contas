@@ -22,6 +22,21 @@ Registro preenchido direto no Bitrix também finaliza o card (reconciliação a 
 Tudo é descoberto pelo **rótulo** (empresa: `[Motores] Vendedor Responsável`, `Classe Motores`, `[Motores] Última Visita`...; Fila: Classe, **Alçada = cargo**, Data da visita (texto `dd/mm/aaaa hh:mm:ss`), Segmento, Usuário, ID Empresa; Registro: Fatos e dados..., ID Fila, Alçada...).
 Se algum rótulo for diferente, ajuste em **Configurações → Campos usados pelo app**. Campos extras do SPA de registros aparecem no formulário e na tabela.
 
+## Telas
+A interface é a do app de referência "fila de visitas", portada para o nosso backend (fila automática, visibilidade por responsável, campo Alçada, etapas reais do SPA 1036, sem remoção automática):
+- **Registro de Visitas** em três visões: **Cartões** (agrupados por empresa, chips de status, Registrar/Alterar/Excluir/Participantes, Abrir empresa/Abrir card), **Tabela** (ordenável, paginação no servidor, CSV) e **Kanban** (Atrasada, Dia da visita, Aguardando visita, Encerrado, Não realizada, arrastar e "Solte aqui", agrupamento por empresa e modal de reprogramação em grupo).
+- **Visita Alterada**: histórico de alterações de data com filtros, KPIs, por vendedor e por motivo, e CSV.
+- **Dashboard** com abas internas (Fila de visitas, Encerradas, Registro de visitas, Visitas alteradas, Supervisores, Não realizadas): KPIs, rosca, barras, matriz segmento x cargo, filtros por clique e detalhamento com CSV.
+- **Configurações**: painel legado (`legado.html`) embutido em iframe.
+- **Participantes** ficam em `state.json`; quem é participante enxerga o card e pode registrar.
+- Diferenças em relação à referência: sem ditado por voz, sem seletor "Quem é você?" (a identidade vem do gateway), filtros de ramo/tipo de empresa e coluna de segmento da empresa ocultos (não temos esses dados), supervisor do card vem do registro da visita e, em "Este mês", atrasadas de meses anteriores continuam aparecendo.
+
+### API da tela (`/api/fv/*`)
+`GET eu | usuarios | visitas | historico | dashboard` e `POST cards/:id/(reprogramar | participantes | excluir | nao-realizada | motivo | registro)`. As rotas `/api/*` existentes continuam como estavam.
+
+### Arquivos da interface
+`public/fv.html`, `fv.js`, `fv.css` (tela principal em `/`), `public/legado.html` + `app.js` + `app.css` (Configurações).
+
 ## Painel (Dashboard)
 - **Fila de visitas** (situação atual): fila aberta, para hoje, atrasadas, próximos 7 e 30 dias, agenda dos próximos 30 dias, atraso por faixa e fila por mês.
 - **Responsáveis:** por cargo (Vendedor, Supervisor, Coordenador, Gerente, Diretor) e por pessoa, com abertas, hoje, 7 dias, atrasadas, % em dia e registros.
