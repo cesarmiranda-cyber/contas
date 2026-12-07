@@ -624,26 +624,35 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const esc = await escopo(user);
     return esc ? cards.filter(c => esc.has(String(c.vendedorId))) : cards;
   }
+  const cicloDe = cl => { const v = (cfg().intervalos || {})[cl]; return v ? (cl === 'E' ? `${v} meses` : `${v} dias`) : ''; };
   async function listar(user, q = {}) {
     const m = await modelo(), h = hoje();
     let cards = await visiveis(user, await cardsC(m));
     const de = q.de || '', ate = q.ate || '';   // sem período = tudo o que está no SPA (exceto removidos)
     const excl = q.excluidos === '1';
     cards = cards.filter(c => (excl ? c.etapa === 'FAIL' : c.etapa !== 'FAIL'));
-    if (!excl && !q.etapa && q.finalizados !== '1') cards = cards.filter(c => c.etapa !== 'SUCCESS');   // Finalizado só aparece a pedido
+    if (!excl && !q.etapa && !q.status && q.finalizados !== '1') cards = cards.filter(c => c.etapa !== 'SUCCESS');   // Finalizado só aparece a pedido
     const cu = await comUltima(m, cards); cards = cu.cards; await carregaUltimas(m, cards.map(c => c.empresaId));
     // Opções dos filtros: todos os segmentos e vendedores do escopo do usuário (não encolhem quando um filtro é aplicado).
     const nmOp = await nomes(cards.map(c => c.vendedorId));
-    const opcoes = { segmentos: [...new Set(cards.map(c => c.segmento).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    const opcoes = { cargos: [...new Set(cards.map(c => c.cargo).filter(Boolean))].sort(), classes: [...new Set(cards.map(c => c.classe).filter(Boolean))].sort(), segmentos: [...new Set(cards.map(c => c.segmento).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
       vendedores: [...new Map(cards.map(c => [c.vendedorId || 'sem', c.vendedorId ? nmOp(c.vendedorId) : 'Sem vendedor']))].map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome)) };
     if (de || ate) cards = cards.filter(c => c.etapa === 'NAOREAL' || !c.data || ((!de || c.data >= de) && (!ate || c.data <= ate)) || (ABERTAS.includes(c.etapa) && c.data < de && !q.de));
     if (q.segmento) cards = cards.filter(c => R.norm(c.segmento) === R.norm(q.segmento));
     if (q.vendedor) cards = cards.filter(c => c.vendedorId === (q.vendedor === 'sem' ? '' : String(q.vendedor)));
     if (q.classe) cards = cards.filter(c => c.classe === q.classe);
     if (q.etapa) cards = cards.filter(c => c.etapa === q.etapa);
+    if (q.cargo) cards = cards.filter(c => R.norm(c.cargo) === R.norm(q.cargo));
     if (q.supervisor) { const s = await escopoDe(q.supervisor); cards = cards.filter(c => s.has(c.vendedorId)); }
     if (q.q) { const t = await tituloEmpresas(cards.map(c => c.empresaId)), b = R.norm(q.q); cards = cards.filter(c => R.norm(`${t(c.empresaId)} ${c.segmento}`).includes(b)); }
-    cards.sort((x, y) => (x.data || '9999').localeCompare(y.data || '9999') || x.id - y.id);
+    // Indicadores por situação (ignoram o filtro de status, para os cartões funcionarem como filtro) e filtro de status.
+    const sit = c => c.etapa === 'SUCCESS' ? 'finalizadas' : c.etapa === 'NAOREAL' ? 'naoreais' : c.etapa === 'LATE' ? 'atrasadas' : (ABERTAS.includes(c.etapa) && c.data === h) ? 'hoje' : ABERTAS.includes(c.etapa) ? 'aguardando' : 'outras';
+    const kpis = { abertas: 0, atrasadas: 0, hoje: 0, aguardando: 0, finalizadas: 0, naoreais: 0 };
+    for (const c of cards) { const k = sit(c); if (k in kpis) kpis[k]++; if (ABERTAS.includes(c.etapa)) kpis.abertas++; }
+    if (q.status) cards = cards.filter(c => q.status === 'abertas' ? ABERTAS.includes(c.etapa) : sit(c) === q.status);
+    if (q.ordem === 'empresa') { const t = await tituloEmpresas(cards.map(c => c.empresaId)); cards.sort((x, y) => t(x.empresaId).localeCompare(t(y.empresaId)) || (x.data || '').localeCompare(y.data || '') || x.id - y.id); }
+    else if (q.ordem === 'data_desc') cards.sort((x, y) => (y.data || '').localeCompare(x.data || '') || y.id - x.id);
+    else cards.sort((x, y) => (x.data || '9999').localeCompare(y.data || '9999') || x.id - y.id);
     const porEtapa = {}; for (const c of cards) porEtapa[c.etapa] = (porEtapa[c.etapa] || 0) + 1;
     const todos = q.all === '1', agrupar = q.agrupar === '1';
     let unidades = cards.map(c => [c]);                                    // unidade de paginação: o card ou, agrupando, o cliente com todos os seus segmentos
@@ -651,7 +660,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const size = Math.min(todos ? 5000 : 200, Math.max(10, +q.pageSize || 50)), pages = todos ? 1 : Math.max(1, Math.ceil(unidades.length / size)), page = todos ? 1 : Math.min(pages, Math.max(1, +q.page || 1));
     const fatia = (todos ? unidades : unidades.slice((page - 1) * size, page * size)).flat();   // só a página corrente busca nomes no Bitrix
     const tit = await tituloEmpresas(fatia.map(c => c.empresaId)), nm = await nomes(fatia.map(c => c.vendedorId));
-    return { hoje: h, de, ate, opcoes, etapasReais: { LATE: !!m.etapaReal?.LATE, NAOREAL: !!m.etapas.NAOREAL }, ocultos: cu.ocultos, agendados: cu.agendados, exigirUltima: cfg().exigirUltimaVisita, total: cards.length, totalGrupos: unidades.length, page, pageSize: size, pages, porEtapa, itens: fatia.map(c => ({ ...c, empresa: tit(c.empresaId), vendedor: c.vendedorId ? nm(c.vendedorId) : 'Sem vendedor', podeExcluir: podeExcluir(user), ultimaVisita: ultDados.get(chaveUlt(c))?.ultima || '', reprogramado: !!store.snap(c.id), atrasoDias: c.data && ABERTAS.includes(c.etapa) ? Math.max(0, R.dayDiff(c.data, h)) : 0 })) };
+    return { hoje: h, de, ate, opcoes, etapasReais: { LATE: !!m.etapaReal?.LATE, NAOREAL: !!m.etapas.NAOREAL }, ocultos: cu.ocultos, agendados: cu.agendados, exigirUltima: cfg().exigirUltimaVisita, total: cards.length, totalGrupos: unidades.length, page, pageSize: size, pages, porEtapa, kpis, itens: fatia.map(c => ({ ...c, situacao: sit(c), prazo: c.data && ABERTAS.includes(c.etapa) ? R.dayDiff(h, c.data) : null, ciclo: cicloDe(c.classe), diasUltima: (ultDados.get(chaveUlt(c))?.ultima) ? Math.max(0, R.dayDiff(ultDados.get(chaveUlt(c)).ultima, h)) : null, empresa: tit(c.empresaId), vendedor: c.vendedorId ? nm(c.vendedorId) : 'Sem vendedor', podeExcluir: podeExcluir(user), ultimaVisita: ultDados.get(chaveUlt(c))?.ultima || '', reprogramado: !!store.snap(c.id), atrasoDias: c.data && ABERTAS.includes(c.etapa) ? Math.max(0, R.dayDiff(c.data, h)) : 0 })) };
   }
   const escopoDe = equipeDe;
   async function registrosC(m) { return cached('regs', 60000, async () => (await bx.listAll('crm.item.list', { entityTypeId: ETYPE.visita, select: camposSel(m), order: { id: 'DESC' } })).map(i => paraRegistro(m, i)), 600000); }
@@ -907,7 +916,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const g = new Map();
     for (const c of cards) { const k = chaveUlt(c); const x = g.get(k) || g.set(k, { empresaId: c.empresaId, segmento: c.segmento, classe: c.classe, vendedorId: c.vendedorId, cards: 0, dataCard: '' }).get(k); x.cards++; if (c.data && (!x.dataCard || c.data < x.dataCard)) x.dataCard = c.data; }
     let lista = [...g.values()];
-    const opcoes = { segmentos: [...new Set(lista.map(x => x.segmento).filter(Boolean))].sort(), vendedores: [] };
+    const opcoes = { cargos: [...new Set(cards.map(c => c.cargo).filter(Boolean))].sort(), classes: [...new Set(cards.map(c => c.classe).filter(Boolean))].sort(), segmentos: [...new Set(lista.map(x => x.segmento).filter(Boolean))].sort(), vendedores: [] };
     const nmAll = await nomes(lista.map(x => x.vendedorId)); opcoes.vendedores = [...new Map(lista.map(x => [x.vendedorId || 'sem', x.vendedorId ? nmAll(x.vendedorId) : 'Sem vendedor']))].map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome));
     if (q.segmento) lista = lista.filter(x => R.norm(x.segmento) === R.norm(q.segmento));
     if (q.vendedor) lista = lista.filter(x => x.vendedorId === (q.vendedor === 'sem' ? '' : String(q.vendedor)));
@@ -969,10 +978,24 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     return { total: lista.length, page, pages, colunas: vr.colunas, itens: fatia.map(({ _b, _r, ...x }) => ({ ...x, valores: vr.valores(_r) })) };
   }
   async function historico(user, q = {}) {
-    const m = await modelo(), ids = new Set((await visiveis(user, await cardsC(m))).map(c => String(c.id)));
-    const todos = store.historico.filter(h => ids.has(String(h.card))), size = 30, pages = Math.max(1, Math.ceil(todos.length / size)), page = Math.min(pages, Math.max(1, +q.page || 1));
-    const fatia = todos.slice((page - 1) * size, page * size), nm = await nomes(fatia.map(h => h.vendedorId));
-    return { total: todos.length, page, pages, itens: fatia.map(h => ({ ...h, vendedor: nm(h.vendedorId) })) };
+    const m = await modelo(), cards = new Map((await visiveis(user, await cardsC(m))).map(c => [String(c.id), c]));
+    const base = store.historico.filter(h => cards.has(String(h.card)));
+    const mesDe = h => String(h.at || '').slice(0, 7);
+    const opcoes = { meses: [...new Set(base.map(mesDe).filter(Boolean))].sort().reverse(), segmentos: [...new Set(base.map(h => h.segmento).filter(Boolean))].sort(), motivos: [...new Set(base.map(h => h.motivo).filter(Boolean))].sort() };
+    let todos = base;
+    if (q.mes) todos = todos.filter(h => mesDe(h) === q.mes);
+    if (q.vendedor) todos = todos.filter(h => String(h.vendedorId) === String(q.vendedor));
+    if (q.segmento) todos = todos.filter(h => h.segmento === q.segmento);
+    if (q.motivo) todos = todos.filter(h => h.motivo === q.motivo);
+    const nmAll = await nomes(todos.map(h => h.vendedorId)), nmOp = await nomes(base.map(h => h.vendedorId));
+    opcoes.vendedores = [...new Set(base.map(h => String(h.vendedorId)).filter(Boolean))].map(id => ({ id, nome: nmOp(id) })).sort((x, y) => x.nome.localeCompare(y.nome));
+    const dias = h => (h.de && h.para ? R.dayDiff(h.de, h.para) : 0);
+    const cont = (f, nome) => { const o = {}; for (const h of todos) { const k = f(h) || 'Sem informação'; o[k] = (o[k] || 0) + 1; } return Object.entries(o).map(([k, n]) => ({ nome: nome ? nome(k) : k, n })).sort((x, y) => y.n - x.n); };
+    const porMotivo = cont(h => h.motivo), porVendedor = cont(h => String(h.vendedorId || ''), k => (k === 'Sem informação' ? k : nmAll(k)));
+    const kpis = { total: todos.length, vendedores: new Set(todos.map(h => h.vendedorId)).size, adiamentoMedio: todos.length ? Math.round(todos.reduce((t, h) => t + dias(h), 0) / todos.length * 10) / 10 : 0, motivoTop: porMotivo[0]?.nome || '', motivoTopN: porMotivo[0]?.n || 0 };
+    const todosAll = q.all === '1', size = todosAll ? 5000 : 30, pages = Math.max(1, Math.ceil(todos.length / size)), page = Math.min(pages, Math.max(1, +q.page || 1));
+    const fatia = todos.slice((page - 1) * size, page * size), tit = await tituloEmpresas(fatia.map(h => cards.get(String(h.card)).empresaId));
+    return { total: todos.length, page, pages, opcoes, kpis, porMotivo, porVendedor, itens: fatia.map(h => { const c = cards.get(String(h.card)); return { ...h, vendedor: nmAll(h.vendedorId), empresaId: c.empresaId, empresa: tit(c.empresaId) || h.titulo, cargo: c.cargo, etapa: c.etapa, dias: dias(h), reverter: !!store.snap(h.card) && ABERTAS.includes(c.etapa), realizar: ABERTAS.includes(c.etapa) }; }) };
   }
 
   // ---------- preparar (cria etapas e campos que faltam) ----------

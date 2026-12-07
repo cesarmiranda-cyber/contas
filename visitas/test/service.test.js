@@ -647,3 +647,24 @@ test('regra da Última visita filtra só a fila pendente: card finalizado aparec
   assert.equal((await svc.listar(adm, {})).itens.length, 0);                        // sem pedir finalizados, continuam fora da lista comum
   const d = await svc.dashboard(adm, {}); assert.equal(d.kpis.fila.abertas, 0); assert.equal(d.kpis.programadas, 2);
 });
+test('listar: status, indicadores por situação, prazo e ordenação', async () => {
+  const { svc } = mundo(); await svc.sync();
+  const todos = await svc.listar(admin, { status: 'abertas', all: '1' });
+  assert.ok(todos.total > 0 && todos.kpis.abertas === todos.total);
+  assert.equal(todos.kpis.atrasadas + todos.kpis.hoje + todos.kpis.aguardando, todos.kpis.abertas);
+  const at = await svc.listar(admin, { status: 'atrasadas' });
+  assert.equal(at.total, todos.kpis.atrasadas); assert.ok(at.itens.every(i => i.situacao === 'atrasadas' && i.prazo < 0));
+  assert.equal(at.kpis.abertas, todos.kpis.abertas, 'os indicadores ignoram o filtro de status');
+  assert.ok(todos.itens.every(i => i.ciclo));
+  const desc = await svc.listar(admin, { status: 'abertas', ordem: 'data_desc' });
+  assert.deepEqual(desc.itens.map(i => i.data), desc.itens.map(i => i.data).sort().reverse());
+});
+test('historico: filtros, indicadores e reverter', async () => {
+  const { svc } = mundo(); await svc.sync();
+  const c = (await svc.listar(admin, { status: 'abertas' })).itens[0];
+  await svc.reprogramar(c.id, { data: '2027-02-01', motivo: 'Cliente viajando' }, admin);
+  const h = await svc.historico(admin, {});
+  assert.equal(h.kpis.total, 1); assert.equal(h.kpis.motivoTop, 'Cliente viajando'); assert.equal(h.itens[0].reverter, true); assert.ok(h.itens[0].dias > 0);
+  assert.equal((await svc.historico(admin, { motivo: 'outro' })).total, 0);
+  assert.equal((await svc.historico(admin, { mes: h.opcoes.meses[0] })).total, 1);
+});

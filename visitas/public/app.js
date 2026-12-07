@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const IC = { cal: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', chart: 'M18 20V10M12 20V4M6 20v-6', gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z', pin: 'M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' };
+const IC = { alert: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z', clock: 'M12 7v5l3 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', check: 'M20 6L9 17l-5-5', x: 'M18 6L6 18M6 6l12 12', ext: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3', cal: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', chart: 'M18 20V10M12 20V4M6 20v-6', gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z', pin: 'M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' };
 const ico = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
 const ini = n => String(n || '').split(/\s+/).map(x => x.replace(/[^\p{L}]/gu, '')).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase() || '?';
 const rel = (d, hoje) => { d = String(d || '').slice(0, 10); hoje = String(hoje || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !/^\d{4}-\d{2}-\d{2}$/.test(hoje)) return ''; const n = Math.round((new Date(d + 'T00:00:00Z') - new Date(hoje + 'T00:00:00Z')) / 864e5); if (Number.isNaN(n)) return ''; return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : n > 1 ? `em ${n} dias` : n === -1 ? 'ontem' : `há ${-n} dias`; };
@@ -7,7 +7,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const ETAPAS = { NEW: 'Aguardando', PREPARATION: 'Dia da visita', LATE: 'Atrasada', ENC: 'Finalizado', NAOREAL: 'Não realizada', SUCCESS: 'Finalizado', OUTRA: 'Outra etapa', FAIL: 'Removido' };
 const COLS = ['NEW', 'PREPARATION', 'LATE', 'ENC', 'NAOREAL', 'SUCCESS', 'OUTRA'];
 const nomeEtapa = i => (i.etapa === 'OUTRA' && i.etapaNome) || ETAPAS[i.etapa] || i.etapa;
-const S = { page: 1, size: 30, total: 0, pages: 1, eu: null, aba: 'fila', vista: 'cards', f: { de: '', ate: '', segmento: '', vendedor: '', classe: '', etapa: '', supervisor: '' }, itens: [], sel: new Set(), dashPag: 'fila', cfg: null };
+const S = { page: 1, size: 30, total: 0, pages: 1, eu: null, aba: 'fila', vista: 'cards', f: { de: '', ate: '', segmento: '', vendedor: '', classe: '', etapa: '', supervisor: '', cargo: '', status: 'abertas', ordem: '' }, itens: [], sel: new Set(), dashPag: 'fila', cfg: null };
 try { Object.assign(S.f, JSON.parse(localStorage.getItem('vis.f') || '{}')); S.vista = localStorage.getItem('vis.v') || 'cards'; } catch {}
 const dtBR = d => (d ? d.slice(0, 10).split('-').reverse().join('/') : '—');
 const dthBR = d => (d ? `${dtBR(d)} ${d.length > 10 ? d.slice(11, 16) : ''}` : '—');
@@ -72,35 +72,41 @@ async function telaFila() {
     setTimeout(() => { const d = $('#dica'); if (d) d.hidden = false; }, 3500);
   } else $('#lista').classList.add('busy');
   const f = S.f, kan = S.vista === 'kanban';
-  const q = new URLSearchParams(Object.entries({ ...f, q: S.q, agrupar: S.agrupar && !kan ? '1' : '', all: kan ? '1' : '', finalizados: S.fin || kan ? '1' : '', page: S.page, pageSize: S.size }).filter(([, v]) => v !== '' && v !== undefined)).toString();
+  if (kan) { f.etapa = ''; }
+  const q = new URLSearchParams(Object.entries({ ...f, status: kan ? '' : f.status, q: S.q, agrupar: S.agrupar && !kan ? '1' : '', all: kan ? '1' : '', finalizados: kan ? '1' : '', page: S.page, pageSize: S.size }).filter(([, v]) => v !== '' && v !== undefined)).toString();
   const r = await vapi('/api/visitas?' + q);
   S.itens = r.itens; S.total = r.total; S.grupos = r.totalGrupos; S.pages = r.pages; S.page = r.page; S.porEtapa = r.porEtapa || {};
-  S.hoje = r.hoje; S.opcoes = r.opcoes || { segmentos: [], vendedores: [] }; S.etapasReais = r.etapasReais || { LATE: false, NAOREAL: false };
+  S.hoje = r.hoje; S.kpis = r.kpis || {}; S.opcoes = r.opcoes || { segmentos: [], vendedores: [] }; S.etapasReais = r.etapasReais || { LATE: false, NAOREAL: false };
   // Itens são texto simples ou pares [valor, rótulo]; (cuidado: indexar um texto pegaria letras soltas)
   const op = (k, arr) => `<option value="">Todos</option>` + arr.map(x => { const [v, l] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}" ${f[k] === String(v) ? 'selected' : ''}>${esc(l)}</option>`; }).join('');
   const vend = S.opcoes.vendedores.map(v => [v.id, v.nome]);
   const foco = document.activeElement?.id === 'f_q' ? document.activeElement.selectionStart : null;
+  const ST = [['abertas', 'Em aberto'], ['atrasadas', 'Atrasadas'], ['hoje', 'Hoje'], ['aguardando', 'Aguardando'], ['finalizadas', 'Finalizadas'], ['naoreais', 'Não realizadas']];
+  const lbl = (t, h) => `<label>${t}${h}</label>`;
   $('#fil').innerHTML = `
-    <label class="busca">Cliente<input type="search" id="f_q" placeholder="Buscar cliente ou segmento…" value="${esc(S.q)}"></label>
+    <label class="busca">Empresa<input type="search" id="f_q" placeholder="Buscar empresa…" value="${esc(S.q)}"></label>
+    ${kan ? '' : `<label>Status<select id="f_status">${ST.map(([v, n]) => `<option value="${v}" ${f.status === v ? 'selected' : ''}>${n}</option>`).join('')}<option value="" ${f.status === '' ? 'selected' : ''}>Todos</option></select></label>`}
     <label>De<input type="date" id="f_de" value="${esc(f.de)}"></label><label>Até<input type="date" id="f_ate" value="${esc(f.ate)}"></label>
-    <label>Segmento<select id="f_segmento">${op('segmento', S.opcoes.segmentos)}</select></label>
-    <label>Vendedor<select id="f_vendedor">${op('vendedor', vend)}</select></label>
+    <label>Responsável<select id="f_vendedor">${op('vendedor', vend)}</select></label>
+    <label>Cargo<select id="f_cargo">${op('cargo', S.opcoes.cargos || [])}</select></label>
+    <label>Linha<select id="f_segmento">${op('segmento', S.opcoes.segmentos)}</select></label>
     <label>Classe<select id="f_classe">${op('classe', ['A', 'B', 'C', 'E'])}</select></label>
-    <label>Etapa<select id="f_etapa">${op('etapa', COLS.map(c => [c, ETAPAS[c]]))}</select></label>
-    <div class="fim"><span class="count">${S.total} visita(s) · ${S.grupos} cliente(s)</span>
-      <label class="sw"><input type="checkbox" id="f_fin" ${S.fin ? 'checked' : ''}> Mostrar finalizados</label>
-      <label class="sw ${kan ? 'off' : ''}" title="${kan ? 'No Kanban os segmentos do mesmo cliente já ficam juntos em cada coluna' : ''}"><input type="checkbox" id="f_g" ${S.agrupar ? 'checked' : ''} ${kan ? 'disabled' : ''}> Agrupar por cliente</label>
+    <button class="btn sm" id="f_limpa">Limpar tudo</button>
+    <div class="fim"><span class="count"><b>${S.total}</b> visita(s) · ${S.grupos} empresa(s)</span>
+      ${kan ? '' : `<label>Ordenar<select id="f_ordem">${[['', 'Data programada ↑'], ['data_desc', 'Data programada ↓'], ['empresa', 'Empresa A-Z']].map(([v, n]) => `<option value="${v}" ${f.ordem === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
       <div class="seg">${[['cards', 'Cartões'], ['tabela', 'Tabela'], ['kanban', 'Kanban']].map(([k, n]) => `<button class="btn ${S.vista === k ? 'on' : ''}" data-v="${k}">${n}</button>`).join('')}</div>
+      <button class="btn" id="b_csv">Exportar CSV</button>
       ${S.eu.podeExcluir ? '<button class="btn" id="b_excl">Excluídos</button>' : ''}</div>`;
   if (foco !== null) { const el = $('#f_q'); el.focus(); el.setSelectionRange(foco, foco); }
-  ['de', 'ate', 'segmento', 'vendedor', 'classe', 'etapa'].forEach(k => $('#f_' + k).onchange = e => { S.page = 1; f[k] = e.target.value; localStorage.setItem('vis.f', JSON.stringify({ ...f, de: '', ate: '' })); telaFila(); });
+  ['de', 'ate', 'segmento', 'vendedor', 'classe', 'cargo', 'status', 'ordem'].forEach(k => { if ($('#f_' + k)) $('#f_' + k).onchange = e => { S.page = 1; f[k] = e.target.value; localStorage.setItem('vis.f', JSON.stringify({ ...f, de: '', ate: '' })); telaFila(); }; });
+  $('#f_limpa').onclick = () => { Object.assign(f, { de: '', ate: '', segmento: '', vendedor: '', classe: '', etapa: '', supervisor: '', cargo: '', status: 'abertas', ordem: '' }); S.q = ''; S.page = 1; localStorage.setItem('vis.f', '{}'); telaFila(); };
+  $('#b_csv').onclick = exportaCsv;
   let tq; $('#f_q').oninput = e => { clearTimeout(tq); tq = setTimeout(() => { S.q = e.target.value; S.page = 1; telaFila().catch(falha); }, 350); };
-  $('#f_fin').onchange = e => { S.fin = e.target.checked; localStorage.setItem('vis.fin', S.fin ? '1' : '0'); S.page = 1; telaFila(); };
-  $('#f_g').onchange = e => { S.agrupar = e.target.checked; localStorage.setItem('vis.g', S.agrupar ? '1' : '0'); S.page = 1; telaFila(); };
   document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { S.page = 1; S.vista = b.dataset.v; S.kan = {}; localStorage.setItem('vis.v', S.vista); telaFila(); });
   if ($('#b_excl')) $('#b_excl').onclick = telaExcluidos;
-  $('#kpis').innerHTML = ['NEW', 'PREPARATION', 'LATE', 'ENC', 'NAOREAL'].map(c => `<button class="kpi-t ${f.etapa === c ? 'on' : ''}" data-e="${c}" data-kpi="${c}"><b>${S.porEtapa[c] || 0}</b><span>${ETAPAS[c]}</span></button>`).join('');
-  document.querySelectorAll('[data-kpi]').forEach(b => b.onclick = () => { f.etapa = f.etapa === b.dataset.kpi ? '' : b.dataset.kpi; S.page = 1; telaFila(); });
+  const K = S.kpis, KT = [['abertas', 'Em aberto', 'list', 'pri', 'fila total'], ['atrasadas', 'Atrasadas', 'alert', 'bad', 'passaram do prazo'], ['hoje', 'Hoje', 'cal', 'warn', 'visitas do dia'], ['aguardando', 'Aguardando', 'clock', 'info', 'no prazo'], ['finalizadas', 'Finalizadas', 'check', 'ok', 'registro feito'], ['naoreais', 'Não realizadas', 'x', 'neutro', 'perdidas']];
+  $('#kpis').innerHTML = KT.map(([k, n, ic, cor, sub]) => `<button class="kpi-t ic ${cor} ${!kan && f.status === k ? 'on' : ''}" data-kpi="${k}"><span class="kic">${ico(ic)}</span><b>${K[k] || 0}</b><span>${n}</span><small>${sub}</small></button>`).join('');
+  document.querySelectorAll('[data-kpi]').forEach(b => b.onclick = () => { if (kan) { S.vista = 'cards'; localStorage.setItem('vis.v', 'cards'); } f.status = f.status === b.dataset.kpi ? '' : b.dataset.kpi; S.page = 1; telaFila(); });
   $('#aoc').innerHTML = r.ocultos > 0 ? `<div class="aviso">${ico('inbox')}<div><b>${r.ocultos} visita(s) oculta(s)</b>: a empresa não tem <b>Última visita</b> preenchida no cadastro para aquele segmento.${r.agendados ? `<div style="margin-top:6px"><b>${r.agendados}</b> delas <b>já têm data futura</b> agendada. ${S.eu.config ? 'Você pode incluí-las no app agora (uma vez só); as próximas visitas nascem automáticas.' : 'Peça a um administrador para incluí-las no app.'}</div>` : ''}<div class="acoes" style="border:0;padding:0;margin-top:8px"><button class="btn sm pri" id="a_ult">Preencher Última visita</button>${S.eu.config && r.agendados ? `<button class="btn sm" id="a_agend">Incluir as ${r.agendados} já agendadas no app</button>` : ''}${S.eu.config ? '<a href="#" id="a_diag" style="align-self:center">Ver diagnóstico das datas</a>' : ''}</div></div></div>` : '';
   if ($('#a_agend')) $('#a_agend').onclick = async ev => { if (!confirm(`Incluir no app os ${r.agendados} cards que já têm data futura, mesmo sem Última visita no cadastro?\n\nEles passam a aparecer e seguem o fluxo normal (etapa pela data, registrar, próxima visita). Vale só para os que existem agora.`)) return; ev.target.disabled = true; try { const x = await api('/api/admitir-agendados', 'POST', {}); toast(`${x.admitidos} card(s) incluído(s) no app`); telaFila(); } catch (e) { falha(e); ev.target.disabled = false; } };
   if ($('#a_ult')) $('#a_ult').onclick = abrirUltimas;
@@ -119,13 +125,20 @@ function acoesLinha(i) {
   const prim = abre ? b('reg', 'Registrar', 'pri') : (i.etapa === 'ENC' || i.etapa === 'SUCCESS') ? b('ver', 'Ver registro') : '';
   return `${prim}${sec.length ? `<details class="menu"><summary class="btn sm" aria-label="Mais ações">⋯</summary><div class="menu-p">${sec.join('')}</div></details>` : ''}`;
 }
+const linkEmp = i => S.eu.portal && i.empresaId ? `<a class="lk" target="_blank" rel="noopener" href="${S.eu.portal}/crm/company/details/${i.empresaId}/">${ico('ext')}Abrir empresa</a>` : '';
+const linkCard = i => S.eu.portal ? `<a class="lk" target="_blank" rel="noopener" href="${S.eu.portal}/crm/type/1036/details/${i.id}/">${ico('ext')}Abrir card</a>` : '';
+const prazoTag = i => i.prazo == null ? '' : i.prazo < 0 ? `<span class="tag bad">${-i.prazo} dia(s) de atraso</span>` : i.prazo === 0 ? '<span class="tag warn">Hoje</span>' : `<span class="tag ok">${i.prazo} dia(s) no prazo</span>`;
+const habil = i => ABERTA.includes(i.etapa) ? '' : '';
 function linhaHtml(i, kan) {
-  const r = rel(i.data, S.hoje), abre = ABERTA.includes(i.etapa);
+  const abre = ABERTA.includes(i.etapa);
   return `<div class="srow" data-e="${i.etapa}" data-id="${i.id}" ${abre && kan ? 'draggable="true"' : ''}>
-    <div class="srow-t"><span class="segn">${esc(i.segmento || '—')}</span><span class="cls ${esc(i.classe)}" title="Classe ${esc(i.classe || '—')}">${esc(i.classe || '–')}</span>${i.alcada ? `<span class="tag plain neutro" title="Alçada">Alçada: ${esc(i.alcada)}</span>` : ''}${kan ? '' : `<span class="tag" data-e="${i.etapa}">${esc(nomeEtapa(i))}</span>`}</div>
-    <div class="srow-s"><span class="who"><span class="av">${esc(ini(i.vendedor))}</span>${esc(i.vendedor)}</span><span class="dt">${ico('cal')}${dtBR(i.data)}${r ? ` <span class="mut">${r}</span>` : ''}</span>${i.ultimaVisita ? `<span title="Última visita no cadastro da empresa">última: ${dtBR(i.ultimaVisita)}</span>` : ''}${i.atrasoDias ? `<span class="tag bad">${i.atrasoDias}d de atraso</span>` : ''}${i.reprogramado ? '<span class="tag warn">data alterada</span>' : ''}</div>
+    <div class="srow-t"><span class="segn">${esc(i.segmento || '—')}</span><span class="tag plain neutro" title="Cargo">${esc(i.cargo || 'Vendedor')}</span><span class="cls ${esc(i.classe)}" title="Classe ${esc(i.classe || '—')}">${esc(i.classe || '–')}</span>${kan ? '' : `<span class="tag" data-e="${i.etapa}">${esc(nomeEtapa(i))}</span>`}${prazoTag(i)}</div>
+    <div class="srow-s"><span class="who"><span class="av">${esc(ini(i.vendedor))}</span>${esc(i.vendedor)}</span>
+      <span title="Última visita no cadastro da empresa">Última visita: ${i.ultimaVisita ? `${dtBR(i.ultimaVisita)}${i.diasUltima != null ? ` <span class="mut">(há ${i.diasUltima} dias)</span>` : ''}` : '—'}</span>
+      ${i.ciclo ? `<span title="Intervalo entre visitas da classe">Ciclo: ${esc(i.ciclo)}</span>` : ''}
+      <span class="dt">${ico('cal')}Programada: ${dtBR(i.data)}</span>${i.reprogramado ? '<span class="tag warn">data alterada</span>' : ''}</div>
     ${i.etapa === 'NAOREAL' && i.motivo ? `<div class="mut">Motivo: ${esc(i.motivo)}${i.detalhe ? ' — ' + esc(i.detalhe) : ''}</div>` : ''}
-    <div class="srow-a">${acoesLinha(i)}</div></div>`;
+    <div class="srow-a">${acoesLinha(i)}${linkEmp(i)}${linkCard(i)}</div></div>`;
 }
 const agrupaItens = it => { const m = new Map(); for (const i of it) (m.get(i.empresaId) || m.set(i.empresaId, []).get(i.empresaId)).push(i); return [...m.values()]; };
 const piorEtapa = g => PIOR.find(e => g.some(i => i.etapa === e)) || g[0].etapa;
@@ -157,10 +170,21 @@ function kanbanHtml(it) {
   }).join('')}</div>`;
 }
 function tabelaHtml(it) {
-  const linha = (i, mostraEmpresa) => `<tr data-e="${i.etapa}"><td>${ABERTA.includes(i.etapa) ? `<input type="checkbox" data-sel="${i.id}" ${S.sel.has(i.id) ? 'checked' : ''} aria-label="Selecionar">` : ''}</td><td>${mostraEmpresa ? `<b>${esc(i.empresa)}</b> <span class="mut">${esc(i.segmento)}</span>` : `<span class="segn">${esc(i.segmento || '—')}</span>`}</td><td><span class="cls ${esc(i.classe)}">${esc(i.classe || '–')}</span></td><td>${esc(i.vendedor)}</td><td style="white-space:nowrap">${dtBR(i.data)} <span class="mut">${rel(i.data, S.hoje)}</span></td><td><span class="tag" data-e="${i.etapa}">${esc(nomeEtapa(i))}</span></td><td><div class="srow-a" style="justify-content:flex-end">${acoesLinha(i)}</div></td></tr>`;
-  const corpo = S.agrupar ? agrupaItens(it).map(g => `<tr class="gh"><td colspan="7"><b>${esc(g[0].empresa)}</b> ${rotGrupo(g)}</td></tr>${g.map(i => linha(i, false)).join('')}`).join('') : it.map(i => linha(i, true)).join('');
-  return `<div style="margin-bottom:10px"><button class="btn" id="b_grupo" disabled>Alterar data dos selecionados</button></div><div class="scroll"><table class="tbl"><thead><tr><th></th><th>${S.agrupar ? 'Segmento' : 'Cliente'}</th><th>Classe</th><th>Vendedor</th><th>Data</th><th>Etapa</th><th></th></tr></thead><tbody>${corpo}</tbody></table></div>`;
+  const ord = S.tord || { k: '', d: 1 };
+  const v = { data: i => i.data || '9999', prazo: i => i.prazo ?? 99999, empresa: i => i.empresa, ultima: i => i.ultimaVisita || '' };
+  if (ord.k) it = [...it].sort((x, y) => { const a = v[ord.k](x), b = v[ord.k](y); return (a < b ? -1 : a > b ? 1 : 0) * ord.d; });
+  const th = (k, n) => `<th><button class="thb" data-ord="${k}">${n}${ord.k === k ? (ord.d > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
+  const linha = i => `<tr data-e="${i.etapa}"><td>${ABERTA.includes(i.etapa) ? `<input type="checkbox" data-sel="${i.id}" ${S.sel.has(i.id) ? 'checked' : ''} aria-label="Selecionar">` : ''}</td><td><b>${esc(i.empresa)}</b><div>${linkEmp(i)}</div></td><td>${esc(i.segmento)}</td><td>${esc(i.cargo)}</td><td><span class="cls ${esc(i.classe)}">${esc(i.classe || '–')}</span></td><td>${esc(i.vendedor)}</td><td style="white-space:nowrap">${i.ultimaVisita ? dtBR(i.ultimaVisita) : '—'}</td><td style="white-space:nowrap">${dtBR(i.data)}</td><td>${prazoTag(i) || `<span class="tag" data-e="${i.etapa}">${esc(nomeEtapa(i))}</span>`}</td><td>${linkCard(i)}</td><td><div class="srow-a">${acoesLinha(i)}</div></td></tr>`;
+  return `<div style="margin-bottom:10px"><button class="btn" id="b_grupo" disabled>Alterar data dos selecionados</button></div><div class="scroll"><table class="tbl"><thead><tr><th></th>${th('empresa', 'Empresa')}<th>Linha</th><th>Cargo</th><th>Classe</th><th>Responsável</th>${th('ultima', 'Última visita')}${th('data', 'Programada')}${th('prazo', 'Prazo')}<th>Card</th><th>Ações</th></tr></thead><tbody>${it.map(linha).join('')}</tbody></table></div>`;
 }
+async function exportaCsv() {
+  const f = S.f, q = new URLSearchParams(Object.entries({ ...f, status: S.vista === 'kanban' ? '' : f.status, q: S.q, all: '1', finalizados: S.vista === 'kanban' ? '1' : '' }).filter(([, v]) => v !== '' && v !== undefined)).toString();
+  const r = await api('/api/visitas?' + q);
+  const cel = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lin = [['Empresa', 'Linha', 'Cargo', 'Classe', 'Responsável', 'Última visita', 'Programada', 'Situação', 'Prazo (dias)'], ...r.itens.map(i => [i.empresa, i.segmento, i.cargo, i.classe, i.vendedor, i.ultimaVisita ? dtBR(i.ultimaVisita) : '', dtBR(i.data), nomeEtapa(i), i.prazo ?? ''])];
+  baixa(`visitas-${r.hoje}.csv`, lin.map(l => l.map(cel).join(';')).join('\r\n'));
+}
+function baixa(nome, texto) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8' })); a.download = nome; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 function desenhaLista() {
   const L = $('#lista'), it = S.itens;
   if (!it.length) { L.innerHTML = `<div class="vazio">${ico('inbox')}<b>Nenhuma visita encontrada</b><div>Ajuste os filtros ou rode a sincronização em Configurações.</div></div>`; return; }
@@ -169,6 +193,7 @@ function desenhaLista() {
   else L.innerHTML = tabelaHtml(it);
   L.insertAdjacentHTML('beforeend', pager()); ligaPager(L);
   L.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { b.closest('details')?.removeAttribute('open'); acao(b.dataset.a, +b.dataset.id); });
+  L.querySelectorAll('[data-ord]').forEach(b => b.onclick = () => { const k = b.dataset.ord; S.tord = S.tord && S.tord.k === k ? { k, d: -S.tord.d } : { k, d: 1 }; desenhaLista(); });
   L.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => { c.checked ? S.sel.add(+c.dataset.sel) : S.sel.delete(+c.dataset.sel); if ($('#b_grupo')) $('#b_grupo').disabled = !S.sel.size; });
   if ($('#b_grupo')) { $('#b_grupo').disabled = !S.sel.size; $('#b_grupo').onclick = () => modalAlterar([...S.sel]); }
   L.querySelectorAll('[data-mais]').forEach(b => b.onclick = () => { S.kan[b.dataset.mais] = (S.kan[b.dataset.mais] || 20) + 25; desenhaLista(); });
@@ -349,17 +374,38 @@ async function carregaUltimas() {
 }
 
 // ----- Visita Alterada -----
-let altPg = 1;
+const A = { f: { mes: '', vendedor: '', segmento: '', motivo: '' }, page: 1 };
+const barras = (l, cor) => { const mx = Math.max(1, ...l.map(x => x.n)); return l.slice(0, 8).map(x => `<div class="bar2"><span title="${esc(x.nome)}">${esc(x.nome)}</span><i><u style="width:${Math.max(3, x.n / mx * 100)}%;background:${cor}"></u></i><b>${x.n}</b></div>`).join('') || '<div class="mut">Sem dados.</div>'; };
 async function telaAlt() {
-  gen.n++; const r = await vapi('/api/historico?page=' + altPg), h = r.itens;
-  $('#app').innerHTML = h.length ? `<div class="scroll"><table><thead><tr><th>Quando</th><th>Empresa</th><th>Segmento</th><th>Vendedor</th><th>De</th><th>Para</th><th>Motivo</th><th>Quem alterou</th></tr></thead><tbody>${h.map(x => `<tr><td>${dthBR(x.at)}</td><td>${esc(x.titulo)}</td><td>${esc(x.segmento)}</td><td>${esc(x.vendedor)}</td><td>${dtBR(x.de)}</td><td>${dtBR(x.para)}</td><td>${esc(x.motivo)}</td><td>${esc(x.usuario)}</td></tr>`).join('')}</tbody></table></div><div class="filtros" style="justify-content:center;margin-top:12px"><button class="btn sm" id="h_a" ${r.page <= 1 ? 'disabled' : ''}>‹ Anterior</button><span class="mut">Página ${r.page} de ${r.pages}</span><button class="btn sm" id="h_p" ${r.page >= r.pages ? 'disabled' : ''}>Próxima ›</button></div>` : `<div class="vazio">${ico('inbox')}Nenhuma data alterada ainda.</div>`;
-  if ($('#h_a')) { $('#h_a').onclick = () => { altPg--; telaAlt(); }; $('#h_p').onclick = () => { altPg++; telaAlt(); }; }
+  gen.n++; const f = A.f;
+  const q = new URLSearchParams(Object.entries({ ...f, page: A.page }).filter(([, v]) => v !== '')).toString();
+  const r = await vapi('/api/historico?' + q), h = r.itens, o = r.opcoes, k = r.kpis;
+  const sel = (id, t, arr, v) => `<label>${t}<select id="${id}"><option value="">Todos</option>${arr.map(x => { const [a, b] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(a)}" ${v === String(a) ? 'selected' : ''}>${esc(b)}</option>`; }).join('')}</select></label>`;
+  const mesTxt = m => `${MESES[+m.slice(5, 7) - 1]}/${m.slice(0, 4)}`;
+  const mc = (n, t, sub, cor, ic) => `<div class="kpi-t ic static ${cor}"><span class="kic">${ico(ic)}</span><b>${n}</b><span>${t}</span><small>${sub}</small></div>`;
+  $('#app').innerHTML = `<div class="filtros">${sel('a_mes', 'Mês', o.meses.map(m => [m, mesTxt(m)]), f.mes)}${sel('a_vend', 'Vendedor', o.vendedores.map(v => [v.id, v.nome]), f.vendedor)}${sel('a_seg', 'Segmento', o.segmentos, f.segmento)}${sel('a_mot', 'Motivo', o.motivos, f.motivo)}<button class="btn sm" id="a_limpa">Limpar</button><div class="fim"><span class="count"><b>${r.total}</b> alteração(ões)</span><button class="btn" id="a_csv">Exportar CSV</button></div></div>
+  <div class="kpis">${mc(k.total, 'Visitas alteradas', f.mes ? mesTxt(f.mes) : 'em todo o período', 'pri', 'edit')}${mc(k.vendedores, 'Vendedores', 'com alterações', 'info', 'list')}${mc((k.adiamentoMedio > 0 ? '+' : '') + String(k.adiamentoMedio).replace('.', ',') + 'd', 'Adiamento médio', 'dias entre a data antiga e a nova', 'warn', 'clock')}${mc(esc(k.motivoTop || '—'), 'Motivo mais comum', k.motivoTopN ? k.motivoTopN + ' ocorrência(s)' : '', 'bad', 'alert')}</div>
+  <div class="dash"><section class="card"><h3>Por vendedor</h3>${barras(r.porVendedor, '#6366f1')}</section><section class="card"><h3>Por motivo</h3>${barras(r.porMotivo, '#f59e0b')}</section></div>
+  <h3 style="margin:16px 4px 8px">Histórico</h3>
+  ${h.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Quando</th><th>Empresa</th><th>De → Para</th><th>Motivo</th><th>Quem</th><th>Ações</th></tr></thead><tbody>${h.map(x => `<tr><td style="white-space:nowrap">${dthBR(x.at)}</td><td><b>${esc(x.empresa)}</b><div class="mut">${esc(x.segmento)} · ${esc(x.cargo)}</div><div>${linkEmp(x)}${linkCard({ id: x.card })}</div></td><td style="white-space:nowrap">${dtBR(x.de)} → <b>${dtBR(x.para)}</b> <span class="tag ${x.dias > 0 ? 'warn' : 'ok'}">${x.dias > 0 ? '+' : ''}${x.dias}d</span></td><td>${esc(x.motivo || '—')}</td><td>${esc(x.usuario)}<div class="mut">${esc(x.vendedor)}</div></td><td><div class="srow-a">${x.realizar ? `<button class="btn sm" data-ar="${x.card}">Visita já realizada</button>` : ''}${x.reverter ? `<button class="btn sm" data-rv="${x.card}">Reverter</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma visita alterada com esses filtros.</div>'}
+  ${r.pages > 1 ? `<div class="filtros pg"><button class="btn sm" id="h_a" ${r.page <= 1 ? 'disabled' : ''}>‹ Anterior</button><span class="mut">Página ${r.page} de ${r.pages}</span><button class="btn sm" id="h_p" ${r.page >= r.pages ? 'disabled' : ''}>Próxima ›</button></div>` : ''}`;
+  S.itens = S.itens.length ? S.itens : [];
+  [['a_mes', 'mes'], ['a_vend', 'vendedor'], ['a_seg', 'segmento'], ['a_mot', 'motivo']].forEach(([id, k2]) => $('#' + id).onchange = e => { f[k2] = e.target.value; A.page = 1; telaAlt(); });
+  $('#a_limpa').onclick = () => { Object.assign(f, { mes: '', vendedor: '', segmento: '', motivo: '' }); A.page = 1; telaAlt(); };
+  $('#a_csv').onclick = async () => {
+    const x = await api('/api/historico?' + new URLSearchParams({ ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)), all: '1' }));
+    const cel = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    baixa('visitas-alteradas.csv', [['Quando', 'Empresa', 'Linha', 'Cargo', 'De', 'Para', 'Dias', 'Motivo', 'Quem', 'Responsável'], ...x.itens.map(i => [dthBR(i.at), i.empresa, i.segmento, i.cargo, dtBR(i.de), dtBR(i.para), i.dias, i.motivo, i.usuario, i.vendedor])].map(l => l.map(cel).join(';')).join('\r\n'));
+  };
+  document.querySelectorAll('[data-ar]').forEach(b => b.onclick = async () => { S.itens = [{ id: +b.dataset.ar }]; try { await formRegistro(+b.dataset.ar); } catch (e) { falha(e); } });
+  document.querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => { if (!confirm('Voltar à data anterior?')) return; try { await api(`/api/cards/${b.dataset.rv}/reverter`, 'POST', {}); toast('Data revertida'); telaAlt(); } catch (e) { falha(e); } });
+  if ($('#h_a')) { $('#h_a').onclick = () => { A.page--; telaAlt(); }; $('#h_p').onclick = () => { A.page++; telaAlt(); }; }
 }
 
 // ----- Painel (dashboard) -----
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const mesRot = m => `${MESES[+m.slice(5, 7) - 1]}/${m.slice(2, 4)}`;
-const recarrega = () => (S.aba === 'dash' ? telaDash() : telaFila());
+const recarrega = () => (S.aba === 'dash' ? telaDash() : S.aba === 'alt' ? telaAlt() : telaFila());
 const D = { f: { de: '', ate: '', segmento: '', cargo: '', vendedor: '', classe: '' }, preset: 'tudo', q: '', page: 1, ord: { k: 'atrasadas', dir: -1 }, todos: false };
 const iso10 = d => d.toISOString().slice(0, 10);
 function periodoPreset(p, hoje) {
