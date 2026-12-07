@@ -722,7 +722,13 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const porClasse = ['A', 'B', 'C', 'E'].map(k => { const l = abertas.filter(c => c.classe === k); return { nome: k, abertas: l.length, atrasadas: l.filter(c => c.data && c.data < h).length }; });
     const segs = [...new Set(abertas.map(c => c.segmento).filter(Boolean))].sort();
     const porSegmento = segs.map(sg => { const l = abertas.filter(c => c.segmento === sg); return { nome: sg, abertas: l.length, atrasadas: l.filter(c => c.data && c.data < h).length }; }).sort((a, b) => b.abertas - a.abertas);
+    const semanas = Array.from({ length: 8 }, (_, i) => { const a = R.addDays(h, i * 7), b = R.addDays(h, i * 7 + 6); return { nome: i ? `+${i} sem.` : 'Esta sem.', n: comData.filter(c => c.data >= a && c.data <= b).length }; });
+    const cgMapa = [...CARGOS_ORDEM];
+    const mapaAtrasos = { cargos: cgMapa, linhas: segs.map(sg => ({ nome: sg, celulas: cgMapa.map(cg => { const l = abertas.filter(c => c.segmento === sg && cargoCanon(c.cargo) === cg); return { atrasadas: l.filter(c => c.data && c.data < h).length, total: l.length }; }) })) };
+    const atrasadasPorResp = Object.values(atras.reduce((o, c) => { const k = c.vendedorId || 'sem'; (o[k] ||= { id: k, n: 0 }).n++; return o; }, {})).map(x => ({ nome: nm(x.id === 'sem' ? '' : x.id), n: x.n })).sort((x, y) => y.n - x.n).slice(0, 10);
+    const atrasoMedio = atras.length ? Math.round(atras.reduce((t, c) => t + R.dayDiff(c.data, h), 0) / atras.length) : 0, atrasoMax = atras.reduce((t, c) => Math.max(t, R.dayDiff(c.data, h)), 0);
     return {
+      semanas, mapaAtrasos, atrasadasPorResp, atrasoMedio, atrasoMax,
       hoje: h, geradoEm: new Date().toISOString(), ocultosPelaRegra: ocultos,
       kpis: { programadas: cards.length,
         fila: { abertas: abertas.length, hoje: hojeL.length, atrasadas: atras.length, clientesAtrasados: dist(atras), em7: em7.length, em30: em30.length, semData: abertas.length - comData.length, clientes: dist(abertas) },
@@ -973,7 +979,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     let lista = feitos.map(r => ({ _r: r, id: r.id, idFila: r.card ? +r.idFila : null, empresa: tit(r.empresaId), segmento: r.seg, classe: r.card?.classe || '', vendedor: r.respId ? nm(r.respId) : 'Sem responsável', cargo: cargoCanon(r.cargo), dataHora: r.dataHora, supervisor: r.supervisor ? nm(r.supervisor) : '', contatos: r.contatos.length, anexos: r.anexos.length, resumo: r.fatos.replace(/\s+/g, ' ').slice(0, 180), podeEditar: !!r.card && (esc === null || esc.has(String(r.respId)) || r.criadoPor === String(user.id)), _b: R.norm(`${tit(r.empresaId)} ${r.seg} ${r.respId ? nm(r.respId) : ''} ${r.fatos}`) }));
     if (busca) lista = lista.filter(x => x._b.includes(busca));
     lista.sort((a, b) => String(b.dataHora).localeCompare(String(a.dataHora)) || b.id - a.id);
-    const size = 15, pages = Math.max(1, Math.ceil(lista.length / size)), page = Math.min(pages, Math.max(1, +q.page || 1));
+    const size = q.all === '1' ? 500 : 15, pages = Math.max(1, Math.ceil(lista.length / size)), page = Math.min(pages, Math.max(1, +q.page || 1));
     const fatia = lista.slice((page - 1) * size, page * size), vr = await valoresRegistros(m, fatia.map(x => x._r));
     return { total: lista.length, page, pages, colunas: vr.colunas, itens: fatia.map(({ _b, _r, ...x }) => ({ ...x, valores: vr.valores(_r) })) };
   }

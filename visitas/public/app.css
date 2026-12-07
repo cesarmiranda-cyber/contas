@@ -243,3 +243,4 @@ details.avanc>summary{cursor:pointer;list-style:none}details.avanc>summary::-web
 .thb{all:unset;cursor:pointer;font:inherit;font-weight:600;white-space:nowrap}.thb:hover{color:var(--pri)}
 .bar2{display:grid;grid-template-columns:minmax(80px,170px) 1fr 34px;gap:8px;align-items:center;margin:6px 0;font-size:13px}.bar2 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar2 i{display:block;background:var(--surf2);border-radius:99px;height:10px;overflow:hidden}.bar2 u{display:block;height:100%;border-radius:99px}.bar2 b{text-align:right}
 .lk+.lk{margin-left:10px}.tag.ok{background:#d1fae5;color:#047857}
+.hm{text-align:center;background:color-mix(in srgb,#ef4444 calc(var(--k)*70%),var(--surf2));border-radius:8px}.mapa td,.mapa th{text-align:center}.mapa td:first-child{text-align:left}
