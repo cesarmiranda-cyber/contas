@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const IC = { alert: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z', clock: 'M12 7v5l3 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', check: 'M20 6L9 17l-5-5', x: 'M18 6L6 18M6 6l12 12', ext: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3', cal: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', chart: 'M18 20V10M12 20V4M6 20v-6', gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z', pin: 'M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' };
+const IC = { star: 'M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z', arrow: 'M5 12h14M12 5l7 7-7 7', alert: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z', clock: 'M12 7v5l3 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', check: 'M20 6L9 17l-5-5', x: 'M18 6L6 18M6 6l12 12', ext: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3', cal: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', chart: 'M18 20V10M12 20V4M6 20v-6', gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z', pin: 'M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' };
 const ico = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
 const ini = n => String(n || '').split(/\s+/).map(x => x.replace(/[^\p{L}]/gu, '')).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase() || '?';
 const rel = (d, hoje) => { d = String(d || '').slice(0, 10); hoje = String(hoje || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !/^\d{4}-\d{2}-\d{2}$/.test(hoje)) return ''; const n = Math.round((new Date(d + 'T00:00:00Z') - new Date(hoje + 'T00:00:00Z')) / 864e5); if (Number.isNaN(n)) return ''; return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : n > 1 ? `em ${n} dias` : n === -1 ? 'ontem' : `há ${-n} dias`; };
@@ -406,7 +406,7 @@ async function telaAlt() {
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const mesRot = m => `${MESES[+m.slice(5, 7) - 1]}/${m.slice(2, 4)}`;
 const recarrega = () => (S.aba === 'dash' ? telaDash() : S.aba === 'alt' ? telaAlt() : telaFila());
-const D = { f: { de: '', ate: '', segmento: '', cargo: '', vendedor: '', classe: '' }, preset: 'tudo', q: '', page: 1, ord: { k: 'atrasadas', dir: -1 }, todos: false };
+const D = { sub: 'fila', f: { de: '', ate: '', segmento: '', cargo: '', vendedor: '', classe: '' }, preset: 'tudo', q: '', page: 1, ord: { k: 'atrasadas', dir: -1 }, todos: false };
 const iso10 = d => d.toISOString().slice(0, 10);
 function periodoPreset(p, hoje) {
   const t = new Date(hoje + 'T00:00:00Z'), add = n => { const x = new Date(t); x.setUTCDate(x.getUTCDate() + n); return iso10(x); }, y = t.getUTCFullYear(), m = t.getUTCMonth();
@@ -415,6 +415,24 @@ function periodoPreset(p, hoje) {
   if (p === '90d') return { de: add(-89), ate: hoje };
   if (p === 'ano') return { de: `${y}-01-01`, ate: `${y}-12-31` };
   return { de: '', ate: '' };
+}
+const tile = (ic, cor, n, t, sub) => `<div class="kpi-t ic static ${cor}"><span class="kic">${ico(ic)}</span><b>${n}</b><span>${t}</span><small>${sub || ''}</small></div>`;
+const donut = (fat, tot) => { let acc = 0; const seg = fat.filter(x => x[1] > 0).map(([, n, c]) => { const a = acc / Math.max(1, tot) * 360; acc += n; return `${c} ${a}deg ${acc / Math.max(1, tot) * 360}deg`; }); return `<div class="donutw"><div class="donut" style="background:conic-gradient(${seg.join(',') || '#e5e7eb 0 360deg'})"><div><b>${nf(tot)}</b><span>total</span></div></div><div class="dleg">${fat.map(([n, v, c]) => `<div><i style="background:${c}"></i><span>${n}</span><b>${nf(v)}</b><em>${tot ? Math.round(v * 100 / tot) : 0}%</em></div>`).join('')}</div></div>`; };
+const stack = (l, chave, atual) => `<div class="stk2">${l.map(x => { const t = x.a + x.h + x.o; return `<button class="sk2 ${atual === x.nome ? 'on' : ''}" data-f="${chave}" data-v="${esc(x.nome)}"><span>${esc(x.nome)}</span><i>${x.a ? `<u style="flex:${x.a};background:#ef4444">${x.a}</u>` : ''}${x.h ? `<u style="flex:${x.h};background:#f59e0b">${x.h}</u>` : ''}${x.o ? `<u style="flex:${x.o};background:#10b981">${x.o}</u>` : ''}</i><b>${t}</b></button>`; }).join('') || '<div class="mut">Sem dados.</div>'}<div class="leg"><span><i style="background:#ef4444"></i>Atrasada</span><span><i style="background:#f59e0b"></i>Hoje</span><span><i style="background:#10b981"></i>No prazo</span></div></div>`;
+async function detalheDash() {
+  const st = { fila: '', enc: 'finalizadas', nao: 'naoreais' }[D.sub], f = D.f;
+  const q = new URLSearchParams(Object.entries({ segmento: f.segmento, cargo: f.cargo, vendedor: f.vendedor, classe: f.classe, status: st, finalizados: st ? '' : '1', q: D.dq, all: '1' }).filter(([, v]) => v)).toString();
+  const r = await vapi('/api/visitas?' + q); S.itens = r.itens; S.hoje = r.hoje;
+  if (!$('#det_corpo')) return;
+  if ($('#det_n')) $('#det_n').textContent = `${r.total} registro(s)`;
+  const sit = i => ({ atrasadas: ['bad', 'Atrasada'], hoje: ['warn', 'Hoje'], aguardando: ['info', 'Aguardando'], finalizadas: ['fin', 'Finalizada'], naoreais: ['neutro', 'Não realizada'] }[i.situacao] || ['neutro', nomeEtapa(i)]);
+  const lin = i => `<tr><td><b>${linkEmp(i) ? `<a target="_blank" rel="noopener" href="${S.eu.portal}/crm/company/details/${i.empresaId}/">${esc(i.empresa)}</a>` : esc(i.empresa)}</b></td><td>${esc(i.segmento)}</td><td>${esc(i.cargo)}</td><td>${esc(i.classe || '–')}</td><td>${esc(i.vendedor)}</td><td style="white-space:nowrap">${dtBR(i.data)}</td><td><span class="tag ${sit(i)[0]}">${sit(i)[1]}</span></td><td>${i.prazo == null ? '' : i.prazo < 0 ? `${-i.prazo} dia(s) de atraso` : i.prazo === 0 ? 'hoje' : `em ${i.prazo} dia(s)`}</td><td>${linkCard(i)}</td><td>${ABERTA.includes(i.etapa) ? `<div class="srow-a"><button class="btn sm" data-a="reg" data-id="${i.id}">Registrar visita</button><button class="btn sm" data-a="alt" data-id="${i.id}">Alterar visita</button></div>` : i.etapa === 'SUCCESS' || i.etapa === 'ENC' ? '<span class="mut">Realizada</span>' : '<span class="mut">Não realizada</span>'}</td></tr>`;
+  const mostra = r.itens.slice(0, D.detN || 100);
+  $('#det_corpo').innerHTML = r.itens.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Empresa</th><th>Linha</th><th>Cargo</th><th>Classe</th><th>Responsável</th><th>Programada</th><th>Situação</th><th>Prazo</th><th>Card</th><th>Ações</th></tr></thead><tbody>${mostra.map(lin).join('')}</tbody></table></div>${r.itens.length > mostra.length ? `<button class="btn" id="det_mais">Ver mais (${r.itens.length - mostra.length})</button>` : ''}` : '<div class="vazio">Nada encontrado.</div>';
+  document.querySelectorAll('#det_corpo [data-a]').forEach(b => b.onclick = () => acao(b.dataset.a, +b.dataset.id));
+  if ($('#det_mais')) $('#det_mais').onclick = () => { D.detN = (D.detN || 100) + 200; detalheDash(); };
+  let t; $('#det_q').oninput = e => { clearTimeout(t); t = setTimeout(() => { D.dq = e.target.value; detalheDash().catch(falha); }, 300); };
+  $('#det_csv').onclick = () => { const cel = v => `"${String(v ?? '').replace(/"/g, '""')}"`; baixa('detalhamento.csv', [['Empresa', 'Linha', 'Cargo', 'Classe', 'Responsável', 'Programada', 'Situação', 'Prazo (dias)'], ...r.itens.map(i => [i.empresa, i.segmento, i.cargo, i.classe, i.vendedor, dtBR(i.data), sit(i)[1], i.prazo ?? ''])].map(l => l.map(cel).join(';')).join('\r\n')); };
 }
 const qsDash = () => new URLSearchParams(Object.entries(D.f).filter(([, v]) => v)).toString();
 const nf = x => Number(x).toLocaleString('pt-BR');
@@ -447,18 +465,25 @@ async function telaDash() {
   const resp = [...d.porResponsavel].sort(cmp), mostra = D.todos ? resp : resp.slice(0, 20);
   const th = (k, t) => `<th><button class="ordb ${ord.k === k ? 'on' : ''}" data-ord="${k}">${t}${ord.k === k ? (ord.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
   $('#dash').innerHTML = `
-  <div class="dh"><div><h1>Painel de visitas</h1><span class="mut">Atualizado às ${new Date(d.geradoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${d.ocultosPelaRegra ? ` · ${nf(d.ocultosPelaRegra)} cards ocultos por falta de Última visita no cadastro` : ''}</span></div><button class="btn" id="d_ref">${ico('cal')} Atualizar</button></div>
-  <div class="filtros dfil"><div class="seg" role="group" aria-label="Período dos registros">${[['tudo', 'Tudo'], ['mes', 'Este mês'], ['30d', '30 dias'], ['90d', '90 dias'], ['ano', 'Este ano']].map(([p, n]) => `<button class="btn ${D.preset === p ? 'on' : ''}" data-p="${p}">${n}</button>`).join('')}</div>
-    <label>De<input type="date" id="d_de" value="${esc(f.de)}"></label><label>Até<input type="date" id="d_ate" value="${esc(f.ate)}"></label>
-    <label>Segmento<select id="d_segmento"><option value="">Todos</option>${d.opcoes.segmentos.map(x => `<option ${f.segmento === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+  <section class="card dtop"><div class="dh"><div><h1>Indicadores de visitas</h1><span class="mut">${f.vendedor || f.cargo || f.segmento || f.classe ? 'Filtrado' : 'Todos os responsáveis'} · atualizado ${new Date(d.geradoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · <a href="#" id="d_ref">atualizar</a>${d.ocultosPelaRegra ? ` · ${nf(d.ocultosPelaRegra)} ocultos por falta de Última visita` : ''}</span></div></div>
+  <div class="filtros dfil"><label>Período<select id="d_per">${[['tudo', 'Tudo'], ['mes', 'Este mês'], ['30d', 'Últimos 30 dias'], ['90d', 'Últimos 90 dias'], ['ano', 'Este ano']].map(([p_, n]) => `<option value="${p_}" ${D.preset === p_ ? 'selected' : ''}>${n}</option>`).join('')}${D.preset === 'custom' ? '<option selected>Personalizado</option>' : ''}</select></label>
+    <label>Linha<select id="d_segmento"><option value="">Todas</option>${d.opcoes.segmentos.map(x => `<option ${f.segmento === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
     <label>Cargo<select id="d_cargo"><option value="">Todos</option>${d.opcoes.cargos.map(x => `<option ${f.cargo === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
     <label>Responsável<select id="d_vendedor"><option value="">Todos</option>${d.opcoes.vendedores.map(x => `<option value="${esc(x.id)}" ${f.vendedor === x.id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>
-    <label>Classe<select id="d_classe"><option value="">Todas</option>${d.opcoes.classes.map(x => `<option ${f.classe === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
+    <label>Classe<select id="d_classe"><option value="">Todas</option>${d.opcoes.classes.map(x => `<option ${f.classe === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+    <button class="btn lnk" data-x="tudo">Limpar tudo</button></div></section>
+  <nav class="subtabs">${[['fila', 'Fila de visitas'], ['enc', 'Encerradas'], ['reg', 'Registro de visitas'], ['alt', 'Visitas alteradas'], ['sup', 'Supervisores'], ['nao', 'Não realizadas']].map(([k, n]) => `<button class="${D.sub === k ? 'on' : ''}" data-sub="${k}">${n}</button>`).join('')}</nav>
+  <div class="mut dica2">Dica: clique em qualquer barra, coluna ou indicador para filtrar a página e ver os registros abaixo.</div>
   ${filtrosAtivos(d)}
 
-  ${secH('Fila de visitas', 'Situação atual · não depende do período')}
-  <div class="kpis">${kpi('Fila aberta', nf(F.abertas), `${nf(F.clientes)} cliente(s)`, '', 'Cards abertos (aguardando e dia da visita)')}${kpi('Para hoje', nf(F.hoje), 'visitas na data de hoje', F.hoje ? 'PREPARATION' : '')}${kpi('Atrasadas', nf(F.atrasadas), `${nf(F.clientesAtrasados)} cliente(s)`, F.atrasadas ? 'LATE' : '')}${kpi('Próximos 7 dias', nf(F.em7), 'visitas agendadas', 'NEW')}${kpi('Próximos 30 dias', nf(F.em30), 'visitas agendadas', 'NEW')}${kpi('Sem data', nf(F.semData), 'cards sem data programada', F.semData ? 'NAOREAL' : '')}</div>
-  <div class="dash">
+  ${D.sub === 'fila' ? `
+  <div class="kpis">${tile('list', 'pri', nf(F.abertas), 'Visitas em aberto', 'fila total')}${tile('alert', 'bad', nf(F.atrasadas), 'Atrasadas', F.abertas ? Math.round(F.atrasadas * 100 / F.abertas) + '% da fila' : '')}${tile('star', 'warn', nf(F.hoje), 'Visitas hoje', '')}${tile('arrow', 'ok', nf(F.em7), 'Próximos 7 dias', nf(F.em30) + ' nos próximos 30')}${tile('x', 'neutro', nf(d.naoreais), 'Não realizadas', 'perdidas por não registrar')}${tile('clock', 'bad', d.atrasoMedio + ' dias', 'Atraso médio', 'maior: ' + d.atrasoMax + ' dias')}</div>
+  <div class="dash3">
+    <section class="sec"><h3>Situação da fila</h3>${donut([['Atrasadas', F.atrasadas, '#ef4444'], ['Hoje', F.hoje, '#f59e0b'], ['No prazo', Math.max(0, F.abertas - F.atrasadas - F.hoje), '#10b981']], F.abertas)}</section>
+    <section class="sec"><h3>Fila por segmento</h3>${stack(d.porSegmento.map(x => ({ nome: x.nome, a: x.atrasadas, h: x.hoje || 0, o: Math.max(0, x.abertas - x.atrasadas - (x.hoje || 0)) })), 'segmento', f.segmento)}</section>
+    <section class="sec"><h3>Fila por cargo</h3>${stack(d.porCargo.filter(c => c.abertas).map(x => ({ nome: x.nome, a: x.atrasadas, h: x.hoje, o: Math.max(0, x.abertas - x.atrasadas - x.hoje) })), 'cargo', f.cargo)}</section>
+  </div>` : ''}
+  ${D.sub === 'fila' ? `  <div class="dash">
     <section class="sec w2"><h3>Vencimentos nas próximas 8 semanas</h3><div class="mcols">${d.semanas.map(x => `<div class="mcol st" data-tip="${esc(x.nome)} · ${x.n} visita(s)"><b>${x.n}</b><span class="stk" style="height:${Math.max(4, x.n / Math.max(1, ...d.semanas.map(y => y.n)) * 150)}px"><i style="flex:1;background:var(--e-new)"></i></span><em>${esc(x.nome)}</em></div>`).join('')}</div></section>
     <section class="sec"><h3>Atrasadas por responsável</h3><div class="hbs">${barrasN(d.atrasadasPorResp.map(x => ({ ...x, cor: 'var(--e-late)' })), '', '', 'Nenhuma atrasada.')}<div class="mut" style="margin-top:8px">Atraso médio <b>${d.atrasoMedio} dia(s)</b> · maior <b>${d.atrasoMax} dia(s)</b></div></div></section>
     <section class="sec wide"><h3>Mapa de atrasos: segmento × cargo</h3><div class="scroll"><table class="tbl mapa"><thead><tr><th></th>${d.mapaAtrasos.cargos.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${d.mapaAtrasos.linhas.map(l => `<tr><td><b>${esc(l.nome)}</b></td>${l.celulas.map(c => `<td class="hm" style="--k:${c.total ? Math.min(1, c.atrasadas / c.total) : 0}">${c.total ? `<b>${c.atrasadas}</b> / ${c.total}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="mut">célula = atrasadas / total</div></section>
@@ -470,10 +495,14 @@ async function telaDash() {
       ${d.filaPorMes.length ? `<div class="mcols">${d.filaPorMes.map(x => `<div class="mcol st" data-tip="${mesRot(x.mes)} · ${nf(x.atrasadas + x.noPrazo)} em aberto · ${nf(x.atrasadas)} atrasadas · ${nf(x.noPrazo)} no prazo"><b>${nf(x.atrasadas + x.noPrazo)}</b><span class="stk" style="height:${Math.max(4, (x.atrasadas + x.noPrazo) / maxFila * 150)}px">${x.noPrazo ? `<i style="flex:${x.noPrazo};background:var(--e-new)"></i>` : ''}${x.atrasadas ? `<i style="flex:${x.atrasadas};background:var(--e-late)"></i>` : ''}</span><em>${mesRot(x.mes)}</em></div>`).join('')}</div>` : '<div class="mut">Nenhum card aberto com data.</div>'}</section>
   </div>
 
+  ` : ''}
+  ${D.sub === 'fila' || D.sub === 'sup' ? `
   ${secH('Responsáveis', 'Situação atual da fila por cargo e por pessoa · clique para filtrar o painel')}
   <div class="cgs">${cargosCards.map(c => `<button class="cg ${f.cargo === c.nome ? 'on' : f.cargo ? 'dim' : ''}" data-f="cargo" data-v="${esc(c.nome)}"><div class="cg-t">${esc(c.nome)}</div><div class="cg-n">${nf(c.abertas)}</div><div class="cg-s">${c.pessoas} pessoa(s) · em aberto</div><div class="pb" title="Em dia"><i style="width:${c.emDia ?? 0}%"></i></div><div class="cg-m"><span>hoje <b>${c.hoje}</b></span><span>7 dias <b>${c.em7}</b></span><span class="${c.atrasadas ? 'bad' : ''}">atrasadas <b>${c.atrasadas}</b></span><span>registros <b>${c.registros}</b></span></div></button>`).join('')}</div>
   <section class="sec"><h3>Por responsável</h3><div class="scroll"><table class="tbl resp"><thead><tr>${th('nome', 'Responsável')}<th>Cargos</th>${th('abertas', 'Em aberto')}${th('hoje', 'Hoje')}${th('em7', '7 dias')}${th('atrasadas', 'Atrasadas')}${th('emDia', 'Em dia')}${th('registros', 'Registros no período')}</tr></thead><tbody>${mostra.map(r => `<tr class="lk ${f.vendedor === r.id ? 'on' : ''}" data-resp="${esc(r.id)}"><td><b>${esc(r.nome)}</b></td><td>${r.cargos.map(c => `<span class="tag plain neutro">${esc(c)}</span>`).join(' ')}</td><td>${nf(r.abertas)}</td><td>${nf(r.hoje)}</td><td>${nf(r.em7)}</td><td class="${r.atrasadas ? 'bad' : ''}"><b>${nf(r.atrasadas)}</b></td><td>${r.emDia === null ? '—' : `<div class="pb sm"><i style="width:${r.emDia}%"></i></div> ${r.emDia}%`}</td><td>${nf(r.registros)}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">Sem dados.</td></tr>'}</tbody></table></div>${resp.length > 20 ? `<div style="text-align:center;margin-top:8px"><button class="btn sm" id="d_todos">${D.todos ? 'Mostrar só os 20 primeiros' : `Mostrar todos (${resp.length})`}</button></div>` : ''}</section>
 
+  ` : ''}
+  ${D.sub === 'reg' ? `
   ${secH('Visitas registradas', 'Registros preenchidos · pelo período e filtros acima')}
   <div class="kpis">${kpi('Registradas no período', nf(R_.registradas), `${nf(R_.clientes)} cliente(s) atendido(s)`, 'ENC')}${kpi('Últimos 30 dias', nf(R_.ult30), delta, '')}${kpi('Cumprimento', R_.cumprimento === null ? '—' : R_.cumprimento + '%', `${nf(R_.cumpridas)} feitas · ${nf(R_.pendentes)} pendentes (vencidas no período)`, R_.cumprimento === null ? '' : R_.cumprimento >= 80 ? 'ENC' : R_.cumprimento >= 50 ? 'PREPARATION' : 'LATE', 'Visitas feitas ÷ (feitas + atrasadas) entre os cards vencidos no período')}${kpi('Aguardando preenchimento', nf(R_.aguardando), 'registros criados e ainda vazios', R_.aguardando ? 'PREPARATION' : '')}</div>
   <div class="dash">
@@ -483,6 +512,8 @@ async function telaDash() {
     <section class="sec"><h3>Registros por responsável</h3><div class="hbs">${barrasN(d.regPorResp, '', '')}</div></section>
   </div>
 
+  ` : ''}
+  ${D.sub === 'fila' ? `
   ${secH('Perfil da fila', 'Cards em aberto agora')}
   <div class="dash">
     <section class="sec"><h3>Por segmento</h3><div class="hbs">${barrasN(d.porSegmento.map(x => ({ nome: x.nome, n: x.abertas })), 'segmento', f.segmento, 'Sem cards abertos.')}</div></section>
@@ -490,9 +521,11 @@ async function telaDash() {
     <section class="sec"><h3>Atrasadas por segmento</h3><div class="hbs">${barrasN(d.porSegmento.map(x => ({ nome: x.nome, n: x.atrasadas, cor: 'var(--e-late)' })), 'segmento', f.segmento, 'Nenhuma atrasada.')}</div></section>
   </div>
 
-  <section class="sec" id="regs"><div class="rh"><h3>Visitas registradas (detalhe)</h3><button class="btn sm" id="r_csv">Exportar CSV</button><input type="search" id="r_q" placeholder="Buscar empresa, responsável ou texto…" value="${esc(D.q)}" aria-label="Buscar registros"></div><div id="regs_corpo"><div class="sk" style="height:120px"></div></div></section>`;
-  ligaDash(d); registrosDash();
-  $('#r_csv').onclick = async () => { try { const x = await api('/api/registros?' + qsDash() + '&all=1&page=1'); const cel = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const L = x.itens || []; if (!L.length) return toast('Nada para exportar'); const ks = Object.keys(L[0]).filter(k => typeof L[0][k] !== 'object'); baixa('registros.csv', [ks, ...L.map(r => ks.map(k => r[k]))].map(l => l.map(cel).join(';')).join('\r\n')); } catch (e) { falha(e); } };
+  ` : ''}
+  ${D.sub === 'reg' ? `<section class="sec" id="regs"><div class="rh"><h3>Visitas registradas (detalhe)</h3><button class="btn sm" id="r_csv">Exportar CSV</button><input type="search" id="r_q" placeholder="Buscar empresa, responsável ou texto…" value="${esc(D.q)}" aria-label="Buscar registros"></div><div id="regs_corpo"><div class="sk" style="height:120px"></div></div></section>` : ''}
+  ${['fila', 'enc', 'nao'].includes(D.sub) ? `<section class="sec" id="det"><div class="rh"><h3>Detalhamento <span class="mut" id="det_n"></span></h3><input type="search" id="det_q" placeholder="Buscar nos registros…" value="${esc(D.dq || '')}"><button class="btn sm" id="det_csv">Exportar CSV</button></div><div id="det_corpo"><div class="sk" style="height:120px"></div></div></section>` : ''}`;
+  ligaDash(d); if (D.sub === 'reg') registrosDash(); else detalheDash();
+  if ($('#r_csv')) $('#r_csv').onclick = async () => { try { const x = await api('/api/registros?' + qsDash() + '&all=1&page=1'); const cel = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const L = x.itens || []; if (!L.length) return toast('Nada para exportar'); const ks = Object.keys(L[0]).filter(k => typeof L[0][k] !== 'object'); baixa('registros.csv', [ks, ...L.map(r => ks.map(k => r[k]))].map(l => l.map(cel).join(';')).join('\r\n')); } catch (e) { falha(e); } };
 }
 async function registrosDash() {
   const r = await vapi('/api/registros?' + new URLSearchParams({ ...Object.fromEntries(Object.entries(D.f).filter(([, v]) => v)), q: D.q, page: D.page }).toString()), C = $('#regs_corpo');
@@ -506,9 +539,9 @@ async function registrosDash() {
 }
 function ligaDash(d) {
   const F = D.f, muda = () => { D.page = 1; telaDash().catch(falha); }, hoje = S.eu.hoje;
-  $('#d_ref').onclick = () => { api('/api/invalidar', 'POST', {}).catch(() => {}).finally(() => muda()); };
-  document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { D.preset = b.dataset.p; Object.assign(F, periodoPreset(D.preset, hoje)); muda(); });
-  $('#d_de').onchange = e => { F.de = e.target.value; D.preset = 'custom'; muda(); }; $('#d_ate').onchange = e => { F.ate = e.target.value; D.preset = 'custom'; muda(); };
+  $('#d_ref').onclick = e => { e.preventDefault(); api('/api/invalidar', 'POST', {}).catch(() => {}).finally(() => muda()); };
+  $('#d_per').onchange = e => { D.preset = e.target.value; Object.assign(F, periodoPreset(D.preset, hoje)); muda(); };
+  document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { if (b.dataset.sub === 'alt') { S.aba = 'alt'; tabs(); return render(); } D.sub = b.dataset.sub; D.detN = 0; telaDash().catch(falha); });
   [['segmento', 'd_segmento'], ['cargo', 'd_cargo'], ['vendedor', 'd_vendedor'], ['classe', 'd_classe']].forEach(([k, id]) => $('#' + id).onchange = e => { F[k] = e.target.value; muda(); });
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { F[b.dataset.f] = F[b.dataset.f] === b.dataset.v ? '' : b.dataset.v; muda(); });
   document.querySelectorAll('[data-resp]').forEach(r => r.onclick = () => { F.vendedor = F.vendedor === r.dataset.resp ? '' : r.dataset.resp; muda(); });
@@ -516,7 +549,7 @@ function ligaDash(d) {
   document.querySelectorAll('[data-ord]').forEach(b => b.onclick = () => { D.ord = { k: b.dataset.ord, dir: D.ord.k === b.dataset.ord ? -D.ord.dir : (b.dataset.ord === 'nome' ? 1 : -1) }; telaDash().catch(falha); });
   if ($('#d_todos')) $('#d_todos').onclick = () => { D.todos = !D.todos; telaDash().catch(falha); };
   document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const k = b.dataset.x; if (k === 'tudo') { D.preset = 'tudo'; Object.keys(F).forEach(x => F[x] = ''); } else if (k === 'periodo') { D.preset = 'tudo'; F.de = ''; F.ate = ''; } else F[k] = ''; muda(); });
-  let t; $('#r_q').oninput = e => { clearTimeout(t); t = setTimeout(() => { D.q = e.target.value; D.page = 1; registrosDash().catch(falha); }, 300); };
+  let t; if ($('#r_q')) $('#r_q').oninput = e => { clearTimeout(t); t = setTimeout(() => { D.q = e.target.value; D.page = 1; registrosDash().catch(falha); }, 300); };
 }
 // Dica ao passar o mouse (uma só, seguindo o cursor) para qualquer elemento com data-tip.
 (() => {

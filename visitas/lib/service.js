@@ -721,13 +721,14 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       .sort((a, b) => b.atrasadas - a.atrasadas || b.abertas - a.abertas || b.registros - a.registros).slice(0, 150);
     const porClasse = ['A', 'B', 'C', 'E'].map(k => { const l = abertas.filter(c => c.classe === k); return { nome: k, abertas: l.length, atrasadas: l.filter(c => c.data && c.data < h).length }; });
     const segs = [...new Set(abertas.map(c => c.segmento).filter(Boolean))].sort();
-    const porSegmento = segs.map(sg => { const l = abertas.filter(c => c.segmento === sg); return { nome: sg, abertas: l.length, atrasadas: l.filter(c => c.data && c.data < h).length }; }).sort((a, b) => b.abertas - a.abertas);
+    const porSegmento = segs.map(sg => { const l = abertas.filter(c => c.segmento === sg); return { nome: sg, abertas: l.length, hoje: l.filter(c => c.data === h).length, atrasadas: l.filter(c => c.data && c.data < h).length }; }).sort((a, b) => b.abertas - a.abertas);
     const semanas = Array.from({ length: 8 }, (_, i) => { const a = R.addDays(h, i * 7), b = R.addDays(h, i * 7 + 6); return { nome: i ? `+${i} sem.` : 'Esta sem.', n: comData.filter(c => c.data >= a && c.data <= b).length }; });
     const cgMapa = [...CARGOS_ORDEM];
     const mapaAtrasos = { cargos: cgMapa, linhas: segs.map(sg => ({ nome: sg, celulas: cgMapa.map(cg => { const l = abertas.filter(c => c.segmento === sg && cargoCanon(c.cargo) === cg); return { atrasadas: l.filter(c => c.data && c.data < h).length, total: l.length }; }) })) };
     const atrasadasPorResp = Object.values(atras.reduce((o, c) => { const k = c.vendedorId || 'sem'; (o[k] ||= { id: k, n: 0 }).n++; return o; }, {})).map(x => ({ nome: nm(x.id === 'sem' ? '' : x.id), n: x.n })).sort((x, y) => y.n - x.n).slice(0, 10);
     const atrasoMedio = atras.length ? Math.round(atras.reduce((t, c) => t + R.dayDiff(c.data, h), 0) / atras.length) : 0, atrasoMax = atras.reduce((t, c) => Math.max(t, R.dayDiff(c.data, h)), 0);
     return {
+      naoreais: cards.filter(c => c.etapa === 'NAOREAL').length, finalizadas: cards.filter(c => c.etapa === 'SUCCESS').length,
       semanas, mapaAtrasos, atrasadasPorResp, atrasoMedio, atrasoMax,
       hoje: h, geradoEm: new Date().toISOString(), ocultosPelaRegra: ocultos,
       kpis: { programadas: cards.length,
