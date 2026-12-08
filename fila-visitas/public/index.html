@@ -351,17 +351,33 @@ const clsNome = c => ({ E: 'Clientes Estratégicos' })[c] || c;
 try { uid = +localStorage.getItem('fv.uid') || null; } catch {}
 const F = { seg: '', ramo: '', tipo: '', classe: '', resp: '', vend: '', sup: '' };
 
+// ---- Registro de diagnóstico: o app relata ao servidor erros e falhas de rede (nunca conteúdo digitado nem áudio) ----
+const VERSAO_APP = 'v4';
+const _fila = []; let _tf = null;
+function rep(tipo, msg, dados) {
+  try { _fila.push({ tipo, msg: String(msg || '').slice(0, 300), dados: { ...(dados || {}), v: VERSAO_APP, tela: `${innerWidth}x${innerHeight}`, on: navigator.onLine ? 1 : 0 } }); if (_fila.length > 60) _fila.shift(); clearTimeout(_tf); _tf = setTimeout(descarrega, 800); } catch {}
+}
+function descarrega() {
+  if (!_fila.length) return;
+  const e = _fila.splice(0, 20);
+  try { fetch('/api/log-cliente' + (typeof uid !== 'undefined' && uid ? `?uid=${uid}` : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventos: e }), keepalive: true }).catch(() => {}); } catch {}
+}
+addEventListener('error', ev => rep('js', ev.message, { arq: String(ev.filename || '').split('/').pop(), lin: ev.lineno }));
+addEventListener('unhandledrejection', ev => rep('js', 'promessa rejeitada: ' + (ev.reason && ev.reason.message || ev.reason), {}));
+addEventListener('online', () => rep('rede', 'voltou a ficar online', {}));
+addEventListener('offline', () => rep('rede', 'ficou offline', {}));
 async function api(path, opt = {}) {
   const sep = path.includes('?') ? '&' : '?';
-  const url = path + (uid ? `${sep}uid=${uid}` : ''), leitura = !opt.method || opt.method === 'GET';
+  const url = path + (uid ? `${sep}uid=${uid}` : ''), leitura = !opt.method || opt.method === 'GET', t0 = Date.now();
   let r, j;
   for (let t = 0; ; t++) {                              // leituras repetem sozinhas se a rede ou o gateway falhar (502/503/504)
     try { r = await fetch(url, { ...opt, headers: { 'Content-Type': 'application/json' }, body: opt.body ? JSON.stringify({ uid, ...opt.body }) : undefined }); }
-    catch (e) { if (leitura && t < 6) { if (t === 1) { const m = $('#main'); if (m && /Carregando/.test(m.textContent)) m.innerHTML = '<div class="vazio">Iniciando o servidor… aguarde alguns segundos.</div>'; } await new Promise(ok => setTimeout(ok, 2500)); continue; } throw new Error('Sem conexão com o servidor. Tente novamente.'); }
+    catch (e) { if (leitura && t < 6) { if (t === 1) { const m = $('#main'); if (m && /Carregando/.test(m.textContent)) m.innerHTML = '<div class="vazio">Iniciando o servidor… aguarde alguns segundos.</div>'; } await new Promise(ok => setTimeout(ok, 2500)); continue; } rep('rede', `falha de rede em ${opt.method || 'GET'} ${path.split('?')[0]}: ${e && e.message}`, { ms: Date.now() - t0, tent: t }); throw new Error('Sem conexão com o servidor. Tente novamente.'); }
     if (leitura && [502, 503, 504].includes(r.status) && t < 6 && !/\/api\/dashboard/.test(path)) { await new Promise(ok => setTimeout(ok, 2500)); continue; }
     break;
   }
   j = await r.json().catch(() => ({}));
+  if (!r.ok && !/log-cliente/.test(path)) rep('erro', `${r.status} em ${opt.method || 'GET'} ${path.split('?')[0]}: ${typeof j.error === 'string' ? j.error : (j.error && j.error.message) || ''}`, { ms: Date.now() - t0 });
   if (!r.ok) throw new Error(typeof j.error === 'string' ? j.error : (j.error && (j.error.message || j.error.code)) || `Erro ${r.status}${r.status === 504 ? ' (o servidor demorou a responder)' : ''}`);
   return j;
 }
@@ -1057,6 +1073,9 @@ async function cfg(d) {
       <div style="display:flex;gap:8px"><input id="eid" type="number" inputmode="numeric" placeholder="ID da empresa" style="max-width:200px"><button class="btn pri" id="bt">Gerar fila desta empresa</button></div><pre id="tout" class="hint" style="white-space:pre-wrap"></pre></div>
     <h2>Pendências de cadastro</h2><div class="hint" style="margin:-6px 0 8px">Empresas que ficam fora da fila até o cadastro ser corrigido no Bitrix (classe em branco, sem responsável…). Some da lista sozinha quando corrigir.</div><div id="pend" class="panel hint">Carregando…</div>
     <h2>Visitas excluídas</h2><div id="exc" class="panel hint">Carregando…</div>
+    <h2>Registro de diagnóstico</h2><div class="panel"><div class="hint" style="margin-bottom:8px">Erros, falhas de rede e passos do ditado por voz, vindos do servidor e dos celulares. Não guarda texto digitado nem áudio.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><select id="dg_o"><option value="">Tudo</option><option value="cliente">Do celular/navegador</option><option value="servidor">Do servidor</option></select><select id="dg_t"><option value="">Todos os tipos</option><option value="voz">Voz</option><option value="erro">Erros</option><option value="rede">Rede</option><option value="js">Erros do app</option><option value="lento">Lentidão</option></select><input id="dg_q" placeholder="Buscar (nome, rota, mensagem)" style="flex:1;min-width:140px"><button class="btn" id="dg_b">Atualizar</button><button class="btn" id="dg_c">Copiar</button></div>
+      <div id="dg_out" class="hint" style="max-height:340px;overflow:auto;font-family:monospace;font-size:11px;white-space:pre-wrap">Carregando…</div></div>
     <h2>Auditoria</h2><div id="aud" class="hint">Carregando…</div>
     <h2>Ações</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="b1">Sincronizar todas as empresas</button><button class="btn" id="b2">Rodar job diário agora</button></div><p class="hint" id="out"></p></div>`;
   $('#sv').onclick = async () => {
@@ -1114,6 +1133,14 @@ async function cfg(d) {
     $('#pend').className = 'panel';
     $('#pend').innerHTML = pendencias.length ? `<div class="hint" style="margin-bottom:6px"><b>${pendencias.length}</b> empresa(s) com pendência</div><div class="tw"><table><tr><th>Empresa</th><th>O que falta</th><th>Desde</th></tr>${pendencias.map(x => `<tr><td>${x.link ? `<a href="${esc(x.link)}" target="_top">${esc(x.nome)}</a>` : esc(x.nome)}</td><td>${x.itens.map(esc).join('<br>')}</td><td>${esc(String(x.desde || '').slice(0, 10).split('-').reverse().join('/'))}</td></tr>`).join('')}</table></div>` : '<span class="hint">Nenhuma pendência. 🎉</span>';
   }).catch(e => { $('#pend').textContent = e.message; });
+  let dgTexto = '';
+  const carregaDiag = () => { const q = new URLSearchParams({ n: 300, origem: $('#dg_o').value, tipo: $('#dg_t').value, q: $('#dg_q').value }); api('/api/diag?' + q).then(({ eventos }) => {
+    const hora = s => new Date(s).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    dgTexto = eventos.map(e => { const { at, origem, tipo, msg, ...r } = e; return `${hora(at)} [${origem}/${tipo}] ${msg} ${Object.entries(r).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}=${v}`).join(' ')}`; }).join('\n');
+    $('#dg_out').textContent = dgTexto || 'Nenhum evento registrado ainda.'; }).catch(e => { $('#dg_out').textContent = e.message; }); };
+  $('#dg_b').onclick = carregaDiag; $('#dg_o').onchange = $('#dg_t').onchange = carregaDiag; $('#dg_q').onkeydown = e => { if (e.key === 'Enter') carregaDiag(); };
+  $('#dg_c').onclick = async () => { try { await navigator.clipboard.writeText(dgTexto); $('#dg_c').textContent = 'Copiado'; } catch { const r = document.createRange(); r.selectNodeContents($('#dg_out')); getSelection().removeAllRanges(); getSelection().addRange(r); $('#dg_c').textContent = 'Selecionado'; } setTimeout(() => $('#dg_c').textContent = 'Copiar', 1500); };
+  carregaDiag();
   api('/api/log').then(d => { $('#aud').innerHTML = auditoriaHTML(d); }).catch(e => { $('#aud').textContent = e.message; });
   $('#sa').onclick = async () => {
     const alcadas = {}; document.querySelectorAll('[data-al]').forEach(s => { if (!s.value) return; const [d, k] = s.dataset.al.split('.'); (alcadas[d] ||= {})[k] = +s.value; });
@@ -1507,16 +1534,20 @@ init();
     for (let k = 0; k < f.length; k++) { const v = Math.max(-1, Math.min(1, f[k])); d.setInt16(44 + k * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
     return new Blob([d], { type: 'audio/wav' }); };
   async function envia(blob, ta) {
-    const r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type || 'audio/mp4' } });
+    const t0 = Date.now();
+    let r; try { r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type || 'audio/mp4' } }); } catch (e) { rep('voz', `parte falhou: ${e.message}`, { kb: Math.round(blob.size / 1024), ms: Date.now() - t0 }); throw e; }
+    rep('voz', 'parte ok', { kb: Math.round(blob.size / 1024), ms: Date.now() - t0, letras: (r.texto || '').length });
     if (r.texto) { const v = ta.value; ta.value = v && !/\s$/.test(v) ? v + ' ' + r.texto : v + r.texto; ta.dispatchEvent(new Event('input', { bubbles: true })); }
     return !!r.texto;
   }
   async function transcreve(blob, ta, btn, st, sec) {
+    rep('voz', 'início da transcrição', { kb: Math.round(blob.size / 1024), mime: blob.type, seg: sec });
     if (blob.size > MAX) { msg(st, 'Arquivo grande demais. Grave em partes menores.', true); return; }
     btn.classList.add('busy'); btn.disabled = true; msg(st, 'Preparando o áudio…');
     try {
       let lista = null;
       if (blob.size > 900 * 1024) { try { _ab = await blob.arrayBuffer(); } catch { _ab = null; } lista = _ab ? await pedacos(blob) : null; _ab = null; }
+      rep('voz', lista ? `cortado em ${lista.length} parte(s)` : 'não cortou (enviando inteiro)', { kb: Math.round(blob.size / 1024), n: lista ? lista.length : 1 });
       if (!lista) lista = [blob];
       let algum = false, falhas = 0;
       for (let k = 0; k < lista.length; k++) {
@@ -1526,23 +1557,24 @@ init();
       }
       if (!algum) msg(st, 'Não entendi o áudio. Tente de novo falando mais perto.', true);
       else msg(st, falhas ? `Transcrito, mas ${falhas} parte(s) falharam. Revise o texto.` : `Transcrito${sec ? ` (${sec}s)` : ''}. Revise o texto antes de salvar.`, !!falhas);
-    } catch (e) { msg(st, `${e.message || 'Falha na transcrição.'} [v3 ${Math.round(blob.size / 1024)} KB]`, true); }
+    } catch (e) { rep('voz', `falha geral: ${e.message}`, { kb: Math.round(blob.size / 1024) }); msg(st, `${e.message || 'Falha na transcrição.'} [v4 ${Math.round(blob.size / 1024)} KB]`, true); }
     btn.classList.remove('busy'); btn.disabled = false;
   }
   // Gravador do celular: o campo de arquivo com capture="microphone" abre o app de gravação do aparelho.
   function gravadorNativo(btn, ta, st) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*,video/*'; inp.setAttribute('capture', 'microphone'); inp.style.display = 'none';
-    inp.onchange = () => { const f = inp.files && inp.files[0]; inp.remove(); if (f) transcreve(f, ta, btn, st, 0); else msg(st, ''); };
+    inp.onchange = () => { const f = inp.files && inp.files[0]; inp.remove(); rep('voz', f ? 'arquivo do gravador escolhido' : 'nenhum arquivo escolhido', f ? { kb: Math.round(f.size / 1024), mime: f.type } : {}); if (f) transcreve(f, ta, btn, st, 0); else msg(st, ''); };
     document.body.appendChild(inp); msg(st, 'Abrindo o gravador do celular… escolha "Gravador" ou "Gravar áudio". Se nada abrir, grave no app Gravador do celular e escolha o arquivo.', true); inp.click();
   }
   function limpa() { if (!ativo) return; clearInterval(ativo.timer); try { ativo.stream.getTracks().forEach(t => t.stop()); } catch {} ativo.btn.classList.remove('rec'); ativo = null; }
   async function inicia(btn, ta, st) {
     if (ativo) { if (ativo.btn === btn) return para(); para(); }
+    rep('voz', 'toque no microfone', { gravaDireto: ok ? 1 : 0, secure: window.isSecureContext ? 1 : 0 });
     if (!ok) return gravadorNativo(btn, ta, st);
     const a = { btn, ta, st, chunks: [] };
     try { msg(st, 'Pedindo acesso ao microfone… se aparecer um aviso, toque em Permitir.'); a.stream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('sem resposta'), { name: 'Timeout' })), 6000))]); }
     catch (e) {
-      const bloq = /notallowed|permission|denied|security/i.test(e.name + e.message);
+      const bloq = /notallowed|permission|denied|security/i.test(e.name + e.message); rep('voz', `microfone indisponível: ${e.name} ${e.message}`, {});
       msg(st, bloq ? 'Microfone bloqueado neste aplicativo. Abrindo o gravador do celular…' : `Não consegui acessar o microfone (${e.name || 'erro'}). Abrindo o gravador do celular…`, true);
       return gravadorNativo(btn, ta, st);
     }
@@ -1551,6 +1583,7 @@ init();
     a.rec.onstop = async () => {
       const blob = new Blob(a.chunks, { type: a.rec.mimeType || t || 'audio/webm' }); const sec = a.t0 ? Math.round((Date.now() - a.t0) / 1000) : 0;
       clearInterval(a.timer); try { a.stream.getTracks().forEach(x => x.stop()); } catch {} btn.classList.remove('rec'); if (ativo === a) ativo = null;
+      rep('voz', 'gravação parou', { kb: Math.round(blob.size / 1024), seg: sec, mime: blob.type, cancelado: a.cancelado ? 1 : 0 });
       if (a.cancelado) return;
       if (!blob.size || sec < 1) { msg(st, 'Gravação vazia. Toque no microfone, fale e toque de novo para parar.', true); return; }
       transcreve(blob, ta, btn, st, sec);

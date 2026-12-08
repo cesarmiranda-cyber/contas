@@ -14,6 +14,8 @@ const P = require('./lib/preparar');
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const store = createStore(DATA_DIR);
+const diag = require('./lib/diaglog').createDiagLog(DATA_DIR);
+if (!process.env.NODE_TEST_CONTEXT) process.on('exit', () => diag.flush());
 const bitrix = createBitrix(process.env.BITRIX_WEBHOOK || '');
 const acesso = createAcesso({ apiKey: process.env.VIBE_APP_KEY, log: m => store.log('aviso', m) });
 const svc = createService({ bitrix, store, acesso });
@@ -27,7 +29,7 @@ const send = (res, code, obj) => {
 };
 const readBody = (req, limite = 1e6) => new Promise((ok, no) => {
   let b = '';
-  req.on('data', c => { b += c; if (b.length > limite) { no(Object.assign(new Error('Arquivo grande demais: o total dos anexos não pode passar de 25 MB.'), { status: 413 })); req.destroy(); } });
+  req.on('data', c => { b += c; req.__bytesRecebidos = (req.__bytesRecebidos || 0) + c.length; if (b.length > limite) { no(Object.assign(new Error('Arquivo grande demais: o total dos anexos não pode passar de 25 MB.'), { status: 413 })); req.destroy(); } });
   req.on('end', () => {
     try { ok(b ? ((req.headers['content-type'] || '').includes('json') ? JSON.parse(b) : Object.fromEntries(new URLSearchParams(b))) : {}); } catch (e) { no(e); }
   });
@@ -90,6 +92,7 @@ const routes = {
   'GET /api/pendencias': async (_, __, id) => { exigeDashboard(id); return { pendencias: svc.listarPendencias() }; },
   'GET /api/backups': async (_, __, id) => (exigeConfig(id), { backups: store.listaBackups() }),
   'POST /api/avisos/testar': async (_, __, id) => { exigeConfig(id); exige(); return svc.avisosDoDia({ forcar: true }); },
+  'GET /api/diag': async (u, __, id) => (exigeConfig(id), { eventos: diag.ler({ n: Math.min(+u.searchParams.get('n') || 300, 1500), origem: u.searchParams.get('origem') || '', tipo: u.searchParams.get('tipo') || '', uid: u.searchParams.get('uid') || '', q: u.searchParams.get('q') || '' }) }),
   'GET /api/log': async (_, __, id) => (exigeConfig(id), { log: store.logs.slice(0, 200), bloqueios: store.bloqueios }),
   'GET /api/config': async (_, __, id) => (exigeConfig(id), { config: store.config, hoje: R.todayBR(), webhook: bitrix.enabled, ultimaVarredura: store.lastSweep }),
   'PUT /api/config': async (_, b, id) => {
@@ -177,13 +180,26 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const t0 = Date.now();
   res.on('finish', () => { const ms = Date.now() - t0; if (ms > 1500 && u.pathname.startsWith('/api/')) store.log('lento', `${req.method} ${u.pathname} levou ${(ms / 1000).toFixed(1)}s`); });
+  if (u.pathname.startsWith('/api/') && u.pathname !== '/api/log-cliente') {
+    const info = () => ({ rota: `${req.method} ${u.pathname}`, ms: Date.now() - t0, uid: req.__uid || u.searchParams.get('uid') || '', bytes: +req.headers['content-length'] || 0, ua: String(req.headers['user-agent'] || '').slice(0, 120), rec: req.__bytesRecebidos || 0 });
+    res.on('finish', () => { const ms = Date.now() - t0, voz = u.pathname === '/api/transcrever'; if (res.statusCode >= 400 || ms > 1500 || voz) diag.registra('servidor', res.statusCode >= 400 ? 'erro' : voz ? 'voz' : 'lento', `${res.statusCode}${req.__erro ? ' ' + req.__erro : ''}`, { ...info(), status: res.statusCode }); });
+    res.on('close', () => { if (!res.writableFinished) diag.registra('servidor', 'rede', 'conexão encerrada antes da resposta (cliente, celular ou gateway cortou)', { ...info() }); });
+  }
   try {
     if (u.pathname === '/events' && req.method === 'POST') {
       if (EVENT_TOKEN && u.searchParams.get('token') !== EVENT_TOKEN) return send(res, 403, { error: 'token inválido' });
       await readBody(req).catch(() => ({})); acorda(); return send(res, 200, { ok: true });
     }
+    if (u.pathname === '/api/log-cliente' && req.method === 'POST') {          // eventos que o navegador/celular relata (erros, passos da voz, falhas de rede)
+      const b = await readBody(req, 20e3), ev = Array.isArray(b.eventos) ? b.eventos.slice(0, 20) : [];
+      const id = await quem(req, u).catch(() => ({})), ua = String(req.headers['user-agent'] || '').slice(0, 120), agora = Date.now();
+      if (agora - (global.__lcJanela || 0) > 60e3) { global.__lcJanela = agora; global.__lcN = 0; }
+      if ((global.__lcN += ev.length) > 300) return send(res, 429, { error: 'muitos eventos' });
+      for (const e of ev) diag.registra('cliente', String(e.tipo || 'js').replace(/[^a-z0-9_-]/gi, '').slice(0, 20) || 'js', e.msg, { ...(e.dados && typeof e.dados === 'object' ? e.dados : {}), uid: id.uid || '', ua, ok: id.verificado ? 1 : 0 });
+      return send(res, 200, { ok: true });
+    }
     if (u.pathname === '/api/transcrever' && req.method === 'POST') {
-      const id = await quem(req, u);
+      const id = await quem(req, u); req.__uid = id.uid;
       if (!id.uid) throw nega('Entre pelo Bitrix24 para usar a transcrição de voz.');
       const t1 = Date.now(); let b;
       try { b = await readBody(req, 18e6); } catch (e) { store.log('erro', `Voz: corpo inválido (${e.message}) após ${Date.now() - t1}ms, tamanho informado ${req.headers['content-length'] || '?'}`); throw e; }
@@ -227,6 +243,7 @@ const server = http.createServer(async (req, res) => {
     }
     send(res, 404, { error: 'não encontrado' });
   } catch (e) {
+    req.__erro = String(e.message).slice(0, 200);
     store.log('erro', `${req.method} ${u.pathname}: ${e.message}`);
     send(res, e.status && e.status < 500 ? e.status : 500, { error: e.message });
   }
