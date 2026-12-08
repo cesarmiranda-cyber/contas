@@ -1499,16 +1499,16 @@ init();
   }
   // Gravador do celular: o campo de arquivo com capture="microphone" abre o app de gravação do aparelho.
   function gravadorNativo(btn, ta, st) {
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*'; inp.setAttribute('capture', 'microphone'); inp.style.display = 'none';
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*,video/*'; inp.setAttribute('capture', 'microphone'); inp.style.display = 'none';
     inp.onchange = () => { const f = inp.files && inp.files[0]; inp.remove(); if (f) transcreve(f, ta, btn, st, 0); else msg(st, ''); };
-    document.body.appendChild(inp); msg(st, 'Abrindo o gravador do celular…'); inp.click();
+    document.body.appendChild(inp); msg(st, 'Abrindo o gravador do celular… escolha "Gravador" ou "Gravar áudio". Se nada abrir, grave no app Gravador do celular e escolha o arquivo.', true); inp.click();
   }
   function limpa() { if (!ativo) return; clearInterval(ativo.timer); try { ativo.stream.getTracks().forEach(t => t.stop()); } catch {} ativo.btn.classList.remove('rec'); ativo = null; }
   async function inicia(btn, ta, st) {
     if (ativo) { if (ativo.btn === btn) return para(); para(); }
     if (!ok) return gravadorNativo(btn, ta, st);
     const a = { btn, ta, st, chunks: [] };
-    try { a.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    try { msg(st, 'Pedindo acesso ao microfone… se aparecer um aviso, toque em Permitir.'); a.stream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('sem resposta'), { name: 'Timeout' })), 6000))]); }
     catch (e) {
       const bloq = /notallowed|permission|denied|security/i.test(e.name + e.message);
       msg(st, bloq ? 'Microfone bloqueado neste aplicativo. Abrindo o gravador do celular…' : `Não consegui acessar o microfone (${e.name || 'erro'}). Abrindo o gravador do celular…`, true);
