@@ -1478,42 +1478,60 @@ function dashDesenha() {
 init();
 
 // ---- Ditado por voz: botão de microfone em cada campo de texto das janelas ----
+// 1) grava pelo navegador (MediaRecorder) quando o aparelho deixa; 2) se o microfone estiver bloqueado (comum dentro do aplicativo do Bitrix24 no celular),
+// abre o gravador do próprio celular (campo de arquivo com captura de áudio) e transcreve o que foi gravado.
 (() => {
   const ok = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   let ativo = null;                                     // { rec, stream, btn, ta, st, chunks, timer }
   const tipo = () => ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
-  const msg = (a, t, err) => { a.st.textContent = t || ''; a.st.className = 'vst' + (err ? ' err' : ''); };
+  const msg = (st, t, err) => { st.textContent = t || ''; st.className = 'vst' + (err ? ' err' : ''); };
   const b64 = blob => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1] || ''); f.onerror = rej; f.readAsDataURL(blob); });
+  const MAX = 12 * 1024 * 1024;
+  async function transcreve(blob, ta, btn, st, sec) {
+    if (blob.size > MAX) { msg(st, 'Áudio grande demais (máximo 12 MB). Grave em partes menores.', true); return; }
+    btn.classList.add('busy'); btn.disabled = true; msg(st, 'Transcrevendo…');
+    try {
+      const r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type || 'audio/mp4' } });
+      if (!r.texto) msg(st, 'Não entendi o áudio. Tente de novo falando mais perto.', true);
+      else { const v = ta.value; ta.value = v && !/\s$/.test(v) ? v + ' ' + r.texto : v + r.texto; ta.dispatchEvent(new Event('input', { bubbles: true })); msg(st, `Transcrito${sec ? ` (${sec}s)` : ''}. Revise o texto antes de salvar.`); }
+    } catch (e) { msg(st, e.message || 'Falha na transcrição.', true); }
+    btn.classList.remove('busy'); btn.disabled = false;
+  }
+  // Gravador do celular: o campo de arquivo com capture="microphone" abre o app de gravação do aparelho.
+  function gravadorNativo(btn, ta, st) {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*'; inp.setAttribute('capture', 'microphone'); inp.style.display = 'none';
+    inp.onchange = () => { const f = inp.files && inp.files[0]; inp.remove(); if (f) transcreve(f, ta, btn, st, 0); else msg(st, ''); };
+    document.body.appendChild(inp); msg(st, 'Abrindo o gravador do celular…'); inp.click();
+  }
   function limpa() { if (!ativo) return; clearInterval(ativo.timer); try { ativo.stream.getTracks().forEach(t => t.stop()); } catch {} ativo.btn.classList.remove('rec'); ativo = null; }
   async function inicia(btn, ta, st) {
     if (ativo) { if (ativo.btn === btn) return para(); para(); }
+    if (!ok) return gravadorNativo(btn, ta, st);
     const a = { btn, ta, st, chunks: [] };
     try { a.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e) { msg(a, /denied|permission|notallowed/i.test(e.name + e.message) ? 'Microfone bloqueado. Permita o microfone para este site ou aplicativo, ou use o microfone do teclado do celular.' : 'Não consegui acessar o microfone.', true); return; }
-    const t = tipo(); a.rec = new MediaRecorder(a.stream, t ? { mimeType: t } : undefined);
+    catch (e) {
+      const bloq = /notallowed|permission|denied|security/i.test(e.name + e.message);
+      msg(st, bloq ? 'Microfone bloqueado neste aplicativo. Abrindo o gravador do celular…' : `Não consegui acessar o microfone (${e.name || 'erro'}). Abrindo o gravador do celular…`, true);
+      return gravadorNativo(btn, ta, st);
+    }
+    const t = tipo(); try { a.rec = new MediaRecorder(a.stream, t ? { mimeType: t } : undefined); } catch (e) { try { a.stream.getTracks().forEach(x => x.stop()); } catch {} return gravadorNativo(btn, ta, st); }
     a.rec.ondataavailable = e => { if (e.data && e.data.size) a.chunks.push(e.data); };
     a.rec.onstop = async () => {
       const blob = new Blob(a.chunks, { type: a.rec.mimeType || t || 'audio/webm' }); const sec = a.t0 ? Math.round((Date.now() - a.t0) / 1000) : 0;
       clearInterval(a.timer); try { a.stream.getTracks().forEach(x => x.stop()); } catch {} btn.classList.remove('rec'); if (ativo === a) ativo = null;
       if (a.cancelado) return;
-      btn.classList.add('busy'); btn.disabled = true; msg(a, 'Transcrevendo…');
-      try {
-        const r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type } });
-        if (!r.texto) { msg(a, 'Não entendi o áudio. Tente de novo falando mais perto.', true); }
-        else { const v = ta.value; ta.value = v && !/\s$/.test(v) ? v + ' ' + r.texto : v + r.texto; ta.dispatchEvent(new Event('input', { bubbles: true })); msg(a, `Transcrito (${sec}s). Revise o texto antes de salvar.`); }
-      } catch (e) { msg(a, e.message || 'Falha na transcrição.', true); }
-      btn.classList.remove('busy'); btn.disabled = false;
+      if (!blob.size || sec < 1) { msg(st, 'Gravação vazia. Toque no microfone, fale e toque de novo para parar.', true); return; }
+      transcreve(blob, ta, btn, st, sec);
     };
     a.t0 = Date.now(); a.rec.start(); btn.classList.add('rec'); ativo = a;
-    a.timer = setInterval(() => { const s = Math.round((Date.now() - a.t0) / 1000); msg(a, `Gravando ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} — toque no microfone para parar`); if (s >= 300) para(); }, 500); msg(a, 'Gravando… toque no microfone para parar');
+    a.timer = setInterval(() => { const s = Math.round((Date.now() - a.t0) / 1000); msg(st, `Gravando ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} — toque no microfone para parar`); if (s >= 300) para(); }, 500); msg(st, 'Gravando… toque no microfone para parar');
   }
   function para() { if (ativo && ativo.rec && ativo.rec.state !== 'inactive') ativo.rec.stop(); }
   function decora(ta) {
     if (ta.dataset.voz || ta.id === 'mnr' || ta.closest('.voz')) return; ta.dataset.voz = '1';
     const w = document.createElement('div'); w.className = 'voz'; ta.parentNode.insertBefore(w, ta); w.appendChild(ta);
     const st = document.createElement('div'); st.className = 'vst';
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'mic'; b.title = ok ? 'Falar em vez de digitar' : 'Seu navegador não permite gravar áudio aqui'; b.setAttribute('aria-label', 'Gravar áudio'); b.textContent = '🎤';
-    if (!ok) { b.disabled = true; b.style.opacity = .4; }
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'mic'; b.title = 'Falar em vez de digitar'; b.setAttribute('aria-label', 'Gravar áudio'); b.textContent = '🎤';
     b.addEventListener('click', e => { e.preventDefault(); inicia(b, ta, st); });
     w.appendChild(b); w.appendChild(st);
   }

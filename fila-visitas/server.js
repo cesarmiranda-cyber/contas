@@ -156,7 +156,7 @@ async function transcrever(audio, mime) {
   if (buf.length < MIN_AUDIO) throw Object.assign(new Error('Áudio muito curto. Segure um pouco mais e fale perto do microfone.'), { status: 400 });
   if (buf.length > MAX_AUDIO) throw Object.assign(new Error('Áudio longo demais. Grave em partes de até 5 minutos.'), { status: 413 });
   const tipo = String(mime || 'audio/webm').split(';')[0].replace(/[^a-z0-9/+.-]/gi, '') || 'audio/webm';
-  const ext = /mp4|m4a|aac/.test(tipo) ? 'm4a' : /ogg/.test(tipo) ? 'ogg' : /wav/.test(tipo) ? 'wav' : 'webm';
+  const ext = /mp4|m4a|aac/.test(tipo) ? 'm4a' : /ogg/.test(tipo) ? 'ogg' : /wav/.test(tipo) ? 'wav' : /3gp/.test(tipo) ? '3gp' : /amr/.test(tipo) ? 'amr' : /mpeg|mp3/.test(tipo) ? 'mp3' : 'webm';
   const fd = new FormData();
   fd.append('file', new Blob([buf], { type: tipo }), `voz.${ext}`);
   fd.append('model', 'bitrix/bitrixgpt-6.0-transcribe');
