@@ -327,6 +327,8 @@ body.wide main{padding-top:12px}
 .voz .vst{font-size:12px;color:var(--mut);margin-top:3px;min-height:0}.voz .vst.err{color:#d93025}
 @keyframes vozp{0%{box-shadow:0 0 0 0 rgba(217,48,37,.5)}100%{box-shadow:0 0 0 9px rgba(217,48,37,0)}}
 
+.cnpj-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.cnpj-box{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2,#fafafa)}.cnpj-h b{font-size:14px}.cnpj-sit{margin:8px 0;padding:6px 10px;border-radius:7px;font-size:13px}.cnpj-sit.ok{background:#e7f6ec;color:#17612f}.cnpj-sit.ruim{background:#fde8e8;color:#9b1c1c}
+.cnpj-ls{display:flex;flex-direction:column;gap:6px;margin:8px 0}.cnpj-l{display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card,#fff);cursor:pointer}.cnpj-l.ig{opacity:.65;cursor:default}.cnpj-l input{margin-top:3px;width:18px;height:18px;flex:none}.cnpj-d{font-size:13px;margin-top:3px;word-break:break-word}.cnpj-d span{color:var(--mut,#667);font-size:12px}.cnpj-d.n{color:#17612f;font-weight:600}.cnpj-ok{font-size:12px;color:#17612f;font-weight:400}.cnpj-ok2{color:#17612f;font-weight:600;margin:6px 0}.cnpj-f{display:flex;gap:8px;margin-top:8px}.cnpj-f .btn{flex:1}.cnpj-in{display:flex;gap:8px;margin-top:8px}.cnpj-in input{flex:1}.cnpj-u{margin:4px 0 0 18px;padding:0;font-size:13px}
 .rapidobar{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:13px;background:var(--brandbg);color:var(--brand);border-radius:8px;padding:8px 12px;margin-bottom:10px}
 .rapidobar a{color:var(--brand);font-weight:600;white-space:nowrap}
 .sh-b.rapido .sec.opc{display:none}
@@ -875,6 +877,47 @@ function lerCampo(c) {
   }
   return el.value;
 }
+
+// ---- Consulta de CNPJ na Receita: compara com o cadastro e só grava no Bitrix o que a pessoa marcar ----
+function ligaCnpj(id) {
+  const btn = $('#cnpjb'), st = $('#cnpjs'), box = $('#cnpjr'); if (!btn) return;
+  ['input', 'change'].forEach(t => $('#cnpjbox').addEventListener(t, e => e.stopPropagation()));   // não conta como "formulário alterado"
+  const rotulo = 'Consultar CNPJ na Receita';
+  async function consulta(cnpj) {
+    btn.disabled = true; btn.textContent = 'Consultando…'; st.className = 'hint'; st.textContent = 'Consultando a Receita…'; box.innerHTML = '';
+    try { const r = await api(`/api/cards/${id}/cnpj` + (cnpj ? `?cnpj=${encodeURIComponent(cnpj)}` : '')); st.textContent = ''; mostra(r); }
+    catch (e) { st.className = 'hint err'; st.textContent = e.message; rep('erro', 'consulta CNPJ: ' + e.message, {}); }
+    btn.disabled = false; btn.textContent = '🔎 ' + rotulo;
+  }
+  btn.onclick = () => consulta('');
+  function mostra(r) {
+    if (r.semCnpj) {
+      box.innerHTML = `<div class="cnpj-box"><div>Esta empresa não tem CNPJ cadastrado no Bitrix24. Digite o CNPJ para consultar:</div><div class="cnpj-in"><input id="cnpjv" inputmode="numeric" placeholder="00.000.000/0000-00" maxlength="18"><button class="btn pri" id="cnpjgo" type="button">Consultar</button></div></div>`;
+      $('#cnpjgo').onclick = () => consulta($('#cnpjv').value); $('#cnpjv').focus(); return;
+    }
+    const rc = r.receita, data = rc.situacaoData ? rc.situacaoData.split('-').reverse().join('/') : '';
+    const linhas = r.linhas.map(l => `<label class="cnpj-l ${l.igual ? 'ig' : ''}"><input type="checkbox" data-k="${l.key}" ${l.igual ? 'disabled' : l.marcado ? 'checked' : ''}><div><b>${esc(l.rotulo)}</b>${l.igual ? ' <span class="cnpj-ok">✓ já está igual</span>' : ''}
+      ${l.igual ? '' : `<div class="cnpj-d"><span>No Bitrix:</span> ${l.atual ? esc(l.atual) : '<i>vazio</i>'}</div><div class="cnpj-d n"><span>Receita:</span> ${esc(l.novo || '—')}</div>${l.nota ? `<div class="hint">${esc(l.nota)}</div>` : ''}`}</div></label>`).join('');
+    const pend = r.linhas.filter(l => !l.igual).length;
+    box.innerHTML = `<div class="cnpj-box">
+      <div class="cnpj-h"><b>${esc(rc.razao)}</b><div class="hint">CNPJ ${esc(r.cnpj)} · ${esc(rc.fonte)}${rc.doCache ? ' (consulta de hoje)' : ''}${rc.atividade ? ' · ' + esc(rc.atividade) : ''}${rc.porte ? ' · ' + esc(rc.porte) : ''}</div></div>
+      <div class="cnpj-sit ${r.ativa ? 'ok' : 'ruim'}">Situação cadastral: <b>${esc(rc.situacao || 'não informada')}</b>${data ? ' desde ' + data : ''}${r.ativa ? '' : ' — atenção: a empresa não está ativa na Receita.'}</div>
+      ${r.diferenteDoCadastro ? '<div class="cnpj-sit ruim">O CNPJ digitado é diferente do que está no cadastro da empresa.</div>' : ''}
+      ${pend ? `<div class="cnpj-ls">${linhas}</div><div class="cnpj-f"><button class="btn pri" id="cnpjsv" type="button">Atualizar no Bitrix24 o que marquei</button><button class="btn" id="cnpjx" type="button">Fechar</button></div><div class="err" id="cnpje"></div>` : `<div class="cnpj-ok2">✓ O cadastro já está igual ao da Receita.</div><div class="cnpj-f"><button class="btn" id="cnpjx" type="button">Fechar</button></div>`}</div>`;
+    $('#cnpjx').onclick = () => { box.innerHTML = ''; };
+    const sv = $('#cnpjsv'); if (!sv) return;
+    sv.onclick = async () => {
+      const campos = [...box.querySelectorAll('input[data-k]:checked')].map(i => i.dataset.k);
+      if (!campos.length) { const er = $('#cnpje'); er.textContent = 'Marque pelo menos um campo.'; er.classList.add('on'); return; }
+      sv.disabled = true; sv.textContent = 'Salvando no Bitrix24…';
+      try {
+        const out = await api(`/api/cards/${id}/cnpj/salvar`, { method: 'POST', body: { cnpj: r.cnpj, campos } });
+        box.innerHTML = `<div class="cnpj-box"><div class="cnpj-ok2">✓ Cadastro atualizado no Bitrix24</div>${out.atualizados.length ? `<ul class="cnpj-u">${out.atualizados.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<div class="hint">Nada precisou mudar.</div>'}<div class="cnpj-f"><button class="btn" id="cnpjx" type="button">Fechar</button></div></div>`;
+        $('#cnpjx').onclick = () => { box.innerHTML = ''; };
+      } catch (e) { sv.disabled = false; sv.textContent = 'Atualizar no Bitrix24 o que marquei'; const er = $('#cnpje'); er.textContent = e.message; er.classList.add('on'); }
+    };
+  }
+}
 async function registrar(id, edit = null) {
   for (const k of Object.keys(ANEXOS)) delete ANEXOS[k];
   modal('<div class="sh-b"><div class="vazio">Carregando formulário…</div></div>');
@@ -889,6 +932,7 @@ async function registrar(id, edit = null) {
   const ordem = [...GRUPOS.map(g => g[0]), 'Outras informações'].filter(n => secoes[n]);
   modal(`<div class="sh-h"><h3>${edit ? 'Editar registro da visita' : 'Registrar visita'}</h3><div class="chips"><span class="tag seg">${esc(c.empresa)}</span><span class="tag">${esc(c.segmento)}</span><span class="tag">${esc(c.cargo)}</span><span class="tag">Programada: ${fmt(c.data)}</span>${c.antecipada ? '<span class="tag warn">Visita antecipada</span>' : ''}${auto.filter(f => legivel(f) && !/fila|id/i.test(f.titulo)).map(f => `<span class="tag" title="${esc(f.titulo)}">${esc(f.titulo.replace(/\?$/, ''))}: ${esc(legivel(f))}</span>`).join('')}</div></div>
     <div class="sh-b">
+      <div class="sec" id="cnpjbox"><h4>Cadastro da empresa</h4><div class="cnpj-top"><button class="btn sm" id="cnpjb" type="button">🔎 Consultar CNPJ na Receita</button><span class="hint" id="cnpjs">Confere e atualiza os dados da empresa no Bitrix24.</span></div><div id="cnpjr"></div></div>
       <div class="sec"><h4>Contatos da visita</h4>${(form.contatos || []).length ? `<div class="fld wide"><label>Com quem foi a visita? <span class="hint">(marque todas as pessoas que participaram)</span></label><div id="f_contatos" class="ck-list">${form.contatos.map(c => `<label class="ck"><input type="checkbox" value="${c.id}" ${(form.contatoPadraoIds || []).includes(c.id) ? 'checked' : ''}><span><b>${esc(c.nome)}</b>${c.cargo ? ` <i>${esc(c.cargo)}</i>` : ''}<small>${esc([c.telefones.join(' · '), c.emails[0]].filter(Boolean).join('  |  ') || 'sem telefone')}</small></span></label>`).join('')}</div><div class="hint">${(form.contatoPadraoIds || []).length ? (edit ? 'Contatos já gravados neste registro.' : 'Já vêm marcados os contatos da última visita. Se o cliente mudou, ajuste: o histórico dos contatos é mantido.') : 'Escolha entre os contatos cadastrados na empresa.'}</div></div>` : '<div class="hint">Nenhum contato cadastrado nesta empresa. Cadastre o contato no Bitrix para poder escolher aqui.</div>'}</div>
       ${form.gestaoDisponivel ? `<div class="sec"><h4>Gestão</h4><div class="fld wide"><label>Supervisor que acompanhou a visita</label><select id="f_sup"><option value="">— ninguém acompanhou —</option>${(form.supervisores || []).map(x => `<option value="${x.id}" ${x.id === form.supervisorPadraoId && edit ? 'selected' : ''}>${esc(x.nome)}${(x.departamentos || []).length ? ' — ' + esc(x.departamentos.join(', ')) : ''}</option>`).join('')}</select>
         <div class="hint">Supervisores da estrutura de departamentos do Bitrix24. O supervisor escolhido também pode editar este registro.${!edit && form.supervisorPadraoId ? ` <a href="#" id="f_sup_sug">Escolher ${esc(((form.supervisores || []).find(x => x.id === form.supervisorPadraoId) || {}).nome || '')} (chefe do seu departamento)</a>` : ''}</div></div></div>` : ''}
@@ -898,7 +942,7 @@ async function registrar(id, edit = null) {
       ${form.resultadoKey || edit ? '' : `<div class="sec"><h4>Resultado</h4><div class="fld wide"><label>Resultado / observações <i>*</i></label><textarea id="f_resultado" rows="4" placeholder="O que foi tratado com o cliente?"></textarea></div></div>`}
       <div class="err" id="er"></div></div>
     <div class="sh-f"><button class="btn" onclick="fecha()">Cancelar</button><button class="btn pri" id="ok">${edit ? 'Salvar alterações' : 'Salvar visita'}</button></div>`);
-  ligaAnexos();
+  ligaAnexos(); ligaCnpj(id);
   // Registro rápido: esconde os blocos opcionais (os que não têm campo obrigatório) para o vendedor registrar em poucos toques; um botão mostra tudo.
   if (!edit) {
     const opc = [...document.querySelectorAll('#sheet .sec.opc')].filter(el => !el.querySelector('i'));

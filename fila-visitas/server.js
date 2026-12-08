@@ -9,12 +9,14 @@ const { request } = require('./lib/http');
 const R = require('./lib/rules');
 const { createAcesso } = require('./lib/acesso');
 const D = require('./lib/duplicados');
+const { createCnpj } = require('./lib/cnpj');
 const P = require('./lib/preparar');
 
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const store = createStore(DATA_DIR);
 const diag = require('./lib/diaglog').createDiagLog(DATA_DIR);
+let cnpjSvc = null;                              // criado depois do bitrix
 if (!process.env.NODE_TEST_CONTEXT) process.on('exit', () => diag.flush());
 const bitrix = createBitrix(process.env.BITRIX_WEBHOOK || '');
 const acesso = createAcesso({ apiKey: process.env.VIBE_APP_KEY, log: m => store.log('aviso', m) });
@@ -234,6 +236,18 @@ const server = http.createServer(async (req, res) => {
     }
     const mr = u.pathname.match(/^\/api\/cards\/(\d+)\/registro$/);
     if (mr && req.method === 'GET') { exige(); const idr = await quem(req, u); return send(res, 200, await svc.registroVisita(+mr[1], { bearer: idr.bearer, uid: idr.verificado ? idr.uid : null })); }
+    const mc = u.pathname.match(/^\/api\/cards\/(\d+)\/cnpj(\/salvar)?$/);       // consulta de CNPJ na Receita e atualização do cadastro da empresa
+    if (mc && (mc[2] ? req.method === 'POST' : req.method === 'GET')) {
+      exige(); const idc = await quem(req, u);
+      if (!idc.verificado) throw nega('Abra o app pelo Bitrix24 para consultar o CNPJ.');
+      if (!(await svc.podeVerCard(idc.bearer, +mc[1]))) throw nega('Você não tem permissão no Bitrix24 para este registro.');
+      const empresaId = (store.card(+mc[1]) || {}).empresaId || (await svc.lerCard(+mc[1]) || {}).empresaId;
+      if (!empresaId) throw nega('Este registro não tem empresa vinculada.');
+      cnpjSvc ||= createCnpj({ bitrix, store });
+      if (!mc[2]) return send(res, 200, await cnpjSvc.comparar(empresaId, u.searchParams.get('cnpj') || ''));
+      const bc = await readBody(req, 20e3);
+      return send(res, 200, await cnpjSvc.salvar(empresaId, bc.cnpj, bc.campos, idc.uid));
+    }
     let m = u.pathname.match(/^\/api\/cards\/(\d+)\/(registrar|reprogramar|participantes|excluir|restaurar|proxima|nao-realizada|motivo)$/);
     if (m && req.method === 'POST') {
       exige();
