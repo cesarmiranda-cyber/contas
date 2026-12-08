@@ -295,6 +295,13 @@ server.listen(PORT, () => {
   if (bitrix.enabled && Object.keys(process.env).some(k => /^(DIAG_|SPA_DUPLICADOS$)/.test(k))) require('./lib/diag')({ bitrix, svc, store, DATA_DIR, D });
   if (bitrix.enabled && process.env.SYNC_EMPRESA) setTimeout(() => svc.sincronizarEmpresa(+process.env.SYNC_EMPRESA, { forcar: true }).then(r => console.log('sync-empresa', JSON.stringify(r))).catch(e => console.error('sync-empresa:', e.message)), 6000);
   if (bitrix.enabled && process.env.SYNC_RECENTES) setTimeout(() => svc.sincronizarTodas({ desde: new Date(Date.now() - (+process.env.SYNC_RECENTES) * 3600e3).toISOString() }).then(r => console.log('sync-recentes', JSON.stringify(r.map(e => ({ empresa: e.empresa, criados: (e.criados || []).length, atualizados: (e.atualizados || []).length, pendencias: e.pendencias, erro: e.erro }))))).catch(e => console.error('sync-recentes:', e.message)), 7000);
+  if (process.env.CONFIG_AJUSTE) {                 // ajuste pontual de acesso/visibilidade feito na publicação (só estas chaves); tire a variável depois para não reaplicar
+    try {
+      const p = JSON.parse(process.env.CONFIG_AJUSTE), ok = ['admins', 'acessoConfig', 'acessoDashboard', 'verTudo', 'acessoExcluir', 'visibilidade', 'respeitarBitrix', 'hierarquiaAuto'], z = {};
+      for (const k of ok) if (k in p) z[k] = p[k];
+      if (Object.keys(z).length) { store.setConfig(z); store.log('config', `Ajuste de acesso na publicação: ${JSON.stringify(z)}`); console.log('config-ajuste', JSON.stringify(z)); }
+    } catch (e) { console.error('CONFIG_AJUSTE inválido:', e.message); }
+  }
   if (bitrix.enabled && process.env.LIMPAR_ABERTAS_ATE) setTimeout(() => svc.limparAbertas({ ate: process.env.LIMPAR_ABERTAS_ATE, aplicar: process.env.LIMPAR_APLICAR === '1', gerarProxima: process.env.LIMPAR_SEM_PROXIMA !== '1' }).then(r => console.log('limpar-abertas', JSON.stringify(r))).catch(e => console.error('limpar-abertas:', e.message)), 4000);
   if (bitrix.enabled && process.env.NOVO_CICLO) setTimeout(() => svc.novoCiclo().then(r => console.log('novo-ciclo fim', r.fase)).catch(e => console.error('novo-ciclo:', e.message)), 4000);
   if (bitrix.enabled && process.env.AJUSTAR_DATAS) setTimeout(async () => { try { const r = await svc.ajustarDatasIniciais({ aplicar: process.env.AJUSTAR_DATAS === 'aplicar' }); const j = JSON.stringify(r); for (let i = 0; i < j.length; i += 1500) console.log('ajuste-datas', j.slice(i, i + 1500)); } catch (e) { console.error('ajuste-datas:', e.message); } }, 4000);
