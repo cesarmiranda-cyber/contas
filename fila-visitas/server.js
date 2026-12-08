@@ -179,8 +179,10 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/transcrever' && req.method === 'POST') {
       const id = await quem(req, u);
       if (!id.uid) throw nega('Entre pelo Bitrix24 para usar a transcrição de voz.');
-      const b = await readBody(req, 18e6);
-      return send(res, 200, await transcrever(b.audio, b.mime));
+      const t1 = Date.now(); let b;
+      try { b = await readBody(req, 18e6); } catch (e) { store.log('erro', `Voz: corpo inválido (${e.message}) após ${Date.now() - t1}ms, tamanho informado ${req.headers['content-length'] || '?'}`); throw e; }
+      try { const r = await transcrever(b.audio, b.mime); store.log('info', `Voz: ${Math.round(String(b.audio || '').length * 0.75 / 1024)}KB ${b.mime || ''} → ${r.texto.length} letras em ${Date.now() - t1}ms`); return send(res, 200, r); }
+      catch (e) { store.log('erro', `Voz: ${Math.round(String(b.audio || '').length * 0.75 / 1024)}KB falhou: ${e.message}`); throw e; }
     }
     const key = `${req.method} ${u.pathname}`;
     if (routes[key]) {

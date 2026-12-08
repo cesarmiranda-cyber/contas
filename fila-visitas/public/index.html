@@ -1520,13 +1520,13 @@ init();
       if (!lista) lista = [blob];
       let algum = false, falhas = 0;
       for (let k = 0; k < lista.length; k++) {
-        msg(st, lista.length > 1 ? `Transcrevendo parte ${k + 1} de ${lista.length}…` : 'Transcrevendo…');
+        msg(st, lista.length > 1 ? `Transcrevendo parte ${k + 1} de ${lista.length}…` : `Transcrevendo (${Math.round(lista[k].size / 1024)} KB)…`);
         try { if (await envia(lista[k], ta)) algum = true; }
         catch (e) { try { if (await envia(lista[k], ta)) algum = true; } catch (e2) { falhas++; if (lista.length === 1) throw e2; } }   // uma nova tentativa por parte
       }
       if (!algum) msg(st, 'Não entendi o áudio. Tente de novo falando mais perto.', true);
       else msg(st, falhas ? `Transcrito, mas ${falhas} parte(s) falharam. Revise o texto.` : `Transcrito${sec ? ` (${sec}s)` : ''}. Revise o texto antes de salvar.`, !!falhas);
-    } catch (e) { msg(st, e.message || 'Falha na transcrição.', true); }
+    } catch (e) { msg(st, `${e.message || 'Falha na transcrição.'} [v3 ${Math.round(blob.size / 1024)} KB]`, true); }
     btn.classList.remove('busy'); btn.disabled = false;
   }
   // Gravador do celular: o campo de arquivo com capture="microphone" abre o app de gravação do aparelho.
