@@ -1486,14 +1486,46 @@ init();
   const tipo = () => ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
   const msg = (st, t, err) => { st.textContent = t || ''; st.className = 'vst' + (err ? ' err' : ''); };
   const b64 = blob => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1] || ''); f.onerror = rej; f.readAsDataURL(blob); });
-  const MAX = 12 * 1024 * 1024;
-  async function transcreve(blob, ta, btn, st, sec) {
-    if (blob.size > MAX) { msg(st, 'Áudio grande demais (máximo 12 MB). Grave em partes menores.', true); return; }
-    btn.classList.add('busy'); btn.disabled = true; msg(st, 'Transcrevendo…');
+  const MAX = 80 * 1024 * 1024;
+  // Áudios longos: decodifica e corta em pedaços de 40s (WAV 16 kHz mono, ~1,3 MB cada) e transcreve um por vez.
+  async function pedacos(blob) {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
     try {
-      const r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type || 'audio/mp4' } });
-      if (!r.texto) msg(st, 'Não entendi o áudio. Tente de novo falando mais perto.', true);
-      else { const v = ta.value; ta.value = v && !/\s$/.test(v) ? v + ' ' + r.texto : v + r.texto; ta.dispatchEvent(new Event('input', { bubbles: true })); msg(st, `Transcrito${sec ? ` (${sec}s)` : ''}. Revise o texto antes de salvar.`); }
+      const ctx = new AC(); const buf = await new Promise((res, rej) => { const p = ctx.decodeAudioData(_ab, res, rej); if (p && p.catch) p.catch(rej); });
+      try { ctx.close(); } catch {}
+      const TAXA = 16000, n = Math.ceil(buf.duration * TAXA);
+      const off = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, n, TAXA); const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+      const pcm = (await new Promise((res, rej) => { const p = off.startRendering(); if (p && p.then) p.then(res, rej); else off.oncomplete = e => res(e.renderedBuffer); })).getChannelData(0);
+      const T = 40 * TAXA, out = [];
+      for (let k = 0; k < pcm.length; k += T) out.push(wav(pcm.subarray(k, Math.min(k + T, pcm.length)), TAXA));
+      return out;
+    } catch { return null; }
+  }
+  let _ab = null;
+  const wav = (f, taxa) => { const d = new DataView(new ArrayBuffer(44 + f.length * 2)); const s = (o, t) => [...t].forEach((c, k) => d.setUint8(o + k, c.charCodeAt(0)));
+    s(0, 'RIFF'); d.setUint32(4, 36 + f.length * 2, true); s(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, taxa, true); d.setUint32(28, taxa * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); s(36, 'data'); d.setUint32(40, f.length * 2, true);
+    for (let k = 0; k < f.length; k++) { const v = Math.max(-1, Math.min(1, f[k])); d.setInt16(44 + k * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+    return new Blob([d], { type: 'audio/wav' }); };
+  async function envia(blob, ta) {
+    const r = await api('/api/transcrever', { method: 'POST', body: { audio: await b64(blob), mime: blob.type || 'audio/mp4' } });
+    if (r.texto) { const v = ta.value; ta.value = v && !/\s$/.test(v) ? v + ' ' + r.texto : v + r.texto; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    return !!r.texto;
+  }
+  async function transcreve(blob, ta, btn, st, sec) {
+    if (blob.size > MAX) { msg(st, 'Arquivo grande demais. Grave em partes menores.', true); return; }
+    btn.classList.add('busy'); btn.disabled = true; msg(st, 'Preparando o áudio…');
+    try {
+      let lista = null;
+      if (blob.size > 900 * 1024) { try { _ab = await blob.arrayBuffer(); } catch { _ab = null; } lista = _ab ? await pedacos(blob) : null; _ab = null; }
+      if (!lista) lista = [blob];
+      let algum = false, falhas = 0;
+      for (let k = 0; k < lista.length; k++) {
+        msg(st, lista.length > 1 ? `Transcrevendo parte ${k + 1} de ${lista.length}…` : 'Transcrevendo…');
+        try { if (await envia(lista[k], ta)) algum = true; }
+        catch (e) { try { if (await envia(lista[k], ta)) algum = true; } catch (e2) { falhas++; if (lista.length === 1) throw e2; } }   // uma nova tentativa por parte
+      }
+      if (!algum) msg(st, 'Não entendi o áudio. Tente de novo falando mais perto.', true);
+      else msg(st, falhas ? `Transcrito, mas ${falhas} parte(s) falharam. Revise o texto.` : `Transcrito${sec ? ` (${sec}s)` : ''}. Revise o texto antes de salvar.`, !!falhas);
     } catch (e) { msg(st, e.message || 'Falha na transcrição.', true); }
     btn.classList.remove('busy'); btn.disabled = false;
   }
