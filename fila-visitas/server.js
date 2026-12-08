@@ -36,6 +36,7 @@ const exige = () => { if (!bitrix.enabled) throw Object.assign(new Error('Defina
 
 // Usuário logado: gateway da Vibe injeta X-Vibe-Authorization (precisa da chave do app em VIBE_APP_KEY); senão, o seletor da tela (?uid).
 const nega = (m, s = 403) => Object.assign(new Error(m), { status: s });
+const GRACA_SESSAO = 12 * 3600e3;               // se a Vibe recusar um token que já foi conferido (expirou no meio do uso), vale a identidade conferida por até 12 h
 const sessoes = new Map();                      // bearer -> { uid, em }: a identidade é conferida na Vibe no máximo a cada 5 min por sessão
 async function quem(req, u) {
   const bearer = req.headers['x-vibe-authorization'];
@@ -46,8 +47,8 @@ async function quem(req, u) {
     try { r = await request('https://vibecode.bitrix24.com/v1/me', { headers: { 'X-Api-Key': process.env.VIBE_APP_KEY, Authorization: bearer }, timeout: 15000 }); }
     catch { r = null; }
     const id = r?.json?.data?.currentUser?.bitrixUserId;
-    if (id) { sessoes.set(chave, { uid: +id, em: Date.now() }); if (sessoes.size > 500) for (const [k, v] of sessoes) if (Date.now() - v.em > 300e3) sessoes.delete(k); return { uid: +id, verificado: true, bearer }; }
-    if (c) return { uid: c.uid, verificado: true, bearer };                      // a Vibe oscilou: vale a identidade já conferida
+    if (id) { sessoes.set(chave, { uid: +id, em: Date.now() }); if (sessoes.size > 500) for (const [k, v] of sessoes) if (Date.now() - v.em > GRACA_SESSAO) sessoes.delete(k); return { uid: +id, verificado: true, bearer }; }
+    if (c && Date.now() - c.em < GRACA_SESSAO) return { uid: c.uid, verificado: true, bearer };   // a Vibe oscilou ou o token expirou: vale a identidade já conferida
     // Havia uma sessão, mas não deu para confirmar quem é: nunca aceita o ?uid= da URL (qualquer um se passaria por outro).
     throw nega(r && r.status >= 400 && r.status < 500 ? 'Sessão inválida. Abra o app pelo Bitrix24 novamente.' : 'Não consegui confirmar o seu usuário agora. Tente de novo em alguns segundos.', r && r.status >= 400 && r.status < 500 ? 401 : 503);
   }
