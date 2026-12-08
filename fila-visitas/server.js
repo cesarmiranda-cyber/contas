@@ -24,6 +24,7 @@ const EVENT_TOKEN = process.env.EVENT_TOKEN || '';
 const zlib = require('zlib');
 const send = (res, code, obj) => {
   const corpo = Buffer.from(JSON.stringify(obj)), h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (res.req && res.req.__sess) h['X-App-Sessao'] = res.req.__sess;
   if (corpo.length > 1400 && /\bgzip\b/.test(res.req?.headers['accept-encoding'] || '')) { const z = zlib.gzipSync(corpo, { level: 5 }); res.writeHead(code, { ...h, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', 'Content-Length': z.length }); return res.end(z); }
   res.writeHead(code, h); res.end(corpo);
 };
@@ -38,6 +39,13 @@ const exige = () => { if (!bitrix.enabled) throw Object.assign(new Error('Defina
 
 // Usuário logado: gateway da Vibe injeta X-Vibe-Authorization (precisa da chave do app em VIBE_APP_KEY); senão, o seletor da tela (?uid).
 const nega = (m, s = 403) => Object.assign(new Error(m), { status: s });
+// Sessão própria do app: depois que a Vibe confirma quem é a pessoa, o servidor entrega um token assinado (24 h). Ele vale mesmo se o token do Bitrix expirar no meio do uso.
+const crypto = require('crypto');
+const SEGREDO = (() => { const f = path.join(DATA_DIR, 'segredo-sessao'); try { const v = fs.readFileSync(f, 'utf8').trim(); if (v.length >= 32) return v; } catch {} const v = crypto.randomBytes(32).toString('hex'); try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(f, v, { mode: 0o600 }); } catch {} return v; })();
+const VALE_SESSAO_APP = 24 * 3600e3;
+const assina = p => crypto.createHmac('sha256', SEGREDO).update(p).digest('base64url');
+const emiteSessao = uid => { const p = `${uid}.${Date.now() + VALE_SESSAO_APP}`; return `${p}.${assina(p)}`; };
+const leSessao = t => { const m = /^(\d+)\.(\d+)\.([A-Za-z0-9_-]+)$/.exec(String(t || '')); if (!m) return null; const p = `${m[1]}.${m[2]}`, a = Buffer.from(assina(p)), b = Buffer.from(m[3]); if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || +m[2] < Date.now()) return null; return +m[1]; };
 const GRACA_SESSAO = 12 * 3600e3;               // se a Vibe recusar um token que já foi conferido (expirou no meio do uso), vale a identidade conferida por até 12 h
 const sessoes = new Map();
 // A identidade conferida sobrevive a reinícios do servidor (só o hash do token vai ao disco).
@@ -46,6 +54,8 @@ try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(ARQ_SESSOES
 const guardaSessoes = () => { clearTimeout(tSes); tSes = setTimeout(() => { try { fs.writeFileSync(ARQ_SESSOES, JSON.stringify(Object.fromEntries(sessoes)), { mode: 0o600 }); } catch {} }, 2000); };                      // bearer -> { uid, em }: a identidade é conferida na Vibe no máximo a cada 5 min por sessão
 async function quem(req, u) {
   const bearer = req.headers['x-vibe-authorization'];
+  const doApp = leSessao(req.headers['x-app-sessao']);
+  if (doApp) { req.__sess = emiteSessao(doApp); return { uid: doApp, verificado: true, bearer: bearer || null }; }   // já conferido pela Vibe nesta sessão
   if (bearer && process.env.VIBE_APP_KEY) {
     const chave = require('crypto').createHash('sha256').update(String(bearer)).digest('hex').slice(0, 32), c = sessoes.get(chave);
     if (c && Date.now() - c.em < 300e3) return { uid: c.uid, verificado: true, bearer };
@@ -53,9 +63,10 @@ async function quem(req, u) {
     try { r = await request('https://vibecode.bitrix24.com/v1/me', { headers: { 'X-Api-Key': process.env.VIBE_APP_KEY, Authorization: bearer }, timeout: 15000 }); }
     catch { r = null; }
     const id = r?.json?.data?.currentUser?.bitrixUserId;
-    if (id) { sessoes.set(chave, { uid: +id, em: Date.now() }); guardaSessoes(); if (sessoes.size > 500) for (const [k, v] of sessoes) if (Date.now() - v.em > GRACA_SESSAO) sessoes.delete(k); return { uid: +id, verificado: true, bearer }; }
+    if (id) { req.__sess = emiteSessao(+id); sessoes.set(chave, { uid: +id, em: Date.now() }); guardaSessoes(); if (sessoes.size > 500) for (const [k, v] of sessoes) if (Date.now() - v.em > GRACA_SESSAO) sessoes.delete(k); return { uid: +id, verificado: true, bearer }; }
     if (c && Date.now() - c.em < GRACA_SESSAO) return { uid: c.uid, verificado: true, bearer };   // a Vibe oscilou ou o token expirou: vale a identidade já conferida
     store.log('erro', `Sessão: a Vibe respondeu ${r ? r.status : 'sem resposta'} ao conferir o token em ${u.pathname}`);
+    diag.registra('servidor', 'sessao', `a Vibe respondeu ${r ? r.status : 'sem resposta'} ao conferir o token`, { rota: u.pathname, corpo: r && (r.json ? JSON.stringify(r.json) : String(r.text || '')).slice(0, 200), temSessaoApp: req.headers['x-app-sessao'] ? 1 : 0 });
     // Havia uma sessão, mas não deu para confirmar quem é: nunca aceita o ?uid= da URL (qualquer um se passaria por outro).
     throw nega(r && r.status >= 400 && r.status < 500 ? 'Sessão inválida. Abra o app pelo Bitrix24 novamente.' : 'Não consegui confirmar o seu usuário agora. Tente de novo em alguns segundos.', r && r.status >= 400 && r.status < 500 ? 401 : 503);
   }

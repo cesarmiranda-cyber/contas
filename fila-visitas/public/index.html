@@ -352,7 +352,8 @@ try { uid = +localStorage.getItem('fv.uid') || null; } catch {}
 const F = { seg: '', ramo: '', tipo: '', classe: '', resp: '', vend: '', sup: '' };
 
 // ---- Registro de diagnóstico: o app relata ao servidor erros e falhas de rede (nunca conteúdo digitado nem áudio) ----
-const VERSAO_APP = 'v4';
+const VERSAO_APP = 'v5';
+let sessaoApp = '';
 const _fila = []; let _tf = null;
 function rep(tipo, msg, dados) {
   try { _fila.push({ tipo, msg: String(msg || '').slice(0, 300), dados: { ...(dados || {}), v: VERSAO_APP, tela: `${innerWidth}x${innerHeight}`, on: navigator.onLine ? 1 : 0 } }); if (_fila.length > 60) _fila.shift(); clearTimeout(_tf); _tf = setTimeout(descarrega, 800); } catch {}
@@ -360,7 +361,7 @@ function rep(tipo, msg, dados) {
 function descarrega() {
   if (!_fila.length) return;
   const e = _fila.splice(0, 20);
-  try { fetch('/api/log-cliente' + (typeof uid !== 'undefined' && uid ? `?uid=${uid}` : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventos: e }), keepalive: true }).catch(() => {}); } catch {}
+  try { fetch('/api/log-cliente' + (typeof uid !== 'undefined' && uid ? `?uid=${uid}` : ''), { method: 'POST', headers: sessaoApp ? { 'Content-Type': 'application/json', 'X-App-Sessao': sessaoApp } : { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventos: e }), keepalive: true }).catch(() => {}); } catch {}
 }
 addEventListener('error', ev => rep('js', ev.message, { arq: String(ev.filename || '').split('/').pop(), lin: ev.lineno }));
 addEventListener('unhandledrejection', ev => rep('js', 'promessa rejeitada: ' + (ev.reason && ev.reason.message || ev.reason), {}));
@@ -371,11 +372,12 @@ async function api(path, opt = {}) {
   const url = path + (uid ? `${sep}uid=${uid}` : ''), leitura = !opt.method || opt.method === 'GET', t0 = Date.now();
   let r, j;
   for (let t = 0; ; t++) {                              // leituras repetem sozinhas se a rede ou o gateway falhar (502/503/504)
-    try { r = await fetch(url, { ...opt, headers: { 'Content-Type': 'application/json' }, body: opt.body ? JSON.stringify({ uid, ...opt.body }) : undefined }); }
+    try { r = await fetch(url, { ...opt, headers: sessaoApp ? { 'Content-Type': 'application/json', 'X-App-Sessao': sessaoApp } : { 'Content-Type': 'application/json' }, body: opt.body ? JSON.stringify({ uid, ...opt.body }) : undefined }); }
     catch (e) { if (leitura && t < 6) { if (t === 1) { const m = $('#main'); if (m && /Carregando/.test(m.textContent)) m.innerHTML = '<div class="vazio">Iniciando o servidor… aguarde alguns segundos.</div>'; } await new Promise(ok => setTimeout(ok, 2500)); continue; } rep('rede', `falha de rede em ${opt.method || 'GET'} ${path.split('?')[0]}: ${e && e.message}`, { ms: Date.now() - t0, tent: t }); throw new Error('Sem conexão com o servidor. Tente novamente.'); }
     if (leitura && [502, 503, 504].includes(r.status) && t < 6 && !/\/api\/dashboard/.test(path)) { await new Promise(ok => setTimeout(ok, 2500)); continue; }
     break;
   }
+  const ns = r.headers.get('X-App-Sessao'); if (ns) sessaoApp = ns;
   j = await r.json().catch(() => ({}));
   if (!r.ok && !/log-cliente/.test(path)) rep('erro', `${r.status} em ${opt.method || 'GET'} ${path.split('?')[0]}: ${typeof j.error === 'string' ? j.error : (j.error && j.error.message) || ''}`, { ms: Date.now() - t0 });
   if (!r.ok) throw new Error(typeof j.error === 'string' ? j.error : (j.error && (j.error.message || j.error.code)) || `Erro ${r.status}${r.status === 504 ? ' (o servidor demorou a responder)' : ''}`);
@@ -1557,7 +1559,7 @@ init();
       }
       if (!algum) msg(st, 'Não entendi o áudio. Tente de novo falando mais perto.', true);
       else msg(st, falhas ? `Transcrito, mas ${falhas} parte(s) falharam. Revise o texto.` : `Transcrito${sec ? ` (${sec}s)` : ''}. Revise o texto antes de salvar.`, !!falhas);
-    } catch (e) { rep('voz', `falha geral: ${e.message}`, { kb: Math.round(blob.size / 1024) }); msg(st, `${e.message || 'Falha na transcrição.'} [v4 ${Math.round(blob.size / 1024)} KB]`, true); }
+    } catch (e) { rep('voz', `falha geral: ${e.message}`, { kb: Math.round(blob.size / 1024) }); msg(st, `${e.message || 'Falha na transcrição.'} [v5 ${Math.round(blob.size / 1024)} KB]`, true); }
     btn.classList.remove('busy'); btn.disabled = false;
   }
   // Gravador do celular: o campo de arquivo com capture="microphone" abre o app de gravação do aparelho.

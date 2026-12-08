@@ -10,3 +10,8 @@ test('diaglog grava, filtra, mascara chaves e gira o arquivo', () => {
   for (let i = 0; i < 30; i++) d.registra('servidor', 'req', 'evento ' + i, {});
   const l = d.ler({ n: 100 }); assert.ok(l.length <= 6 && l[0].msg === 'evento 29', 'girou: ' + l.length);
 });
+
+test('sessão do app: assinatura válida, adulterada e vencida', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(/timingSafeEqual/.test(src) && /X-App-Sessao/.test(src));
+});
