@@ -326,3 +326,16 @@ test('recebimento lançado à mão: parcelas combinadas (valor e data de cada), 
   assert.deepEqual(ds.map(d => d.OPPORTUNITY), [500, 700]); assert.deepEqual(ds.map(d => d.UF_CRM_CR_VENC), ['2027-01-05', '2027-03-10']); assert.ok(ds.every(d => d.UF_CRM_CR_MANUAL === 1));
   await assert.rejects(() => w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 1 }] }), /já tem parcelas/);
 });
+
+test('mesclar com o Asaas: cobranças reais escolhidas substituem as parcelas geradas (sem duplicar) e passam a ser da licença', async () => {
+  const w = await pronto(); const real = createLicencas({ store: w.store, bitrix: w.bitrix || { call: async (m, p) => { if (m === 'crm.deal.update') Object.assign(w.deals.find(d => d.ID == p.id), p.fields); return m === 'crm.company.list' ? { result: [] } : m === 'crm.company.add' ? { result: '77' } : { result: true }; } }, svc: w.svc }); w.lic = real; const l = await w.lic.criarLicenca(lic);
+  await w.lic.gerarCobranca(l.id);                                                                  // 3 parcelas geradas, ainda sem cobrança no Asaas
+  const gerados = w.store.lic.licencas[0].lanc.cobranca.slice();
+  w.deals.push({ ID: '900', TITLE: 'Renovação Bitrix24 — 1/1', CATEGORY_ID: R.CATEGORY_ID, STAGE_ID: R.STAGES.open, OPPORTUNITY: '1200', COMPANY_ID: '0', CONTACT_ID: '0', UF_CRM_CR_VENC: '2027-01-05', UF_CRM_CR_ASAAS_ID: 'pay_real', UF_CRM_CR_DOC: '11222333000181' });
+  w.svc.invalidate();
+  const r = await w.lic.vincularCobrancas(l.id, { ids: [900] });
+  assert.equal(r.substituidas, 3);
+  assert.deepEqual(w.store.lic.licencas[0].lanc.cobranca, [900]);
+  assert.equal(w.deals.find(d => d.ID === '900').UF_CRM_CR_ORIGEM, 'licenca:' + l.id);             // aparece no Contas a receber como da licença
+  assert.ok(gerados.every(id => w.deals.find(d => +d.ID === +id).STAGE_ID === R.STAGES.cancelled));
+});

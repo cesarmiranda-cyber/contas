@@ -319,8 +319,8 @@
 
   // ---------------- vincular cobranças que já estão no Asaas
   const dVin = document.createElement('dialog'); dVin.className = 'big'; dVin.id = 'dVin';
-  dVin.innerHTML = `<form method="dialog"><h2 id="vnTit">Vincular cobranças do Asaas</h2><p class="dlg-sub">Escolha as cobranças (parcelamentos e assinaturas) que já existem no Contas a receber — vindas do Asaas — e ligue à licença para acompanhar o que o cliente já pagou, o que está em aberto e atrasado.</p>
-    <div style="display:flex;gap:8px"><input id="vnQ" placeholder="Buscar por cliente, CNPJ, descrição ou ID do Asaas" style="flex:1"><button type="button" class="btn" id="vnBuscar">Buscar</button><button type="button" class="btn" id="vnImp" title="Traz do Asaas as cobranças que ainda não estão no app">Importar do Asaas</button></div>
+  dVin.innerHTML = `<form method="dialog"><h2 id="vnTit">Vincular cobranças do Asaas</h2><p class="dlg-sub">Mescle a licença com o que já existe no Asaas: <b>Buscar no Asaas</b> traz só as cobranças do CNPJ deste cliente; marque as que valem e vincule. Elas passam a ser as parcelas desta licença (status, pagos e atrasos vêm do Asaas). Parcelas que o app gerou e ainda não foram emitidas/pagas são substituídas por estas, sem duplicar.</p>
+    <div style="display:flex;gap:8px"><input id="vnQ" placeholder="Buscar por cliente, CNPJ, descrição ou ID do Asaas" style="flex:1"><button type="button" class="btn" id="vnBuscar">Buscar</button><button type="button" class="btn" id="vnImp" title="Busca no Asaas as cobranças do CNPJ/CPF desta licença (só deste cliente) e traz para a lista">Buscar no Asaas (este cliente)</button></div>
     <div class="dlg-scroll" style="margin-top:10px"><table><thead><tr><th></th><th>Cliente / cobrança</th><th class="num">Total</th><th>Pagas</th><th>Próx. venc.</th><th>Situação</th></tr></thead><tbody id="vnRows"></tbody></table><div class="res" id="vnRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="vnClose">Fechar</button><button type="button" class="btn dng" id="vnDes">Desvincular todas</button><button type="button" class="btn pri" id="vnOk">Vincular selecionadas</button></div></form>`;
   document.body.appendChild(dVin);
@@ -335,10 +335,10 @@
   function abrirVinc(l) { vnLic = l; $('#vnTit').textContent = `Vincular cobranças — ${l.cliente.empresa}`; $('#vnQ').value = l.cliente.cnpj || l.cliente.empresa; res('vnRes', ''); $('#vnRows').innerHTML = ''; $('#vnDes').style.display = l.financeiro ? '' : 'none'; dVin.showModal(); buscarVinc(); }
   $('#vnBuscar').onclick = buscarVinc; $('#vnQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); buscarVinc(); } };
   $('#vnClose').onclick = () => dVin.close();
-  $('#vnImp').onclick = async () => { try { res('vnRes', 'Importando do Asaas…', true); const r = await api('POST', '/api/importar', { dias: 730 }); res('vnRes', `Importação concluída${r.novos !== undefined ? `: ${r.novos} cobrança(s) nova(s) de ${r.analisadas} analisada(s)` : ''}.`, true); buscarVinc(); } catch (x) { err('vnRes')(x); } };
+  $('#vnImp').onclick = async () => { try { res('vnRes', 'Buscando no Asaas as cobranças deste cliente…', true); const r = await api('POST', `/api/lic/licencas/${vnLic.id}/importar-asaas`, {}); res('vnRes', r.clientes ? `Asaas: ${r.analisadas} cobrança(s) deste cliente, ${r.novos} nova(s) trazida(s).` : 'Nenhum cliente com este CNPJ/CPF no Asaas.', !!r.clientes); $('#vnQ').value = vnLic.cliente.cnpj || ''; buscarVinc(); } catch (x) { err('vnRes')(x); } };
   $('#vnOk').onclick = async () => { const ids = [...document.querySelectorAll('#vnRows [data-g]:checked:not(:disabled)')].flatMap(c => vnGrupos[+c.dataset.g].ids);
     if (!ids.length) return res('vnRes', 'Marque ao menos uma cobrança livre.', false);
-    try { await api('POST', `/api/lic/licencas/${vnLic.id}/vincular`, { ids }); toast(`${ids.length} cobrança(s) vinculada(s)`); dVin.close(); window.loadLic(); } catch (x) { err('vnRes')(x); } };
+    try { const r = await api('POST', `/api/lic/licencas/${vnLic.id}/vincular`, { ids }); toast(`${ids.length} cobrança(s) vinculada(s)` + (r.substituidas ? ` · ${r.substituidas} parcela(s) gerada(s) substituída(s)` : '')); dVin.close(); window.loadLic(); } catch (x) { err('vnRes')(x); } };
   $('#vnDes').onclick = async () => { if (!await ask('Desvincular todas as cobranças desta licença? As cobranças continuam no Contas a receber.')) return;
     try { await api('POST', `/api/lic/licencas/${vnLic.id}/desvincular`, { ids: vnLic.lanc.cobranca }); toast('Cobranças desvinculadas'); dVin.close(); window.loadLic(); } catch (x) { err('vnRes')(x); } };
 
