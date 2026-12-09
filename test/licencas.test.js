@@ -16,14 +16,14 @@ test('licença: valida cadastro e calcula margem (valor - custo - comissão)', a
   const w = await pronto();
   await assert.rejects(() => w.lic.criarLicenca({ ...lic, cliente: { ...cli, cnpj: '123' } }), /CNPJ/);
   await assert.rejects(() => w.lic.criarLicenca({ ...lic, vencimento: '' }), /vencimento/);
-  const l = await w.lic.criarLicenca(lic);
+  const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false });
   assert.equal(l.cliente.urlBitrix, 'acme.bitrix24.com.br');
   assert.equal(l.comissaoTotal, 40); assert.equal(l.margem, 360);   // split padrão: 10% do que a Manda4 fica (1200 − 800)
 });
 
 test('licença: lança pagamento ao Bitrix (já pago), gera parcelas a receber e comissões — sem duplicar', async () => {
   const w = await pronto();
-  const l = await w.lic.criarLicenca(lic);
+  const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false });
   const b = await w.lic.lancarBitrix(l.id); assert.ok(b.pago);
   const contas = await w.svc.pagar.contas();
   const c = contas.find(x => /Bitrix24/.test(x.titulo || x.title || ''));
@@ -97,7 +97,7 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
   deals[0].OPPORTUNITY = '1800'; deals[0].CLOSEDATE = '2027-03-01';
   r = await l.runSync(); assert.equal(r.doApp, 1); x = w.store.lic.licencas[0]; assert.equal(x.valorCliente, 1800); assert.equal(x.vencimento, '2027-03-01');
   // app mudou → card muda (na hora, ao salvar)
-  await l.editarLicenca(x.id, { valorCliente: 2000, custoBitrix: 950 });
+  await l.editarLicenca(x.id, { valorCliente: 2000, custoBitrix: 950, autoTitulos: false });
   assert.equal(deals[0].OPPORTUNITY, 2000); assert.equal(deals[0].UF_CRM_CUSTO, '950|BRL');
   // dados do cliente editados no app vão para a empresa do card e não voltam ao valor antigo
   bitrix.calls.length = 0;
@@ -115,7 +115,7 @@ test('sync: licença criada no app cria o card no funil configurado', async () =
   const w = world([]); const deals = []; const bitrix = fakeBitrix(deals);
   bitrix.call = (orig => async (m, p) => { if (m === 'crm.deal.add') { deals.push({ ID: '9', ...p.fields }); return { result: '9' }; } if (m === 'crm.company.list' && p.filter?.TITLE) return { result: [{ ID: '4' }] }; return orig(m, p); })(bitrix.call);
   const l = createLicencas({ store: w.store, bitrix, svc: w.svc }); l.sync.salvar({ ativo: true, importar: true, categoria: '0', map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' } });
-  const c = await l.criarLicenca(lic);
+  const c = await l.criarLicenca({ ...lic, autoTitulos: false });
   assert.equal(c.avisoSync, ''); assert.equal(deals.length, 1); assert.equal(deals[0].CATEGORY_ID, '0'); assert.equal(deals[0].OPPORTUNITY, 1200); assert.equal(w.store.lic.licencas[0].dealId, 9);
 });
 
@@ -159,7 +159,7 @@ test('catálogo: preço do site, regra de custo Manda4 × valor do cliente e pla
 test('vincular cobranças já existentes (Asaas) à licença: controle de recebimento, sem duplicar em outra licença', async () => {
   const w = await pronto(); const l = createLicencas({ store: w.store, bitrix: { call: async () => ({ result: [] }) }, svc: w.svc });
   const g = await w.svc.gerar({ titulo: 'Bitrix Pro — Acme', total: 900, parcelas: 3, primeiroVenc: R.addMonths(R.todayBR(), 1), tipo: 'PARCELADO', forma: 'PIX', doc: '11222333000181', companyId: 5 });
-  const a = await l.criarLicenca(lic), b = await l.criarLicenca({ ...lic, cliente: { ...cli, empresa: 'Outra' } });
+  const a = await l.criarLicenca({ ...lic, autoTitulos: false }), b = await l.criarLicenca({ ...lic, cliente: { ...cli, empresa: 'Outra' } });
   const busca = await l.cobrancasParaVincular({ q: 'acme' }); assert.ok(busca.grupos.length >= 1);
   const v = await l.vincularCobrancas(a.id, { ids: g.ids.map(Number) });
   assert.equal(v.financeiro.qtd, 3); assert.equal(v.financeiro.total, 900); assert.equal(v.financeiro.pagas, 0);
@@ -223,7 +223,7 @@ test('vincular licença do app a card existente, buscar cards, remover todas e n
   assert.equal(r.importadas, 0); assert.equal(w.store.lic.licencas.length, 0);          // sem "importar", cards novos não entram
   const achados = await l.handle('GET', new URL('http://x/api/lic/cards?q=Acme'), async () => ({}));
   assert.equal(achados.length, 1); assert.equal(achados[0].id, 1);
-  const c = await l.criarLicenca({ cliente: { empresa: 'Acme manual' }, produto: 'Pro', vencimento: '2027-02-10', valorCliente: 1500, dealId: 1 });
+  const c = await l.criarLicenca({ autoTitulos: false, cliente: { empresa: 'Acme manual' }, produto: 'Pro', vencimento: '2027-02-10', valorCliente: 1500, dealId: 1 });
   assert.equal(w.store.lic.licencas[0].dealId, 1); assert.equal(deals.length, 2);     // ligou ao card existente, não criou outro
   await assert.rejects(() => l.criarLicenca({ cliente: { empresa: 'Dup' }, produto: 'Pro', vencimento: '2027-02-10', dealId: 1 }), /já está vinculado/);
   const rr = await l.handle('POST', new URL('http://x/api/lic/licencas/limpar-todas'), async () => ({ confirmar: true }));
@@ -253,13 +253,13 @@ test('produtos: vários por licença (cada um com vencimento e valor), resumo na
   const w = world([]); await w.svc.pagar.ensure(); const calls = [];
   const bitrix = { enabled: true, base: 'https://x.bitrix24.com.br/rest/1/t', async call(m, p = {}) { calls.push([m, p]); if (m === 'crm.company.add') return { result: 77 }; return { result: m.endsWith('.list') ? [] : true }; } };
   const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
-  const v = await l.criarLicenca({ cliente: cli, parcelas: 2, primeiroVenc: '2027-01-05', forma: 'PIX', produtos: [
+  const v = await l.criarLicenca({ autoTitulos: false, cliente: cli, parcelas: 2, primeiroVenc: '2027-01-05', forma: 'PIX', produtos: [
     { planoId: 'standard', periodo: 'mensal', produto: 'Bitrix24 Standard', vencimento: '2027-03-10', valor: 799, custo: 700 },
     { produto: 'Bitrix24 Professional', vencimento: '2027-02-01', valor: 1599, custo: 1300 }],
     comissoes: [{ beneficiario: 'Parceiro Z', tipo: 'pct', valor: 10, base: 'margem', venc: '2027-02-20' }] });
   assert.equal(v.vencimento, '2027-02-01'); assert.equal(v.valorCliente, 2398); assert.equal(v.custoBitrix, 2000); assert.equal(v.produtos.length, 2);
   assert.equal(v.comissaoTotal, 39.8); assert.equal(v.margem, 358.2);                          // 10% de (2398-2000)
-  await assert.rejects(() => l.criarLicenca({ cliente: cli, produtos: [{ produto: 'X', valor: 1 }] }), /vencimento/);
+  await assert.rejects(() => l.criarLicenca({ autoTitulos: false, cliente: cli, produtos: [{ produto: 'X', valor: 1 }] }), /vencimento/);
   await l.lancarBitrix(v.id); await l.gerarCobranca(v.id); await l.lancarComissoes(v.id);
   const t = (await w.svc.pagar.contas()).find(x => /Split/.test(x.titulo || ''));
   assert.ok(t); assert.equal(t.valor, 39.8);
@@ -289,7 +289,7 @@ test('planos no catálogo de produtos do Bitrix24: prévia, cadastro e atualiza�
   await l.salvarCatalogo({ regras: { descontoParceiroPct: 0, markupPct: 10 } });
   const r3 = await l.handle('POST', new URL('http://x/api/lic/catalogo/bitrix'), async () => ({ dryRun: false }));
   assert.ok(r3.atualizados > 0 && prods.find(x => /Standard — mensal/.test(x.NAME)).PRICE === 878.9);
-  const novo = await l.criarLicenca({ cliente: cli, produtos: [{ planoId: 'standard', periodo: 'mensal', produto: 'Bitrix24 Standard — mensal', vencimento: '2027-03-10', valor: 878.9, custo: 799 }] });
+  const novo = await l.criarLicenca({ autoTitulos: false, cliente: cli, produtos: [{ planoId: 'standard', periodo: 'mensal', produto: 'Bitrix24 Standard — mensal', vencimento: '2027-03-10', valor: 878.9, custo: 799 }] });
   assert.ok(novo.produtos[0].bitrixProductId > 900);                                           // produto da licença já nasce ligado ao produto do Bitrix24
 });
 
@@ -299,7 +299,7 @@ test('card recebe os produtos (linhas de produto com vencimento, valor do client
   bitrix.call = async (m, p = {}) => { if (m === 'crm.deal.add') { const d = { ID: '50', ...p.fields }; deals.push(d); return { result: 50 }; } if (m === 'crm.deal.userfield.add') { uf = true; return { result: 1 }; } if (m === 'crm.deal.fields' && uf) { const r = await base(m, p); r.result.UF_CRM_M4_VENCS = { type: 'string', title: 'Vencimentos' }; return r; } return base(m, p); };
   const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
   l.sync.salvar({ ativo: true, map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE' } });
-  await l.criarLicenca({ cliente: cli, produtos: [{ produto: 'Standard', vencimento: '2027-03-10', valor: 799, custo: 700, bitrixProductId: 12 }, { produto: 'Professional', vencimento: '2027-02-01', valor: 1599, custo: 1300 }] });
+  await l.criarLicenca({ autoTitulos: false, cliente: cli, produtos: [{ produto: 'Standard', vencimento: '2027-03-10', valor: 799, custo: 700, bitrixProductId: 12 }, { produto: 'Professional', vencimento: '2027-02-01', valor: 1599, custo: 1300 }] });
   const rows = bitrix.calls.find(c => c[0] === 'crm.deal.productrows.set')[1].rows;
   assert.equal(rows.length, 2); assert.equal(rows[0].PRODUCT_ID, 12); assert.match(rows[0].PRODUCT_NAME, /vence 10\/03\/2027/); assert.equal(rows[1].PRICE, 1599);
   assert.equal(deals[0].CLOSEDATE, '2027-02-01'); assert.equal(deals[0].OPPORTUNITY, 2398);          // vencimento mais próximo e total no card
@@ -318,7 +318,7 @@ test('recomeço do zero: ao subir, remove licenças importadas (sem lançamentos
 });
 
 test('recebimento lançado à mão: parcelas combinadas (valor e data de cada), com ou sem Asaas, sem duplicar', async () => {
-  const w = await pronto(); const l = await w.lic.criarLicenca(lic);
+  const w = await pronto(); const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false });
   await assert.rejects(() => w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 0 }] }), /valor inválido/);
   const r = await w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 500 }, { venc: '2027-03-10', valor: 700 }], semAsaas: true });
   assert.equal(r.ids.length, 2); assert.equal(r.total, 1200); assert.equal(r.diferenca, 0);
@@ -328,7 +328,7 @@ test('recebimento lançado à mão: parcelas combinadas (valor e data de cada), 
 });
 
 test('mesclar com o Asaas: cobranças reais escolhidas substituem as parcelas geradas (sem duplicar) e passam a ser da licença', async () => {
-  const w = await pronto(); const real = createLicencas({ store: w.store, bitrix: w.bitrix || { call: async (m, p) => { if (m === 'crm.deal.update') Object.assign(w.deals.find(d => d.ID == p.id), p.fields); return m === 'crm.company.list' ? { result: [] } : m === 'crm.company.add' ? { result: '77' } : { result: true }; } }, svc: w.svc }); w.lic = real; const l = await w.lic.criarLicenca(lic);
+  const w = await pronto(); const real = createLicencas({ store: w.store, bitrix: w.bitrix || { call: async (m, p) => { if (m === 'crm.deal.update') Object.assign(w.deals.find(d => d.ID == p.id), p.fields); return m === 'crm.company.list' ? { result: [] } : m === 'crm.company.add' ? { result: '77' } : { result: true }; } }, svc: w.svc }); w.lic = real; const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false });
   await w.lic.gerarCobranca(l.id);                                                                  // 3 parcelas geradas, ainda sem cobrança no Asaas
   const gerados = w.store.lic.licencas[0].lanc.cobranca.slice();
   w.deals.push({ ID: '900', TITLE: 'Renovação Bitrix24 — 1/1', CATEGORY_ID: R.CATEGORY_ID, STAGE_ID: R.STAGES.open, OPPORTUNITY: '1200', COMPANY_ID: '0', CONTACT_ID: '0', UF_CRM_CR_VENC: '2027-01-05', UF_CRM_CR_ASAAS_ID: 'pay_real', UF_CRM_CR_DOC: '11222333000181' });
@@ -349,7 +349,7 @@ test('salvar em segundo plano: responde na hora e termina o envio ao Bitrix24 de
 });
 
 test('cancelar licença: cancela parcelas a receber e títulos a pagar em aberto, mantém o pago, e marca a licença', async () => {
-  const w = await pronto(); const l = await w.lic.criarLicenca({ ...lic, pagoBitrixEm: '' });
+  const w = await pronto(); const l = await w.lic.criarLicenca({ ...lic, pagoBitrixEm: '', autoTitulos: false });
   await w.lic.lancarBitrix(l.id); await w.lic.gerarCobranca(l.id); await w.lic.lancarComissoes(l.id);
   const ids = w.store.lic.licencas[0].lanc.cobranca; w.deals.find(d => +d.ID === +ids[0]).UF_CRM_CR_ASAAS_ID = 'pay_1'; w.pays.pay_1 = { id: 'pay_1', status: 'PENDING' }; w.svc.invalidate();
   const prev = await w.lic.cancelarLicenca(l.id, {});
@@ -361,4 +361,11 @@ test('cancelar licença: cancela parcelas a receber e títulos a pagar em aberto
   assert.equal(r.canceladas, 3); assert.equal(r.canceladasPagar, 2); assert.deepEqual(r.erros, []);
   assert.ok(ids.every(id => w.deals.find(d => +d.ID === +id).STAGE_ID === R.STAGES.cancelled));
   assert.deepEqual(w.cancelled, ['pay_1']);   // a cobrança também foi cancelada no Asaas
+});
+
+test('ao salvar gera sozinho: título a receber (manual sem Asaas), pagamento ao Bitrix24 e split', async () => {
+  const w = await pronto();
+  const r = await w.lic.criarLicenca({ ...lic, comissoes: [{ tipo: 'fixo', valor: 100, beneficiario: 'Parceiro X', base: 'margem' }] });
+  assert.ok(r.lanc.cobranca.length >= 1, 'a receber'); assert.equal(r.lanc.bitrix.length, 1, 'a pagar Bitrix24'); assert.equal(r.lanc.comissoes.length, 1, 'split');
+  const e = await w.lic.editarLicenca(r.id, { obs: 'x' }); assert.equal(e.lanc.cobranca.length, r.lanc.cobranca.length, 'sem duplicar ao editar');
 });
