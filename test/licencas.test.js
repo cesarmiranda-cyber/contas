@@ -347,3 +347,16 @@ test('salvar em segundo plano: responde na hora e termina o envio ao Bitrix24 de
   for (let i = 0; i < 50 && w.store.lic.licencas[0].enviando; i++) await new Promise(ok => setTimeout(ok, 20));
   const x = w.store.lic.licencas[0]; assert.equal(x.enviando, false); assert.equal(x.avisoSync, ''); assert.equal(x.lanc.cobranca.length, 3);   // cobrança automática gerada depois
 });
+
+test('cancelar licença: cancela parcelas a receber e títulos a pagar em aberto, mantém o pago, e marca a licença', async () => {
+  const w = await pronto(); const l = await w.lic.criarLicenca({ ...lic, pagoBitrixEm: '' });
+  await w.lic.lancarBitrix(l.id); await w.lic.gerarCobranca(l.id); await w.lic.lancarComissoes(l.id);
+  const ids = w.store.lic.licencas[0].lanc.cobranca; w.deals.find(d => +d.ID === +ids[0]).UF_CRM_CR_ASAAS_ID = 'pay_1'; w.pays.pay_1 = { id: 'pay_1', status: 'PENDING' }; w.svc.invalidate();
+  const prev = await w.lic.cancelarLicenca(l.id, {});
+  assert.equal(prev.parcelasACancelar, 3); assert.equal(prev.comAsaas, 1); assert.equal(prev.pagarACancelar, 2); assert.equal(w.store.lic.licencas[0].status, 'ativa');   // prévia não muda nada
+  const r = await w.lic.cancelarLicenca(l.id, { dryRun: false });
+  assert.equal(r.canceladas, 3); assert.equal(r.canceladasPagar, 2); assert.deepEqual(r.erros, []);
+  assert.equal(w.store.lic.licencas[0].status, 'cancelada');
+  assert.ok(ids.every(id => w.deals.find(d => +d.ID === +id).STAGE_ID === R.STAGES.cancelled));
+  assert.deepEqual(w.cancelled, ['pay_1']);   // a cobrança também foi cancelada no Asaas
+});
