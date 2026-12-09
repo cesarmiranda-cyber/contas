@@ -354,9 +354,11 @@ test('cancelar licença: cancela parcelas a receber e títulos a pagar em aberto
   const ids = w.store.lic.licencas[0].lanc.cobranca; w.deals.find(d => +d.ID === +ids[0]).UF_CRM_CR_ASAAS_ID = 'pay_1'; w.pays.pay_1 = { id: 'pay_1', status: 'PENDING' }; w.svc.invalidate();
   const prev = await w.lic.cancelarLicenca(l.id, {});
   assert.equal(prev.parcelasACancelar, 3); assert.equal(prev.comAsaas, 1); assert.equal(prev.pagarACancelar, 2); assert.equal(w.store.lic.licencas[0].status, 'ativa');   // prévia não muda nada
-  const r = await w.lic.cancelarLicenca(l.id, { dryRun: false });
+  const r0 = await w.lic.cancelarLicenca(l.id, { dryRun: false });
+  assert.equal(r0.iniciado, true); assert.equal(w.store.lic.licencas[0].status, 'cancelada');              // já aparece cancelada; o resto termina em segundo plano
+  for (let i = 0; i < 100 && w.store.lic.licencas[0].cancelando; i++) await new Promise(ok => setTimeout(ok, 20));
+  const r = w.store.lic.licencas[0].cancelamento;
   assert.equal(r.canceladas, 3); assert.equal(r.canceladasPagar, 2); assert.deepEqual(r.erros, []);
-  assert.equal(w.store.lic.licencas[0].status, 'cancelada');
   assert.ok(ids.every(id => w.deals.find(d => +d.ID === +id).STAGE_ID === R.STAGES.cancelled));
   assert.deepEqual(w.cancelled, ['pay_1']);   // a cobrança também foi cancelada no Asaas
 });
