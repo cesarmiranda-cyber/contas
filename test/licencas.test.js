@@ -339,3 +339,11 @@ test('mesclar com o Asaas: cobranças reais escolhidas substituem as parcelas ge
   assert.equal(w.deals.find(d => d.ID === '900').UF_CRM_CR_ORIGEM, 'licenca:' + l.id);             // aparece no Contas a receber como da licença
   assert.ok(gerados.every(id => w.deals.find(d => +d.ID === +id).STAGE_ID === R.STAGES.cancelled));
 });
+
+test('salvar em segundo plano: responde na hora e termina o envio ao Bitrix24 depois', async () => {
+  const w = await pronto();
+  const r = await w.lic.criarLicenca({ ...lic, background: true, autoCobranca: true });
+  assert.equal(r.enviando, true); assert.equal(r.lanc.cobranca.length, 0);
+  for (let i = 0; i < 50 && w.store.lic.licencas[0].enviando; i++) await new Promise(ok => setTimeout(ok, 20));
+  const x = w.store.lic.licencas[0]; assert.equal(x.enviando, false); assert.equal(x.avisoSync, ''); assert.equal(x.lanc.cobranca.length, 3);   // cobrança automática gerada depois
+});
