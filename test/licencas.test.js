@@ -306,3 +306,13 @@ test('card recebe os produtos (linhas de produto com vencimento, valor do client
   assert.match(deals[0].UF_CRM_M4_VENCS, /Standard: 10\/03\/2027\nProfessional: 01\/02\/2027/);
   const n = bitrix.calls.length; await l.runSync(); assert.equal(bitrix.calls.slice(n).filter(c => c[0] === 'crm.deal.productrows.set').length, 0);   // sem mudança: não reenvia
 });
+
+test('recomeço do zero: ao subir, remove licenças importadas (sem lançamentos) uma única vez e nunca mais', async () => {
+  const w = world([]);
+  w.store.setLic({ licencas: [{ id: 'A', dealId: 5, lanc: { bitrix: [], cobranca: [], comissoes: [] }, cliente: { empresa: 'x' } }, { id: 'B', dealId: 6, lanc: { bitrix: [], cobranca: [9], comissoes: [] }, cliente: { empresa: 'y' } }], servicos: [], assinaturas: [], faturas: {}, seq: 0 });
+  createLicencas({ store: w.store, bitrix: fakeBitrix([]), svc: w.svc });
+  assert.deepEqual(w.store.lic.licencas.map(l => l.id), ['B']); assert.equal(w.store.lic.sync.importar, false);
+  w.store.lic.licencas.push({ id: 'C', lanc: { bitrix: [], cobranca: [], comissoes: [] }, cliente: { empresa: 'z' } });
+  createLicencas({ store: w.store, bitrix: fakeBitrix([]), svc: w.svc });   // novo boot: não apaga de novo
+  assert.deepEqual(w.store.lic.licencas.map(l => l.id), ['B', 'C']);
+});
