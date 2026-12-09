@@ -1,0 +1,2 @@
+Contas a Receber em :3111 · Asaas DESLIGADO (configure em Configurações) · sync a cada 10 min
+sync inicial {"created":0,"moved":0,"reminders":0,"errors":["contas a pagar: Etapa \"NEW\" não encontrada no funil Contas a Pagar"],"trigger":"auto","fases":{"campos":38,"lote":35,"leitura":1,"repasses":0,"cards":0},"recorrencias":0,"repasses":{"criados":0,"liberados":0,"pagos":0,"cancelados":0,"atualizados":0,"erros":[]},"contasMovidas":0,"ms":74,"at":"2026-12-09T09:46:44.790Z"}

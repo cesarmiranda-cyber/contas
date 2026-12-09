@@ -58,7 +58,7 @@
       <select class="cT"><option value="pct" ${c.tipo !== 'valor' ? 'selected' : ''}>% da venda</option><option value="valor" ${c.tipo === 'valor' ? 'selected' : ''}>R$ fixo</option></select>
       <input class="cV" type="number" step="0.01" min="0" value="${c.valor || ''}" placeholder="Valor / %"><button type="button" class="btn sm dng cX">×</button>
       <input class="cN" maxlength="120" placeholder="Nome (se não cadastrado)" value="${esc(c.beneficiario || '')}" style="grid-column:1/4">
-      ${id === 'lcCom' ? `<select class="cBs" style="grid-column:1/3"><option value="valor" ${c.base !== 'margem' ? 'selected' : ''}>% sobre o valor do cliente</option><option value="margem" ${c.base === 'margem' ? 'selected' : ''}>% sobre a margem (cliente − Bitrix24)</option></select><input class="cDv" type="date" value="${esc(c.venc || '')}" title="Vencimento do título a pagar (vazio = 1ª parcela)" style="grid-column:3/5">` : ''}`;
+      ${id === 'lcCom' ? `<select class="cBs" style="grid-column:1/3"><option value="margem" ${c.base !== 'valor' ? 'selected' : ''}>% sobre o que a Manda4 fica (recebido do cliente − pago ao Bitrix24)</option><option value="valor" ${c.base === 'valor' ? 'selected' : ''}>% sobre o total cobrado do cliente (bruto)</option></select><input class="cDv" type="date" value="${esc(c.venc || '')}" title="Vencimento do título a pagar (vazio = 1ª parcela)" style="grid-column:3/5">` : ''}`;
     d.querySelector('.cX').onclick = () => { d.remove(); if (id === 'lcCom') totais(); }; d.querySelectorAll('.cV,.cT,.cBs').forEach(i => i.oninput = () => id === 'lcCom' && totais()); $('#' + id).appendChild(d);
   }
   const getCom = id => [...$('#' + id).children].map(r => ({ parceiroId: r.querySelector('.cB').value, tipo: r.querySelector('.cT').value, valor: r.querySelector('.cV').value, beneficiario: r.querySelector('.cN').value, base: r.querySelector('.cBs')?.value, venc: r.querySelector('.cDv')?.value || undefined })).filter(c => c.valor || c.parceiroId || c.beneficiario);
@@ -88,8 +88,8 @@
       <div class="lctot" id="lcTot"></div><div class="mini" id="lcPreco" style="margin-top:6px"></div></div>
     <div class="lcgrp"><b>Pagamos ao Bitrix24 (Manda4)</b><div class="r2"><div><label>Pago em (vazio = ainda não pagou)</label><input id="lcPagoEm" type="date"></div><div class="mini" style="align-self:end">O valor pago é a soma do campo "Manda4 paga" de cada produto. Gera um título no Contas a pagar com a ficha completa do cliente.</div></div></div>
     <div class="lcgrp"><b>Cobramos do cliente</b><div class="r2"><div><label>Parcelas (sobre o total dos produtos)</label><input id="lcParc" type="number" min="1" max="60" value="1"></div><div><label>Forma de pagamento</label><select id="lcForma">${opt(FORMAS)}</select></div></div>
-      <div class="r2"><div><label>Vencimento da 1ª parcela</label><input id="lcPV" type="date"></div><label style="display:flex;gap:8px;align-items:center;align-self:end;margin:0"><input type="checkbox" id="lcAuto"> Gerar as cobranças no Asaas automaticamente ao salvar</label></div>
-      <div class="mini">As parcelas viram títulos no Contas a receber; o Asaas emite a cobrança e o status (pago, atrasado) volta para a licença e para o card.</div></div>
+      <div class="r2"><div><label>Vencimento da 1ª parcela</label><input id="lcPV" type="date"></div><label style="display:flex;gap:8px;align-items:center;align-self:end;margin:0"><input type="checkbox" id="lcAuto" style="width:auto;flex:none"> Gerar as cobranças no Asaas automaticamente ao salvar</label></div>
+      <div class="mini">Três jeitos de ter o recebimento: <b>gerar agora</b> (marque acima ou use o menu ⋯), <b>lançar parcelas à mão</b> (valor e data de cada uma, com ou sem Asaas) ou <b>vincular cobranças que já existem no Asaas</b> — tudo no menu ⋯ da licença. O status (pago, atrasado) volta para a licença e para o card.</div></div>
     ${comHtml('lcCom')}<label>Observações</label><textarea id="lcObs"></textarea><div class="res" id="lcRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="lcCancel">Cancelar</button><button class="btn pri" id="lcOk">Salvar</button></div></form></dialog>
   <dialog id="dSync" class="big"><form method="dialog"><h2>Sincronizar com o funil do Bitrix24</h2><p class="dlg-sub">Cada card do funil vira uma licença. Mudou no card → atualiza o app; mudou no app → atualiza o card (a cada ~3 min e ao salvar). Dados do cliente vêm da empresa do card.</p>
@@ -160,7 +160,7 @@
       const s = l.situacaoLanc, dv = l.diasParaVencer, f = l.financeiro;
       const badge = l.status === 'cancelada' ? pill('Cancelada', 'c-gray') : dv === null ? pill('Sem vencimento', 'c-amber') : dv < 0 ? pill(`Vencida há ${-dv} d`, 'c-red') : dv === 0 ? pill('Vence hoje', 'c-red') : dv <= 30 ? pill(`Vence em ${dv} d`, 'c-amber') : pill(`em ${dv} d`, 'c-gray');
       const proximo = l.status === 'cancelada' ? '' : !s.bitrix && l.custoBitrix > 0 ? ['bitrix', 'Lançar pagamento'] : !s.cobranca && l.valorCliente > 0 && !f ? ['cobranca', 'Gerar cobrança'] : '';
-      const menu = `${s.bitrix ? '' : `<button type="button" data-lc="bitrix" data-id="${l.id}">Lançar pagamento ao Bitrix</button>`}${s.cobranca ? '' : `<button type="button" data-lc="cobranca" data-id="${l.id}">Gerar cobrança (Asaas)</button>`}<button type="button" data-lc="vincular" data-id="${l.id}">${f ? 'Vínculos com o Asaas' : 'Vincular cobranças do Asaas'}</button>${l.comissoes.length && !s.comissoes ? `<button type="button" data-lc="comissoes" data-id="${l.id}">Lançar comissões</button>` : ''}${s.bitrix || s.cobranca || s.comissoes ? '' : `<button type="button" class="dng" data-lc="excluir" data-id="${l.id}">Excluir</button>`}`;
+      const menu = `${s.bitrix ? '' : `<button type="button" data-lc="bitrix" data-id="${l.id}">Lançar pagamento ao Bitrix</button>`}${s.cobranca ? '' : `<button type="button" data-lc="cobranca" data-id="${l.id}">Gerar parcelas agora (Asaas)</button><button type="button" data-lc="parcelas" data-id="${l.id}">Lançar parcelas manualmente…</button>`}<button type="button" data-lc="vincular" data-id="${l.id}">${f ? 'Vínculos com o Asaas' : 'Vincular cobranças do Asaas'}</button>${l.comissoes.length && !s.comissoes ? `<button type="button" data-lc="comissoes" data-id="${l.id}">Lançar comissões</button>` : ''}${s.bitrix || s.cobranca || s.comissoes ? '' : `<button type="button" class="dng" data-lc="excluir" data-id="${l.id}">Excluir</button>`}`;
       return `<tr style="${l.status === 'cancelada' ? 'opacity:.6' : ''}">
       <td><b>${esc(l.cliente.empresa)}</b><div class="mini">${esc([l.cliente.cnpj ? fmtDoc(l.cliente.cnpj) : '', l.cliente.urlBitrix].filter(Boolean).join(' · ') || 'sem CNPJ / URL')}</div><div class="mini">${esc([l.cliente.contato, l.cliente.telefone].filter(Boolean).join(' · '))}</div></td>
       <td><b>${l.vencimento ? dbr(l.vencimento) : '—'}</b> ${badge}${l.produtos && l.produtos.length > 1 ? `<div class="prods">${l.produtos.map(p => `<div><span>${esc(p.produto)}</span><b>${p.vencimento ? dbr(p.vencimento) : '—'}</b></div>`).join('')}</div>` : `<div class="mini">${esc(l.produto)}${l.periodo === 'anual' ? ' · anual' : ''}</div>`}${l.dealId ? `<div class="mini"><a href="https://${esc(L.portal)}/crm/deal/details/${l.dealId}/" target="_blank" rel="noopener">Card #${l.dealId}</a>${l.etapa ? ' · ' + esc(l.etapa) : ''}${l.dealRemovido ? ' · <b style="color:#b42318" title="O card não está mais no funil escolhido (foi removido, movido ou importado de outro funil)">card fora do funil</b>' : ''}</div>` : ''}</td>
@@ -203,6 +203,29 @@
     try { const r = await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast(r.avisoSync ? 'Licença salva, mas o card não foi atualizado: ' + r.avisoSync : 'Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-addcom]'); if (b) comRow(b.dataset.addcom); });
+  const dPar = document.createElement('dialog'); dPar.id = 'dPar'; dPar.className = 'big';
+  dPar.innerHTML = `<form method="dialog"><h2>Lançar parcelas a receber</h2><p class="dlg-sub" id="paSub"></p><div class="dlg-scroll"><div id="paRows"></div>
+    <button type="button" class="btn sm" id="paAdd" style="margin-top:6px">+ Parcela</button> <button type="button" class="btn sm" id="paIgual" title="Divide o total em parcelas mensais iguais">Dividir igualmente</button>
+    <div class="lctot" id="paTot"></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="paManual" style="width:auto;flex:none"> Sem cobrança no Asaas (só controle; o recebimento é baixado à mão)</label>
+    <div class="mini">Com o Asaas ligado, cada parcela vira uma cobrança emitida e o status volta sozinho. Cobranças que já existem no Asaas: use <i>Vincular cobranças do Asaas</i>.</div><div class="res" id="paRes"></div></div>
+    <div class="foot"><button type="button" class="btn" id="paCancel">Cancelar</button><button type="button" class="btn pri" id="paOk">Lançar parcelas</button></div></form>`;
+  document.body.appendChild(dPar);
+  let paLic = null;
+  const paRow = (v = '', d = '') => { const r = document.createElement('div'); r.className = 'lcrow'; r.style.gridTemplateColumns = '1fr 1fr auto'; r.innerHTML = `<input class="paD" type="date" value="${esc(d)}"><input class="paV" type="number" step="0.01" min="0" value="${v}" placeholder="Valor (R$)"><button type="button" class="btn sm dng">×</button>`; r.querySelector('button').onclick = () => { r.remove(); paTot(); }; r.querySelector('.paV').oninput = paTot; $('#paRows').appendChild(r); };
+  const paLer = () => [...document.querySelectorAll('#paRows .lcrow')].map(r => ({ venc: r.querySelector('.paD').value, valor: r.querySelector('.paV').value }));
+  const paTot = () => { const t = paLer().reduce((s, x) => s + num(x.valor), 0), dif = Math.round((t - paLic.valorCliente) * 100) / 100; $('#paTot').innerHTML = `<div><span>Total das parcelas</span><div class="big">${brl(t)}</div></div><div><span>Valor da licença (cliente paga)</span><div><b>${brl(paLic.valorCliente)}</b></div></div>${dif ? `<div><span>Diferença</span><div><b style="color:#b42318">${brl(dif)}</b></div></div>` : ''}`; };
+  function paIgual() { const n = Math.max(1, num($('#paRows').children.length) || paLic.parcelas || 1), tot = Math.round(paLic.valorCliente * 100), base = Math.floor(tot / n), sobra = tot - base * n, ini = paLer()[0]?.venc || paLic.primeiroVenc || paLic.vencimento || ''; $('#paRows').innerHTML = ''; for (let i = 0; i < n; i++) { let dt = ini; if (ini) { const x = new Date(ini + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + i); dt = x.toISOString().slice(0, 10); } paRow(((base + (i === 0 ? sobra : 0)) / 100).toFixed(2), dt); } paTot(); }
+  function abrirParcelas(l) {
+    paLic = l; $('#paSub').textContent = `${l.cliente.empresa} — ${l.produto}. Combine com o cliente o valor e a data de cada parcela.`; $('#paRows').innerHTML = ''; res('paRes', ''); $('#paManual').checked = false;
+    for (let i = 0; i < (l.parcelas || 1); i++) paRow('', ''); paIgual(); dPar.showModal();
+  }
+  $('#paAdd').onclick = () => { paRow('', ''); paTot(); }; $('#paIgual').onclick = paIgual; $('#paCancel').onclick = () => dPar.close();
+  $('#paOk').onclick = async e => {
+    const b = e.currentTarget; busy(b, true, 'Lançando…');
+    try { const r = await api('POST', `/api/lic/licencas/${paLic.id}/parcelas`, { parcelas: paLer(), semAsaas: $('#paManual').checked }); dPar.close(); toast(`${r.ids.length} parcela(s) lançada(s) em Contas a receber` + (r.diferenca ? ` — atenção: total difere da licença em ${brl(r.diferenca)}` : '')); window.loadLic(); }
+    catch (x) { res('paRes', x.message, false); } finally { busy(b, false); }
+  };
   $('#lcRows').onclick = async e => {
     const b = e.target.closest('[data-lc]'); if (!b) return; const id = b.dataset.id, a = b.dataset.lc, l = L.licencas.find(x => x.id === id);
     try {
@@ -211,6 +234,7 @@
       if (a === 'excluir') { if (!await ask('Excluir esta licença?')) return; await api('DELETE', '/api/lic/licencas/' + id); toast('Licença excluída'); }
       if (a === 'bitrix') { const pg = l.pagoBitrixEm ? ` (já pago em ${dbr(l.pagoBitrixEm)})` : ' — sem data de pagamento: fica como conta a pagar em aberto'; if (!await ask(`Lançar ${brl(l.custoBitrix)} no Contas a pagar para o Bitrix24${pg}?`)) return; const r = await api('POST', `/api/lic/licencas/${id}/bitrix`, {}); toast(r.pago ? 'Pagamento ao Bitrix lançado e baixado' : 'Conta a pagar criada'); }
       if (a === 'cobranca') { if (!await ask(`Gerar ${l.parcelas} parcela(s) a receber de ${brl(l.valorCliente)} para ${l.cliente.empresa}? O Asaas emite a cobrança na próxima sincronização.`)) return; const r = await api('POST', `/api/lic/licencas/${id}/cobranca`, {}); toast(`${r.ids.length} parcela(s) criada(s) em Contas a receber`); }
+      if (a === 'parcelas') return abrirParcelas(l);
       if (a === 'comissoes') { if (!await ask(`Lançar ${l.comissoes.length} comissão(ões) no Contas a pagar (${brl(l.comissaoTotal)})?`)) return; await api('POST', `/api/lic/licencas/${id}/comissoes`, {}); toast('Comissões lançadas'); }
       window.loadLic();
     } catch (x) { toast(x.message); }

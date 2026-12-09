@@ -18,7 +18,7 @@ test('licença: valida cadastro e calcula margem (valor - custo - comissão)', a
   await assert.rejects(() => w.lic.criarLicenca({ ...lic, vencimento: '' }), /vencimento/);
   const l = await w.lic.criarLicenca(lic);
   assert.equal(l.cliente.urlBitrix, 'acme.bitrix24.com.br');
-  assert.equal(l.comissaoTotal, 120); assert.equal(l.margem, 280);
+  assert.equal(l.comissaoTotal, 40); assert.equal(l.margem, 360);   // split padrão: 10% do que a Manda4 fica (1200 − 800)
 });
 
 test('licença: lança pagamento ao Bitrix (já pago), gera parcelas a receber e comissões — sem duplicar', async () => {
@@ -315,4 +315,14 @@ test('recomeço do zero: ao subir, remove licenças importadas (sem lançamentos
   w.store.lic.licencas.push({ id: 'C', lanc: { bitrix: [], cobranca: [], comissoes: [] }, cliente: { empresa: 'z' } });
   createLicencas({ store: w.store, bitrix: fakeBitrix([]), svc: w.svc });   // novo boot: não apaga de novo
   assert.deepEqual(w.store.lic.licencas.map(l => l.id), ['B', 'C']);
+});
+
+test('recebimento lançado à mão: parcelas combinadas (valor e data de cada), com ou sem Asaas, sem duplicar', async () => {
+  const w = await pronto(); const l = await w.lic.criarLicenca(lic);
+  await assert.rejects(() => w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 0 }] }), /valor inválido/);
+  const r = await w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 500 }, { venc: '2027-03-10', valor: 700 }], semAsaas: true });
+  assert.equal(r.ids.length, 2); assert.equal(r.total, 1200); assert.equal(r.diferenca, 0);
+  const ds = w.deals.filter(d => d.UF_CRM_CR_ORIGEM === 'licenca:' + l.id);
+  assert.deepEqual(ds.map(d => d.OPPORTUNITY), [500, 700]); assert.deepEqual(ds.map(d => d.UF_CRM_CR_VENC), ['2027-01-05', '2027-03-10']); assert.ok(ds.every(d => d.UF_CRM_CR_MANUAL === 1));
+  await assert.rejects(() => w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 1 }] }), /já tem parcelas/);
 });
