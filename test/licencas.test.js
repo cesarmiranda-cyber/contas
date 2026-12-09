@@ -248,3 +248,61 @@ test('cadastro do cliente: dados da Receita normalizados; empresa, requisito (CN
   const rq = calls.find(c => c[0] === 'crm.requisite.add')[1].fields; assert.equal(rq.RQ_CNPJ, '11222333000181'); assert.equal(rq.PRESET_ID, '3'); assert.equal(rq.ENTITY_ID, 501);
   const ct = calls.find(c => c[0] === 'crm.contact.add')[1].fields; assert.equal(ct.NAME, 'José'); assert.equal(ct.LAST_NAME, 'Molinaro'); assert.equal(ct.COMPANY_ID, 501);
 });
+
+test('produtos: vários por licença (cada um com vencimento e valor), resumo na licença, split sobre a margem e ficha completa nos títulos', async () => {
+  const w = world([]); await w.svc.pagar.ensure(); const calls = [];
+  const bitrix = { enabled: true, base: 'https://x.bitrix24.com.br/rest/1/t', async call(m, p = {}) { calls.push([m, p]); if (m === 'crm.company.add') return { result: 77 }; return { result: m.endsWith('.list') ? [] : true }; } };
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  const v = await l.criarLicenca({ cliente: cli, parcelas: 2, primeiroVenc: '2027-01-05', forma: 'PIX', produtos: [
+    { planoId: 'standard', periodo: 'mensal', produto: 'Bitrix24 Standard', vencimento: '2027-03-10', valor: 799, custo: 700 },
+    { produto: 'Bitrix24 Professional', vencimento: '2027-02-01', valor: 1599, custo: 1300 }],
+    comissoes: [{ beneficiario: 'Parceiro Z', tipo: 'pct', valor: 10, base: 'margem', venc: '2027-02-20' }] });
+  assert.equal(v.vencimento, '2027-02-01'); assert.equal(v.valorCliente, 2398); assert.equal(v.custoBitrix, 2000); assert.equal(v.produtos.length, 2);
+  assert.equal(v.comissaoTotal, 39.8); assert.equal(v.margem, 358.2);                          // 10% de (2398-2000)
+  await assert.rejects(() => l.criarLicenca({ cliente: cli, produtos: [{ produto: 'X', valor: 1 }] }), /vencimento/);
+  await l.lancarBitrix(v.id); await l.gerarCobranca(v.id); await l.lancarComissoes(v.id);
+  const t = (await w.svc.pagar.contas()).find(x => /Split/.test(x.titulo || ''));
+  assert.ok(t); assert.equal(t.valor, 39.8);
+  const obs = w.deals.find(d => /Split/.test(d.TITLE)).COMMENTS;
+  assert.match(obs, /CLIENTE: ACME Ltda/); assert.match(obs, /11\.222\.333\/0001-81/); assert.match(obs, /Bitrix24 Standard \(vence 10\/03\/2027/); assert.match(obs, /1\.599,00|1599,00/); assert.match(obs, /SPLIT: 10% sobre a margem/);
+  assert.match(w.deals.find(d => d.UF_CRM_CR_ORIGEM === 'licenca:' + v.id).COMMENTS, /RECEBER DO CLIENTE: R\$ 2\.398,00 em 2x/);
+  // um produto só: o resumo acompanha o produto
+  const e = await l.editarLicenca(v.id, { produtos: [{ produto: 'Bitrix24 Standard', vencimento: '2027-04-01', valor: 799, custo: 700 }] });
+  assert.equal(e.vencimento, '2027-04-01'); assert.equal(e.valorCliente, 799);
+});
+
+test('planos no catálogo de produtos do Bitrix24: prévia, cadastro e atualização de preço', async () => {
+  const w = world([]); await w.svc.pagar.ensure(); const prods = []; let id = 900;
+  const bitrix = { enabled: true, base: 'https://x.bitrix24.com.br/rest/1/t', async call(m, p = {}) {
+    if (m === 'crm.product.list') return { result: prods.filter(x => (!p.filter?.XML_ID || x.XML_ID === p.filter.XML_ID) && (!p.filter?.NAME || x.NAME === p.filter.NAME)) };
+    if (m === 'crm.product.get') return { result: prods.find(x => x.ID == p.id) };
+    if (m === 'crm.product.add') { const x = { ID: String(++id), ...p.fields }; prods.push(x); return { result: id }; }
+    if (m === 'crm.product.update') { Object.assign(prods.find(x => x.ID == p.id), p.fields); return { result: true }; }
+    return { result: [] }; } };
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  const prev = await l.handle('POST', new URL('http://x/api/lic/catalogo/bitrix'), async () => ({}));
+  assert.equal(prev.dryRun, true); assert.equal(prods.length, 0); assert.ok(prev.criados >= 50);
+  const r = await l.handle('POST', new URL('http://x/api/lic/catalogo/bitrix'), async () => ({ dryRun: false }));
+  assert.equal(prods.length, r.criados); assert.ok(prods.some(x => /Standard — mensal/.test(x.NAME) && x.PRICE === 799));
+  const r2 = await l.handle('POST', new URL('http://x/api/lic/catalogo/bitrix'), async () => ({ dryRun: false }));
+  assert.equal(r2.criados, 0); assert.equal(r2.iguais, r.criados);
+  await l.salvarCatalogo({ regras: { descontoParceiroPct: 0, markupPct: 10 } });
+  const r3 = await l.handle('POST', new URL('http://x/api/lic/catalogo/bitrix'), async () => ({ dryRun: false }));
+  assert.ok(r3.atualizados > 0 && prods.find(x => /Standard — mensal/.test(x.NAME)).PRICE === 878.9);
+  const novo = await l.criarLicenca({ cliente: cli, produtos: [{ planoId: 'standard', periodo: 'mensal', produto: 'Bitrix24 Standard — mensal', vencimento: '2027-03-10', valor: 878.9, custo: 799 }] });
+  assert.ok(novo.produtos[0].bitrixProductId > 900);                                           // produto da licença já nasce ligado ao produto do Bitrix24
+});
+
+test('card recebe os produtos (linhas de produto com vencimento, valor do cliente) e o campo de vencimentos', async () => {
+  const w = world([]); const deals = []; const bitrix = fakeBitrix(deals);
+  const base = bitrix.call.bind(bitrix); let uf = false;
+  bitrix.call = async (m, p = {}) => { if (m === 'crm.deal.add') { const d = { ID: '50', ...p.fields }; deals.push(d); return { result: 50 }; } if (m === 'crm.deal.userfield.add') { uf = true; return { result: 1 }; } if (m === 'crm.deal.fields' && uf) { const r = await base(m, p); r.result.UF_CRM_M4_VENCS = { type: 'string', title: 'Vencimentos' }; return r; } return base(m, p); };
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  l.sync.salvar({ ativo: true, map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE' } });
+  await l.criarLicenca({ cliente: cli, produtos: [{ produto: 'Standard', vencimento: '2027-03-10', valor: 799, custo: 700, bitrixProductId: 12 }, { produto: 'Professional', vencimento: '2027-02-01', valor: 1599, custo: 1300 }] });
+  const rows = bitrix.calls.find(c => c[0] === 'crm.deal.productrows.set')[1].rows;
+  assert.equal(rows.length, 2); assert.equal(rows[0].PRODUCT_ID, 12); assert.match(rows[0].PRODUCT_NAME, /vence 10\/03\/2027/); assert.equal(rows[1].PRICE, 1599);
+  assert.equal(deals[0].CLOSEDATE, '2027-02-01'); assert.equal(deals[0].OPPORTUNITY, 2398);          // vencimento mais próximo e total no card
+  assert.match(deals[0].UF_CRM_M4_VENCS, /Standard: 10\/03\/2027\nProfessional: 01\/02\/2027/);
+  const n = bitrix.calls.length; await l.runSync(); assert.equal(bitrix.calls.slice(n).filter(c => c[0] === 'crm.deal.productrows.set').length, 0);   // sem mudança: não reenvia
+});

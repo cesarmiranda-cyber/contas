@@ -10,6 +10,12 @@
   .mnuL button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:7px;font:inherit;font-size:13px;cursor:pointer}.mnuL button:hover{background:#f2f4f7}.mnuL button.dng{color:#b42318}
   @media(max-width:1100px){table.lctab{table-layout:auto}td.acao .acts{flex-wrap:wrap}}
 .etgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 12px;max-height:190px;overflow:auto}.etgrid label{display:flex;gap:8px;align-items:center;margin:0;font-weight:500;font-size:13px}.etgrid input{width:auto;flex:none;margin:0}.etgrid .pf{color:#b42318}.etgrid .gn{color:#067647}.chk{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.chk>label{display:flex;gap:8px;align-items:center;flex:1 1 230px;margin:0;font-weight:500}.chk>label input[type=checkbox]{width:auto;flex:none;margin:0}.chk .pill{cursor:default}dialog.big{max-width:720px;width:96vw}.dlg-scroll{max-height:70vh;overflow:auto;padding-right:4px}`;
+  dlgCss.textContent += `
+.prow{border:1px solid var(--line,#e3e6ea);border-radius:12px;padding:10px;margin:8px 0;background:#fff;display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;position:relative}.prow label{font-size:12px;margin:0 0 2px}.prow .px{position:absolute;right:8px;top:6px}
+.vcli{border:2px solid #16a34a!important;background:#f0fdf4;font-weight:700;font-size:16px}.vcli-l{color:#15803d;font-weight:700}
+.lctot{display:flex;gap:18px;flex-wrap:wrap;align-items:baseline;padding:10px 12px;border-radius:12px;background:#f0fdf4;border:1px solid #bbf7d0;margin-top:8px}.lctot .big{font-size:22px;font-weight:800;color:#15803d}.lctot span{font-size:12px;color:#475467}
+.vals .cli span{color:#15803d;font-weight:600}.vals .cli b{font-size:13px;color:#15803d;white-space:nowrap}.prods{margin-top:4px;font-size:12px;color:#475467}.prods div{display:flex;justify-content:space-between;gap:8px}.prods b{white-space:nowrap}
+`;
   document.head.appendChild(dlgCss);
   const num = v => Number(v || 0);
   const FORMAS = [['UNDEFINED', 'Cliente escolhe'], ['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CREDIT_CARD', 'Cartão']];
@@ -45,16 +51,17 @@
   document.addEventListener('focusout', e => { const m = /^(\w+)Cnpj$/.exec(e.target.id || ''); if (m && e.target.value.replace(/\D/g, '').length === 14 && !val(m[1] + 'Emp').trim()) buscarRf(m[1]); });
 
   // comissões: linhas dinâmicas (parceiro cadastrado ou nome livre) em % ou R$
-  const comHtml = id => `<label>Comissões (parceiros / funcionários)</label><div id="${id}"></div><button type="button" class="btn sm" data-addcom="${id}" style="margin-top:6px">+ Adicionar comissão</button>`;
+  const comHtml = id => `<label>${id === 'lcCom' ? 'Split / repasses — gera títulos no Contas a pagar (parceiros, funcionários)' : 'Comissões (parceiros / funcionários)'}</label><div id="${id}"></div><button type="button" class="btn sm" data-addcom="${id}" style="margin-top:6px">+ Adicionar ${id === 'lcCom' ? 'split' : 'comissão'}</button>`;
   function comRow(id, c = {}) {
     const d = document.createElement('div'); d.className = 'lcrow';
     d.innerHTML = `<select class="cB"><option value="">Nome livre…</option>${PARC.map(p => `<option value="${p.id}" ${c.parceiroId == p.id ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>
       <select class="cT"><option value="pct" ${c.tipo !== 'valor' ? 'selected' : ''}>% da venda</option><option value="valor" ${c.tipo === 'valor' ? 'selected' : ''}>R$ fixo</option></select>
-      <input class="cV" type="number" step="0.01" min="0" value="${c.valor || ''}" placeholder="Valor"><button type="button" class="btn sm dng cX">×</button>
-      <input class="cN" maxlength="120" placeholder="Nome (se não cadastrado)" value="${esc(c.beneficiario || '')}" style="grid-column:1/4">`;
-    d.querySelector('.cX').onclick = () => d.remove(); $('#' + id).appendChild(d);
+      <input class="cV" type="number" step="0.01" min="0" value="${c.valor || ''}" placeholder="Valor / %"><button type="button" class="btn sm dng cX">×</button>
+      <input class="cN" maxlength="120" placeholder="Nome (se não cadastrado)" value="${esc(c.beneficiario || '')}" style="grid-column:1/4">
+      ${id === 'lcCom' ? `<select class="cBs" style="grid-column:1/3"><option value="valor" ${c.base !== 'margem' ? 'selected' : ''}>% sobre o valor do cliente</option><option value="margem" ${c.base === 'margem' ? 'selected' : ''}>% sobre a margem (cliente − Bitrix24)</option></select><input class="cDv" type="date" value="${esc(c.venc || '')}" title="Vencimento do título a pagar (vazio = 1ª parcela)" style="grid-column:3/5">` : ''}`;
+    d.querySelector('.cX').onclick = () => { d.remove(); if (id === 'lcCom') totais(); }; d.querySelectorAll('.cV,.cT,.cBs').forEach(i => i.oninput = () => id === 'lcCom' && totais()); $('#' + id).appendChild(d);
   }
-  const getCom = id => [...$('#' + id).children].map(r => ({ parceiroId: r.querySelector('.cB').value, tipo: r.querySelector('.cT').value, valor: r.querySelector('.cV').value, beneficiario: r.querySelector('.cN').value })).filter(c => c.valor || c.parceiroId || c.beneficiario);
+  const getCom = id => [...$('#' + id).children].map(r => ({ parceiroId: r.querySelector('.cB').value, tipo: r.querySelector('.cT').value, valor: r.querySelector('.cV').value, beneficiario: r.querySelector('.cN').value, base: r.querySelector('.cBs')?.value, venc: r.querySelector('.cDv')?.value || undefined })).filter(c => c.valor || c.parceiroId || c.beneficiario);
   const setCom = (id, list) => { $('#' + id).innerHTML = ''; (list || []).forEach(c => comRow(id, c)); };
 
   const html = `
@@ -63,7 +70,7 @@
       <div style="display:flex;gap:8px"><button class="btn" id="lcCat" title="Planos e preços do Bitrix24 e regra de custo × valor do cliente">Planos e regras</button><button class="btn" id="lcLimpa" title="Apaga todas as licenças do app (os cards do Bitrix24 não são alterados)">Remover todas</button><button class="btn" id="lcSync" title="Importa e sincroniza com os cards do funil do Bitrix24">Funil do Bitrix24</button><button class="btn" id="lcRef">Atualizar</button><button class="btn pri" id="lcNova">Nova licença</button></div></div>
     <section class="kpis" id="lcKpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))"></section>
     <div class="lcbar"><input id="lcBusca" type="search" placeholder="Buscar por cliente, CNPJ, URL, contato, telefone ou plano" aria-label="Buscar licenças"><span class="mini" id="lcCount"></span></div><div class="chipsf" id="lcFiltros"></div>
-    <section class="card"><div class="tw"><table class="lctab"><thead><tr><th style="width:21%">Cliente</th><th style="width:19%">Vencimento e plano</th><th style="width:19%">Valores</th><th style="width:20%">Situação</th><th style="width:21%"></th></tr></thead><tbody id="lcRows"></tbody></table></div>
+    <section class="card"><div class="tw"><table class="lctab"><thead><tr><th style="width:20%">Cliente</th><th style="width:22%">Vencimento e produtos</th><th style="width:20%">Valores</th><th style="width:19%">Situação</th><th style="width:19%"></th></tr></thead><tbody id="lcRows"></tbody></table></div>
     <div class="empty" id="lcEmpty" style="display:none"><b>Nenhuma licença cadastrada</b>Clique em <i>Nova licença</i> para começar.</div></section>
   </main>
   <main id="viewApps" hidden>
@@ -76,12 +83,13 @@
   <dialog id="dLic" class="big"><form method="dialog" id="fLic"><h2 id="lcTit">Nova licença</h2><div class="dlg-scroll">
     ${clienteHtml('lc')}
     <div class="card" style="padding:10px;margin:8px 0"><label>Card do funil do Bitrix24</label><div id="lcCardAtual" class="mini" style="margin-bottom:6px"></div><div style="display:flex;gap:6px"><input id="lcCardQ" placeholder="Buscar card por nome, empresa ou nº" style="flex:1"><button type="button" class="btn sm" id="lcCardBuscar">Buscar</button></div><div id="lcCardRes" class="mini" style="margin-top:6px;max-height:150px;overflow:auto"></div><div class="mini" style="margin-top:4px">Sem card escolhido, o app cria um card novo no funil ao salvar. Ao vincular a um card existente, os dados do card prevalecem.</div></div>
-    <div class="r2"><div><label>Plano do Bitrix24 (catálogo)</label><select id="lcPlano"></select></div><div><label>Cobrança no Bitrix</label><select id="lcPer"><option value="mensal">Mensal</option><option value="anual">Anual (12 meses)</option></select></div></div>
-    <div class="mini" id="lcPreco" style="margin:4px 0 8px"></div>
-    <div class="r2"><div><label>Produto / descrição</label><input id="lcProd" maxlength="100" placeholder="Bitrix24 Professional — anual"></div><div><label>Vencimento da assinatura no Bitrix24</label><input id="lcVenc" type="date"></div></div>
-    <div class="lcgrp"><b>Pagamos ao Bitrix24</b><div class="r2"><div><label>Valor pago (R$)</label><input id="lcCusto" type="number" step="0.01" min="0"></div><div><label>Pago em (vazio = ainda não pagou)</label><input id="lcPagoEm" type="date"></div></div></div>
-    <div class="lcgrp"><b>Cobramos do cliente</b><div class="r2"><div><label>Valor total (R$)</label><input id="lcValor" type="number" step="0.01" min="0"></div><div><label>Parcelas</label><input id="lcParc" type="number" min="1" max="60" value="1"></div></div>
-      <div class="r2"><div><label>Vencimento da 1ª parcela</label><input id="lcPV" type="date"></div><div><label>Forma</label><select id="lcForma">${opt(FORMAS)}</select></div></div></div>
+    <div class="lcgrp"><b>Produtos da licença</b> <span class="mini">— cada produto tem o seu vencimento e valor; o card do funil recebe todos (aba Produtos e campo de vencimentos)</span>
+      <div id="lcProds"></div><button type="button" class="btn sm" id="lcAddProd">+ Adicionar produto</button>
+      <div class="lctot" id="lcTot"></div><div class="mini" id="lcPreco" style="margin-top:6px"></div></div>
+    <div class="lcgrp"><b>Pagamos ao Bitrix24 (Manda4)</b><div class="r2"><div><label>Pago em (vazio = ainda não pagou)</label><input id="lcPagoEm" type="date"></div><div class="mini" style="align-self:end">O valor pago é a soma do campo "Manda4 paga" de cada produto. Gera um título no Contas a pagar com a ficha completa do cliente.</div></div></div>
+    <div class="lcgrp"><b>Cobramos do cliente</b><div class="r2"><div><label>Parcelas (sobre o total dos produtos)</label><input id="lcParc" type="number" min="1" max="60" value="1"></div><div><label>Forma de pagamento</label><select id="lcForma">${opt(FORMAS)}</select></div></div>
+      <div class="r2"><div><label>Vencimento da 1ª parcela</label><input id="lcPV" type="date"></div><label style="display:flex;gap:8px;align-items:center;align-self:end;margin:0"><input type="checkbox" id="lcAuto"> Gerar as cobranças no Asaas automaticamente ao salvar</label></div>
+      <div class="mini">As parcelas viram títulos no Contas a receber; o Asaas emite a cobrança e o status (pago, atrasado) volta para a licença e para o card.</div></div>
     ${comHtml('lcCom')}<label>Observações</label><textarea id="lcObs"></textarea><div class="res" id="lcRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="lcCancel">Cancelar</button><button class="btn pri" id="lcOk">Salvar</button></div></form></dialog>
   <dialog id="dSync" class="big"><form method="dialog"><h2>Sincronizar com o funil do Bitrix24</h2><p class="dlg-sub">Cada card do funil vira uma licença. Mudou no card → atualiza o app; mudou no app → atualiza o card (a cada ~3 min e ao salvar). Dados do cliente vêm da empresa do card.</p>
@@ -155,8 +163,8 @@
       const menu = `${s.bitrix ? '' : `<button type="button" data-lc="bitrix" data-id="${l.id}">Lançar pagamento ao Bitrix</button>`}${s.cobranca ? '' : `<button type="button" data-lc="cobranca" data-id="${l.id}">Gerar cobrança (Asaas)</button>`}<button type="button" data-lc="vincular" data-id="${l.id}">${f ? 'Vínculos com o Asaas' : 'Vincular cobranças do Asaas'}</button>${l.comissoes.length && !s.comissoes ? `<button type="button" data-lc="comissoes" data-id="${l.id}">Lançar comissões</button>` : ''}${s.bitrix || s.cobranca || s.comissoes ? '' : `<button type="button" class="dng" data-lc="excluir" data-id="${l.id}">Excluir</button>`}`;
       return `<tr style="${l.status === 'cancelada' ? 'opacity:.6' : ''}">
       <td><b>${esc(l.cliente.empresa)}</b><div class="mini">${esc([l.cliente.cnpj ? fmtDoc(l.cliente.cnpj) : '', l.cliente.urlBitrix].filter(Boolean).join(' · ') || 'sem CNPJ / URL')}</div><div class="mini">${esc([l.cliente.contato, l.cliente.telefone].filter(Boolean).join(' · '))}</div></td>
-      <td><b>${l.vencimento ? dbr(l.vencimento) : '—'}</b> ${badge}<div class="mini">${esc(l.produto)}${l.periodo === 'anual' ? ' · anual' : ''}</div>${l.dealId ? `<div class="mini"><a href="https://${esc(L.portal)}/crm/deal/details/${l.dealId}/" target="_blank" rel="noopener">Card #${l.dealId}</a>${l.etapa ? ' · ' + esc(l.etapa) : ''}${l.dealRemovido ? ' · <b style="color:#b42318" title="O card não está mais no funil escolhido (foi removido, movido ou importado de outro funil)">card fora do funil</b>' : ''}</div>` : ''}</td>
-      <td class="vals"><div><span>Manda4 paga</span><b>${money0(l.custoBitrix)}</b></div><div><span>Cliente paga</span><b>${money0(l.valorCliente)}${l.parcelas > 1 ? ` <small>${l.parcelas}x</small>` : ''}</b></div>${l.comissaoTotal > 0 ? `<div><span>Comissões</span><b>${brl(l.comissaoTotal)}</b></div>` : ''}${l.valorCliente > 0 ? `<div class="mg"><span>Margem</span><b>${brl(l.margem)}</b></div>` : ''}</td>
+      <td><b>${l.vencimento ? dbr(l.vencimento) : '—'}</b> ${badge}${l.produtos && l.produtos.length > 1 ? `<div class="prods">${l.produtos.map(p => `<div><span>${esc(p.produto)}</span><b>${p.vencimento ? dbr(p.vencimento) : '—'}</b></div>`).join('')}</div>` : `<div class="mini">${esc(l.produto)}${l.periodo === 'anual' ? ' · anual' : ''}</div>`}${l.dealId ? `<div class="mini"><a href="https://${esc(L.portal)}/crm/deal/details/${l.dealId}/" target="_blank" rel="noopener">Card #${l.dealId}</a>${l.etapa ? ' · ' + esc(l.etapa) : ''}${l.dealRemovido ? ' · <b style="color:#b42318" title="O card não está mais no funil escolhido (foi removido, movido ou importado de outro funil)">card fora do funil</b>' : ''}</div>` : ''}</td>
+      <td class="vals"><div class="cli"><span>Cliente paga</span><b>${money0(l.valorCliente)}${l.parcelas > 1 ? ` <small>${l.parcelas}x</small>` : ''}</b></div><div><span>Manda4 paga</span><b>${money0(l.custoBitrix)}</b></div>${l.comissaoTotal > 0 ? `<div><span>Split</span><b>${brl(l.comissaoTotal)}</b></div>` : ''}${l.valorCliente > 0 ? `<div class="mg"><span>Margem</span><b>${brl(l.margem)}</b></div>` : ''}</td>
       <td><div class="chk">${pill('Bitrix ' + (s.bitrix ? '✓' : '—'), s.bitrix ? 'c-green' : 'c-gray')}${pill('Cobrança ' + (s.cobranca ? '✓' : '—'), s.cobranca ? 'c-green' : 'c-gray')}${l.comissoes.length ? pill('Comissão ' + (s.comissoes ? '✓' : '—'), s.comissoes ? 'c-green' : 'c-gray') : ''}</div>${f ? `<div class="mini" style="color:#067647">${f.pagas}/${f.qtd} pagas · recebido ${brl(f.recebido)}</div>${f.atrasado ? `<div class="mini" style="color:#b42318">atrasado ${brl(f.atrasado)}</div>` : ''}${f.proxima ? `<div class="mini">próx. ${dbr(f.proxima)}</div>` : ''}` : ''}</td>
       <td class="acao"><div class="acts"><button class="btn sm" data-lc="editar" data-id="${l.id}">Editar</button>${proximo ? `<button class="btn sm pri" data-lc="${proximo[0]}" data-id="${l.id}">${proximo[1]}</button>` : ''}<details class="mnu"><summary class="btn sm" title="Mais ações">⋯</summary><div class="mnuL">${menu}</div></details></div></td></tr>`;
     }).join('');
@@ -171,10 +179,10 @@
   function abrirLic(l) {
     LC_DEAL = undefined; lcAtual = l; $('#lcCardQ').value = ''; $('#lcCardRes').innerHTML = ''; cardAtual(l);
     lcId = l ? l.id : null; $('#lcTit').textContent = l ? 'Editar licença' : 'Nova licença'; res('lcRes', '');
-    $('#lcPlano').innerHTML = planoOpts(l?.planoId); $('#lcPer').value = l?.periodo || 'mensal'; $('#lcPreco').textContent = ''; PLANO_TOCADO = false;
-    setCli('lc', l?.cliente); $('#lcProd').value = l?.produto || 'Bitrix24 '; $('#lcVenc').value = l?.vencimento || ''; $('#lcCusto').value = l?.custoBitrix || ''; $('#lcPagoEm').value = l?.pagoBitrixEm || '';
-    $('#lcValor').value = l?.valorCliente || ''; $('#lcParc').value = l?.parcelas || 1; $('#lcPV').value = l?.primeiroVenc || ''; $('#lcForma').value = l?.forma || 'UNDEFINED'; $('#lcObs').value = l?.obs || '';
-    setCom('lcCom', l?.comissoes); $('#dLic').showModal();
+    $('#lcPreco').textContent = ''; $('#lcProds').innerHTML = ''; (l?.produtos?.length ? l.produtos : [{ planoId: '', periodo: 'mensal', produto: '', vencimento: '', valor: '', custo: '' }]).forEach(p => prodRow(p)); totais();
+    setCli('lc', l?.cliente); $('#lcPagoEm').value = l?.pagoBitrixEm || ''; $('#lcAuto').checked = !!l?.autoCobranca;
+    $('#lcParc').value = l?.parcelas || 1; $('#lcPV').value = l?.primeiroVenc || ''; $('#lcForma').value = l?.forma || 'UNDEFINED'; $('#lcObs').value = l?.obs || '';
+    setCom('lcCom', l?.comissoes); totais(); $('#dLic').showModal();
   }
   async function buscarCardsUi() {
     const out = $('#lcCardRes'); out.textContent = 'Buscando…';
@@ -191,7 +199,7 @@
   $('#lcNova').onclick = async () => { if (!PARC.length) await carregar(); abrirLic(null); };
   $('#lcRef').onclick = window.loadLic; $('#lcCancel').onclick = () => $('#dLic').close();
   $('#lcOk').onclick = async e => {
-    e.preventDefault(); const b = { cliente: getCli('lc'), produto: val('lcProd'), vencimento: val('lcVenc'), custoBitrix: val('lcCusto'), pagoBitrixEm: val('lcPagoEm'), valorCliente: val('lcValor'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), planoId: val('lcPlano'), periodo: val('lcPer'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
+    e.preventDefault(); const b = { cliente: getCli('lc'), produtos: getProds(), autoCobranca: $('#lcAuto').checked, pagoBitrixEm: val('lcPagoEm'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
     try { const r = await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast(r.avisoSync ? 'Licença salva, mas o card não foi atualizado: ' + r.avisoSync : 'Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-addcom]'); if (b) comRow(b.dataset.addcom); });
@@ -209,24 +217,58 @@
   };
 
       // ---------------- planos do Bitrix24 e regra de valores
-  let PLANO_TOCADO = false;
   const planoOpts = sel => '<option value="">— sem plano do catálogo (valores manuais) —</option>' + [...new Set((L.catalogo?.planos || []).map(p => p.familia))].map(f => `<optgroup label="${esc(f)}">${L.catalogo.planos.filter(p => p.familia === f).map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.nome)} (${p.usuarios} usuários) — ${brl(p.mensal)}/mês</option>`).join('')}</optgroup>`).join('');
-  async function aplicarPlano() {
-    const planoId = val('lcPlano'); if (!planoId) { $('#lcPreco').textContent = ''; return; }
-    try {
-      const r = await api('POST', '/api/lic/preco', { planoId, periodo: val('lcPer') });
-      $('#lcProd').value = r.produto; $('#lcCusto').value = r.custo; $('#lcValor').value = r.valor;
-      $('#lcPreco').innerHTML = `Tabela do Bitrix (${r.meses} ${r.meses > 1 ? 'meses' : 'mês'}): <b>${brl(r.tabela)}</b> · Manda4 paga <b>${brl(r.custo)}</b> · cliente paga <b>${brl(r.valor)}</b> — valores calculados pela regra em <i>Planos e regras</i>; pode ajustar à mão.`;
-    } catch (x) { res('lcRes', x.message, false); }
+  const mesclaTot = () => {
+    const rs = [...document.querySelectorAll('#lcProds .prow')], v = rs.reduce((t, r) => t + num(r.querySelector('.pV').value), 0), c = rs.reduce((t, r) => t + num(r.querySelector('.pC').value), 0);
+    return { v, c };
+  };
+  function totais() {
+    const { v, c } = mesclaTot(), com = getCom('lcCom').reduce((t, x) => t + (x.tipo === 'pct' ? (x.base === 'margem' ? Math.max(0, v - c) : v) * num(x.valor) / 100 : num(x.valor)), 0);
+    $('#lcTot').innerHTML = `<div><span>CLIENTE PAGA (total)</span><div class="big">${brl(v)}</div></div><div><span>Manda4 paga ao Bitrix24</span><div><b>${brl(c)}</b></div></div><div><span>Split (Contas a pagar)</span><div><b>${brl(com)}</b></div></div><div><span>Margem</span><div><b>${brl(v - c - com)}</b></div></div>`;
   }
-  $('#lcPlano').onchange = aplicarPlano; $('#lcPer').onchange = aplicarPlano;
+  let BX_TIMER;
+  function prodRow(p = {}) {
+    const d = document.createElement('div'); d.className = 'prow'; d.dataset.bp = p.bitrixProductId || ''; d.dataset.id = p.id || '';
+    d.innerHTML = `<button type="button" class="btn sm dng px" title="Remover produto">×</button>
+      <div style="grid-column:1/3;padding-right:34px"><label>Plano do Bitrix24 (catálogo)</label><select class="pP">${planoOpts(p.planoId)}</select></div>
+      <div><label>Produto / descrição</label><input class="pN" maxlength="100" value="${esc(p.produto || '')}" placeholder="Bitrix24 Professional — anual"></div>
+      <div><label>Vencimento da licença deste produto</label><input class="pD" type="date" value="${esc(p.vencimento || '')}"></div>
+      <div><label class="vcli-l">Cliente paga (R$) — valor deste produto</label><input class="pV vcli" type="number" step="0.01" min="0" value="${p.valor ?? ''}"></div>
+      <div><label>Manda4 paga ao Bitrix24 (R$)</label><input class="pC" type="number" step="0.01" min="0" value="${p.custo ?? ''}"></div>
+      <div><label>Cobrança no Bitrix</label><select class="pR"><option value="mensal" ${p.periodo !== 'anual' ? 'selected' : ''}>Mensal</option><option value="anual" ${p.periodo === 'anual' ? 'selected' : ''}>Anual (12 meses)</option></select></div>
+      <div><label>Produto do cadastro do Bitrix24 <span class="pBt mini"></span></label><input class="pB" list="bxProdList" placeholder="buscar pelo nome…" autocomplete="off"></div>`;
+    const bt = () => { d.querySelector('.pBt').textContent = d.dataset.bp ? `(vinculado #${d.dataset.bp})` : '(sem vínculo)'; }; bt();
+    d.querySelector('.px').onclick = () => { d.remove(); totais(); };
+    d.querySelectorAll('.pV,.pC').forEach(i => i.oninput = totais);
+    d.querySelector('.pB').oninput = e => {
+      const alvo = (window.__bxProd || []).find(x => x.nome === e.target.value); if (alvo) { d.dataset.bp = alvo.id; bt(); return; }
+      clearTimeout(BX_TIMER); const q = e.target.value.trim(); if (q.length < 2) return;
+      BX_TIMER = setTimeout(async () => { try { window.__bxProd = await api('GET', '/api/lic/produtos?q=' + encodeURIComponent(q)); $('#bxProdList').innerHTML = window.__bxProd.map(x => `<option value="${esc(x.nome)}">${brl(x.preco)}</option>`).join(''); } catch { /* sem catálogo de produtos */ } }, 350);
+    };
+    const aplicar = async () => {
+      const planoId = d.querySelector('.pP').value; if (!planoId) return;
+      try {
+        const r = await api('POST', '/api/lic/preco', { planoId, periodo: d.querySelector('.pR').value });
+        d.querySelector('.pN').value = r.produto; d.querySelector('.pC').value = r.custo; d.querySelector('.pV').value = r.valor;
+        const bp = L.catalogo?.bitrixProdutos?.[`${planoId}:${r.periodo}`]; d.dataset.bp = bp || ''; bt(); totais();
+        $('#lcPreco').innerHTML = `Tabela do Bitrix (${r.meses} ${r.meses > 1 ? 'meses' : 'mês'}): <b>${brl(r.tabela)}</b> · Manda4 paga <b>${brl(r.custo)}</b> · cliente paga <b>${brl(r.valor)}</b> — pela regra em <i>Planos e regras</i>; pode ajustar à mão.${bp ? '' : ' <span class="mut">(plano ainda não cadastrado como produto no Bitrix24 — use Planos e regras)</span>'}`;
+      } catch (x) { res('lcRes', x.message, false); }
+    };
+    d.querySelector('.pP').onchange = aplicar; d.querySelector('.pR').onchange = aplicar;
+    $('#lcProds').appendChild(d);
+  }
+  function getProds() {
+    return [...document.querySelectorAll('#lcProds .prow')].map(r => ({ id: r.dataset.id || undefined, planoId: r.querySelector('.pP').value, periodo: r.querySelector('.pR').value, produto: r.querySelector('.pN').value, vencimento: r.querySelector('.pD').value, valor: r.querySelector('.pV').value, custo: r.querySelector('.pC').value, bitrixProductId: r.dataset.bp || undefined }));
+  }
+  $('#lcAddProd').onclick = () => { prodRow({ planoId: '', periodo: 'mensal' }); totais(); };
+  document.body.insertAdjacentHTML('beforeend', '<datalist id="bxProdList"></datalist>');
   const dCat = document.createElement('dialog'); dCat.className = 'big'; dCat.id = 'dCat';
   dCat.innerHTML = `<form method="dialog"><h2>Planos do Bitrix24 e regra de valores</h2><p class="dlg-sub" id="ctFonte"></p><div class="dlg-scroll">
     <div class="lcgrp"><b>Regra de separação dos valores</b><div class="r2"><div><label>Desconto de parceiro (%) — Manda4 paga tabela − desconto</label><input id="ctDesc" type="number" step="0.01" min="0" max="99"></div><div><label>Margem sobre a tabela (%) — cliente paga tabela + margem</label><input id="ctMk" type="number" step="0.01" min="0" max="1000"></div></div>
     <div class="mini">Vale ao escolher um plano na licença: o <b>custo</b> vai para o Contas a pagar (Bitrix24) e o <b>valor do cliente</b> para o Contas a receber (Asaas). Pode ser ajustado em cada licença.</div></div>
     <table><thead><tr><th>Linha</th><th>Plano</th><th class="num">Usuários</th><th class="num">Mensal (R$)</th><th class="num">Anual — por mês (R$)</th><th></th></tr></thead><tbody id="ctRows"></tbody></table>
     <button type="button" class="btn sm" id="ctAdd" style="margin-top:6px">+ Adicionar plano</button><div class="res" id="ctRes"></div></div>
-    <div class="foot"><button type="button" class="btn" id="ctClose">Fechar</button><button type="button" class="btn pri" id="ctOk">Salvar</button></div></form>`;
+    <div class="foot"><button type="button" class="btn" id="ctClose">Fechar</button><button type="button" class="btn" id="ctBitrix" title="Cria/atualiza cada plano (mensal e anual) como produto do catálogo do Bitrix24, com o valor que o cliente paga">Cadastrar planos como produtos no Bitrix24</button><button type="button" class="btn pri" id="ctOk">Salvar</button></div></form>`;
   document.body.appendChild(dCat);
   const ctRow = p => { const tr = document.createElement('tr'); tr.dataset.id = p.id || '';
     tr.innerHTML = `<td><input class="ctF" value="${esc(p.familia || '')}" style="width:90px"></td><td><input class="ctN" value="${esc(p.nome || '')}" style="width:170px"></td><td class="num"><input class="ctU" type="number" value="${p.usuarios ?? ''}" style="width:70px"></td><td class="num"><input class="ctM" type="number" step="0.01" value="${p.mensal ?? ''}" style="width:90px"></td><td class="num"><input class="ctA" type="number" step="0.01" value="${p.anualMes ?? ''}" style="width:90px"></td><td><button type="button" class="btn sm dng">×</button></td>`;
@@ -235,6 +277,18 @@
     $('#ctFonte').innerHTML = `Preços de nuvem em R$ por empresa/mês, conforme <a href="${esc(c.fonte)}" target="_blank" rel="noopener">${esc(c.fonte)}</a> em ${dbr(c.atualizadoEm)}. O site muda os preços sem aviso: confira e ajuste aqui.`;
     $('#ctRows').innerHTML = ''; c.planos.forEach(ctRow); res('ctRes', ''); dCat.showModal(); };
   $('#ctAdd').onclick = () => ctRow({ familia: 'Outros' }); $('#ctClose').onclick = () => dCat.close();
+  $('#ctBitrix').onclick = async e => {
+    const btn = e.currentTarget; busy(btn, true, 'Verificando…');
+    try {
+      const pv = await api('POST', '/api/lic/catalogo/bitrix', { dryRun: true });
+      if (pv.erros.length) { res('ctRes', 'Não foi possível acessar o catálogo de produtos do Bitrix24: ' + pv.erros[0], false); return; }
+      if (!pv.criados && !pv.atualizados) { res('ctRes', `Os ${pv.total} produtos (planos mensais e anuais) já estão no Bitrix24 com o valor certo.`, true); toast('Nada a fazer: catálogo do Bitrix24 já está igual'); return; }
+      if (!await ask(`Cadastrar no catálogo de produtos do Bitrix24?\n\n• ${pv.criados} produto(s) novo(s)\n• ${pv.atualizados} com preço/nome a atualizar\n• ${pv.iguais} já iguais\n\nO preço de cada produto é o valor que o cliente paga (tabela do site + margem da regra).`)) return;
+      busy(btn, true, 'Cadastrando…'); res('ctRes', 'Cadastrando produtos no Bitrix24…', true);
+      const r = await api('POST', '/api/lic/catalogo/bitrix', { dryRun: false });
+      await carregar(); res('ctRes', `Pronto: ${r.criados} criado(s), ${r.atualizados} atualizado(s), ${r.iguais} já iguais.${r.erros.length ? ' Erros: ' + r.erros.join('; ') : ''}`, !r.erros.length); toast(`Produtos no Bitrix24: ${r.criados} criados, ${r.atualizados} atualizados`);
+    } catch (x) { res('ctRes', x.message, false); toast(x.message); } finally { busy(btn, false); }
+  };
   $('#ctOk').onclick = async e => { e.preventDefault();
     const planos = [...$('#ctRows').children].map(r => ({ id: r.dataset.id, familia: r.querySelector('.ctF').value, nome: r.querySelector('.ctN').value, usuarios: r.querySelector('.ctU').value, mensal: r.querySelector('.ctM').value, anualMes: r.querySelector('.ctA').value }));
     try { await api('PUT', '/api/lic/catalogo', { regras: { descontoParceiroPct: val('ctDesc'), markupPct: val('ctMk') }, planos }); res('ctRes', 'Salvo.', true); await carregar(); } catch (x) { err('ctRes')(x); } };
