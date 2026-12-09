@@ -38,7 +38,7 @@
   const html = `
   <main id="viewLic" hidden>
     <div class="toolbar" style="padding:0 0 14px"><div class="mini" style="max-width:700px">Cada licença do Bitrix24 revendida: dados do cliente, vencimento, o que pagamos ao Bitrix, o que cobramos (com parcelas) e as comissões. Os botões lançam o <b>Contas a pagar</b> (Bitrix e comissões) e o <b>Contas a receber</b> (que emite a cobrança no Asaas).</div>
-      <div style="display:flex;gap:8px"><button class="btn" id="lcCat" title="Planos e preços do Bitrix24 e regra de custo × valor do cliente">Planos e regras</button><button class="btn" id="lcSync" title="Importa e sincroniza com os cards do funil do Bitrix24">Funil do Bitrix24</button><button class="btn" id="lcRef">Atualizar</button><button class="btn pri" id="lcNova">Nova licença</button></div></div>
+      <div style="display:flex;gap:8px"><button class="btn" id="lcCat" title="Planos e preços do Bitrix24 e regra de custo × valor do cliente">Planos e regras</button><button class="btn" id="lcLimpa" title="Apaga todas as licenças do app (os cards do Bitrix24 não são alterados)">Remover todas</button><button class="btn" id="lcSync" title="Importa e sincroniza com os cards do funil do Bitrix24">Funil do Bitrix24</button><button class="btn" id="lcRef">Atualizar</button><button class="btn pri" id="lcNova">Nova licença</button></div></div>
     <section class="kpis" id="lcKpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))"></section>
     <div class="lcbar"><input id="lcBusca" type="search" placeholder="Buscar por cliente, CNPJ, URL, contato, telefone ou plano" aria-label="Buscar licenças"><span class="mini" id="lcCount"></span></div><div class="chipsf" id="lcFiltros"></div>
     <section class="card"><div class="tw"><table class="lctab"><thead><tr><th style="width:21%">Cliente</th><th style="width:19%">Vencimento e plano</th><th style="width:19%">Valores</th><th style="width:20%">Situação</th><th style="width:21%"></th></tr></thead><tbody id="lcRows"></tbody></table></div>
@@ -53,6 +53,7 @@
   </main>
   <dialog id="dLic" class="big"><form method="dialog" id="fLic"><h2 id="lcTit">Nova licença</h2><div class="dlg-scroll">
     ${clienteHtml('lc')}
+    <div class="card" style="padding:10px;margin:8px 0"><label>Card do funil do Bitrix24</label><div id="lcCardAtual" class="mini" style="margin-bottom:6px"></div><div style="display:flex;gap:6px"><input id="lcCardQ" placeholder="Buscar card por nome, empresa ou nº" style="flex:1"><button type="button" class="btn sm" id="lcCardBuscar">Buscar</button></div><div id="lcCardRes" class="mini" style="margin-top:6px;max-height:150px;overflow:auto"></div><div class="mini" style="margin-top:4px">Sem card escolhido, o app cria um card novo no funil ao salvar. Ao vincular a um card existente, os dados do card prevalecem.</div></div>
     <div class="r2"><div><label>Plano do Bitrix24 (catálogo)</label><select id="lcPlano"></select></div><div><label>Cobrança no Bitrix</label><select id="lcPer"><option value="mensal">Mensal</option><option value="anual">Anual (12 meses)</option></select></div></div>
     <div class="mini" id="lcPreco" style="margin:4px 0 8px"></div>
     <div class="r2"><div><label>Produto / descrição</label><input id="lcProd" maxlength="100" placeholder="Bitrix24 Professional — anual"></div><div><label>Vencimento da assinatura no Bitrix24</label><input id="lcVenc" type="date"></div></div>
@@ -65,7 +66,7 @@
     <div class="dlg-scroll"><div class="r2"><div><label>Funil dos clientes</label><select id="syFunil"></select></div><div><label>Campo → informação da licença</label><span class="mini">Escolha qual campo do card guarda cada dado</span></div></div>
     <div id="syMap"></div>
     <div class="lcgrp" style="margin-top:12px"><b>Etapas a importar</b> <span class="mini">(nenhuma marcada = todas)</span><div style="margin:6px 0"><button type="button" class="btn sm" id="syEtTodas">Marcar todas</button> <button type="button" class="btn sm" id="syEtNenhuma">Limpar</button></div><div id="syEtapas" class="etgrid"></div></div>
-    <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syVenc"> Importar só cards com vencimento preenchido</label></div>
+    <div class="chk"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syAtivo"> Sincronização automática ligada</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syImp"> Importar cards novos do funil automaticamente (desmarcado: só sincroniza as licenças vinculadas)</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syPerd"> Importar também cards perdidos</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="syVenc"> Importar só cards com vencimento preenchido</label></div>
     <div id="syUlt" class="mini" style="margin-top:10px"></div><div style="margin-top:8px"><button type="button" class="btn sm" id="syLimpar" title="Remove licenças de cards que não estão no funil escolhido (só as sem lançamentos)">Limpar licenças de cards fora do funil</button></div><div class="res" id="syRes"></div></div>
     <div class="foot"><button type="button" class="btn" id="syClose">Fechar</button><button type="button" class="btn pri" id="syOk">Salvar e sincronizar agora</button></div></form></dialog>
   <dialog id="dAsync" class="big"><form method="dialog"><h2>Sincronizar apps com o funil do Bitrix24</h2><p class="dlg-sub">Cada card é um serviço de um cliente; cards da mesma empresa viram uma única assinatura. Preço e renovação: mudou no card → atualiza o app; mudou no app → atualiza o card. O serviço (campo “App”) vira o catálogo; o <b>custo</b> de cada serviço você informa em <i>Serviços / apps</i>.</p>
@@ -142,17 +143,33 @@
   $('#lcBusca').oninput = e => { LF.q = e.target.value; renderLic(); };
   document.addEventListener('click', e => { document.querySelectorAll('details.mnu[open]').forEach(d => { if (!d.contains(e.target)) d.removeAttribute('open'); }); });
   let lcId = null;
+  let LC_DEAL;   // undefined = não mexe no vínculo; número = vincular a este card; '' = desvincular
+  const cardAtual = l => { const el = $('#lcCardAtual'); const id = LC_DEAL === undefined ? l?.dealId : LC_DEAL; el.innerHTML = id ? `Vinculada ao card <b>#${id}</b> ${l && l.dealId == id ? '' : '(ao salvar)'} <button type="button" class="btn sm" id="lcCardDes">Desvincular</button>` : 'Nenhum card vinculado.'; const b = $('#lcCardDes'); if (b) b.onclick = () => { LC_DEAL = ''; $('#lcCardRes').innerHTML = ''; cardAtual(lcAtual); }; };
+  let lcAtual = null;
   function abrirLic(l) {
+    LC_DEAL = undefined; lcAtual = l; $('#lcCardQ').value = ''; $('#lcCardRes').innerHTML = ''; cardAtual(l);
     lcId = l ? l.id : null; $('#lcTit').textContent = l ? 'Editar licença' : 'Nova licença'; res('lcRes', '');
     $('#lcPlano').innerHTML = planoOpts(l?.planoId); $('#lcPer').value = l?.periodo || 'mensal'; $('#lcPreco').textContent = ''; PLANO_TOCADO = false;
     setCli('lc', l?.cliente); $('#lcProd').value = l?.produto || 'Bitrix24 '; $('#lcVenc').value = l?.vencimento || ''; $('#lcCusto').value = l?.custoBitrix || ''; $('#lcPagoEm').value = l?.pagoBitrixEm || '';
     $('#lcValor').value = l?.valorCliente || ''; $('#lcParc').value = l?.parcelas || 1; $('#lcPV').value = l?.primeiroVenc || ''; $('#lcForma').value = l?.forma || 'UNDEFINED'; $('#lcObs').value = l?.obs || '';
     setCom('lcCom', l?.comissoes); $('#dLic').showModal();
   }
+  async function buscarCardsUi() {
+    const out = $('#lcCardRes'); out.textContent = 'Buscando…';
+    try { const r = await api('GET', '/api/lic/cards?q=' + encodeURIComponent($('#lcCardQ').value.trim()));
+      out.innerHTML = r.length ? r.map(c => `<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line,#eee)"><span style="flex:1"><b>#${c.id}</b> ${esc(c.titulo)}${c.empresa ? ' · ' + esc(c.empresa) : ''}${c.vencimento ? ' · ' + dbr(c.vencimento) : ''}${c.vinculadaA && c.vinculadaA !== lcId ? ` <span class="mut">(já vinculado: ${esc(c.vinculadaEmpresa)})</span>` : ''}</span>${c.vinculadaA && c.vinculadaA !== lcId ? '' : `<button type="button" class="btn sm" data-card="${c.id}">Vincular</button>`}</div>`).join('') : 'Nenhum card encontrado neste funil.';
+    } catch (x) { out.textContent = x.message; }
+  }
+  $('#lcCardBuscar').onclick = buscarCardsUi; $('#lcCardQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); buscarCardsUi(); } };
+  $('#lcCardRes').onclick = e => { const b = e.target.closest('[data-card]'); if (!b) return; LC_DEAL = +b.dataset.card; $('#lcCardRes').innerHTML = ''; cardAtual(lcAtual); };
+  $('#lcLimpa').onclick = async () => {
+    if (!await ask('Remover TODAS as licenças do app? Os cards do Bitrix24 não são alterados. Licenças com lançamentos financeiros ficam.')) return;
+    try { const r = await api('POST', '/api/lic/licencas/limpar-todas', { confirmar: true }); toast(`${r.removidas} licença(s) removida(s)` + (r.mantidasComLancamento ? ` · ${r.mantidasComLancamento} mantida(s) por terem lançamentos` : '')); window.loadLic(); } catch (x) { toast(x.message); }
+  };
   $('#lcNova').onclick = async () => { if (!PARC.length) await carregar(); abrirLic(null); };
   $('#lcRef').onclick = window.loadLic; $('#lcCancel').onclick = () => $('#dLic').close();
   $('#lcOk').onclick = async e => {
-    e.preventDefault(); const b = { cliente: getCli('lc'), produto: val('lcProd'), vencimento: val('lcVenc'), custoBitrix: val('lcCusto'), pagoBitrixEm: val('lcPagoEm'), valorCliente: val('lcValor'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), planoId: val('lcPlano'), periodo: val('lcPer') };
+    e.preventDefault(); const b = { cliente: getCli('lc'), produto: val('lcProd'), vencimento: val('lcVenc'), custoBitrix: val('lcCusto'), pagoBitrixEm: val('lcPagoEm'), valorCliente: val('lcValor'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), planoId: val('lcPlano'), periodo: val('lcPer'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
     try { const r = await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast(r.avisoSync ? 'Licença salva, mas o card não foi atualizado: ' + r.avisoSync : 'Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-addcom]'); if (b) comRow(b.dataset.addcom); });
@@ -239,7 +256,7 @@
     $('#syFunil').innerHTML = SY.funis.map(f => `<option value="${esc(f.id)}" ${f.id === SY.config.categoria ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
     $('#syMap').innerHTML = Object.keys(SY.atributos).map(a => `<div class="r2" style="margin-top:6px"><div><label style="margin:0">${esc(SY.rotulos[a])}</label></div><div><select data-sy="${a}"><option value="">— não sincronizar —</option>${SY.campos.filter(f => compat(f.tipo, SY.atributos[a]) || f.name === SY.config.map[a]).map(f => `<option value="${esc(f.name)}" ${f.name === SY.config.map[a] ? 'selected' : ''}>${esc(f.label)}${f.somenteLeitura ? ' (só leitura)' : ''}</option>`).join('')}</select></div></div>`).join('');
     $('#syEtapas').innerHTML = etapasHtml(SY.etapasFunil || [], SY.config.etapas || []); $('#syFunil').onchange = () => trocarFunil('syFunil', 'syEtapas', 'sy', '/api/lic/sync');
-    $('#syAtivo').checked = SY.config.ativo; $('#syPerd').checked = SY.config.incluirPerdidos; $('#syVenc').checked = SY.config.soComVencimento;
+    $('#syAtivo').checked = SY.config.ativo; $('#syImp').checked = !!SY.config.importar; $('#syPerd').checked = SY.config.incluirPerdidos; $('#syVenc').checked = SY.config.soComVencimento;
     const u = SY.ultimo; $('#syUlt').textContent = u ? `Última sincronização ${new Date(u.em).toLocaleString('pt-BR')}: ${u.cards} card(s) no funil · ${u.importadas} importada(s)${u.ignorados ? ' · ' + u.ignorados + ' ignorado(s) sem vencimento' : ''}${u.foraDasEtapas ? ' · ' + u.foraDasEtapas + ' fora das etapas escolhidas' : ''}${u.limpas ? ' · ' + u.limpas + ' removida(s) por estarem fora do funil' : ''} · ${u.doApp} atualizada(s) pelo card · ${u.doCard} enviada(s) ao card${u.erros?.length ? ' · ' + u.erros.length + ' erro(s): ' + u.erros[0] : ''}` : 'Ainda não sincronizado.';
   }
   $('#lcSync').onclick = async () => { try { SY = await api('GET', '/api/lic/sync'); if (SY.aviso) return toast(SY.aviso + ' Abra Configurações e informe o webhook.'); renderSync(); res('syRes', ''); $('#dSync').showModal(); } catch (x) { toast(x.message); } };
@@ -259,7 +276,7 @@
     e.preventDefault(); const map = {}; document.querySelectorAll('[data-sy]').forEach(s => { map[s.dataset.sy] = s.value; });
     const fn = SY.funis.find(f => f.id === val('syFunil'))?.nome || '';
     if (/app/i.test(fn) && !await ask(`O funil escolhido (“${fn}”) parece ser o de apps, não o de licenças do Bitrix24. Importar mesmo assim como licenças?`)) return;
-    busy($('#syOk'), true, 'Sincronizando…'); try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, etapas: etapasSel('syEtapas'), map }); const r = await api('POST', '/api/lic/sync/rodar', {});
+    busy($('#syOk'), true, 'Sincronizando…'); try { res('syRes', 'Sincronizando…', true); SY = await api('PUT', '/api/lic/sync', { categoria: val('syFunil'), ativo: $('#syAtivo').checked, importar: $('#syImp').checked, incluirPerdidos: $('#syPerd').checked, soComVencimento: $('#syVenc').checked, etapas: etapasSel('syEtapas'), map }); const r = await api('POST', '/api/lic/sync/rodar', {});
       SY = await api('GET', '/api/lic/sync'); renderSync(); res('syRes', `Pronto: ${r.importadas} importada(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card.`, true); window.loadLic(); toast(`Funil sincronizado: ${r.importadas} nova(s), ${r.doApp} atualizada(s) pelo card, ${r.doCard} enviada(s) ao card${r.foraDasEtapas ? `, ${r.foraDasEtapas} fora das etapas` : ''}${r.limpas ? `, ${r.limpas} removida(s) por estar(em) fora do funil` : ''}`); } catch (x) { err('syRes')(x); toast(x.message); } finally { busy($('#syOk'), false); }
   };
 

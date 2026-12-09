@@ -88,7 +88,7 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
   ];
   const bitrix = fakeBitrix(deals);
   const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
-  l.sync.salvar({ ativo: true, map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: 'UF_CRM_CUSTO', urlBitrix: 'UF_CRM_URL' } });
+  l.sync.salvar({ ativo: true, importar: true, map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: 'UF_CRM_CUSTO', urlBitrix: 'UF_CRM_URL' } });
   let r = await l.runSync();
   assert.equal(r.importadas, 1); assert.equal(w.store.lic.licencas.length, 1);
   let x = w.store.lic.licencas[0];
@@ -114,7 +114,7 @@ test('sync com funil: importa cards, card→app, app→card e cancelamento', asy
 test('sync: licença criada no app cria o card no funil configurado', async () => {
   const w = world([]); const deals = []; const bitrix = fakeBitrix(deals);
   bitrix.call = (orig => async (m, p) => { if (m === 'crm.deal.add') { deals.push({ ID: '9', ...p.fields }); return { result: '9' }; } if (m === 'crm.company.list' && p.filter?.TITLE) return { result: [{ ID: '4' }] }; return orig(m, p); })(bitrix.call);
-  const l = createLicencas({ store: w.store, bitrix, svc: w.svc }); l.sync.salvar({ ativo: true, categoria: '0', map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' } });
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc }); l.sync.salvar({ ativo: true, importar: true, categoria: '0', map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' } });
   const c = await l.criarLicenca(lic);
   assert.equal(c.avisoSync, ''); assert.equal(deals.length, 1); assert.equal(deals[0].CATEGORY_ID, '0'); assert.equal(deals[0].OPPORTUNITY, 1200); assert.equal(w.store.lic.licencas[0].dealId, 9);
 });
@@ -130,7 +130,7 @@ test('sync de apps: agrupa cards por empresa, 3 vias em preço, encerra item per
   const orig = bitrix.call;
   bitrix.call = async (m, p = {}) => m === 'crm.deal.fields' ? { result: { OPPORTUNITY: { type: 'double', title: 'Valor' }, UF_CRM_APP: { type: 'enumeration', isMultiple: true, formLabel: 'App', items: [{ ID: '5', VALUE: 'MandaZap' }, { ID: '6', VALUE: 'Fale Facil Chat' }] }, UF_CRM_REN: { type: 'date', formLabel: 'Renovação' }, UF_CRM_URL: { type: 'string', formLabel: 'URL' } } } : orig(m, p);
   const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
-  l.appsync.salvar({ ativo: true, categoria: '54', map: { preco: 'OPPORTUNITY', servico: 'UF_CRM_APP', renovacao: 'UF_CRM_REN', urlBitrix: '' } });
+  l.appsync.salvar({ ativo: true, importar: true, categoria: '54', map: { preco: 'OPPORTUNITY', servico: 'UF_CRM_APP', renovacao: 'UF_CRM_REN', urlBitrix: '' } });
   let r = await l.runAppSync(); assert.equal(r.importados, 3); assert.equal(r.assinaturas, 2);
   const A = w.store.lic.assinaturas, ac = A.find(a => a.syncKey === 'C10');
   assert.equal(ac.itens.length, 2); assert.equal(ac.diaCobranca, 25); assert.deepEqual(w.store.lic.servicos.map(s => s.nome).sort(), ['Fale Facil Chat', 'MandaZap']);
@@ -175,7 +175,7 @@ test('sync: só importa cards das etapas escolhidas (licenças e apps)', async (
   const l = createLicencas({ store: w.store, bitrix: fakeBitrix(deals), svc: w.svc });
   const map = { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' };
   await assert.rejects(async () => l.sync.salvar({ etapas: ['x y'] }), /Etapas/);
-  l.sync.salvar({ ativo: true, map, etapas: ['NEW'] });
+  l.sync.salvar({ ativo: true, importar: true, map, etapas: ['NEW'] });
   const est = await l.sync.estado(); assert.deepEqual(est.config.etapas, ['NEW']); assert.ok(est.etapasFunil.some(e => e.id === 'LOSE' && e.tipo === ''));
   const r = await l.runSync(); assert.equal(r.importadas, 1); assert.equal(r.foraDasEtapas, 1); assert.equal(w.store.lic.licencas[0].dealId, 1);
   l.sync.salvar({ etapas: [] }); const r2 = await l.runSync(); assert.equal(r2.importadas, 1); assert.equal(w.store.lic.licencas.length, 2);   // vazio = todas
@@ -186,7 +186,7 @@ test('limpar licenças de cards fora do funil: remove só as sem lançamentos', 
   const deals = [{ ID: '1', TITLE: 'A', CATEGORY_ID: '0', COMPANY_ID: '10', STAGE_ID: 'NEW', OPPORTUNITY: '10', CLOSEDATE: '2027-01-01' }, { ID: '9', TITLE: 'Apps', CATEGORY_ID: '54', COMPANY_ID: '11', STAGE_ID: 'NEW', OPPORTUNITY: '20', CLOSEDATE: '2027-01-02' }];
   const l = createLicencas({ store: w.store, bitrix: fakeBitrix(deals), svc: w.svc });
   const map = { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' };
-  l.sync.salvar({ ativo: true, categoria: '54', map }); await l.runSync();           // importou o card do funil errado
+  l.sync.salvar({ ativo: true, importar: true, categoria: '54', map }); await l.runSync();           // importou o card do funil errado
   w.store.lic.licencas.find(x => x.dealId === 9).lanc.cobranca = [77];               // este tem cobrança: deve ficar
   l.sync.salvar({ categoria: '0' }); const rr = await l.runSync();
   assert.equal(w.store.lic.licencas.length, 2);
@@ -203,7 +203,29 @@ test('sync remove sozinha licenças de cards fora do funil (sem lançamentos) qu
   const deals = [{ ID: '1', TITLE: 'A', CATEGORY_ID: '0', COMPANY_ID: '10', STAGE_ID: 'NEW', OPPORTUNITY: '10', CLOSEDATE: '2027-01-01' }, { ID: '9', TITLE: 'Apps', CATEGORY_ID: '54', COMPANY_ID: '11', STAGE_ID: 'NEW', OPPORTUNITY: '20', CLOSEDATE: '2027-01-02' }];
   const l = createLicencas({ store: w.store, bitrix: fakeBitrix(deals), svc: w.svc });
   const map = { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE', custoBitrix: '', urlBitrix: '' };
-  l.sync.salvar({ ativo: true, categoria: '54', map }); await l.runSync(); assert.equal(w.store.lic.licencas.length, 1);
+  l.sync.salvar({ ativo: true, importar: true, categoria: '54', map }); await l.runSync(); assert.equal(w.store.lic.licencas.length, 1);
   l.sync.salvar({ categoria: '0' }); const r = await l.runSync();
   assert.equal(r.limpas, 1); assert.deepEqual(w.store.lic.licencas.map(x => x.dealId), [1]);
+});
+
+test('vincular licença do app a card existente, buscar cards, remover todas e não importar sem opção', async () => {
+  const w = world([]);
+  const deals = [
+    { ID: '1', TITLE: 'Bitrix Pro — Acme', CATEGORY_ID: '0', COMPANY_ID: '10', CONTACT_ID: '0', STAGE_ID: 'NEW', OPPORTUNITY: '1500', CLOSEDATE: '2027-02-10T00:00:00+03:00' },
+    { ID: '2', TITLE: 'Outro cliente', CATEGORY_ID: '0', COMPANY_ID: '11', CONTACT_ID: '0', STAGE_ID: 'NEW', OPPORTUNITY: '10', CLOSEDATE: '2027-03-10T00:00:00+03:00' },
+  ];
+  const bitrix = fakeBitrix(deals);
+  const base = bitrix.call.bind(bitrix);
+  bitrix.call = async (m, p = {}) => m === 'crm.deal.list' ? { result: deals.filter(d => String(d.CATEGORY_ID) === String(p.filter.CATEGORY_ID) && (!p.filter.ID || d.ID === p.filter.ID) && (!p.filter['%TITLE'] || d.TITLE.includes(p.filter['%TITLE']))) } : base(m, p);
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  l.sync.salvar({ ativo: true, map: { produto: 'TITLE', valorCliente: 'OPPORTUNITY', vencimento: 'CLOSEDATE' } });
+  const r = await l.runSync();
+  assert.equal(r.importadas, 0); assert.equal(w.store.lic.licencas.length, 0);          // sem "importar", cards novos não entram
+  const achados = await l.handle('GET', new URL('http://x/api/lic/cards?q=Acme'), async () => ({}));
+  assert.equal(achados.length, 1); assert.equal(achados[0].id, 1);
+  const c = await l.criarLicenca({ cliente: { empresa: 'Acme manual' }, produto: 'Pro', vencimento: '2027-02-10', valorCliente: 1500, dealId: 1 });
+  assert.equal(w.store.lic.licencas[0].dealId, 1); assert.equal(deals.length, 2);     // ligou ao card existente, não criou outro
+  await assert.rejects(() => l.criarLicenca({ cliente: { empresa: 'Dup' }, produto: 'Pro', vencimento: '2027-02-10', dealId: 1 }), /já está vinculado/);
+  const rr = await l.handle('POST', new URL('http://x/api/lic/licencas/limpar-todas'), async () => ({ confirmar: true }));
+  assert.equal(rr.removidas, 1); assert.equal(w.store.lic.licencas.length, 0);
 });
