@@ -29,8 +29,8 @@ test('licença: lança pagamento ao Bitrix (já pago), gera parcelas a receber e
   const c = contas.find(x => /Bitrix24/.test(x.titulo || x.title || ''));
   assert.ok(c, 'conta a pagar criada'); await assert.rejects(() => w.lic.lancarBitrix(l.id), /já foi lançado/);
   const g = await w.lic.gerarCobranca(l.id);
-  assert.equal(g.ids.length, 3); assert.equal(w.deals.filter(d => String(d.UF_CRM_CR_ORIGEM) === 'licenca:' + l.id).length, 3);
-  assert.equal(w.deals.find(d => d.UF_CRM_CR_ORIGEM === 'licenca:' + l.id).COMPANY_ID, 77);
+  assert.equal(g.ids.length, 3); assert.equal(w.deals.filter(d => String(d.UF_CRM_CR_LIC) === 'licenca:' + l.id).length, 3);
+  assert.equal(w.deals.find(d => d.UF_CRM_CR_LIC === 'licenca:' + l.id).COMPANY_ID, 77);
   await assert.rejects(() => w.lic.gerarCobranca(l.id), /já foi gerada/);
   const k = await w.lic.lancarComissoes(l.id); assert.equal(k.ids.length, 1);
   await assert.rejects(() => w.lic.removerLicenca(l.id), /lançamentos/);
@@ -50,7 +50,7 @@ test('apps: agrupa por cliente (1 cobrança) e por parceiro (1 conta a pagar), i
   assert.equal(prev.totais.receber, 190 + 100);
   const r = await w.lic.faturar({ competencia: '2026-12' });
   assert.equal(r.feito.receber.length, 2); assert.equal(r.feito.pagar.length, 1);
-  assert.deepEqual(w.deals.filter(d => /^apps:/.test(d.UF_CRM_CR_ORIGEM || '')).map(d => d.UF_CRM_CR_VENC).sort(), ['2026-12-10', '2026-12-25']);
+  assert.deepEqual(w.deals.filter(d => /^apps:/.test(d.UF_CRM_CR_LIC || '')).map(d => d.UF_CRM_CR_VENC).sort(), ['2026-12-10', '2026-12-25']);
   const r2 = await w.lic.faturar({ competencia: '2026-12' });
   assert.equal(r2.feito.receber.length, 0); assert.equal(r2.feito.pagar.length, 0); assert.equal(r2.feito.pulado, 3);
   await assert.rejects(() => w.lic.faturar({ competencia: '2026-13' }), /Competência/);
@@ -265,7 +265,7 @@ test('produtos: vários por licença (cada um com vencimento e valor), resumo na
   assert.ok(t); assert.equal(t.valor, 39.8);
   const obs = w.deals.find(d => /Split/.test(d.TITLE)).COMMENTS;
   assert.match(obs, /CLIENTE: ACME Ltda/); assert.match(obs, /11\.222\.333\/0001-81/); assert.match(obs, /Bitrix24 Standard \(vence 10\/03\/2027/); assert.match(obs, /1\.599,00|1599,00/); assert.match(obs, /SPLIT: 10% sobre a margem/);
-  assert.match(w.deals.find(d => d.UF_CRM_CR_ORIGEM === 'licenca:' + v.id).COMMENTS, /RECEBER DO CLIENTE: R\$ 2\.398,00 em 2x/);
+  assert.match(w.deals.find(d => d.UF_CRM_CR_LIC === 'licenca:' + v.id).COMMENTS, /RECEBER DO CLIENTE: R\$ 2\.398,00 em 2x/);
   // um produto só: o resumo acompanha o produto
   const e = await l.editarLicenca(v.id, { produtos: [{ produto: 'Bitrix24 Standard', vencimento: '2027-04-01', valor: 799, custo: 700 }] });
   assert.equal(e.vencimento, '2027-04-01'); assert.equal(e.valorCliente, 799);
@@ -322,7 +322,7 @@ test('recebimento lançado à mão: parcelas combinadas (valor e data de cada), 
   await assert.rejects(() => w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 0 }] }), /valor inválido/);
   const r = await w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 500 }, { venc: '2027-03-10', valor: 700 }], semAsaas: true });
   assert.equal(r.ids.length, 2); assert.equal(r.total, 1200); assert.equal(r.diferenca, 0);
-  const ds = w.deals.filter(d => d.UF_CRM_CR_ORIGEM === 'licenca:' + l.id);
+  const ds = w.deals.filter(d => d.UF_CRM_CR_LIC === 'licenca:' + l.id);
   assert.deepEqual(ds.map(d => d.OPPORTUNITY), [500, 700]); assert.deepEqual(ds.map(d => d.UF_CRM_CR_VENC), ['2027-01-05', '2027-03-10']); assert.ok(ds.every(d => d.UF_CRM_CR_MANUAL === 1));
   await assert.rejects(() => w.lic.lancarParcelas(l.id, { parcelas: [{ venc: '2027-01-05', valor: 1 }] }), /já tem parcelas/);
 });
@@ -336,7 +336,7 @@ test('mesclar com o Asaas: cobranças reais escolhidas substituem as parcelas ge
   const r = await w.lic.vincularCobrancas(l.id, { ids: [900] });
   assert.equal(r.substituidas, 3);
   assert.deepEqual(w.store.lic.licencas[0].lanc.cobranca, [900]);
-  assert.equal(w.deals.find(d => d.ID === '900').UF_CRM_CR_ORIGEM, 'licenca:' + l.id);             // aparece no Contas a receber como da licença
+  assert.equal(w.deals.find(d => d.ID === '900').UF_CRM_CR_LIC, 'licenca:' + l.id);             // aparece no Contas a receber como da licença
   assert.ok(gerados.every(id => w.deals.find(d => +d.ID === +id).STAGE_ID === R.STAGES.cancelled));
 });
 

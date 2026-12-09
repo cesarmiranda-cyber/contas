@@ -724,7 +724,7 @@ let BX_HOST='manda4.bitrix24.com.br';
 window.addEventListener('unhandledrejection',e=>{try{toast((e.reason&&e.reason.message)||'Falha inesperada')}catch{}});
 async function api(m,u,b){let r;try{r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined})}catch{throw new Error('Sem conexão com o servidor. Verifique a internet e tente de novo.')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`Erro ${r.status} do servidor${r.status>=502?' (indisponível, tente em instantes)':''}`);return j}
 let CRMODE='lic';try{CRMODE=localStorage.getItem('crFiltro')||'lic'}catch{}
-const isLicDeal=d=>/^(licenca|apps):/.test(String(d.origem||''));
+const isLicDeal=d=>/^(licenca|apps):/.test(String(d.lic||d.origem||''));
 function setCrMode(m){CRMODE=m;try{localStorage.setItem('crFiltro',m)}catch{}load()}
 function crBar(todos,shown){const b=$('#crFiltroBar');if(!b)return;if(SCOPE){b.style.display='none';return}b.style.display='flex';
   b.innerHTML=CRMODE==='lic'?`<span><b>Mostrando só os lançamentos das Licenças e Assinaturas de apps</b> (${shown} de ${todos}). Os outros ${todos-shown} continuam guardados e entram aqui quando você vincular à licença.</span><button type="button" class="btn sm" id="crTodos">Mostrar todos os ${todos}</button>`:`<span><b>Mostrando todos os ${todos} lançamentos</b>, inclusive os importados do Asaas.</span><button type="button" class="btn sm" id="crSoLic">Mostrar só licenças e apps</button>`;
