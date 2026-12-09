@@ -16,11 +16,33 @@
   let L = { licencas: [], servicos: [], assinaturas: [] }, PARC = [];
   const opt = (arr, sel) => arr.map(([v, t]) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('');
   const val = id => $('#' + id).value;
-  const clienteHtml = p => `<div class="r2"><div><label>Empresa que contratou</label><input id="${p}Emp" maxlength="120"></div><div><label>CNPJ</label><input id="${p}Cnpj" maxlength="20" placeholder="00.000.000/0000-00"></div></div>
+  const clienteHtml = p => `<div class="r2"><div><label>Razão social / empresa que contratou</label><input id="${p}Emp" maxlength="120"></div><div><label>CNPJ</label><div style="display:flex;gap:6px"><input id="${p}Cnpj" maxlength="20" placeholder="00.000.000/0000-00" style="flex:1"><button type="button" class="btn sm" id="${p}Rf" title="Preenche os dados principais com a Receita Federal">Buscar na Receita</button></div></div></div>
+    <div class="mini" id="${p}RfInfo" style="margin:-4px 0 8px"></div>
+    <div class="r2"><div><label>Nome fantasia</label><input id="${p}Fant" maxlength="120"></div><div><label>CEP</label><input id="${p}Cep" maxlength="10" placeholder="00000-000"></div></div>
+    <div class="r2"><div><label>Endereço (rua, nº, complemento)</label><input id="${p}Log" maxlength="200"></div><div><label>Bairro</label><input id="${p}Bai" maxlength="80"></div></div>
+    <div class="r2"><div><label>Cidade</label><input id="${p}Cid" maxlength="80"></div><div><label>UF</label><input id="${p}Uf" maxlength="2" style="text-transform:uppercase"></div></div>
     <div class="r2"><div><label>Telefone</label><input id="${p}Tel" maxlength="40"></div><div><label>E-mail</label><input id="${p}Mail" type="email" maxlength="120"></div></div>
-    <div class="r2"><div><label>Pessoa de contato</label><input id="${p}Ctt" maxlength="100"></div><div><label>URL do Bitrix24 do cliente</label><input id="${p}Url" maxlength="200" placeholder="empresa.bitrix24.com.br"></div></div>`;
-  const setCli = (p, c = {}) => { $('#' + p + 'Emp').value = c.empresa || ''; $('#' + p + 'Cnpj').value = c.cnpj ? fmtDoc(c.cnpj) : ''; $('#' + p + 'Tel').value = c.telefone || ''; $('#' + p + 'Mail').value = c.email || ''; $('#' + p + 'Ctt').value = c.contato || ''; $('#' + p + 'Url').value = c.urlBitrix || ''; };
-  const getCli = p => ({ empresa: val(p + 'Emp'), cnpj: val(p + 'Cnpj'), telefone: val(p + 'Tel'), email: val(p + 'Mail'), contato: val(p + 'Ctt'), urlBitrix: val(p + 'Url') });
+    <div class="r2"><div><label>Pessoa de contato (vira Contato no Bitrix24)</label><input id="${p}Ctt" maxlength="100"></div><div><label>URL do Bitrix24 do cliente</label><input id="${p}Url" maxlength="200" placeholder="empresa.bitrix24.com.br"></div></div>`;
+  const setCli = (p, c = {}) => {
+    const v = (id, x) => { const e = $('#' + p + id); if (e) e.value = x || ''; };
+    v('Emp', c.empresa); v('Cnpj', c.cnpj ? fmtDoc(c.cnpj) : ''); v('Tel', c.telefone); v('Mail', c.email); v('Ctt', c.contato); v('Url', c.urlBitrix);
+    v('Fant', c.fantasia); v('Cep', c.cep); v('Log', [c.logradouro, c.numero, c.complemento].filter(Boolean).join(', ')); v('Bai', c.bairro); v('Cid', c.cidade); v('Uf', c.uf); $('#' + p + 'RfInfo').textContent = '';
+  };
+  const getCli = p => ({ empresa: val(p + 'Emp'), cnpj: val(p + 'Cnpj'), telefone: val(p + 'Tel'), email: val(p + 'Mail'), contato: val(p + 'Ctt'), urlBitrix: val(p + 'Url'), fantasia: val(p + 'Fant'), cep: val(p + 'Cep'), logradouro: val(p + 'Log'), bairro: val(p + 'Bai'), cidade: val(p + 'Cid'), uf: val(p + 'Uf') });
+  async function buscarRf(p) {
+    const info = $('#' + p + 'RfInfo'), doc = val(p + 'Cnpj').replace(/\D/g, '');
+    if (doc.length !== 14) { info.textContent = 'Informe os 14 dígitos do CNPJ para consultar a Receita.'; return; }
+    const btn = $('#' + p + 'Rf'); btn.disabled = true; info.textContent = 'Consultando a Receita Federal…';
+    try {
+      const r = await api('GET', '/api/lic/cnpj/' + doc), e = r.endereco || {}, set = (id, x, forca) => { const el = $('#' + p + id); if (el && x && (forca || !el.value.trim())) el.value = x; };
+      set('Emp', r.razaoSocial, true); set('Fant', r.fantasia, true); set('Cep', e.cep, true); set('Log', [e.logradouro, e.numero, e.complemento].filter(Boolean).join(', '), true); set('Bai', e.bairro, true); set('Cid', e.cidade, true); set('Uf', e.uf, true);
+      set('Tel', r.telefone); set('Mail', r.email);
+      info.innerHTML = `<b>${esc(r.situacao || '—')}</b> · ${esc(r.atividade || '')}${r.porte ? ' · ' + esc(r.porte) : ''}${r.abertura ? ' · aberta em ' + esc(r.abertura) : ''}${r.socios?.length ? '<br>Sócios: ' + esc(r.socios.join(', ')) : ''}<br><span class="mut">Fonte: ${esc(r.fonte)}</span>`;
+      if (r.situacao && !/ativa/i.test(r.situacao)) toast('Atenção: situação cadastral ' + r.situacao);
+    } catch (x) { info.textContent = x.message; } finally { btn.disabled = false; }
+  }
+  document.addEventListener('click', e => { const b = e.target.closest('button[id$="Rf"]'); if (b) buscarRf(b.id.slice(0, -2)); });
+  document.addEventListener('focusout', e => { const m = /^(\w+)Cnpj$/.exec(e.target.id || ''); if (m && e.target.value.replace(/\D/g, '').length === 14 && !val(m[1] + 'Emp').trim()) buscarRf(m[1]); });
 
   // comissões: linhas dinâmicas (parceiro cadastrado ou nome livre) em % ou R$
   const comHtml = id => `<label>Comissões (parceiros / funcionários)</label><div id="${id}"></div><button type="button" class="btn sm" data-addcom="${id}" style="margin-top:6px">+ Adicionar comissão</button>`;

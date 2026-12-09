@@ -229,3 +229,22 @@ test('vincular licença do app a card existente, buscar cards, remover todas e n
   const rr = await l.handle('POST', new URL('http://x/api/lic/licencas/limpar-todas'), async () => ({ confirmar: true }));
   assert.equal(rr.removidas, 1); assert.equal(w.store.lic.licencas.length, 0);
 });
+
+test('cadastro do cliente: dados da Receita normalizados; empresa, requisito (CNPJ) e contato criados no Bitrix24', async () => {
+  const { deBrasilApi, deReceitaWs } = require('../lib/cnpj');
+  const a = deBrasilApi({ razao_social: 'ACME LTDA', nome_fantasia: 'Acme', ddd_telefone_1: '4833334444', email: 'A@ACME.COM', descricao_situacao_cadastral: 'ATIVA', logradouro: 'DAS FLORES', descricao_tipo_de_logradouro: 'RUA', numero: '10', bairro: 'Centro', municipio: 'Floripa', uf: 'SC', cep: '88000000', qsa: [{ nome_socio: 'FULANO' }] }, '11222333000181');
+  assert.equal(a.razaoSocial, 'ACME LTDA'); assert.equal(a.endereco.logradouro, 'RUA DAS FLORES'); assert.equal(a.email, 'a@acme.com'); assert.deepEqual(a.socios, ['FULANO']);
+  assert.equal(deReceitaWs({ nome: 'X SA', telefone: '(48) 3333-4444 / 9999', logradouro: 'R A', municipio: 'Y', uf: 'SC', cep: '88.000-000' }, '1').telefone, '4833334444');
+  const w = world([]); const calls = [];
+  const bitrix = { enabled: true, base: 'https://x.bitrix24.com.br/rest/1/t', async call(m, p = {}) { calls.push([m, p]);
+    if (m === 'crm.company.add') return { result: 501 }; if (m === 'crm.contact.add') return { result: 601 };
+    if (m === 'crm.requisite.preset.list') return { result: [{ ID: '1', COUNTRY_ID: '1' }, { ID: '3', COUNTRY_ID: '34' }] };
+    return { result: [] }; }, async listAll() { return []; } };
+  const l = createLicencas({ store: w.store, bitrix, svc: w.svc });
+  await l.criarLicenca({ cliente: { empresa: 'ACME LTDA', cnpj: '11222333000181', fantasia: 'Acme', logradouro: 'Rua A, 10', cidade: 'Floripa', uf: 'sc', cep: '88000-000', contato: 'José Molinaro', telefone: '48999', email: 'j@a.com' }, produto: 'Pro', vencimento: '2027-02-10' });
+  const lic = w.store.lic.licencas[0];
+  assert.equal(lic.cliente.uf, 'SC'); assert.equal(lic.cliente.cep, '88000000'); assert.equal(lic.companyId, 501); assert.equal(lic.contactId, 601);
+  const emp = calls.find(c => c[0] === 'crm.company.add')[1].fields; assert.equal(emp.TITLE, 'ACME LTDA'); assert.equal(emp.ADDRESS_CITY, 'Floripa'); assert.equal(emp.ADDRESS_POSTAL_CODE, '88000000');
+  const rq = calls.find(c => c[0] === 'crm.requisite.add')[1].fields; assert.equal(rq.RQ_CNPJ, '11222333000181'); assert.equal(rq.PRESET_ID, '3'); assert.equal(rq.ENTITY_ID, 501);
+  const ct = calls.find(c => c[0] === 'crm.contact.add')[1].fields; assert.equal(ct.NAME, 'José'); assert.equal(ct.LAST_NAME, 'Molinaro'); assert.equal(ct.COMPANY_ID, 501);
+});
