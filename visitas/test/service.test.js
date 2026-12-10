@@ -727,3 +727,15 @@ test('registrar: se o próximo card já existe (criado por fora), a Próxima vis
   assert.equal(f.s.empresas[0].UF_P, '2027-01-10');
   assert.equal(fila(f).filter(k).filter(x => x.stageId === 'DT1036_19:NEW').length >= 1, true);
 });
+
+test('auditoria avisa de card aberto criado por outro usuário depois do corte, e ignora os do app e os antigos', async () => {
+  const { f, svc } = mundoAtivo(); await svc.sync(); const it = f.s.itens[1036];
+  svc.invalidar(); await svc.auditoria();                                    // 1ª auditoria grava a data de corte
+  const base = { companyId: 100, categoryId: 19, stageId: 'DT1036_19:NEW', assignedById: '7', ufSeg: 'Motores', ufClasse: 'B', ufData: '2027-01-10' };
+  const futuro = new Date(Date.now() + 3600e3).toISOString(), passado = '2020-01-01T10:00:00';
+  it.push({ ...base, id: 860, title: 'robo', createdBy: '0', createdTime: futuro });          // por fora, depois do corte
+  it.push({ ...base, id: 861, title: 'app', createdBy: '188', createdTime: futuro });         // criado pelo app (usuário do webhook)
+  it.push({ ...base, id: 862, title: 'antigo', createdBy: '0', createdTime: passado });       // antes do corte
+  svc.invalidar(); const por = Object.fromEntries((await svc.auditoria()).checks.map(c => [c.id, c]));
+  assert.equal(por.card_fora_do_app.contagem, 1); assert.match(por.card_fora_do_app.exemplos[0], /card 860/);
+});

@@ -227,12 +227,12 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     return {
       id: +it.id, titulo: it.title, empresaId: +it.companyId || 0, etapa, etapaNome: m.etapaNomes?.[it.stageId] || '', vendedorId: vendedorDe(m, it),
       segmento: lista('segmento'), cargo: lista('cargo') || 'Vendedor', classe: R.classeLetra(lista('classe')), data,
-      motivo: lista('motivo'), detalhe: txt(it[f.detalhe]), alcada: f.alcada ? lista('alcada') : '', criado: it.createdTime || '', atualizado: it.updatedTime || '',
+      motivo: lista('motivo'), detalhe: txt(it[f.detalhe]), alcada: f.alcada ? lista('alcada') : '', criado: it.createdTime || '', criadoPor: String(it.createdBy || ''), atualizado: it.updatedTime || '',
     };
   }
   async function cardsTodos(m, extra = {}) {
     const f = m.fila;
-    const sel = ['id', 'title', 'companyId', 'stageId', 'assignedById', 'createdTime', 'updatedTime', ...['segmento', 'cargo', 'classe', 'data', 'motivo', 'detalhe', 'vendedor', 'alcada'].map(k => f[k]).filter(Boolean)];
+    const sel = ['id', 'title', 'companyId', 'stageId', 'assignedById', 'createdBy', 'createdTime', 'updatedTime', ...['segmento', 'cargo', 'classe', 'data', 'motivo', 'detalhe', 'vendedor', 'alcada'].map(k => f[k]).filter(Boolean)];
     return (await bx.listAll('crm.item.list', { entityTypeId: ETYPE.fila, select: sel, filter: { categoryId: m.categoryId, ...extra }, order: { id: 'ASC' } })).map(i => paraCard(m, i));
   }
   const cardsC = m => cached('cards', 45000, () => cardsTodos(m), 600000);
@@ -896,10 +896,16 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     for (const c of abertos) if (c.data && R.etapaPorData(c.data, h) === 'NAOREAL') lista.virariamNaoRealizada.push(c);
     const hidden = exigir ? (await comUltima(m, lista.virariamNaoRealizada)) : { cards: lista.virariamNaoRealizada };
     const checks = [], add = (id, titulo, sev, itens, desc, corrigivel = false) => checks.push({ id, titulo, severidade: itens.length ? sev : 'ok', contagem: itens.length, descricao: desc, exemplos: itens.slice(0, 8).map(x => (typeof x === 'string' ? x : fmt(x))), corrigivel: corrigivel && itens.length > 0 });
+    // Cards abertos criados por outro usuário depois que o app assumiu (automação antiga do Bitrix ou criação manual). A data de corte é gravada na 1ª auditoria.
+    let meu = ''; try { meu = String((await bx.call('profile')).result?.ID || ''); } catch { /* sem perfil: não avalia */ }
+    if (!cfg().controleDesde) store.setConfig({ controleDesde: new Date().toISOString() });
+    const corte = Date.parse(cfg().controleDesde) || Date.now();
+    const foraApp = meu ? abertos.filter(c => c.criadoPor && c.criadoPor !== meu && Date.parse(c.criado) > corte) : [];
     add('registro_card_aberto', 'Visita preenchida, mas o card continua aberto', 'erro', raw.registroCardAberto, 'Existe registro de visita PREENCHIDO (com "Fatos e dados") ligado ao card, mas o card não foi finalizado (preenchido direto no Bitrix ou tentativa que parou no meio). Registro vazio não conta: é só o modelo criado na data da visita. A correção finaliza o card, atualiza a Última visita da empresa e gera a próxima visita.', true);
     add('encerrado_sem_registro', 'Card finalizado sem registro de visita preenchido', 'aviso', cards.filter(c => (c.etapa === 'ENC' || c.etapa === 'SUCCESS') && !feito(c.id)), 'Cards finalizados fora do app (ou pela automação antiga) que não têm registro preenchido no SPA de registros. Não dá para criar o registro automaticamente: faltam os dados da visita.');
     add('registro_duplicado', 'Mais de um registro para o mesmo card', 'aviso', [...regsPorCard].filter(([, l]) => l.length > 1).map(([id, l]) => `${cardPorId.get(id) ? fmt(cardPorId.get(id)) : 'card ' + id}: registros ${l.map(r => '#' + r.id).join(', ')}`), 'Pode ser visita lançada em duplicidade. Confira no Bitrix e apague a repetida.');
     add('registro_orfao', 'Registro sem card correspondente na fila', 'aviso', regs.filter(r => !r.idFila || !cardPorId.has(r.idFila)).map(r => `registro #${r.id} · ${emp(r.empresaId)}${r.idFila ? ` (ID Fila ${r.idFila} não existe)` : ' (sem ID Fila)'}`), 'Registros criados à mão ou ligados a card que não existe mais. Não afetam a fila.');
+    add('card_fora_do_app', 'Card aberto criado por fora do app', 'aviso', foraApp.map(c => fmt(c, `criado por usuário ${c.criadoPor} em ${dtBRs(dia(c.criado))}`)), 'Cards criados depois que o app assumiu o processo por outro usuário: sinal de que a automação antiga do Bitrix (robô/processo de negócio) ou alguém criando à mão ainda está ativo. Desative a automação antiga para não gerar duplicidade nem datas diferentes.');
     add('sem_responsavel', 'Cards-modelo sem "Pessoa responsável" (não editáveis no Bitrix)', 'aviso', semResp, 'Cards abertos de cargos que não têm pessoa no cadastro da empresa. O Bitrix recusa qualquer alteração nesses cards enquanto o campo "Pessoa responsável" estiver vazio, então o app não consegue mover, finalizar nem remover. Atribua uma pessoa ou exclua-os direto no Bitrix. O app os ignora e eles não aparecem para os vendedores.');
     add('abertos_duplicados', 'Mais de um card aberto para o mesmo cliente, segmento e cargo', 'erro', raw.duplicados.map(l => l[0]), 'Deveria haver só um card aberto por cliente, segmento e cargo. A correção mantém o mais recente (maior data) e move os outros para Removido, sem tocar nos que têm visita preenchida (dá para restaurar).', true);
     add('sem_proximo', 'Ciclo quebrado: último card encerrado e nenhum card aberto', 'erro', raw.semProximo, 'Cliente apto (vendedor, classe e Última visita) cuja visita foi encerrada ou não realizada e que ficou sem a próxima visita. A correção gera o próximo card.', true);
