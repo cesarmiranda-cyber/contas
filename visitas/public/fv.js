@@ -32,6 +32,36 @@ function montaAbas() {
   if (!abas.some(x => x[0] === aba)) aba = 'minhas';
   $('#tabs').innerHTML = abas.map(([k, t]) => `<button class="${aba === k ? 'on' : ''}" data-k="${k}">${t}</button>`).join('');
   $('#tabs').querySelectorAll('button').forEach(b => b.onclick = () => { aba = b.dataset.k; foco = 'abertas'; montaAbas(); carrega(); });
+  if (eu.webhook && eu.acesso !== false && !$('#nv')) {
+    const b = document.createElement('button'); b.id = 'nv'; b.className = 'btn pri'; b.style.marginLeft = 'auto'; b.textContent = '＋ Nova visita'; b.onclick = novaVisita;
+    document.querySelector('.head .wrap').insertBefore(b, $('#tabs'));
+  }
+}
+// Nova visita: registrar uma visita sem esperar o card da fila. Busca a empresa, escolhe segmento/cargo e abre o formulário de registro de sempre.
+function novaVisita() {
+  modal(`<div class="sh-h"><h3>Nova visita</h3><div class="hint" style="margin-top:4px">Busque a empresa, escolha o segmento e o cargo e registre a visita.</div></div>
+    <div class="sh-b"><div class="fld wide" style="margin-top:12px"><label for="nvq">Empresa</label><input id="nvq" type="search" placeholder="Digite pelo menos 2 letras do nome…" autocomplete="off"></div>
+    <div id="nvr" class="hint" style="margin-top:8px"></div><div class="err" id="er"></div></div>
+    <div class="sh-f"><button class="btn" data-fecha="1">Cancelar</button></div>`);
+  const q = $('#nvq'), r = $('#nvr'); let t = null, seq = 0; q.focus();
+  const escolhe = async (empresaId, segmento, cargo, btn) => {
+    $('#er').classList.remove('on'); btn.disabled = true;
+    try { const x = await api('/api/fv/nova-visita', { method: 'POST', body: { empresaId, segmento, cargo } }); registrar(x.cardId); }
+    catch (e) { $('#er').textContent = e.message; $('#er').classList.add('on'); btn.disabled = false; }
+  };
+  q.oninput = () => {
+    clearTimeout(t); const v = q.value.trim(), n = ++seq;
+    if (v.length < 2) { r.innerHTML = ''; return; }
+    r.textContent = 'Buscando…';
+    t = setTimeout(async () => {
+      try {
+        const l = await api('/api/fv/empresas?q=' + encodeURIComponent(v)); if (n !== seq) return;
+        r.innerHTML = l.length ? l.map(e => `<div class="rg" style="margin:8px 0"><div class="rg-h"><b>${esc(e.nome)}</b></div><div class="acts" style="margin-top:6px">${e.opcoes.map(o => `<button class="btn sm" data-e="${e.id}" data-s="${esc(o.segmento)}" data-c="${esc(o.cargo)}">${esc(o.segmento)} · ${esc(o.cargo)}</button>`).join('')}</div></div>`).join('')
+          : 'Nenhuma empresa encontrada entre as suas. Só aparecem as empresas em que você é o responsável.';
+        r.querySelectorAll('button[data-e]').forEach(b => b.onclick = () => escolhe(+b.dataset.e, b.dataset.s, b.dataset.c, b));
+      } catch (e) { if (n === seq) r.textContent = e.message; }
+    }, 300);
+  };
 }
 let TELA = 0;                                           // a cada troca de tela: respostas atrasadas de uma tela já trocada são descartadas
 async function carrega() {

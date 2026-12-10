@@ -739,3 +739,20 @@ test('auditoria avisa de card aberto criado por outro usuário depois do corte, 
   svc.invalidar(); const por = Object.fromEntries((await svc.auditoria()).checks.map(c => [c.id, c]));
   assert.equal(por.card_fora_do_app.contagem, 1); assert.match(por.card_fora_do_app.exemplos[0], /card 860/);
 });
+
+test('nova visita avulsa: busca a empresa, abre/cria o card da chave e o registro segue o fluxo normal', async () => {
+  const { f, svc } = mundoAtivo(); const it = f.s.itens[1036];
+  const nome = f.s.empresas[0].TITLE, achados = await svc.buscarEmpresas(nome.slice(0, 3), vendedor);
+  assert.ok(achados.length >= 1); const alfa = achados.find(e => e.id === 100); assert.ok(alfa && alfa.opcoes.length >= 1);
+  assert.deepEqual(await svc.buscarEmpresas('x', vendedor), []);                                             // busca curta não consulta
+  assert.equal((await svc.buscarEmpresas(nome.slice(0, 3), { id: '999', nome: 'Outro', papel: 'usuario' })).length, 0);   // quem não é responsável não enxerga
+  const op = alfa.opcoes[0], antes = it.length;
+  const a = await svc.visitaAvulsa({ empresaId: 100, segmento: op.segmento, cargo: op.cargo }, vendedor);
+  assert.equal(a.novo, true); assert.equal(it.length, antes + 1);
+  const b = await svc.visitaAvulsa({ empresaId: 100, segmento: op.segmento, cargo: op.cargo }, vendedor);   // 2ª chamada reaproveita o card aberto
+  assert.equal(b.novo, false); assert.equal(b.cardId, a.cardId); assert.equal(it.length, antes + 1);
+  await assert.rejects(() => svc.visitaAvulsa({ empresaId: 100, segmento: op.segmento, cargo: op.cargo }, { id: '999', nome: 'Outro', papel: 'usuario' }), /não é sua/);
+  const r = await svc.registrar(a.cardId, { dataHora: `${svc.hoje()}T09:00`, fatos: 'Visita avulsa' }, vendedor);
+  assert.deepEqual(r.avisos, []);
+  assert.equal(f.s.itens[1032].filter(x => String(x.ufIdFila) === String(a.cardId)).length, 1);
+});

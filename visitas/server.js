@@ -99,6 +99,8 @@ const routes = {
   // ---- Interface "Registro de Visitas" (public/fv.html): mesmos dados do app, nos formatos que ela espera ----
   'GET /api/fv/eu': async (u, b, user) => ({ verificado: true, uid: +user.id, id: user.id, nome: user.nome, admin: !!user.config, podeConfig: !!user.config, podeDashboard: true, podeExcluir: svc.podeExcluir(user), veTudo: await svc.veTudo(user),
     acesso: await svc.temAcesso(user).catch(() => true), webhook: bitrix.enabled, portal: svc.portal(), hoje: svc.hoje(), ativo: store.ativo }),
+  'GET /api/fv/empresas': async (u, b, user) => { exigeBitrix(); return svc.buscarEmpresas(u.searchParams.get('q'), user); },
+  'POST /api/fv/nova-visita': async (u, b, user) => { exigeBitrix(); return svc.visitaAvulsa(b, user); },
   'GET /api/fv/usuarios': async () => { exigeBitrix(); return svc.usuariosFv(); },
   'GET /api/fv/visitas': async (u, b, user) => { exigeBitrix(); return svc.listarFv(user, Object.fromEntries(u.searchParams)); },
   'GET /api/fv/historico': async (u, b, user) => { exigeBitrix(); return svc.historicoFv(user); },

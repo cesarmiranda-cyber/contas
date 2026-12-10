@@ -1257,7 +1257,49 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     return { card: { id: card.id, empresa: emp, segmento: card.segmento, cargo: card.cargo }, registros: out, contatosHistorico: [] };
   }
 
-  return { modelo, sync, varrer, listar, dashboard, registros, historico, formCard, registrar, editarRegistro, registroDoCard, reprogramar, reprogramarGrupo, reverter, naoRealizada, excluir, restaurar, proxima, participantes, informarMotivo, listarFv, historicoFv, dashboardFv, registroFv, usuariosFv, portal,
+  // ---- Nova visita avulsa: registrar uma visita sem esperar o card aparecer na fila ----
+  const ufsTodos = m => { const u = new Set(); for (const sg of Object.values(m.empresa.segmentos)) [...Object.values(sg.cargos).flat(), ...sg.classe, ...sg.proxima, ...sg.ultima].forEach(c => u.add(c)); return [...u]; };
+  // Opções (segmento + cargo) de uma empresa que o usuário pode registrar: só as dele, a menos que veja tudo.
+  async function opcoesEmpresa(m, comp, esc) {
+    const out = [];
+    for (const [segKey, sg] of Object.entries(m.empresa.segmentos)) for (const cargo of cfg().cargosFila) {
+      if (!sg.cargos[cargo]) continue;
+      const l = leituraEmpresa(m, comp, segKey, cargo); if (!l.vendedor) continue;
+      if (esc && !esc.has(String(l.vendedor))) continue;
+      out.push({ segmento: sg.nome, cargo, classe: l.classe, ultima: l.ultima, vendedorId: String(l.vendedor) });
+    }
+    return out;
+  }
+  async function buscarEmpresas(q, user) {
+    q = String(q || '').trim(); if (q.length < 2) return [];
+    const m = await modelo(), esc = await escopo(user);
+    const r = await bx.call('crm.company.list', { filter: { '%TITLE': q }, select: ['ID', 'TITLE', ...ufsTodos(m)], order: { TITLE: 'ASC' } });
+    const out = [];
+    for (const comp of (r.result || []).slice(0, 30)) { const opcoes = await opcoesEmpresa(m, comp, esc); if (opcoes.length) out.push({ id: +comp.ID, nome: comp.TITLE, opcoes }); if (out.length >= 15) break; }
+    return out;
+  }
+  // Devolve o card da chave (empresa + segmento + cargo): o que já está aberto ou um novo para hoje. O formulário de registro segue o fluxo normal.
+  async function visitaAvulsa(b, user) {
+    const m = await modelo(), empresaId = +b.empresaId, segKey = R.norm(String(b.segmento || '')), cargo = String(b.cargo || 'Vendedor');
+    const sg = m.empresa.segmentos[segKey];
+    if (!empresaId) throw fail(400, 'Escolha a empresa.');
+    if (!sg || !sg.cargos[cargo]) throw fail(400, 'Segmento ou cargo inválido para esta empresa.');
+    return comTrava(`c:${empresaId}`, async () => {
+      const r = await bx.call('crm.company.list', { filter: { ID: empresaId }, select: ['ID', 'TITLE', ...ufsTodos(m)] }), comp = (r.result || [])[0];
+      if (!comp) throw fail(404, 'Empresa não encontrada.');
+      const l = leituraEmpresa(m, comp, segKey, cargo), esc = await escopo(user);
+      if (!l.vendedor) throw fail(409, `Esta empresa não tem ${cargo} cadastrado em ${sg.nome}.`);
+      if (esc && !esc.has(String(l.vendedor))) throw fail(403, 'Esta empresa não é sua.');
+      const chave = R.chaveCard(empresaId, sg.nome, cargo);
+      const aberto = (await cardsTodos(m, { companyId: empresaId })).find(c => ABERTAS.includes(c.etapa) && R.chaveCard(c.empresaId, c.segmento, c.cargo) === chave && c.vendedorId);
+      if (aberto) return { cardId: aberto.id, novo: false };
+      if (!l.classe) throw fail(409, 'Esta empresa não tem a classe (A, B, C ou E) preenchida no cadastro. Preencha no Bitrix24 para registrar.');
+      const id = await criarCard(m, { empresaId, empresa: comp.TITLE, segmento: sg.nome, cargo, classe: l.classe, vendedorId: l.vendedor, data: hoje() });
+      store.log('card', `Card ${id} criado para uma nova visita avulsa (${comp.TITLE} · ${sg.nome} · ${cargo}) por ${user.nome || user.id}`, { card: id });
+      return { cardId: id, novo: true };
+    });
+  }
+  return { buscarEmpresas, visitaAvulsa, modelo, sync, varrer, listar, dashboard, registros, historico, formCard, registrar, editarRegistro, registroDoCard, reprogramar, reprogramarGrupo, reverter, naoRealizada, excluir, restaurar, proxima, participantes, informarMotivo, listarFv, historicoFv, dashboardFv, registroFv, usuariosFv, portal,
     veTudo, admitirAgendados, criarEtapa, restaurarRemovidos, preparar, camposInfo, diagnosticoDatas, reconciliar, auditoria, corrigirAuditoria, semUltima, salvarUltimas, supervisores, temAcesso, resetModelo: () => { modeloC = null; ultDados.clear(); ultEmp.clear(); invalidar(); }, aquecer, nomes, departamentos, podeExcluir, contatos, invalidar, hoje, _t: { gerarProximo, paraCard } };
 }
 module.exports = { createService, ABERTAS };

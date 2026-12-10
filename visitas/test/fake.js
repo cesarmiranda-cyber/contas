@@ -24,7 +24,7 @@ function criarFake(op = {}) {
     'crm.item.fields': p => ({ result: { fields: +p.entityTypeId === 1036 ? filaFields : visitaFields } }),
     'crm.category.list': () => ({ result: { categories: [{ id: 19, name: 'Fila' }] } }),
     'crm.status.list': () => ({ result: status }),
-    'crm.company.list': p => ({ result: s.empresas.filter(e => casa({ ID: e.ID }, p.filter)) }),
+    'crm.company.list': p => { const f = { ...(p.filter || {}) }, q = f['%TITLE']; delete f['%TITLE']; return { result: s.empresas.filter(e => casa({ ID: e.ID }, f) && (!q || String(e.TITLE).toLowerCase().includes(String(q).toLowerCase()))) }; },
     'crm.company.update': p => { Object.assign(s.empresas.find(e => e.ID == p.id), p.fields); return { result: true }; },
     'crm.contact.list': () => ({ result: s.contatos }),
     'crm.item.list': p => ({ result: { items: s.itens[p.entityTypeId].filter(i => casa(i, p.filter)) } }),

@@ -45,6 +45,7 @@ A interface é a do app de referência "fila de visitas", portada para o nosso b
 
 ## Operação (Configurações)
 - **Fila automática** liga/desliga o que roda sozinho: cria cards que faltam, muda a etapa pela data, reconcilia registros preenchidos. Use a **Prévia** antes de ligar.
+- **Nova visita** (botão no topo): busca a empresa entre as suas, escolhe segmento e cargo e abre o formulário de registro; reaproveita o card aberto da chave ou cria um para hoje (`GET /api/fv/empresas`, `POST /api/fv/nova-visita`).
 - **Auditoria do processo** confere o ciclo (registro preenchido x card aberto, duplicados, ciclo quebrado, cards sem responsável, card criado por fora do app...) e oferece correções seguras.
 - **Desfazer remoções feitas pelo app** restaura, com prévia, cards que o próprio app moveu para Removido (nunca os removidos de propósito).
 - **Diagnóstico das datas** mostra como estão Última/Próxima visita no cadastro.
