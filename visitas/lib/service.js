@@ -276,7 +276,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const todos = (await cardsTodos(m, { companyId: card.empresaId }));
     const k = R.chaveCard(card.empresaId, card.segmento, card.cargo);
     const aberto = todos.find(c => R.chaveCard(c.empresaId, c.segmento, c.cargo) === k && ABERTAS.includes(c.etapa));
-    if (aberto) return aberto.id;
+    if (aberto) { if (aberto.data) await atualizarEmpresa(m, card.empresaId, card.segmento, { proxima: aberto.data }); return aberto.id; }   // já existe o próximo card (ex.: criado por fora): o cadastro passa a refletir a data dele
     if (!card.classe || !card.vendedorId) return null;      // sem classe ou sem responsável não há próximo card a gerar
     const data = R.proximaVisita(card.classe, baseData, cfg());
     const emp = (await tituloEmpresas([card.empresaId]))(card.empresaId);

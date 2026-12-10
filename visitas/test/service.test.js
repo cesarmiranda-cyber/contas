@@ -717,3 +717,13 @@ test('store: participantes sobrevivem a reinício (state.json)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vis-')); const a = createStore(dir);
   a.setParticipantes(5, ['9', '10']); assert.deepEqual(createStore(dir).participantes(5), ['9', '10']); assert.deepEqual(createStore(dir).participantes(6), []);
 });
+test('registrar: se o próximo card já existe (criado por fora), a Próxima visita do cadastro recebe a data dele', async () => {
+  const { f, svc } = mundo(); await svc.sync();
+  const c = fila(f).find(x => x.companyId === 100); const reg = { dataHora: '2026-11-18T10:00:00', fatos: 'ok' };
+  const k = (x) => x.companyId === c.companyId && x.ufSeg === c.ufSeg && x.ufCargo === c.ufCargo;
+  fila(f).push({ ...c, id: f.s.prox++, stageId: 'DT1036_19:NEW', ufData: '2027-01-10' });   // "robô" cria o próximo antes do app
+  f.s.empresas[0].UF_P = '2026-11-01';
+  await svc.registrar(c.id, reg, admin);
+  assert.equal(f.s.empresas[0].UF_P, '2027-01-10');
+  assert.equal(fila(f).filter(k).filter(x => x.stageId === 'DT1036_19:NEW').length >= 1, true);
+});
