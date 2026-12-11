@@ -495,3 +495,27 @@ test('ficha técnica x IN 75/2020: lupa só com limite atingido, vedação do An
   // alegação nutricional no texto livre
   assert.ok((await ger({ metodoUtilizacao: 'Produto rico em fibras e zero açúcar.' })).alertasNutri.some(a => /alegação nutricional/.test(a)));
 });
+
+test('ficha técnica: várias tabelas nutricionais (uma por tamanho de embalagem), com imagem e conferência de cada uma', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake();
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
+  const f = await call('POST', '/fichas/negocios', { titulo: 'Ficha multi' });
+  const v = { carbo: '60', acucTot: '2', acucAdic: '0', prot: '20', gordTot: '10', gordSat: '2', gordTrans: '0', fibras: '30', sodio: '5' };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64').toString('base64');
+  const g = await call('POST', `/fichas/negocios/${f.id}/ficha-comercial`, { dados: { produto: 'Cacau', nutris: [
+    { id: 'aaa111', rotulo: 'Embalagem de 200 g', porcaoUn: 'g', porcao: '10', embalagem: '200', v100: v },
+    { id: 'bbb222', rotulo: 'Embalagem de 1 kg', porcaoUn: 'g', porcao: '10', embalagem: '1000', v100: v },
+    { id: 'ccc333', rotulo: 'Embalagem de 5 kg', imagem: png },
+    { id: 'ddd444', rotulo: 'Sem porção', porcaoUn: 'g', porcao: '', embalagem: '', v100: v }] } });
+  const { lerZip } = require('../lib/zip'), ent = lerZip(Buffer.from(g.dados, 'base64')), t = ent.find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
+  assert.equal((t.match(/INFORMAÇÃO NUTRICIONAL/g) || []).length, 3);   // três tabelas calculadas
+  assert.match(t, /Porções por embalagem: 20/); assert.match(t, /Porções por embalagem: 100/);
+  assert.match(t, /Tabela nutricional — Embalagem de 5 kg/); assert.ok(ent.some(e => /^word\/media\//.test(e.nome)), 'imagem da 3ª tabela');
+  assert.ok(g.alertasNutri.some(a => /^\[Sem porção\] Informe a porção/.test(a)), 'alerta identifica a tabela');
+  const info = await call('GET', `/fichas/negocios/${f.id}/ficha-comercial`); assert.deepEqual(info.dados.nutris.map(x => x.id), ['aaa111', 'bbb222', 'ccc333', 'ddd444']); assert.equal(info.dados.nutris[2].imagem, true);
+  // remover a imagem e a tabela de 1 kg
+  const g2 = await call('POST', `/fichas/negocios/${f.id}/ficha-comercial`, { dados: { produto: 'Cacau', nutris: [{ id: 'aaa111', rotulo: 'Embalagem de 200 g', porcaoUn: 'g', porcao: '10', embalagem: '200', v100: v }, { id: 'ccc333', rotulo: 'Embalagem de 5 kg', imagemRem: true }] } });
+  const info2 = await call('GET', `/fichas/negocios/${f.id}/ficha-comercial`); assert.deepEqual(info2.dados.nutris.map(x => x.id), ['aaa111', 'ccc333']); assert.ok(!info2.dados.nutris[1].imagem);
+  assert.ok(!fs.readdirSync(path.join(dir, 'fichas-img', f.id.replace(/\W/g, ''))).some(x => /^nutri-/.test(x)), 'arquivos de imagem apagados');
+});
