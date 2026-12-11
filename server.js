@@ -138,7 +138,7 @@ const dealRoutes = {
   doc: async (c, body) => { await svc.setDoc(c.id, body.doc); return { ok: true }; },
 };
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg' };
 // Segurança: o app só aceita pedidos do próprio site (barra CSRF) e só pode ser embutido no Bitrix24.
 const FRAME = ["'self'", ...['com', 'com.br', 'eu', 'es', 'de', 'fr', 'it', 'pl', 'in', 'ru', 'ua', 'co.uk', 'com.tr', 'vn', 'id', 'kz', 'by', 'uk', 'jp', 'cn'].map(t => `https://*.bitrix24.${t}`)].join(' ');
 const SEC = {

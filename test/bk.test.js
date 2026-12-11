@@ -389,22 +389,29 @@ test('ficha técnica: análises (micro, físico-química, matéria estranha) com
   assert.ok(!/físico-química/i.test(lerZip(FT.gerar({ produto: 'P' })).find(e => e.nome === 'word/document.xml').dados.toString('utf8')));   // sem dados, a seção não aparece
 });
 
-test('ficha técnica: rotulagem frontal conforme a IN 75 (Anexos XV a XVIII): imagem da lupa, texto automático, vedação e ausência de lupa', () => {
-  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
+test('ficha técnica: lupa com a ARTE OFICIAL sem edição (Malha construtiva), texto automático, vedação e modelos ausentes', () => {
+  const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip'), fs = require('fs'), path = require('path');
   const txt = b => lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
-  const b = FT.gerar({ produto: 'P', frontalLayout: 'quadrada', frontalNutrientes: 'sodio,acucAdic' });
-  const t = txt(b);
-  assert.match(t, /ultrapassa os limites do Anexo XV da IN 75\/2020 para açúcar adicionado e sódio, portanto irá receber a rotulagem nutricional frontal \(lupa\)/);
-  assert.ok(lerZip(b).some(e => /^word\/media\/.*\.png$/.test(e.nome)), 'imagem da lupa embutida');
-  assert.ok(!/ALTO EM/.test(txt(FT.gerar({ produto: 'P' }))));   // sem formato escolhido, sem lupa
-  assert.match(txt(FT.gerar({ produto: 'P', frontalLayout: 'vertical', frontalNutrientes: 'gordSat', rotulagemFrontal: 'Texto próprio' })), /Texto próprio/);
+  const b = FT.gerar({ produto: 'P', frontalLayout: 'composto1', frontalNutrientes: 'sodio,gordSat,acucAdic' });
+  assert.match(txt(b), /ultrapassa os limites do Anexo XV da IN 75\/2020 para açúcar adicionado, gordura saturada e sódio, portanto irá receber a rotulagem nutricional frontal \(lupa\)/);
+  // a imagem do Word é exatamente o arquivo oficial (byte a byte)
+  const oficial = fs.readFileSync(path.join(__dirname, '..', 'modelos', 'lupa', 'acucAdic+gordSat+sodio-composto1.png'));
+  assert.ok(lerZip(b).some(e => /^word\/media\//.test(e.nome) && Buffer.compare(e.dados, oficial) === 0), 'arte oficial embutida sem alteração');
+  assert.ok(!/ALTO EM/.test(txt(FT.gerar({ produto: 'P' }))));
+  assert.match(txt(FT.gerar({ produto: 'P', frontalLayout: 'vertical', frontalNutrientes: 'acucAdic', rotulagemFrontal: 'Texto próprio' })), /Texto próprio/);
+  // modelo legado "quadrada" vira composto 2
+  assert.ok(lerZip(FT.gerar({ produto: 'P', frontalLayout: 'quadrada', frontalNutrientes: 'acucAdic,gordSat' })).some(e => /^word\/media\//.test(e.nome)));
+  // combinação sem arte oficial cadastrada: recusa (não improvisa)
+  assert.throws(() => FT.gerar({ produto: 'P', frontalLayout: 'vertical', frontalNutrientes: 'sodio' }), /arte oficial da lupa.*não está cadastrada/);
+  assert.throws(() => FT.gerar({ produto: 'P', frontalLayout: 'horizontal', frontalNutrientes: 'acucAdic,sodio' }), /arte oficial da lupa/);
   // vedada (Anexo XVI): sem lupa e com a citação do item
   const v = FT.gerar({ produto: 'P', frontalVedada: '4', frontalLayout: 'vertical', frontalNutrientes: 'sodio' });
   assert.match(txt(v), /vedada para este produto, conforme o item 4 do Anexo XVI da IN 75\/2020 \(ovos\)/); assert.ok(!lerZip(v).some(e => /^word\/media\//.test(e.nome)), 'vedado: sem imagem da lupa');
-  assert.match(txt(FT.gerar({ produto: 'P', frontalVedada: '2' })), /desde que não sejam adicionados ingredientes/);   // itens 1 a 6 trazem a ressalva
+  assert.match(txt(FT.gerar({ produto: 'P', frontalVedada: '2' })), /desde que não sejam adicionados ingredientes/);
   assert.ok(!/desde que não sejam/.test(txt(FT.gerar({ produto: 'P', frontalVedada: '14' }))));
-  // todas as imagens da lupa existem (7 combinações x 3 formatos)
-  const fs = require('fs'), path = require('path'); let n = 0; for (const f of fs.readdirSync(path.join(__dirname, '..', 'modelos', 'lupa'))) if (/\.png$/.test(f)) n++; assert.equal(n, 21);
+  // acervo oficial: 14 artes (5 + 5 + 2 + 1 + 1)
+  assert.equal(fs.readdirSync(path.join(__dirname, '..', 'modelos', 'lupa')).length, 14);
+  assert.deepEqual(FT.lupaModelos().acucAdic, ['vertical', 'horizontal']);
 });
 
 test('ficha técnica: seções 16 a 19 (registro, contato, controle de versão com tabela e aprovação com assinatura)', () => {
