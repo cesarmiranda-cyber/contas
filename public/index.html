@@ -160,7 +160,6 @@ footer{padding:16px;text-align:center;color:var(--mut);font-size:12.5px}
 <script src="/auth.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const brk = v => { v = Number(v || 0); const a = Math.abs(v); return 'R$ ' + (a >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' mi' : a >= 1e4 ? Math.round(v / 1e3) + ' mil' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })); };
 const volta = () => { const v = new URLSearchParams(location.search).get('voltar'); return v && /^\/(?!\/)[\w\-./?=&%#:]*$/.test(v) ? v : ''; };   // só caminhos do próprio site
 (async () => {
   const q = new URLSearchParams(location.search), msg = q.get('bxerro'); if (msg) { $('#eBx').textContent = msg; $('#eBx').hidden = false; history.replaceState(null, '', '/'); }
@@ -187,7 +186,6 @@ async function entrou(u) {
   $('#resumoProc').textContent = nProc === 1 ? '1 processo disponível' : `${nProc} processos disponíveis`; $('#tileProcessos').hidden = !nProc;
   if (!AR.includes('contas')) return;
   try { const b = await nmJson('GET', '/api/fin/bootstrap', null, { semRedirect: true }); $('#faixaDemo').hidden = !b.demo; } catch { /* sem dado */ }
-  try { const r = await nmJson('GET', '/api/fin/resumo?empresa=todas', null, { semRedirect: true }); $('#tileContas .chips').innerHTML = `<span class="chip ok">A receber ${brk(r.aReceber)}</span><span class="chip ruim">A pagar ${brk(r.aPagar)}</span>`; } catch { /* mantém o texto padrão */ }
 }
 const bxErro = t => { $('#eBx').textContent = t; $('#eBx').hidden = !t; };
 $('#fBx').onsubmit = async e => {
