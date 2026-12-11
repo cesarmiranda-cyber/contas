@@ -294,7 +294,11 @@ test('BK funil 18: gerar documentos dos modelos no card, anexar no Bitrix24 e en
   const comFoto = await call('POST', '/api/bk/kanban/301/modelos/plano-acao/gerar', { valores: { titulo: 'CRONOGRAMA - PLANO DE AÇÃO BKN 1', subtitulo: 'Gerente: Ana', linhas: [{ inadequacao: 'Ralo sem tampa', acao: 'Trocar', fotos: ['data:image/jpeg;base64,' + jpg, pngB, jpg, jpg] }, { inadequacao: 'Sem fotos' }, { fotos: [jpg] }] }, anexar: false });
   const arqF = await call('GET', `/api/bk/kanban/jobs/${comFoto.job}/arquivo/0`), zf = require('../lib/zip').lerZip(Buffer.from(arqF.dados, 'base64')), nomes = zf.map(e => e.nome);
   assert.equal(nomes.filter(n => /^xl\/media\/foto\d+\.(jpeg|png)$/.test(n)).length, 5); assert.equal((zf.find(e => e.nome === 'xl/drawings/drawing1.xml').dados.toString().match(/<xdr:oneCellAnchor>/g) || []).length, 5);
-  const sh = zf.find(e => e.nome === 'xl/worksheets/sheet1.xml').dados.toString(); assert.match(sh, /REGISTRO FOTOGRÁFICO/); assert.match(sh, /Inadequação 1: Ralo sem tampa/); assert.match(sh, /4 foto\(s\): ver o registro fotográfico/);
+  const sh = zf.find(e => e.nome === 'xl/worksheets/sheet1.xml').dados.toString(); assert.match(sh, /Fotos \(evidência\)/); assert.ok(!/REGISTRO FOTOGRÁFICO/.test(sh), 'fotos na própria linha, sem bloco abaixo');
+  // cada foto fica ancorada na linha da sua inadequação (linhas 7 e 9; a linha 8 não tem foto) e a linha cresce para caber
+  const ancoras = [...zf.find(e => e.nome === 'xl/drawings/drawing1.xml').dados.toString().matchAll(/<xdr:oneCellAnchor><xdr:from><xdr:col>(\d+)<\/xdr:col><xdr:colOff>\d+<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row>/g)].map(m => [+m[1], +m[2]]);
+  assert.deepEqual(ancoras.map(a => a[0]), [9, 9, 9, 9, 9]); assert.deepEqual(ancoras.map(a => a[1]), [6, 6, 6, 6, 8]);
+  assert.match(sh, /<row r="7"[^>]*ht="[\d.]+" customHeight="1"/); assert.ok(!/<row r="8"[^>]*customHeight/.test(sh));
   await assert.rejects(call('POST', '/api/bk/kanban/301/modelos/plano-acao/gerar', { valores: { linhas: [{ inadequacao: 'x', fotos: [Buffer.from('não é imagem').toString('base64')] }] }, anexar: false }), /JPG ou PNG/);
   // modelo enviado pelo administrador
   const doc = `<w:document xmlns:w="x"><w:body><w:p><w:r><w:t>Unidade {{unidade}} (BKN {{bkn}}) — {{observacao_livre}}</w:t></w:r></w:p></w:body></w:document>`, arq = criarZip([{ nome: '[Content_Types].xml', dados: Buffer.from('<Types/>') }, { nome: 'word/document.xml', dados: Buffer.from(doc) }]).toString('base64');
