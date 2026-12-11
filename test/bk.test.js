@@ -389,16 +389,22 @@ test('ficha técnica: análises (micro, físico-química, matéria estranha) com
   assert.ok(!/físico-química/i.test(lerZip(FT.gerar({ produto: 'P' })).find(e => e.nome === 'word/document.xml').dados.toString('utf8')));   // sem dados, a seção não aparece
 });
 
-test('ficha técnica: lupa da rotulagem frontal no fim da seção 8 (formato e nutrientes escolhidos) e texto automático', () => {
+test('ficha técnica: rotulagem frontal conforme a IN 75 (Anexos XV a XVIII): imagem da lupa, texto automático, vedação e ausência de lupa', () => {
   const FT = require('../lib/fichaTecnica'), { lerZip } = require('../lib/zip');
   const txt = b => lerZip(b).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
-  const b = FT.gerar({ produto: 'P', frontalLayout: 'quadrada', frontalNutrientes: 'acucAdic,sodio' });
+  const b = FT.gerar({ produto: 'P', frontalLayout: 'quadrada', frontalNutrientes: 'sodio,acucAdic' });
   const t = txt(b);
-  assert.match(t, /ALTO EM/); assert.match(t, /AÇÚCAR ADICIONADO/); assert.match(t, /SÓDIO/); assert.ok(!/GORDURA SATURADA/.test(t));
-  assert.match(t, /ultrapassa os limites da IN 75\/2020 para açúcar adicionado e sódio, portanto irá receber a lupa frontal/);
-  assert.ok(lerZip(b).some(e => /^word\/media\/.*\.png$/.test(e.nome)), 'ícone da lupa embutido');
+  assert.match(t, /ultrapassa os limites do Anexo XV da IN 75\/2020 para açúcar adicionado e sódio, portanto irá receber a rotulagem nutricional frontal \(lupa\)/);
+  assert.ok(lerZip(b).some(e => /^word\/media\/.*\.png$/.test(e.nome)), 'imagem da lupa embutida');
   assert.ok(!/ALTO EM/.test(txt(FT.gerar({ produto: 'P' }))));   // sem formato escolhido, sem lupa
   assert.match(txt(FT.gerar({ produto: 'P', frontalLayout: 'vertical', frontalNutrientes: 'gordSat', rotulagemFrontal: 'Texto próprio' })), /Texto próprio/);
+  // vedada (Anexo XVI): sem lupa e com a citação do item
+  const v = FT.gerar({ produto: 'P', frontalVedada: '4', frontalLayout: 'vertical', frontalNutrientes: 'sodio' });
+  assert.match(txt(v), /vedada para este produto, conforme o item 4 do Anexo XVI da IN 75\/2020 \(ovos\)/); assert.ok(!lerZip(v).some(e => /^word\/media\//.test(e.nome)), 'vedado: sem imagem da lupa');
+  assert.match(txt(FT.gerar({ produto: 'P', frontalVedada: '2' })), /desde que não sejam adicionados ingredientes/);   // itens 1 a 6 trazem a ressalva
+  assert.ok(!/desde que não sejam/.test(txt(FT.gerar({ produto: 'P', frontalVedada: '14' }))));
+  // todas as imagens da lupa existem (7 combinações x 3 formatos)
+  const fs = require('fs'), path = require('path'); let n = 0; for (const f of fs.readdirSync(path.join(__dirname, '..', 'modelos', 'lupa'))) if (/\.png$/.test(f)) n++; assert.equal(n, 21);
 });
 
 test('ficha técnica: seções 16 a 19 (registro, contato, controle de versão com tabela e aprovação com assinatura)', () => {

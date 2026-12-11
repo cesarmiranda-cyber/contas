@@ -427,7 +427,7 @@ test('ficha técnica: automações (empresa, logo, nutri, etapas, checklist, ant
   const hojeIso = R.todayBR(), em7 = F.somaDias(hojeIso, 7);
   const ga = await call('POST', `/fichas/negocios/${a.id}/ficha-comercial`, { dados: { produto: 'Cacau 30%', cliente: 'BK', edicao: '01', laudoValidade: em7, nutri: { porcaoUn: 'ml', medida: '1 colher de sopa', porcao: '10', v100: { carbo: '60', prot: '20', gordTot: '10', fibras: '30', sodio: '5', acucTot: '2', acucAdic: '0', gordSat: '5', gordTrans: '0' } } }, imagens: { logo: png } });
   assert.ok(Array.isArray(ga.alertasNutri)); assert.equal(midias(ga.dados), 1);   // o logo entrou
-  const doc = lerZip(Buffer.from(ga.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8'); assert.match(doc, /Informação nutricional/); assert.match(doc, /Por porção de 10 ml \(1 colher de sopa\)/); assert.match(doc, /Por 100 ml/);
+  const doc = lerZip(Buffer.from(ga.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8'); assert.match(doc, /INFORMAÇÃO NUTRICIONAL/); assert.match(doc, /Porção: 10 ml \(1 colher de sopa\)/); assert.match(doc, />100 ml</); assert.match(doc, /\*Percentual de valores diários fornecidos pela porção\./); assert.ok(!/kJ|8\.400/.test(doc), 'sem kJ');
   let x = await call('GET', `/fichas/negocios/${a.id}`); assert.equal(x.etapa, 'f4', 'gerar a ficha leva para a Revisão interna'); assert.ok(x.checklist.find(c => /Ficha técnica elaborada/.test(c.t)).ok);
   assert.equal((await call('GET', `/fichas/negocios/${a.id}/ficha-comercial`)).logoEmpresa, true);
   // segunda ficha do mesmo cliente: logo guardado entra sozinho; anteriores sugere a primeira; nova edição sobe o número
@@ -468,4 +468,30 @@ test('dossiê de aprovação em Word: linha do tempo, aprovação e selo de inte
   assert.match(g.nome, /^Dossiê de aprovação - Defesa loja 12\.docx$/);
   const t = lerZip(Buffer.from(g.dados, 'base64')).find(e => e.nome === 'word/document.xml').dados.toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
   assert.match(t, /Dossiê de aprovação/); assert.match(t, /Defesa loja 12/); assert.match(t, /Cliente enviou o auto/); assert.match(t, /[0-9a-f]{64}/);
+});
+
+test('ficha técnica x IN 75/2020: lupa só com limite atingido, vedação do Anexo XVI, porção do Anexo V e alegações', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake();
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
+  const f = await call('POST', '/fichas/negocios', { titulo: 'Ficha norma' });
+  const ger = (dados, nutri) => call('POST', `/fichas/negocios/${f.id}/ficha-comercial`, { dados: { produto: 'Biscoito', ...dados }, ...(nutri ? { dados: { produto: 'Biscoito', ...dados, nutri } } : {}) });
+  const v100 = (o = {}) => ({ carbo: '70', acucTot: '20', acucAdic: '20', prot: '6', gordTot: '15', gordSat: '7', gordTrans: '0', fibras: '3', sodio: '650', ...o });
+  // sólido: açúcar adicionado 20 ≥ 15, gordura saturada 7 ≥ 6 e sódio 650 ≥ 600 → três nutrientes; usuário marcou só um → o app corrige
+  const g = await ger({ frontalLayout: 'vertical', frontalNutrientes: 'sodio' }, { porcaoUn: 'g', porcao: '30', v100: v100() });
+  assert.ok(g.alertasNutri.some(a => /Ajustei os nutrientes da lupa/.test(a)));
+  assert.equal((await call('GET', `/fichas/negocios/${f.id}/ficha-comercial`)).dados.frontalNutrientes, 'acucAdic,gordSat,sodio');
+  // nada atinge o limite → lupa recusada
+  await assert.rejects(ger({ frontalLayout: 'horizontal', frontalNutrientes: 'sodio' }, { porcaoUn: 'g', porcao: '30', v100: v100({ acucAdic: '1', acucTot: '2', gordSat: '1', sodio: '100' }) }), /nenhum nutriente atinge os limites do Anexo XV/);
+  // vedada + lupa → erro; vedada sem lupa e com limites atingidos → alerta para confirmar
+  await assert.rejects(ger({ frontalVedada: '4', frontalLayout: 'vertical', frontalNutrientes: 'sodio' }), /lista de vedação.*item 4/);
+  assert.ok((await ger({ frontalVedada: '2' }, { porcaoUn: 'g', porcao: '30', v100: v100() })).alertasNutri.some(a => /marcado como vedado/.test(a)));
+  // sem lupa escolhida, mas a calculadora exige → alerta
+  assert.ok((await ger({}, { porcaoUn: 'g', porcao: '30', v100: v100() })).alertasNutri.some(a => /indica rotulagem frontal/.test(a)));
+  // porção diferente da de referência (cacau em pó: 20 g)
+  assert.ok((await ger({}, { porcaoUn: 'g', porcao: '10', porcaoRef: { produto: 'Cacau em pó', valor: 20, un: 'g' }, v100: v100({ acucAdic: '0', acucTot: '0', gordSat: '1', sodio: '10' }) })).alertasNutri.some(a => /diferente da porção de referência do Anexo V/.test(a)));
+  // sem porção → alerta
+  assert.ok((await ger({}, { porcaoUn: 'g', porcao: '', v100: v100({ gordSat: '1', sodio: '10', acucAdic: '0', acucTot: '0' }) })).alertasNutri.some(a => /Informe a porção/.test(a)));
+  // alegação nutricional no texto livre
+  assert.ok((await ger({ metodoUtilizacao: 'Produto rico em fibras e zero açúcar.' })).alertasNutri.some(a => /alegação nutricional/.test(a)));
 });
