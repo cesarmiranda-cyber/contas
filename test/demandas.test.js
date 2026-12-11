@@ -519,3 +519,18 @@ test('ficha técnica: várias tabelas nutricionais (uma por tamanho de embalagem
   const info2 = await call('GET', `/fichas/negocios/${f.id}/ficha-comercial`); assert.deepEqual(info2.dados.nutris.map(x => x.id), ['aaa111', 'ccc333']); assert.ok(!info2.dados.nutris[1].imagem);
   assert.ok(!fs.readdirSync(path.join(dir, 'fichas-img', f.id.replace(/\W/g, ''))).some(x => /^nutri-/.test(x)), 'arquivos de imagem apagados');
 });
+
+test('suplementos: formulação por cápsula, comprimido, sachê ou líquido (ml, dose em volume, lote em litros)', () => {
+  const SUP = require('../lib/suplementosCalc');
+  const base = { grupo: '19a', dosesPorDia: '2', itens: [{ materiaPrima: 'Ácido ascórbico', ativo: 'Vitamina C', un: 'mg', qtd: '5', teor: '100', massaMg: '' }, { materiaPrima: 'Água purificada', ativo: '', un: 'mg', qtd: '', massaMg: '900' }] };
+  const cap = SUP.memorial({ ...base, forma: 'capsula', capsulasPorDose: '2', lote: '1000' });
+  assert.equal(cap.unidade, 'cápsula'); assert.equal(cap.linhas[0].porDose, 10); assert.equal(cap.ordem[0].g, 5);   // 5 mg x 1000 cápsulas = 5 g
+  const liq = SUP.memorial({ ...base, forma: 'liquido', capsulasPorDose: '10', lote: '2' });   // 10 ml por dose, 2 doses por dia, lote de 2 litros
+  assert.equal(liq.liquido, true); assert.equal(liq.linhas[0].porDose, 50); assert.equal(liq.linhas[0].porDia, 100);   // 5 mg/ml x 10 ml = 50 mg por dose
+  assert.equal(liq.ordem[0].g, 10); assert.equal(liq.ordem[1].g, 1800); assert.equal(liq.loteTexto, '2 litro(s)');   // vitamina C 5 mg/ml x 2000 ml = 10 g; água 900 mg/ml x 2000 ml = 1.800 g
+  assert.match(liq.texto, /10 ml por dose/); assert.match(liq.texto, /mg\/ml/); assert.match(liq.texto, /lote de 2 litro\(s\)/); assert.ok(!/cápsula/.test(liq.texto));
+  assert.equal(SUP.memorial({ ...base, forma: 'comprimido', capsulasPorDose: '1', lote: '500' }).unidade, 'comprimido'); assert.equal(SUP.memorial({ ...base, capsulasPorDose: '1' }).unidade, 'cápsula');   // sem forma: cápsula, como antes
+  // limite de peso só vale para forma sólida
+  assert.ok(SUP.memorial({ ...base, forma: 'capsula', capsulasPorDose: '1', capacidadeCapsulaMg: '100' }).alertas.some(a => /maior que a capacidade informada/.test(a)));
+  assert.ok(!SUP.memorial({ ...base, forma: 'liquido', capsulasPorDose: '1', capacidadeCapsulaMg: '100' }).alertas.some(a => /capacidade/.test(a)));
+});
