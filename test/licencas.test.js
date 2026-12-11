@@ -391,3 +391,11 @@ test('emitir no Asaas as parcelas que estavam manuais; novas licenças já saem 
   const n = await w.lic.criarLicenca({ ...lic, cliente: { ...lic.cliente, empresa: 'Outra SA' } });
   assert.ok(w.deals.filter(d => d.UF_CRM_CR_LIC === 'licenca:' + n.id).every(d => !d.UF_CRM_CR_MANUAL), 'padrão: Asaas');
 });
+
+test('refazer recebimento: cancela as parcelas em aberto e gera de novo como cartão parcelado', async () => {
+  const w = await pronto(); w.lic = createLicencas({ store: w.store, bitrix: { call: async (m, p) => { if (m === 'crm.deal.update') Object.assign(w.deals.find(d => d.ID == p.id), p.fields); return m === 'crm.company.list' ? { result: [] } : m === 'crm.company.add' ? { result: '77' } : { result: true }; } }, svc: w.svc });
+  const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false, parcelas: 1 }); await w.lic.gerarCobranca(l.id);
+  await w.lic.editarLicenca(l.id, { forma: 'CREDIT_CARD', cartaoParcelado: true, parcelas: 12, autoTitulos: false });
+  const r = await w.lic.refazerRecebimento(l.id); assert.equal(r.canceladas, 1); assert.equal(r.ids.length, 12);
+  assert.ok(w.deals.filter(d => /^cc_/.test(d.UF_CRM_CR_GRUPO || '')).length === 12);
+});
