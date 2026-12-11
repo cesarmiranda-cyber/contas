@@ -383,7 +383,7 @@ test('cartão parcelado: uma cobrança no Asaas em N vezes; os N títulos recebe
 
 test('emitir no Asaas as parcelas que estavam manuais; novas licenças já saem para o Asaas por padrão', async () => {
   const w = await pronto(); w.lic = createLicencas({ store: w.store, bitrix: { call: async (m, p) => { if (m === 'crm.deal.update') Object.assign(w.deals.find(d => d.ID == p.id), p.fields); return m === 'crm.company.list' ? { result: [] } : m === 'crm.company.add' ? { result: '77' } : { result: true }; } }, svc: w.svc });
-  const m = await w.lic.criarLicenca({ ...lic, autoCobranca: false });
+  const m = await w.lic.criarLicenca({ ...lic, autoCobranca: false, forma: 'BOLETO' });
   assert.ok(m.lanc.cobranca.length >= 1); const dm = () => w.deals.filter(d => d.UF_CRM_CR_LIC === 'licenca:' + m.id);
   assert.ok(dm().every(d => d.UF_CRM_CR_MANUAL === 1), 'manual');
   const r = await w.lic.emitirNoAsaas(m.id); assert.equal(r.parcelas, m.lanc.cobranca.length);
