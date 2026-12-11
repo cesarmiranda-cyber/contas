@@ -407,3 +407,12 @@ test('split acompanha o recebimento parcelado, ou paga tudo de uma vez', async (
   const contas = await w.svc.pagar.contas(); const sp = contas.filter(c => /^Split/.test(c.titulo || c.title || ''));
   assert.equal(sp.filter(c => / — \d\/3$/.test(c.titulo || c.title)).length, 3);
 });
+
+test('total que o cliente paga pode ser editado (desconto/ajuste) sem mexer nos produtos', async () => {
+  const w = await pronto();
+  const prods = [{ produto: 'A', vencimento: '2027-03-10', valor: 1000, custo: 600 }, { produto: 'B', vencimento: '2027-04-10', valor: 500, custo: 300 }];
+  const l = await w.lic.criarLicenca({ cliente: cli, produtos: prods, autoTitulos: false, valorClienteManual: 1350 });
+  assert.equal(l.valorCliente, 1350); assert.equal(l.custoBitrix, 900); assert.equal(l.margem, 450);
+  const e = await w.lic.editarLicenca(l.id, { produtos: prods.map(p => ({ ...p, valor: p.valor + 10 })) }); assert.equal(e.valorCliente, 1350, 'o total combinado permanece');
+  const r = await w.lic.editarLicenca(l.id, { valorClienteManual: null, produtos: prods }); assert.equal(r.valorCliente, 1500, 'voltou à soma');
+});

@@ -188,7 +188,7 @@
   function abrirLic(l) {
     LC_DEAL = undefined; lcAtual = l; $('#lcCardQ').value = ''; $('#lcCardRes').innerHTML = ''; cardAtual(l);
     lcId = l ? l.id : null; $('#lcTit').textContent = l ? 'Editar licença' : 'Nova licença'; res('lcRes', '');
-    $('#lcPreco').textContent = ''; $('#lcProds').innerHTML = ''; (l?.produtos?.length ? l.produtos : [{ planoId: '', periodo: 'mensal', produto: '', vencimento: '', valor: '', custo: '' }]).forEach(p => prodRow(p)); totais();
+    TOT_OV = l?.valorManual > 0 ? l.valorManual : null; $('#lcPreco').textContent = ''; $('#lcProds').innerHTML = ''; (l?.produtos?.length ? l.produtos : [{ planoId: '', periodo: 'mensal', produto: '', vencimento: '', valor: '', custo: '' }]).forEach(p => prodRow(p)); totais();
     setCli('lc', l?.cliente); $('#lcPagoEm').value = l?.pagoBitrixEm || ''; $('#lcAuto').checked = l ? l.autoCobranca !== false : true;
     $('#lcParc').value = l?.parcelas || 1; $('#lcPV').value = l?.primeiroVenc || ''; $('#lcForma').value = l?.forma || 'UNDEFINED'; $('#lcCc').checked = !!l?.cartaoParcelado; cartaoUi(); $('#lcObs').value = l?.obs || '';
     setCom('lcCom', l?.comissoes); totais(); $('#dLic').showModal();
@@ -208,7 +208,7 @@
   $('#lcNova').onclick = async () => { if (!PARC.length) await carregar(); abrirLic(null); };
   $('#lcRef').onclick = window.loadLic; $('#lcCancel').onclick = () => $('#dLic').close();
   $('#lcOk').onclick = async e => {
-    e.preventDefault(); const btn = e.currentTarget; const b = { background: true, cliente: getCli('lc'), produtos: getProds(), autoCobranca: $('#lcAuto').checked, cartaoParcelado: $('#lcCc').checked, pagoBitrixEm: val('lcPagoEm'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
+    e.preventDefault(); const btn = e.currentTarget; const b = { background: true, cliente: getCli('lc'), produtos: getProds(), autoCobranca: $('#lcAuto').checked, cartaoParcelado: $('#lcCc').checked, valorClienteManual: TOT_OV, pagoBitrixEm: val('lcPagoEm'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
     busy(btn, true, 'Salvando…'); res('lcRes', 'Salvando…', true);
     try { const r = await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast(r.enviando ? 'Licença salva. Enviando ao Bitrix24 (empresa, contato, card) e gerando as cobranças em segundo plano…' : r.avisoSync ? 'Licença salva, mas o card não foi atualizado: ' + r.avisoSync : 'Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); toast(x.message); } finally { busy(btn, false); }
   };
@@ -273,9 +273,17 @@
     const rs = [...document.querySelectorAll('#lcProds .prow')], v = rs.reduce((t, r) => t + num(r.querySelector('.pV').value), 0), c = rs.reduce((t, r) => t + num(r.querySelector('.pC').value), 0);
     return { v, c };
   };
+  let TOT_OV = null;   // total combinado com o cliente (substitui a soma dos produtos)
   function totais() {
-    const { v, c } = mesclaTot(), com = getCom('lcCom').reduce((t, x) => t + (x.tipo === 'pct' ? (x.base === 'margem' ? Math.max(0, v - c) : v) * num(x.valor) / 100 : num(x.valor)), 0);
-    $('#lcTot').innerHTML = `<div><span>CLIENTE PAGA (total)</span><div class="big">${brl(v)}</div></div><div><span>Manda4 paga ao Bitrix24</span><div><b>${brl(c)}</b></div></div><div><span>Split (Contas a pagar)</span><div><b>${brl(com)}</b></div></div><div><span>Margem</span><div><b>${brl(v - c - com)}</b></div></div>`;
+    const { v: soma, c } = mesclaTot(), v = TOT_OV != null ? TOT_OV : soma, com = getCom('lcCom').reduce((t, x) => t + (x.tipo === 'pct' ? (x.base === 'margem' ? Math.max(0, v - c) : v) * num(x.valor) / 100 : num(x.valor)), 0);
+    if (!$('#lcTotCli')) {
+      $('#lcTot').innerHTML = `<div><span>CLIENTE PAGA (total) — pode editar</span><input id="lcTotCli" class="big" type="number" step="0.01" min="0" style="width:100%;max-width:210px;font-weight:700"><div class="mini" id="lcTotHint"></div></div><div><span>Manda4 paga ao Bitrix24</span><div><b id="lcTotC"></b></div></div><div><span>Split (Contas a pagar)</span><div><b id="lcTotCom"></b></div></div><div><span>Margem</span><div><b id="lcTotM"></b></div></div>`;
+      $('#lcTotCli').oninput = e => { const x = e.target.value === '' ? null : num(e.target.value); TOT_OV = x == null || Math.abs(x - mesclaTot().v) < 0.005 ? null : x; totais(); };
+    }
+    if (document.activeElement !== $('#lcTotCli')) $('#lcTotCli').value = v ? String(Math.round(v * 100) / 100) : '';
+    $('#lcTotHint').innerHTML = TOT_OV != null ? `Soma dos produtos: ${brl(soma)} · <a href="#" id="lcTotAuto">usar a soma</a>` : '';
+    if (TOT_OV != null) $('#lcTotAuto').onclick = e => { e.preventDefault(); TOT_OV = null; $('#lcTotCli').value = ''; totais(); };
+    $('#lcTotC').textContent = brl(c); $('#lcTotCom').textContent = brl(com); $('#lcTotM').textContent = brl(v - c - com);
   }
   let BX_TIMER;
   function prodRow(p = {}) {
