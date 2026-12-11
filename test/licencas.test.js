@@ -10,7 +10,7 @@ async function pronto() {
   return { ...w, lic: createLicencas({ store: w.store, bitrix, svc: w.svc }) };
 }
 const cli = { empresa: 'ACME Ltda', cnpj: '11.222.333/0001-81', telefone: '11 99999-0000', email: 'fin@acme.com', contato: 'Ana', urlBitrix: 'https://acme.bitrix24.com.br/' };
-const lic = { cliente: cli, produto: 'Bitrix24 Professional', vencimento: '2027-01-10', custoBitrix: 800, pagoBitrixEm: '2026-12-01', valorCliente: 1200, parcelas: 3, primeiroVenc: '2027-01-05', forma: 'PIX', comissoes: [{ beneficiario: 'Vendedor', tipo: 'pct', valor: 10 }] };
+const lic = { cliente: cli, produto: 'Bitrix24 Professional', vencimento: '2027-01-10', custoBitrix: 800, pagoBitrixEm: '2026-12-01', valorCliente: 1200, parcelas: 3, primeiroVenc: '2027-01-05', forma: 'PIX', comissoes: [{ beneficiario: 'Vendedor', tipo: 'pct', valor: 10, modo: 'vista' }] };
 
 test('licença: valida cadastro e calcula margem (valor - custo - comissão)', async () => {
   const w = await pronto();
@@ -256,7 +256,7 @@ test('produtos: vários por licença (cada um com vencimento e valor), resumo na
   const v = await l.criarLicenca({ autoTitulos: false, cliente: cli, parcelas: 2, primeiroVenc: '2027-01-05', forma: 'PIX', produtos: [
     { planoId: 'standard', periodo: 'mensal', produto: 'Bitrix24 Standard', vencimento: '2027-03-10', valor: 799, custo: 700 },
     { produto: 'Bitrix24 Professional', vencimento: '2027-02-01', valor: 1599, custo: 1300 }],
-    comissoes: [{ beneficiario: 'Parceiro Z', tipo: 'pct', valor: 10, base: 'margem', venc: '2027-02-20' }] });
+    comissoes: [{ beneficiario: 'Parceiro Z', tipo: 'pct', valor: 10, base: 'margem', venc: '2027-02-20', modo: 'vista' }] });
   assert.equal(v.vencimento, '2027-02-01'); assert.equal(v.valorCliente, 2398); assert.equal(v.custoBitrix, 2000); assert.equal(v.produtos.length, 2);
   assert.equal(v.comissaoTotal, 39.8); assert.equal(v.margem, 358.2);                          // 10% de (2398-2000)
   await assert.rejects(() => l.criarLicenca({ autoTitulos: false, cliente: cli, produtos: [{ produto: 'X', valor: 1 }] }), /vencimento/);
@@ -365,7 +365,7 @@ test('cancelar licença: cancela parcelas a receber e títulos a pagar em aberto
 
 test('ao salvar gera sozinho: título a receber (manual sem Asaas), pagamento ao Bitrix24 e split', async () => {
   const w = await pronto();
-  const r = await w.lic.criarLicenca({ ...lic, comissoes: [{ tipo: 'fixo', valor: 100, beneficiario: 'Parceiro X', base: 'margem' }] });
+  const r = await w.lic.criarLicenca({ ...lic, comissoes: [{ tipo: 'valor', valor: 100, beneficiario: 'Parceiro X', base: 'margem', modo: 'vista' }] });
   assert.ok(r.lanc.cobranca.length >= 1, 'a receber'); assert.equal(r.lanc.bitrix.length, 1, 'a pagar Bitrix24'); assert.equal(r.lanc.comissoes.length, 1, 'split');
   const e = await w.lic.editarLicenca(r.id, { obs: 'x' }); assert.equal(e.lanc.cobranca.length, r.lanc.cobranca.length, 'sem duplicar ao editar');
 });
@@ -398,4 +398,12 @@ test('refazer recebimento: cancela as parcelas em aberto e gera de novo como car
   await w.lic.editarLicenca(l.id, { forma: 'CREDIT_CARD', cartaoParcelado: true, parcelas: 12, autoTitulos: false });
   const r = await w.lic.refazerRecebimento(l.id); assert.equal(r.canceladas, 1); assert.equal(r.ids.length, 12);
   assert.ok(w.deals.filter(d => /^cc_/.test(d.UF_CRM_CR_GRUPO || '')).length === 12);
+});
+
+test('split acompanha o recebimento parcelado, ou paga tudo de uma vez', async () => {
+  const w = await pronto();
+  const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false, parcelas: 3, comissoes: [{ tipo: 'pct', valor: 10, beneficiario: 'Parceiro A', base: 'valor' }, { tipo: 'pct', valor: 5, beneficiario: 'Parceiro B', base: 'valor', modo: 'vista' }] });
+  const k = await w.lic.lancarComissoes(l.id); assert.equal(k.ids.length, 4, '3 parcelas do A + 1 título do B');
+  const contas = await w.svc.pagar.contas(); const sp = contas.filter(c => /^Split/.test(c.titulo || c.title || ''));
+  assert.equal(sp.filter(c => / — \d\/3$/.test(c.titulo || c.title)).length, 3);
 });
