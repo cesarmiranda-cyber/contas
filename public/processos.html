@@ -6,99 +6,86 @@
 <title>Nutrimix · Processos de negócios</title>
 <link rel="icon" href="/_gw/icon">
 <style>
-:root{--bg:#f2f3f5;--surface:#fff;--ink:#16202e;--ink2:#46515f;--mut:#6b7684;--line:#d8dce2;--brand:#1c4a82;--brandbg:#e8eff8;--warn:#8a5a00;--warnbg:#fff3d6}
-@media(prefers-color-scheme:dark){:root{--bg:#10151c;--surface:#171e27;--ink:#eaeef3;--ink2:#b5bfcb;--mut:#8996a5;--line:#2a3441;--brand:#7fb0ee;--brandbg:#1b2a3d;--warn:#f0c46a;--warnbg:#3a2f12}}
+:root{--bg:#f2f3f5;--surface:#fff;--ink:#16202e;--ink2:#46515f;--mut:#6b7684;--line:#d8dce2;--brand:#1c4a82;--brandbg:#e8eff8;--h1:#1c4a82;--h2:#2f74c4;--sombra:0 1px 2px rgba(16,24,40,.06),0 8px 24px -14px rgba(16,24,40,.2)}
+@media(prefers-color-scheme:dark){:root{--bg:#10151c;--surface:#171e27;--ink:#eaeef3;--ink2:#b5bfcb;--mut:#8996a5;--line:#2a3441;--brand:#7fb0ee;--brandbg:#1b2a3d;--h1:#15335a;--h2:#245a98;--sombra:0 1px 2px rgba(0,0,0,.4),0 8px 24px -14px rgba(0,0,0,.6)}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 :focus-visible{outline:2px solid var(--brand);outline-offset:2px}[hidden]{display:none!important}
 header{background:var(--surface);border-bottom:1px solid var(--line);padding:0 clamp(16px,4vw,40px);height:60px;display:flex;align-items:center;gap:16px}
 .marca{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;color:var(--ink);text-decoration:none}.marca b{display:grid;place-items:center;width:30px;height:30px;border-radius:6px;background:var(--brand);color:#fff}
 .sp{flex:1}.user{font-size:13.5px;color:var(--ink2)}.user strong{color:var(--ink)}
-main{flex:1;width:100%;max-width:980px;margin:0 auto;padding:clamp(24px,5vh,48px) clamp(16px,4vw,40px)}
+main{flex:1;width:100%;max-width:1120px;margin:0 auto;padding:clamp(20px,4vh,40px) clamp(16px,4vw,40px) 40px}
 .cam{font-size:13px;color:var(--mut);margin-bottom:10px}.cam a{color:var(--brand)}
-h1{margin:0 0 4px;font-size:26px;letter-spacing:-.02em;font-weight:650}.sub{margin:0 0 26px;color:var(--mut)}
-.lista{display:grid;gap:14px}
-.proc{display:grid;grid-template-columns:48px 1fr auto;gap:16px;align-items:start;padding:20px 22px;background:var(--surface);border:1px solid var(--line);border-radius:10px;text-decoration:none;color:inherit}
-a.proc:hover{border-color:var(--brand)}
-.ic{width:48px;height:48px;border-radius:8px;background:var(--brandbg);display:grid;place-items:center;font-weight:700;color:var(--brand);font-size:15px}
-.proc h2{margin:0 0 3px;font-size:17px;font-weight:650}.proc p{margin:0;color:var(--ink2);font-size:14px}
-.sel{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:650;white-space:nowrap}.sel.w{background:var(--warnbg);color:var(--warn)}.sel.o{background:var(--brandbg);color:var(--brand)}
-.vazio{margin-top:18px;padding:14px 16px;border:1px dashed var(--line);border-radius:10px;color:var(--mut);font-size:14px}
-@media(max-width:560px){.proc{grid-template-columns:40px 1fr}.proc .sel{grid-column:2}}
+.topo{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+h1{margin:0 0 4px;font-size:28px;letter-spacing:-.02em;font-weight:680}.sub{margin:0;color:var(--mut)}
+.busca{position:relative;flex:1;min-width:230px;max-width:360px}
+.busca svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:17px;height:17px;stroke:var(--mut);fill:none;stroke-width:2;stroke-linecap:round}
+.busca input{width:100%;padding:11px 12px 11px 38px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit}
+.busca input::placeholder{color:var(--mut)}
+.grupo{margin-top:30px}
+.gt{display:flex;align-items:baseline;gap:10px;margin:0 0 12px}
+.gt h2{margin:0;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--mut);font-weight:700}
+.gt span{font-size:12.5px;color:var(--mut)}
+.grade{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))}
+.proc{position:relative;display:flex;flex-direction:column;gap:10px;padding:18px 18px 16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;text-decoration:none;color:inherit;box-shadow:var(--sombra);transition:transform .14s ease,border-color .14s ease}
+.proc:hover{transform:translateY(-2px);border-color:var(--brand)}
+.proc .cab{display:flex;align-items:center;gap:12px}
+.proc .ic{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;color:#fff;font-weight:750;font-size:14px;letter-spacing:.03em}
+.proc h3{margin:0;font-size:15.5px;line-height:1.3;font-weight:650;flex:1}
+.proc .seta{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--brandbg);color:var(--brand);font-weight:700;font-size:13px;transition:transform .14s}
+.proc:hover .seta{transform:translateX(3px)}
+.proc p{margin:0;color:var(--ink2);font-size:13.5px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.g1 .ic{background:#1c4a82}.g2 .ic{background:#0f766e}.g3 .ic{background:#9a3412}.g4 .ic{background:#6d28d9}
+@media(prefers-color-scheme:dark){.g1 .ic{background:#2f6db5}.g2 .ic{background:#14877d}.g3 .ic{background:#c2410c}.g4 .ic{background:#7c3aed}}
+.vazio{margin-top:26px;padding:16px;border:1px dashed var(--line);border-radius:12px;color:var(--mut);font-size:14px;text-align:center}
+@media(prefers-reduced-motion:reduce){.proc,.seta{transition:none}.proc:hover{transform:none}}
 </style>
 </head>
 <body>
 <header><a class="marca" href="/"><b>N</b>Nutrimix</a><span class="sp"></span><span class="user" id="user"></span></header>
 <main hidden id="conteudo">
   <div class="cam"><a href="/">Início</a> › Processos de negócios</div>
-  <h1>Processos de negócios</h1>
-  <p class="sub">Operações da Nutri Mix para os seus clientes. Escolha um processo para acompanhar e executar.</p>
-  <div class="lista">
-    <a class="proc" id="bk" href="/bk.html" aria-label="Processo BK">
-      <span class="ic">BK</span>
-      <div><h2>BK — Licença sanitária e Responsável Técnico</h2><p>Controle das unidades Burger King: quem precisa de nutricionista RT, situação da documentação e da licença, previsão de virada do RT, visitas e pendências por unidade.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="cron" href="/cronograma.html" aria-label="Processo Cronograma de visitas">
-      <span class="ic">CR</span>
-      <div><h2>Cronograma — Assessoria recorrente / RT</h2><p>Agenda semanal das consultoras: quem visita qual cliente, em que dia e por quanto tempo, com feriados da cidade de cada cliente, clientes do cadastro de empresas do Bitrix24 e negócio no funil Assessoria Recorrente / RT.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="car" href="/clientes.html" aria-label="Carteira de clientes">
-      <span class="ic">CL</span>
-      <div><h2>Carteira de clientes</h2><p>Clientes ativos (verde) e inativos (vermelho), tipo de serviço, vencimento dos contratos com alerta de 1 mês, resumo dos serviços executados (treinamento, MBP e POP, alvará e licença) e e-mail marketing para ativos e inativos.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_multas" href="/demandas.html#multas" aria-label="Fiscalizações e defesas de multa">
-      <span class="ic">FD</span>
-      <div><h2>Fiscalizações e defesas de multa</h2><p>Cada auto de infração com prazo da defesa, checklist e alerta ao responsável antes de vencer, para nenhuma defesa ser perdida.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_rotulagem" href="/demandas.html#rotulagem" aria-label="Rotulagem nutricional">
-      <span class="ic">RN</span>
-      <div><h2>Rotulagem nutricional</h2><p>Do cálculo ao rótulo aprovado, com dupla checagem obrigatória de duas pessoas e histórico de quem aprovou o quê.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_manuais" href="/demandas.html#manuais" aria-label="Manuais de boas práticas e documentação">
-      <span class="ic">MB</span>
-      <div><h2>Manuais de boas práticas e documentação</h2><p>Elaboração de manuais e POPs por cliente, com prazo, revisão técnica e pastas ligadas.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_solicitacoes" href="/demandas.html#solicitacoes" aria-label="Solicitações (e-mail e formulários)">
-      <span class="ic">SO</span>
-      <div><h2>Solicitações (e-mail e formulários)</h2><p>Pedidos das unidades chegam por e-mail, são ligados ao BKN e viram cartão no funil.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_fichas" href="/demandas.html#fichas" aria-label="Fichas técnicas">
-      <span class="ic">FT</span>
-      <div><h2>Fichas técnicas</h2><p>Ficha comercial e de preparo: questionário, laudos, elaboração, revisão e validação do cliente.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_tabelas" href="/demandas.html#tabelas" aria-label="Tabela nutricional avulsa">
-      <span class="ic">TN</span>
-      <div><h2>Tabela nutricional (avulsa)</h2><p>Cálculo da tabela com a calculadora (RDC 429 e IN 75), dupla checagem e memória de cálculo.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_gestao" href="/demandas.html#gestao" aria-label="Gestão dos processos" hidden>
-      <span class="ic">GE</span>
-      <div><h2>Gestão dos processos</h2><p>Painel do gestor: prazos vencidos, cartões parados, carga por pessoa e fechamento comercial.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
-    <a class="proc" id="dem_suplementos" href="/demandas.html#suplementos" aria-label="Suplementos (notificação na Anvisa)">
-      <span class="ic">SU</span>
-      <div><h2>Suplementos (notificação na Anvisa)</h2><p>Formulação por cápsula, memorial de cálculo, ordem de produção, documentos de estabilidade e protocolo no Solicita da Anvisa.</p></div>
-      <span class="sel o">Abrir</span>
-    </a>
+  <div class="topo">
+    <div><h1>Processos de negócios</h1><p class="sub">Operações da Nutri Mix para os seus clientes. Escolha um processo.</p></div>
+    <label class="busca"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="busca" type="search" placeholder="Buscar processo…" aria-label="Buscar processo" autocomplete="off"></label>
   </div>
-  <p class="vazio">Novos processos serão adicionados aqui, cada um com a sua tela e o seu acompanhamento.</p>
+  <div id="grupos"></div>
+  <p class="vazio" id="semResultado" hidden>Nenhum processo encontrado para esta busca.</p>
 </main>
 <script src="/auth.js"></script>
 <script>
+// grupo → processos (area = área de acesso do usuário; null = só administrador)
+const GRUPOS = [
+  { id: 'g1', nome: 'Clientes e visitas', itens: [
+    ['bk', '/bk.html', 'BK', 'BK — Licença e Responsável Técnico', 'Unidades Burger King: quem precisa de nutricionista RT, documentação, licença, previsão de virada do RT, visitas e pendências.'],
+    ['cronograma', '/cronograma.html', 'CR', 'Cronograma — Assessoria recorrente / RT', 'Agenda semanal das consultoras: quem visita qual cliente, em que dia e por quanto tempo, com feriados e funil do Bitrix24.'],
+    ['clientes', '/clientes.html', 'CL', 'Carteira de clientes', 'Clientes ativos e inativos, tipo de serviço, vencimento dos contratos com alerta de 1 mês e e-mail marketing.'] ] },
+  { id: 'g2', nome: 'Serviços técnicos', itens: [
+    ['fichas', '/demandas.html#fichas', 'FT', 'Fichas técnicas', 'Ficha comercial e de preparo: tabelas nutricionais por embalagem, lupa, análises, versão e aprovação.'],
+    ['fichas', '/demandas.html#tabelas', 'TN', 'Tabela nutricional (avulsa)', 'Cálculo pela RDC 429 e IN 75, dupla checagem e memória de cálculo.'],
+    ['rotulagem', '/demandas.html#rotulagem', 'RN', 'Rotulagem nutricional', 'Do cálculo ao rótulo aprovado, com dupla checagem de duas pessoas e histórico.'],
+    ['suplementos', '/demandas.html#suplementos', 'SU', 'Suplementos (Anvisa)', 'Formulação por cápsula, memorial de cálculo, ordem de produção, estabilidade e protocolo no Solicita.'],
+    ['manuais', '/demandas.html#manuais', 'MB', 'Manuais de boas práticas e POPs', 'Elaboração por cliente, com prazo, revisão técnica e pastas ligadas.'] ] },
+  { id: 'g3', nome: 'Fiscalização e solicitações', itens: [
+    ['multas', '/demandas.html#multas', 'FD', 'Fiscalizações e defesas de multa', 'Cada auto de infração com prazo da defesa, checklist e alerta ao responsável antes de vencer.'],
+    ['solicitacoes', '/demandas.html#solicitacoes', 'SO', 'Solicitações (e-mail e formulários)', 'Pedidos das unidades chegam por e-mail, são ligados ao BKN e viram cartão no funil.'] ] },
+  { id: 'g4', nome: 'Gestão', itens: [
+    [null, '/demandas.html#gestao', 'GE', 'Gestão dos processos', 'Painel do gestor: prazos vencidos, cartões parados, carga por pessoa e fechamento comercial.'] ] }
+];
+let VISIVEIS = [];
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), norm = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function pinta(q = '') {
+  const f = norm(q.trim()); let total = 0;
+  document.getElementById('grupos').innerHTML = VISIVEIS.map(g => { const l = g.itens.filter(x => !f || norm(x[3] + ' ' + x[4]).includes(f)); total += l.length; if (!l.length) return '';
+    return `<section class="grupo ${g.id}"><div class="gt"><h2>${esc(g.nome)}</h2><span>${l.length} ${l.length === 1 ? 'processo' : 'processos'}</span></div><div class="grade">${l.map(x => `<a class="proc" href="${x[1]}" title="${esc(x[4])}" aria-label="Abrir ${esc(x[3])}"><div class="cab"><span class="ic">${x[2]}</span><h3>${esc(x[3])}</h3><span class="seta">→</span></div><p>${esc(x[4])}</p></a>`).join('')}</div></section>`; }).join('');
+  document.getElementById('semResultado').hidden = total > 0;
+}
 (async () => {
   if (!NM.token) return NM.paraLogin();
   try { const r = await nmFetch('/api/auth/me'), j = await r.json().catch(() => ({})); if (!r.ok) throw 0; if (j.usuario.trocarSenha) { location.href = '/'; return; }
-    const AR = j.usuario.areas || []; for (const [id, a] of [['bk', 'bk'], ['cron', 'cronograma'], ['car', 'clientes'], ['dem_multas', 'multas'], ['dem_rotulagem', 'rotulagem'], ['dem_manuais', 'manuais'], ['dem_solicitacoes', 'solicitacoes'], ['dem_suplementos', 'suplementos'], ['dem_fichas', 'fichas'], ['dem_tabelas', 'fichas']]) { const e = document.getElementById(id); if (e && !AR.includes(a)) e.hidden = true; }
-    if (j.usuario.perfil === 'admin') document.getElementById('dem_gestao').hidden = false;
+    const AR = j.usuario.areas || [], admin = j.usuario.perfil === 'admin';
+    VISIVEIS = GRUPOS.map(g => ({ ...g, itens: g.itens.filter(x => x[0] === null ? admin : AR.includes(x[0])) })).filter(g => g.itens.length);
+    pinta(); document.getElementById('busca').oninput = e => pinta(e.target.value);
     document.getElementById('user').innerHTML = '<strong></strong> · ' + j.usuario.perfilNome; document.querySelector('#user strong').textContent = j.usuario.nome; document.getElementById('conteudo').hidden = false;
   } catch { NM.paraLogin(); }
 })();
