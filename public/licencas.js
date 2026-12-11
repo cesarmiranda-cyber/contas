@@ -88,7 +88,8 @@
       <div id="lcProds"></div><button type="button" class="btn sm" id="lcAddProd">+ Adicionar produto</button>
       <div class="lctot" id="lcTot"></div><div class="mini" id="lcPreco" style="margin-top:6px"></div></div>
     <div class="lcgrp"><b>Pagamos ao Bitrix24 (Manda4)</b><div class="r2"><div><label>Pago em (vazio = ainda não pagou)</label><input id="lcPagoEm" type="date"></div><div class="mini" style="align-self:end">O valor pago é a soma do campo "Manda4 paga" de cada produto. Gera um título no Contas a pagar com a ficha completa do cliente.</div></div></div>
-    <div class="lcgrp"><b>Cobramos do cliente</b><div class="r2"><div><label>Parcelas (sobre o total dos produtos)</label><input id="lcParc" type="number" min="1" max="60" value="1"></div><div><label>Forma de pagamento</label><select id="lcForma">${opt(FORMAS)}</select></div></div>
+    <div class="lcgrp"><b>Cobramos do cliente</b><div class="r2"><div><label id="lcParcLbl">Parcelas (sobre o total dos produtos)</label><input id="lcParc" type="number" min="1" max="60" value="1"></div><div><label>Forma de pagamento</label><select id="lcForma">${opt(FORMAS)}</select></div></div>
+      <label id="lcCcWrap" style="display:none;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" id="lcCc" style="width:auto;flex:none;margin-top:3px"> <span><b>Cartão parcelado: o cliente informa o cartão uma vez e paga em N vezes</b> (uma cobrança no Asaas com parcelamento, repassada mês a mês). Desmarcado: uma cobrança por mês, e o cliente informa o cartão a cada mês.</span></label>
       <div class="r2"><div><label>Vencimento da 1ª parcela</label><input id="lcPV" type="date"></div><label style="display:flex;gap:8px;align-items:center;align-self:end;margin:0"><input type="checkbox" id="lcAuto" style="width:auto;flex:none"> Gerar as cobranças no Asaas automaticamente ao salvar</label></div>
       <div class="mini">Três jeitos de ter o recebimento: <b>gerar agora</b> (marque acima ou use o menu ⋯), <b>lançar parcelas à mão</b> (valor e data de cada uma, com ou sem Asaas) ou <b>vincular cobranças que já existem no Asaas</b> — tudo no menu ⋯ da licença. O status (pago, atrasado) volta para a licença e para o card.</div></div>
     ${comHtml('lcCom')}<label>Observações</label><textarea id="lcObs"></textarea><div class="res" id="lcRes"></div></div>
@@ -178,12 +179,18 @@
   let LC_DEAL;   // undefined = não mexe no vínculo; número = vincular a este card; '' = desvincular
   const cardAtual = l => { const el = $('#lcCardAtual'); const id = LC_DEAL === undefined ? l?.dealId : LC_DEAL; el.innerHTML = id ? `Vinculada ao card <b>#${id}</b> ${l && l.dealId == id ? '' : '(ao salvar)'} <button type="button" class="btn sm" id="lcCardDes">Desvincular</button>` : 'Nenhum card vinculado.'; const b = $('#lcCardDes'); if (b) b.onclick = () => { LC_DEAL = ''; $('#lcCardRes').innerHTML = ''; cardAtual(lcAtual); }; };
   let lcAtual = null;
+  // Cartão: mostra a opção de parcelar no cartão e deixa claro que "Parcelas" = nº de vezes.
+  function cartaoUi() {
+    const cc = $('#lcForma').value === 'CREDIT_CARD'; $('#lcCcWrap').style.display = cc ? 'flex' : 'none';
+    $('#lcParcLbl').textContent = cc ? 'Nº de parcelas no cartão' : 'Parcelas (sobre o total dos produtos)';
+  }
+  document.addEventListener('change', e => { if (e.target && e.target.id === 'lcForma') { cartaoUi(); if ($('#lcForma').value === 'CREDIT_CARD') $('#lcCc').checked = +$('#lcParc').value > 1 || $('#lcCc').checked; } });
   function abrirLic(l) {
     LC_DEAL = undefined; lcAtual = l; $('#lcCardQ').value = ''; $('#lcCardRes').innerHTML = ''; cardAtual(l);
     lcId = l ? l.id : null; $('#lcTit').textContent = l ? 'Editar licença' : 'Nova licença'; res('lcRes', '');
     $('#lcPreco').textContent = ''; $('#lcProds').innerHTML = ''; (l?.produtos?.length ? l.produtos : [{ planoId: '', periodo: 'mensal', produto: '', vencimento: '', valor: '', custo: '' }]).forEach(p => prodRow(p)); totais();
     setCli('lc', l?.cliente); $('#lcPagoEm').value = l?.pagoBitrixEm || ''; $('#lcAuto').checked = !!l?.autoCobranca;
-    $('#lcParc').value = l?.parcelas || 1; $('#lcPV').value = l?.primeiroVenc || ''; $('#lcForma').value = l?.forma || 'UNDEFINED'; $('#lcObs').value = l?.obs || '';
+    $('#lcParc').value = l?.parcelas || 1; $('#lcPV').value = l?.primeiroVenc || ''; $('#lcForma').value = l?.forma || 'UNDEFINED'; $('#lcCc').checked = !!l?.cartaoParcelado; cartaoUi(); $('#lcObs').value = l?.obs || '';
     setCom('lcCom', l?.comissoes); totais(); $('#dLic').showModal();
   }
   async function buscarCardsUi() {
@@ -201,7 +208,7 @@
   $('#lcNova').onclick = async () => { if (!PARC.length) await carregar(); abrirLic(null); };
   $('#lcRef').onclick = window.loadLic; $('#lcCancel').onclick = () => $('#dLic').close();
   $('#lcOk').onclick = async e => {
-    e.preventDefault(); const btn = e.currentTarget; const b = { background: true, cliente: getCli('lc'), produtos: getProds(), autoCobranca: $('#lcAuto').checked, pagoBitrixEm: val('lcPagoEm'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
+    e.preventDefault(); const btn = e.currentTarget; const b = { background: true, cliente: getCli('lc'), produtos: getProds(), autoCobranca: $('#lcAuto').checked, cartaoParcelado: $('#lcCc').checked, pagoBitrixEm: val('lcPagoEm'), parcelas: val('lcParc'), primeiroVenc: val('lcPV'), forma: val('lcForma'), obs: val('lcObs'), comissoes: getCom('lcCom'), ...(LC_DEAL !== undefined ? { dealId: LC_DEAL } : {}) };
     busy(btn, true, 'Salvando…'); res('lcRes', 'Salvando…', true);
     try { const r = await api(lcId ? 'PUT' : 'POST', '/api/lic/licencas' + (lcId ? '/' + lcId : ''), b); $('#dLic').close(); toast(r.enviando ? 'Licença salva. Enviando ao Bitrix24 (empresa, contato, card) e gerando as cobranças em segundo plano…' : r.avisoSync ? 'Licença salva, mas o card não foi atualizado: ' + r.avisoSync : 'Licença salva'); window.loadLic(); } catch (x) { err('lcRes')(x); toast(x.message); } finally { busy(btn, false); }
   };

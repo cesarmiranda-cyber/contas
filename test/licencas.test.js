@@ -369,3 +369,14 @@ test('ao salvar gera sozinho: título a receber (manual sem Asaas), pagamento ao
   assert.ok(r.lanc.cobranca.length >= 1, 'a receber'); assert.equal(r.lanc.bitrix.length, 1, 'a pagar Bitrix24'); assert.equal(r.lanc.comissoes.length, 1, 'split');
   const e = await w.lic.editarLicenca(r.id, { obs: 'x' }); assert.equal(e.lanc.cobranca.length, r.lanc.cobranca.length, 'sem duplicar ao editar');
 });
+
+test('cartão parcelado: uma cobrança no Asaas em N vezes; os N títulos recebem as N parcelas do Asaas', async () => {
+  const w = await pronto();
+  const l = await w.lic.criarLicenca({ ...lic, autoTitulos: false, forma: 'CREDIT_CARD', cartaoParcelado: true, parcelas: 3 });
+  const g = await w.lic.gerarCobranca(l.id); assert.equal(g.ids.length, 3);
+  const ds = w.deals.filter(d => d.UF_CRM_CR_LIC === 'licenca:' + l.id); assert.ok(ds.every(d => /^cc_/.test(d.UF_CRM_CR_GRUPO)), 'grupo cartão');
+  const deal = await w.svc.dealsCached(0); const c = deal.find(x => x.id === Number(g.ids[1]));
+  await w.svc.createCharge(c);
+  assert.equal(w.created.length, 1, 'uma única cobrança'); assert.equal(w.created[0].installmentCount, 3); assert.equal(w.created[0].billingType, 'CREDIT_CARD');
+  const ids = w.deals.filter(d => d.UF_CRM_CR_LIC === 'licenca:' + l.id).map(d => d.UF_CRM_CR_ASAAS_ID); assert.equal(new Set(ids).size, 3); assert.ok(ids.every(Boolean));
+});
