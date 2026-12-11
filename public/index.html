@@ -52,6 +52,8 @@ main.hub{max-width:1080px}
 .card:hover{transform:translateY(-3px);border-color:var(--brand)}
 .card .topo{display:flex;align-items:center;justify-content:space-between}
 .card .ic{display:grid;place-items:center;width:54px;height:54px;border-radius:14px;color:#fff;background:linear-gradient(135deg,var(--h1),var(--h2))}
+#tileContas{--h1:#0b5d4b;--h2:#13896f}#tileContas:hover{border-color:#13896f}#tileContas .seta{background:color-mix(in srgb,#13896f 16%,transparent);color:#13896f}
+@media(prefers-color-scheme:dark){#tileContas{--h1:#0f6b56;--h2:#1aa386}#tileContas .seta{color:#4fd1b0}}
 .card .ic svg{width:28px;height:28px;stroke:#fff;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .card .seta{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--brandbg);color:var(--brand);font-weight:700;transition:transform .15s}
 .card:hover .seta{transform:translateX(3px)}
@@ -134,11 +136,10 @@ footer{padding:16px;text-align:center;color:var(--mut);font-size:12.5px}
   </header>
   <main class="hub">
     <section class="hero">
-      <div><p class="data" id="hoje"></p><h1 id="ola">Olá</h1><p class="sub">Escolha uma área para começar ou vá direto ao processo que você usa todo dia.</p></div>
-      <div class="stats" id="stats" hidden><div class="stat"><small>A receber</small><b id="stRec">—</b></div><div class="stat"><small>A pagar</small><b id="stPag">—</b></div></div>
+      <div><p class="data" id="hoje"></p><h1 id="ola">Olá</h1><p class="sub">Escolha uma área para começar.</p></div>
     </section>
     <p class="faixa" id="faixaDemo" hidden>Modo demonstração ativo: os dados de Contas são fictícios.</p>
-    <h2 class="secao">Áreas</h2>
+    <h2 class="secao">Escolha uma área</h2>
     <div class="grande">
       <a class="card" id="tileContas" href="/financeiro.html" aria-label="Abrir Contas">
         <div class="topo"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v9H5a2 2 0 01-2-2z"/><path d="M3 7l12-3v3M16 13h2"/></svg></span><span class="seta">→</span></div>
@@ -153,7 +154,6 @@ footer{padding:16px;text-align:center;color:var(--mut);font-size:12.5px}
         <div class="chips"><span class="chip" id="resumoProc">Processos</span></div>
       </a>
     </div>
-    <div id="blocoRapido" hidden><h2 class="secao">Acesso rápido</h2><div class="rapido" id="rapido"></div></div>
   </main>
   <footer>Nutrimix · Assessoria e consultoria nutricional</footer>
 </div>
@@ -183,14 +183,11 @@ async function entrou(u) {
   mostra('#vHub');
   $('#trocar').hidden = !!u.porBitrix;   // quem entra pelo Bitrix24 não tem senha própria
   $('#tileContas').hidden = !AR.includes('contas');
-  // acesso rápido: só o que o usuário pode abrir
-  const RAP = [['bk', '/bk.html', 'BK', 'BK — Licença e RT', 'Unidades, documentos, plano de ação'], ['cronograma', '/cronograma.html', 'CR', 'Cronograma de visitas', 'Agenda semanal das consultoras'], ['clientes', '/clientes.html', 'CL', 'Carteira de clientes', 'Contratos, serviços e marketing'], ['fichas', '/demandas.html#fichas', 'FT', 'Fichas técnicas', 'Comercial e de preparo'], ['fichas', '/demandas.html#tabelas', 'TN', 'Tabela nutricional', 'Cálculo pela RDC 429 e IN 75'], ['rotulagem', '/demandas.html#rotulagem', 'RN', 'Rotulagem nutricional', 'Do cálculo ao rótulo aprovado'], ['suplementos', '/demandas.html#suplementos', 'SU', 'Suplementos', 'Notificação na Anvisa'], ['manuais', '/demandas.html#manuais', 'MB', 'Manuais e POPs', 'Boas práticas por cliente'], ['multas', '/demandas.html#multas', 'FD', 'Fiscalizações e defesas', 'Prazos de defesa de multa'], ['solicitacoes', '/demandas.html#solicitacoes', 'SO', 'Solicitações', 'E-mail e formulários']].filter(x => AR.includes(x[0]));
-  if (u.perfil === 'admin') RAP.push(['gestao', '/demandas.html#gestao', 'GE', 'Gestão dos processos', 'Prazos, parados e carga por pessoa']);
-  $('#rapido').innerHTML = RAP.map((x, i) => `<a class="qk" href="${x[1]}"><span class="sig t${i % 8 + 1}">${x[2]}</span><span><b>${x[3]}</b><small>${x[4]}</small></span></a>`).join(''); $('#blocoRapido').hidden = !RAP.length;
-  $('#resumoProc').textContent = RAP.length === 1 ? '1 processo disponível' : `${RAP.length} processos disponíveis`; $('#tileProcessos').hidden = !RAP.length;
+  const nProc = ['bk', 'cronograma', 'clientes', 'fichas', 'fichas', 'rotulagem', 'suplementos', 'manuais', 'multas', 'solicitacoes'].filter(a => AR.includes(a)).length + (u.perfil === 'admin' ? 1 : 0);   // a mesma contagem da página de Processos
+  $('#resumoProc').textContent = nProc === 1 ? '1 processo disponível' : `${nProc} processos disponíveis`; $('#tileProcessos').hidden = !nProc;
   if (!AR.includes('contas')) return;
   try { const b = await nmJson('GET', '/api/fin/bootstrap', null, { semRedirect: true }); $('#faixaDemo').hidden = !b.demo; } catch { /* sem dado */ }
-  try { const r = await nmJson('GET', '/api/fin/resumo?empresa=todas', null, { semRedirect: true }); $('#stRec').textContent = brk(r.aReceber); $('#stPag').textContent = brk(r.aPagar); $('#stats').hidden = false; $('#tileContas .chips').innerHTML = `<span class="chip ok">A receber ${brk(r.aReceber)}</span><span class="chip ruim">A pagar ${brk(r.aPagar)}</span>`; } catch { /* mantém o texto padrão */ }
+  try { const r = await nmJson('GET', '/api/fin/resumo?empresa=todas', null, { semRedirect: true }); $('#tileContas .chips').innerHTML = `<span class="chip ok">A receber ${brk(r.aReceber)}</span><span class="chip ruim">A pagar ${brk(r.aPagar)}</span>`; } catch { /* mantém o texto padrão */ }
 }
 const bxErro = t => { $('#eBx').textContent = t; $('#eBx').hidden = !t; };
 $('#fBx').onsubmit = async e => {
