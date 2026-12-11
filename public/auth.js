@@ -14,7 +14,7 @@ async function nmFetch(url, o = {}) {
   return r;
 }
 async function nmJson(m, u, b, { semRedirect } = {}) {
-  const r = await nmFetch(u, { method: m, body: b }), j = await r.json().catch(() => ({}));
+  const r = await nmFetch(u, { method: m, body: b === null ? undefined : b }), j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.auth && !semRedirect) { NM.paraLogin(); throw new Error('Sessão expirada. Faça login novamente.'); }
   if (r.status === 403 && j.trocarSenha && !semRedirect) { location.href = '/'; throw new Error('Defina uma nova senha.'); }
   const bruto = String((j.error && typeof j.error === 'object' ? (j.error.message || '') : j.error) || j.message || '');
