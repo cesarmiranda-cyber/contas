@@ -1,0 +1,7 @@
+{
+  "portal": "dexsata.bitrix24.com.br",
+  "funis": { "Indicações": 17, "Trabalhista": 21, "Diligências da parceira": 23, "Publicações": 15, "Chamados": 25, "Faturas": 29, "Despesas": 31 },
+  "drive": { "armazenamento": 3, "DEXSATA": 35, "Clientes": 37, "Acervo": 39, "Materiais do portal": 41, "Jurisprudências": 43, "Modelos de peça": 45 },
+  "camposReaproveitados": { "empresaCnpj": "UF_CRM_CNPJ", "contatoCpf": "UF_CRM_HUB_CPF" },
+  "tipoEmpresaParceira": "PARTNER"
+}
