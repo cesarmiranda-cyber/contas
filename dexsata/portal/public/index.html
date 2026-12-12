@@ -434,6 +434,8 @@ document.addEventListener('change', async (ev) => {
 window.addEventListener('hashchange', () => { if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9)); rota(); });
 
 async function iniciar() {
+  // Aberto por dentro do Bitrix24 (em moldura): nada de login nem de dados aqui, só o atalho para a aba própria.
+  if (window.top !== window.self) { $('#raiz').innerHTML = `<div id="login"><div class="cx" style="text-align:center"><div style="font-weight:800;letter-spacing:.06em;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div><p>O portal das empresas parceiras abre em uma aba própria, com login separado do Bitrix24.</p><a class="bt p" href="${esc(location.origin)}/" target="_blank" rel="noopener">Abrir o Portal do Parceiro</a><p class="mt pq" style="margin:14px 0 0">Endereço para enviar às parceiras:<br><b>${esc(location.origin)}</b></p></div></div>`; return; }
   if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9));
   try { const r = await fetch('/api/eu', { credentials: 'same-origin' }); if (!r.ok) return telaEntrar(r.status === 403 ? (await r.json()).erro : ''); S.eu = await r.json(); S.op = await api('/api/opcoes'); }
   catch { return telaEntrar('Não foi possível falar com o servidor. Tente de novo em instantes.'); }
