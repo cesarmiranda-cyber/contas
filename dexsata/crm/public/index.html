@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRM DEXSATA</title>
+<link rel="icon" href="/_gw/icon">
+<style>
+  :root { --azul:#2066b0; --azul-claro:#e8f1fb; --texto:#333a45; --suave:#6b7685; --borda:#dfe3e8; --fundo:#f5f7f8; --ok:#3a9f3a; --alerta:#d9822b; --erro:#d0473e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 "Open Sans","Helvetica Neue",Arial,sans-serif; color:var(--texto); background:var(--fundo); }
+  header { background:#fff; border-bottom:1px solid var(--borda); padding:12px 20px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .quem { margin-left:auto; color:var(--suave); font-size:13px; text-align:right; }
+  nav { background:#fff; border-bottom:1px solid var(--borda); padding:0 12px; display:flex; gap:2px; overflow-x:auto; }
+  nav button { border:0; background:none; padding:11px 14px; font:inherit; color:var(--suave); cursor:pointer; border-bottom:2px solid transparent; white-space:nowrap; }
+  nav button.ativo { color:var(--azul); border-bottom-color:var(--azul); font-weight:600; }
+  main { padding:20px; max-width:1100px; margin:0 auto; }
+  .cartao { background:#fff; border:1px solid var(--borda); border-radius:8px; padding:18px; margin-bottom:16px; }
+  .cartao h2 { margin:0 0 4px; font-size:16px; }
+  .cartao p.sub { margin:0 0 14px; color:var(--suave); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--borda); vertical-align:top; }
+  th { font-size:12px; color:var(--suave); font-weight:600; text-transform:uppercase; letter-spacing:.03em; }
+  .rolagem { overflow-x:auto; }
+  input, select { font:inherit; padding:8px 10px; border:1px solid var(--borda); border-radius:6px; background:#fff; color:var(--texto); min-width:0; }
+  button.acao { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--azul); background:var(--azul); color:#fff; cursor:pointer; }
+  button.acao.sec { background:#fff; color:var(--azul); }
+  button.acao:disabled { opacity:.5; cursor:default; }
+  .linha { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .selo { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .selo.ok { background:#e6f4e6; color:var(--ok); } .selo.falta { background:#fdf0e1; color:var(--alerta); } .selo.off { background:#f0f1f3; color:var(--suave); }
+  .aviso { padding:10px 12px; border-radius:6px; background:#fdf0e1; color:#8a5312; margin-bottom:12px; }
+  .aviso.erro { background:#fbe9e7; color:#9b2d25; }
+  .grade { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+  .dado b { display:block; font-size:12px; color:var(--suave); font-weight:600; }
+  .vazio { color:var(--suave); padding:8px 0; }
+  details summary { cursor:pointer; color:var(--azul); }
+  ul.etapas { margin:6px 0 0; padding-left:18px; color:var(--suave); }
+</style>
+</head>
+<body>
+<header>
+  <h1>CRM DEXSATA</h1>
+  <div class="quem" id="quem"></div>
+</header>
+<nav id="menu"></nav>
+<main id="tela"><p class="vazio">Carregando…</p></main>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs, ...filhos) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const f of filhos.flat()) if (f != null && f !== false) e.append(f.nodeType ? f : document.createTextNode(String(f)));
+  return e;
+};
+async function api(caminho, corpo) {
+  const r = await fetch(caminho, corpo ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) } : {});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || 'Não foi possível concluir.');
+  return d;
+}
+const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const erroBox = (e) => el('div', { class: 'aviso erro' }, e.message || String(e));
+const cartao = (titulo, sub, ...filhos) => el('div', { class: 'cartao' }, el('h2', {}, titulo), sub && el('p', { class: 'sub' }, sub), ...filhos);
+let eu = null;
+
+const telas = {
+  inicio: { nome: 'Início', async abrir(t) {
+    t.append(cartao(`Olá, ${eu.nome}`, `Perfil: ${eu.perfilNome}${eu.admin ? ' · administrador do Bitrix24' : ''}`,
+      el('div', { class: 'rolagem' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Módulo'), el('th', {}, 'Seu acesso'))),
+        el('tbody', {}, eu.modulos.map((m) => el('tr', {}, el('td', {}, m.nome), el('td', {}, { total: 'Total', ver: 'Consulta', editar: 'Edição', proprios: 'Somente os seus' }[m.nivel] || m.nivel))))))));
+    t.append(cartao('Situação desta versão', null,
+      el('p', {}, 'Esta é a base do CRM: acesso pelo Bitrix24, perfis, auditoria, conferência dos funis e consultas de CNPJ e CEP. As telas de indicações, prazos, financeiro e trabalhista entram nas próximas entregas.')));
+  } },
+
+  consultas: { nome: 'CNPJ e CEP', async abrir(t) {
+    const saida = el('div', {});
+    const cnpj = el('input', { placeholder: 'CNPJ', inputmode: 'numeric', maxlength: '18' });
+    const cep = el('input', { placeholder: 'CEP', inputmode: 'numeric', maxlength: '9' });
+    const dado = (r, v) => v ? el('div', { class: 'dado' }, el('b', {}, r), v) : null;
+    const buscar = async (tipo, campo) => {
+      saida.replaceChildren(el('p', { class: 'vazio' }, 'Consultando…'));
+      try {
+        const d = await api(`/api/${tipo}?n=${encodeURIComponent(campo.value)}`);
+        if (tipo === 'cep') return saida.replaceChildren(el('div', { class: 'grade' }, dado('CEP', d.cep), dado('Logradouro', d.logradouro), dado('Bairro', d.bairro), dado('Cidade', `${d.cidade} / ${d.uf}`)));
+        const e = d.endereco;
+        saida.replaceChildren(
+          el('div', { class: 'grade' }, dado('Razão social', d.razaoSocial), dado('Nome fantasia', d.fantasia), dado('Situação', d.situacao), dado('Abertura', d.abertura),
+            dado('Atividade principal', d.atividade), dado('Porte', d.porte), dado('Natureza jurídica', d.natureza), dado('E-mail', d.email), dado('Telefone', d.telefone),
+            dado('Endereço', [e.logradouro, e.numero, e.complemento].filter(Boolean).join(', ')), dado('Bairro', e.bairro), dado('Cidade', `${e.cidade} / ${e.uf}`), dado('CEP', e.cep)),
+          d.socios.length ? el('div', { style: 'margin-top:14px' }, el('b', {}, 'Sócios'), el('ul', { class: 'etapas' }, d.socios.map((s) => el('li', {}, `${s.nome} — ${s.qualificacao}`)))) : null);
+      } catch (e) { saida.replaceChildren(erroBox(e)); }
+    };
+    t.append(cartao('Consulta de CNPJ e CEP', 'Dados públicos da Receita Federal e dos Correios, pela BrasilAPI.',
+      el('div', { class: 'linha', style: 'margin-bottom:14px' }, cnpj, el('button', { class: 'acao', onclick: () => buscar('cnpj', cnpj) }, 'Buscar CNPJ'),
+        cep, el('button', { class: 'acao sec', onclick: () => buscar('cep', cep) }, 'Buscar CEP')), saida));
+  } },
+
+  estrutura: { nome: 'Estrutura no Bitrix24', async abrir(t) {
+    const d = await api('/api/estrutura');
+    const tipo = { A: 'em andamento', G: 'ganho', P: 'perda' };
+    const linhas = d.funis.map((f) => el('tr', {},
+      el('td', {}, f.nome), el('td', {}, f.grupo),
+      el('td', {}, el('span', { class: `selo ${f.existe ? 'ok' : 'falta'}` }, f.existe ? 'Existe' : 'Falta criar')),
+      el('td', {}, el('details', {}, el('summary', {}, `${f.etapas.length} etapas`),
+        el('ul', { class: 'etapas' }, f.etapas.map((e) => el('li', {}, `${e.nome} (${tipo[e.tipo]})`)))))));
+    const tabela = el('div', { class: 'rolagem' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Funil'), el('th', {}, 'Grupo'), el('th', {}, 'Situação'), el('th', {}, 'Etapas previstas'))),
+      el('tbody', {}, linhas)));
+    const outros = d.outros.map((o) => o.nome || ('nº ' + o.id)).join(', ');
+    t.append(cartao('Funis do CRM', `${d.total - d.faltam} de ${d.total} funis do projeto já existem no Bitrix24.`,
+      d.faltam ? el('div', { class: 'aviso' }, `Faltam ${d.faltam} funis. Eles precisam existir, com estes nomes, antes das telas de operação.`) : null,
+      tabela,
+      outros ? el('p', { class: 'sub', style: 'margin-top:12px' }, `Outros funis existentes no Bitrix24: ${outros}.`) : null));
+  } },
+
+  colaboradores: { nome: 'Colaboradores e perfis', gestao: true, async abrir(t) {
+    const [d, perfis] = await Promise.all([api('/api/colaboradores'), api('/api/perfis')]);
+    const usuario = el('select', {}, el('option', { value: '' }, 'Usuário do Bitrix24…'), d.bitrix.map((b) => el('option', { value: b.id }, b.cargo ? `${b.nome} — ${b.cargo}` : b.nome)));
+    const perfil = el('select', {}, perfis.map((p) => el('option', { value: p.id }, p.nome)));
+    const salvar = async (id, nome, pf) => { try { await api('/api/colaboradores', { id, nome, perfil: pf }); abrir('colaboradores'); } catch (e) { alert(e.message); } };
+    t.append(cartao('Liberar acesso', 'Só entra no CRM quem tiver um perfil aqui. Administradores do Bitrix24 entram como diretoria.',
+      d.aviso ? el('div', { class: 'aviso' }, d.aviso) : null,
+      el('div', { class: 'linha' }, usuario, perfil, el('button', { class: 'acao', onclick: () => {
+        const b = d.bitrix.find((x) => x.id === usuario.value); if (!b) return alert('Escolha o usuário.'); salvar(b.id, b.nome, perfil.value);
+      } }, 'Conceder perfil'))));
+    t.append(cartao('Quem tem acesso', null, d.locais.length ? el('div', { class: 'rolagem' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Colaborador'), el('th', {}, 'Perfil'), el('th', {}, 'Situação'), el('th', {}, ''))),
+      el('tbody', {}, d.locais.map((c) => el('tr', {}, el('td', {}, c.nome), el('td', {}, c.perfilNome),
+        el('td', {}, el('span', { class: `selo ${c.ativo ? 'ok' : 'off'}` }, c.ativo ? 'Ativo' : 'Bloqueado')),
+        el('td', {}, c.ativo ? el('button', { class: 'acao sec', onclick: async () => { if (!confirm(`Bloquear o acesso de ${c.nome}?`)) return; try { await api('/api/colaboradores/bloquear', { id: c.id }); abrir('colaboradores'); } catch (e) { alert(e.message); } } }, 'Bloquear')
+          : el('button', { class: 'acao sec', onclick: () => salvar(c.id, c.nome, c.perfil) }, 'Reativar'))))))) : el('p', { class: 'vazio' }, 'Nenhum perfil concedido ainda.')));
+  } },
+
+  auditoria: { nome: 'Auditoria', gestao: true, async abrir(t) {
+    const d = await api('/api/auditoria');
+    const nomes = { 'perfil.concedido': 'Perfil concedido', 'perfil.alterado': 'Perfil alterado', 'perfil.bloqueado': 'Acesso bloqueado' };
+    t.append(cartao('Auditoria', 'Registro permanente: não pode ser alterado nem apagado.', d.length ? el('div', { class: 'rolagem' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Quando'), el('th', {}, 'Quem'), el('th', {}, 'Ação'), el('th', {}, 'Detalhe'))),
+      el('tbody', {}, d.map((a) => { let x = {}; try { x = JSON.parse(a.detalhe || '{}'); } catch {} return el('tr', {}, el('td', {}, dataHora(a.quando)), el('td', {}, a.quem), el('td', {}, nomes[a.acao] || a.acao), el('td', {}, x.nome || a.alvo || '')); })))) : el('p', { class: 'vazio' }, 'Nada registrado ainda.')));
+  } },
+};
+
+async function abrir(id) {
+  for (const b of $('#menu').children) b.classList.toggle('ativo', b.dataset.id === id);
+  const t = $('#tela'); t.replaceChildren(el('p', { class: 'vazio' }, 'Carregando…'));
+  const novo = document.createDocumentFragment();
+  try { await telas[id].abrir(novo); t.replaceChildren(novo); } catch (e) { t.replaceChildren(erroBox(e)); }
+}
+
+(async () => {
+  try { eu = await api('/api/eu'); } catch (e) { $('#tela').replaceChildren(erroBox(e)); return; }
+  $('#quem').textContent = `${eu.nome}${eu.perfilNome ? ' · ' + eu.perfilNome : ''}`;
+  if (!eu.perfil) { $('#tela').replaceChildren(el('div', { class: 'cartao' }, el('h2', {}, 'Sem acesso'), el('p', {}, 'Seu usuário ainda não tem perfil no CRM DEXSATA. Peça à diretoria para liberar seu acesso.'))); return; }
+  for (const [id, tela] of Object.entries(telas)) {
+    if (tela.gestao && !eu.gestao) continue;
+    $('#menu').append(el('button', { 'data-id': id, onclick: () => abrir(id) }, tela.nome));
+  }
+  abrir('inicio');
+})();
+</script>
+</body>
+</html>
