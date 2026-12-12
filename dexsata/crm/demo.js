@@ -4,23 +4,45 @@
 // relativas a hoje. Nada aqui fala com o Bitrix24 de verdade. Sem Math.random: gerador com semente fixa (mesmos dados a cada criação).
 //
 // ============================== ELENCO ==============================
-// PERSONAS (usuários do Bitrix24 e colaboradores do CRM)
-//   901 Diretoria (diretor) · 902 Carlos Mendes (coord_tecnico) · 903 Patrícia Rocha (coord_adm) · 904 Setor financeiro (financeiro)
-//   905 Dra. Beatriz Lopes (advogado — a das páginas 11 a 13) · 906 Lúcia Andrade (comercial) · 907 Dra. Renata Moura (advogado, trabalhista)
-//   908 Dr. André Melo · 909 Dra. Juliana Reis · 910 Dr. Rodrigo Pires (advogados)
-// PARCEIRAS (nome → código)
-//   Revisa Mais Consultoria (RM) · Crédito Justo Assessoria (CJ, em mora) · Agro Direito Consultoria (AD, termos vencendo)
-//   Ponte Revisional (PR, termos vencidos) · Nova Revisão Ltda. (NR, nunca aceitou os termos) · Bom Crédito Assessoria (BC, nova)
+// PERSONAS (usuários do Bitrix24 de mentira e colaboradores do CRM; os mesmos ids, nomes e perfis do apoio dos testes)
+//   901 Diretoria (diretor) · 902 Carlos Mendes (coord_tecnico, o supervisor das peças) · 903 Patrícia Rocha (coord_adm)
+//   904 Setor financeiro (financeiro) · 906 Lúcia Andrade (comercial pós-venda, dona dos follow-ups do funil trabalhista)
+// ADVOGADOS (o número é o índice de produtividade dos últimos 30 dias úteis, como na página 21)
+//   905 Dra. Beatriz Lopes — a das páginas 11 a 13: 6 prazos para hoje, 4 para amanhã, 3, 5 e 1 nos dias seguintes (1,06)
+//   907 Dra. Renata Moura — trabalhista: recebe as pastas do comercial e os acordos (1,00)
+//   908 Dr. André Melo — uma réplica devolvida para ajuste pelo supervisor (0,93)
+//   909 Dra. Juliana Reis — uma emenda em atraso, com consulta aberta ao supervisor (0,87)
+//   910 Dr. Rodrigo Pires — dois prazos em atraso e sete reagendamentos (0,71)
+// PARCEIRAS (nome, código, pacote do mês e a situação que cada uma mostra)
+//   Revisa Mais Consultoria (RM) · R$ 45.700 · em dia; a das páginas 12 e 13 (Camila Duarte envia as indicações)
+//   Crédito Justo Assessoria (CJ) · R$ 38.850 · maior volume e em mora: R$ 3.240 vencidos há 13 dias, contestados no chamado CH-0234
+//   Agro Direito Consultoria (AD) · R$ 29.700 · indicações em queda, termos de conformidade vencendo e um orçamento de R$ 1.120 vencido
+//   Ponte Revisional (PR) · R$ 20.700 · termos de conformidade vencidos desde o último dia útil; pacote do mês vencendo em breve
+//   Nova Revisão Ltda. (NR) · R$ 9.800 · indicações em queda; pagou o mês passado com atraso (multa) e teve uma fatura emitida com valor errado
+//   Bom Crédito Assessoria (BC) · R$ 4.170 · parceira nova: seis indicações no primeiro mês, primeiro pacote (uma fatura em duplicidade
+//     foi cancelada) e o termo de conformidade da empresa ainda sem aceite
 // CASOS-VITRINE (ids em Demo.VITRINE; os nomes e os ids não mudam)
-//   Ana Carolina Prado (casoId, pág. 12 e 13) — revisão veicular contra o Banco X pela Revisa Mais, com a Dra. Beatriz; contestação
-//     apresentada, liminar deferida hoje, réplica P1 para hoje (prazoId) com a peça validada com ajuste; pediu a advogada na IA Caroline.
+//   Ana Carolina Prado (casoId, pág. 12 e 13) — revisão veicular contra o Banco X pela Revisa Mais, com a Dra. Beatriz; o banco juntou
+//     contrato divergente, a liminar saiu hoje e a réplica P1 vence hoje (prazoId), com a peça validada com ajuste; pediu a advogada à IA Caroline.
 //   Marcos Antônio Silva (casoTrabId, pág. 19) — lead do Meta Ads "Rescisão" contra a Transportes Alfa Ltda.; contrato assinado, reunião
 //     feita, documentos completos, pasta enviada hoje à Dra. Renata (ainda sem conferência: "Pendente de distribuição").
 //   Carla M. Ribeiro (casoConferenciaId, SOL-…-0981) — revisão veicular da Revisa Mais, anuência ontem, distribuída hoje à Dra. Beatriz.
 //   Otávio B. Ramos (casoUrgenteId, SOL-…-0979) — defesa em busca e apreensão da Crédito Justo, urgente, aguardando o aceite da Dra. Beatriz.
-//   João P. Lima (casoAnuenciaId, SOL-…-0986) — indicação da Crédito Justo sem anuência há 72h ("Quem são vocês?").
-//   Maria A. Souza (casoDiligenciaId) — emenda à inicial com diligência à Revisa Mais; a parceira pediu baixa (diligenciaId).
-//   Os demais nomes do PDF estão nas seções abaixo, cada um com a história que a tela dele mostra.
+//   João P. Lima (casoAnuenciaId, SOL-…-0986) — indicação da Crédito Justo sem anuência há 72h, com dois lembretes ("Quem são vocês?").
+//   Maria A. Souza (casoDiligenciaId) — empréstimo com emenda à inicial para hoje; a Revisa Mais pediu baixa da diligência depois de quatro
+//     tentativas de contato (diligenciaId). A mesma cliente tem a revisão do veículo, com a publicação pendente de hoje (publicacaoId).
+//   Edson R. Farias (casoPrecificarId) — defesa da própria Revisa Mais (danos morais), recebida hoje, aguardando o orçamento.
+//   Joana L. Mota (casoRevisaoId) — improcedência na revisão veicular; a apelação está com o supervisor (prazoRevisaoId) e há consulta aberta (consultaId).
+//   Nelson G. Batista (casoAtrasadoId) — cédula rural da Agro Direito; a impugnação aos embargos do banco está atrasada com o Dr. Rodrigo (prazoAtrasadoId).
+//   José P. Lima (casoRetornoId) — a Revisa Mais entregou hoje os documentos da emenda; falta a advogada validar (diligenciaEntregueId).
+//   Lia F. Couto (prazoAutoId) — processo parado há 61 dias: a automação criou hoje o prazo "Dar andamento".
+//   Juliana A. Neves (leadHumanoId) — lead do Google Ads "FGTS" em qualificação, que pediu para falar com uma pessoa (conversaHumanoId).
+//   Mateus A. Silva (leadContratoId) — contrato enviado ontem e ainda sem assinatura: follow-up automático "Cobrar assinatura" às 10h (followupId).
+//   Priscila R. Dias (casoAcordoId) — acordo de R$ 12.000 em 4 parcelas com a Clínica Vida; a parcela 2/4 está atrasada há 2 dias (parcelaAtrasadaId).
+//   Sérgio T. Lima (casoRepasseId) — acordo de R$ 18.000 em 6 parcelas com o Mercado Bom Preço; a 4/6 foi recebida e aguarda o repasse (parcelaRepasseId).
+//   Fora dos casos: fatura vencida da Crédito Justo (faturaVencidaId), chamado CH-0234 (chamadoId) e folha de salários agendada (despesaAgendadaId).
+// O RESTO DO ELENCO (nomes do documento e gerados, sempre os mesmos) segue a mesma regra: o mesmo cliente tem a mesma história em todas as telas.
+// O que é de um módulo só (roteiros A e B da simulação, conversas a mais das IAs) nasce na extensão dele, em crm/demo/<módulo>.js.
 // ====================================================================
 const fs = require('node:fs');
 const path = require('node:path');
@@ -417,16 +439,23 @@ function defesa(s, etapa, parceira, idade, o = {}) {
 // mov (dia), resultado, acordo: [valor, parcelas], motivo, motivoDesq, vinculo, periodo, reclamada, pedidos, resumo, comercial }
 const PASSO_LEAD = { 'Novo lead': 0, 'Em qualificação': 1, 'Desqualificado': 1, 'Contrato enviado': 2, 'Assinado · reunião': 3, 'Documentos pendentes': 4, 'Pasta com a advogada': 5,
   'Protocolada · processo ativo': 6, 'Encerrada com êxito ou acordo': 6, 'Encerrada sem êxito': 6 };
-const VINCULOS = ['Auxiliar de produção', 'Vendedora', 'Motorista', 'Operador de caixa', 'Atendente de telemarketing', 'Cozinheira', 'Vigilante', 'Auxiliar administrativo', 'Técnica de enfermagem', 'Pedreiro'];
-const RECLAMADAS = ['Indústria de Calçados Vale Ltda.', 'Lojas Ponto Certo Ltda.', 'Transportadora Rota Sul Ltda.', 'Supermercado Econômico Ltda.', 'Central de Atendimento Fale Mais Ltda.', 'Restaurante Sabor da Serra Ltda.', 'Segurança Guardião Ltda.', 'Construtora Horizonte Ltda.', 'Hospital São Lucas Ltda.', 'Metalúrgica Gaúcha Ltda.'];
+// Função (sem gênero, porque o nome do lead é sorteado) e as duas empresas do ramo; a posição casa uma lista com a outra.
+const VINCULOS = ['Auxiliar de produção', 'Atendente de loja', 'Motorista', 'Caixa de supermercado', 'Atendente de telemarketing', 'Auxiliar de cozinha', 'Vigilante', 'Servente de obras', 'Auxiliar de enfermagem', 'Auxiliar de escritório'];
+const RECLAMADAS = [['Indústria de Calçados Vale Ltda.', 'Fábrica de Móveis Araucária Ltda.'], ['Lojas Ponto Certo Ltda.', 'Comércio de Confecções Bela Vista Ltda.'],
+  ['Transportadora Rota Sul Ltda.', 'Viação Coxilha Ltda.'], ['Supermercado Econômico Ltda.', 'Mercado Vila Nova Ltda.'], ['Central de Atendimento Fale Mais Ltda.', 'Contato Certo Teleatendimento Ltda.'],
+  ['Restaurante Sabor da Serra Ltda.', 'Churrascaria Galpão Velho Ltda.'], ['Segurança Guardião Ltda.', 'Vigilância Sentinela Ltda.'], ['Construtora Horizonte Ltda.', 'Engenharia e Obras Planalto Ltda.'],
+  ['Hospital Vale do Sol Ltda.', 'Casa de Repouso Recanto Feliz Ltda.'], ['Metalúrgica Gaúcha Ltda.', 'Distribuidora Campo Bom Ltda.']];
+const INSALUBRES = [0, 5, 7, 8];   // campanha de insalubridade: só função com exposição a agente nocivo
+const mesAno = (m) => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
 function lead(s, etapa, nome, idade, canal, campanha, o = {}) {
   const { util, em, ha, as } = s, passo = PASSO_LEAD[etapa];
   const d0 = util(-idade), d = (n) => ateHoje(s, R.somaUteis(d0, n)), min = 3 + Math.floor(s.sorteio() * 50), k = Math.floor(s.sorteio() * VINCULOS.length);
   const criado = o.min !== undefined ? ha(o.min) : em(d0, hm(8 + Math.floor(s.sorteio() * 12), min));
-  const saida = s.mesDe(-1 - (k % 3), d0);                // mês em que o vínculo terminou
+  const j = campanha === 'Insalubridade' ? INSALUBRES[(k + min) % INSALUBRES.length] : (k + min + idade) % VINCULOS.length;
+  const saida = s.mesDe(-1 - (k % 3), d0), entrada = s.mesDe(-14 - ((k * 13 + min * 3 + idade) % 75), saida);   // mês em que o vínculo terminou e em que começou
   const c = { RESUMO: o.resumo };
   const dias = { d0 };
-  if (passo >= 1) Object.assign(c, { VINCULO: o.vinculo || `${VINCULOS[k]} · CTPS assinada`, PERIODO: o.periodo || `0${1 + (k % 9)}/20${19 + (k % 4)} a ${saida.slice(5, 7)}/${saida.slice(0, 4)}`, RECLAMADA: o.reclamada || RECLAMADAS[k] });
+  if (passo >= 1) Object.assign(c, { VINCULO: o.vinculo || `${VINCULOS[j]} · CTPS assinada`, PERIODO: o.periodo || `${mesAno(entrada)} a ${mesAno(saida)}`, RECLAMADA: o.reclamada || RECLAMADAS[j][(min >> 1) % 2] });
   if (etapa === 'Desqualificado') c.MOTDESQ = o.motivoDesq;
   if (passo >= 2) c.CONTENVEM = o.contEnv || em(d(1), hm(10, min));
   if (passo >= 3) { c.CONTASSEM = em(d(2), hm(8, min)); c.REUNIAOEM = o.reuniao || (d(3) > s.hoje ? as(d(3), '14:00') : em(d(3), '14:00')); dias.assinado = d(2); dias.reuniao = d(3); }
@@ -484,19 +513,20 @@ function conversaIa(s, caso, ia, estado, mensagens, { aguardaDesde, assumidaPor,
 
 // ---------- 1. pessoas e parceiras ----------
 function pessoasEParceiras(s) {
-  const { f, db, dia, as } = s;
+  const { f, db, dia, util, as } = s;
   for (const p of PERSONAS) {
     f.usuario({ id: p.id, nome: p.nome, cargo: p.cargo });
     db.ins('colaboradores', { bitrix_id: p.id, nome: p.nome, perfil: p.perfil, ativo: 1, criado_em: as(dia(-200), '09:00'), criado_por: 'Diretoria' });
   }
-  // Termos de conformidade: em dia (RM, CJ, BC), vencendo em 2 dias (AD), vencidos há 3 dias (PR) e nunca aceitos (NR).
+  // Termos de conformidade: em dia (RM, CJ, NR), vencendo em 2 dias (AD), vencidos (PR: valeram até o dia útil anterior, o da última
+  // indicação dela — termo vencido bloqueia novas indicações) e nunca aceitos (BC: a parceira nova ainda não assinou o termo da empresa).
   const parceiras = [
     { nome: RM, codigo: 'RM', cnpj: '11222333000181', pacote: 45700, diaVenc: 10, fin: 'revisamais', termosEm: as(dia(-95), '10:14'), termosVenc: dia(270), socio: '318204977' },
     { nome: CJ, codigo: 'CJ', cnpj: '12345678000195', pacote: 38850, diaVenc: 21, fin: 'creditojusto', termosEm: as(dia(-160), '15:02'), termosVenc: dia(205), socio: '402915683' },
     { nome: AD, codigo: 'AD', cnpj: cnpjDe('274019850001'), pacote: 29700, diaVenc: 5, fin: 'agrodireito', termosEm: as(dia(-363), '11:30'), termosVenc: dia(2) },
-    { nome: PR, codigo: 'PR', cnpj: cnpjDe('318847260001'), pacote: 20700, diaVenc: 1, fin: 'ponterevisional', termosEm: as(dia(-368), '09:48'), termosVenc: dia(-3), socio: '275530846' },
-    { nome: NR, codigo: 'NR', cnpj: cnpjDe('406215730001'), pacote: 9800, diaVenc: 15, fin: 'novarevisao' },
-    { nome: BC, codigo: 'BC', cnpj: cnpjDe('523390180001'), pacote: 4170, diaVenc: 10, fin: 'bomcredito', termosEm: as(dia(-20), '14:21'), termosVenc: dia(345) },
+    { nome: PR, codigo: 'PR', cnpj: cnpjDe('318847260001'), pacote: 20700, diaVenc: 1, fin: 'ponterevisional', termosEm: as(R.somaDias(util(-1), -365), '09:48'), termosVenc: util(-1), socio: '275530846' },
+    { nome: NR, codigo: 'NR', cnpj: cnpjDe('406215730001'), pacote: 9800, diaVenc: 15, fin: 'novarevisao', termosEm: as(dia(-212), '16:40'), termosVenc: dia(153) },
+    { nome: BC, codigo: 'BC', cnpj: cnpjDe('523390180001'), pacote: 4170, diaVenc: 10, fin: 'bomcredito' },
   ];
   parceiras.forEach((p, i) => {
     s.cnpjs[p.nome] = p.cnpj;
@@ -661,15 +691,15 @@ function vitrine(s) {
   v.leadHumano.dias = { d0: diaDe(ha(150)) };
 
   // 1016 — Nelson G. Batista: o caso do prazo em atraso do Dr. Rodrigo Pires (pág. 14)
-  d0 = util(-87); d1 = mais(d0, 1); d2 = mais(d0, 4); dp = mais(d2, 4);
+  d0 = util(-290); d1 = mais(d0, 1); d2 = mais(d0, 4); dp = mais(d2, 4);
   const nelson = cliente(s, 'Nelson G. Batista', { lgpdEm: as(d1, '10:00') });
   v.atrasado = indicacao(s, 'Protocolada · processo ativo', {
     cliente: nelson, empresa: AD, tese: AGRO, numero: s.numero(d0, 405), criado: as(d0, '09:00'), advogado: '910',
-    RESUMO: 'Cédula rural com encargos acima do pactuado. O banco opôs embargos à execução da sentença.', ENVPOR: envia(AD), ENVEM: as(d0, '09:30'), ACEITESEM: as(d0, '09:30'),
+    RESUMO: 'Cédula rural com encargos acima do pactuado. Sentença favorável em execução provisória: o banco opôs embargos.', ENVPOR: envia(AD), ENVEM: as(d0, '09:30'), ACEITESEM: as(d0, '09:30'),
     ANURESP: 'SIM', MSG1EM: as(d0, '09:35'), ANUEM: as(d1, '10:00'), LEMBRETES: 0, ORCVALOR: 4800, ORCSIT: 'Aprovado', ORCEM: as(mais(d0, 2), '11:00'),
     DISTEM: as(d2, '07:00'), ACEITEEM: as(d2, '10:00'), LIMPROT: mais(d2, 5), PROTEM: as(dp, '15:00'),
     PROCESSO: cnj(5002290, dp.slice(0, 4), 8, 21, 41), TRIBUNAL: 'TJRS · Vara Cível de Cruz Alta', PARTECONT: 'Banco do Campo S.A.', VLCAUSA: 184000,
-    FASE: 'Instrução e provas', FASEDET: 'Embargos opostos pelo banco', FASEEM: as(util(-9), '09:00'), ULTMOVEM: util(-9), RESULTADO: 'Em curso',
+    FASE: 'Em recurso', FASEDET: 'Recurso especial pendente · embargos do banco à execução provisória', FASEEM: as(util(-9), '09:00'), ULTMOVEM: util(-9), RESULTADO: 'Em curso',
   });
   Object.assign(v.atrasado, { dias: { d0, anuencia: d1, aprovado: mais(d0, 3), dist: d2, aceite: d2, limite: mais(d2, 5), prot: dp }, anuenciaEm: as(d1, '10:00'), orcamento: { valor: 4800, situacao: 'Aprovado' } });
 
@@ -739,7 +769,7 @@ function indicacoes(s, v) {
   // Aguardando anuência: João P. Lima (vitrine, 72h) e Bruno C. Viana (26h, 1 lembrete) — os dois pedidos que a tela da IA mostra.
   c.bruno = rev('Aguardando anuência do cliente', 'Bruno C. Viana', RM, VEI, 1, { horas: 26, lembretes: 1 });
   c.bruna = rev('Aguardando precificação', 'Bruna K. Dias', RM, IMO, 2);
-  c.precificar = [v.precificar, c.bruna, rev('Aguardando precificação', null, NR, EXI, 1)];
+  c.precificar = [v.precificar, c.bruna, rev('Aguardando precificação', null, CJ, EXI, 1)];
   c.orcar = [
     rev('Orçamento para aprovar', 'Renato V. Guimarães', AD, AGRO, 5, { orcamento: 5200 }),
     def('Orçamento para aprovar', PR, 2, { autor: 'Elaine T. Borba', acao: 'Rescisão contratual', seq: 5013120, orcamento: 2600 }),
@@ -751,17 +781,17 @@ function indicacoes(s, v) {
   // Aguardando distribuição: o que ficou livre depois da distribuição das 07:00 de hoje.
   c.distribuir = [
     rev('Aguardando distribuição', 'Vitória N. Lacerda', PR, EMP, 1), rev('Aguardando distribuição', null, RM, VEI, 1), rev('Aguardando distribuição', null, CJ, VEI, 1, { urgente: true }),
-    rev('Aguardando distribuição', null, CJ, EMP, 1), rev('Aguardando distribuição', null, BC, VEI, 1), rev('Aguardando distribuição', null, RM, EMP, 1),
+    rev('Aguardando distribuição', null, CJ, EMP, 1), rev('Aguardando distribuição', null, BC, VEI, 1), rev('Aguardando distribuição', null, CJ, EMP, 1),
     rev('Aguardando distribuição', null, RM, IMO, 3, { orcamento: 3200 }),
     rev('Aguardando distribuição', 'Eduardo S. Brandão', '', EMP, 1),          // cadastro manual do escritório: sem parceira e sem orçamento
   ];
   c.conferencia = [v.carla, v.otavio,
-    rev('Com o advogado · conferência', null, PR, EMP, 2, { adv: '908' }), rev('Com o advogado · conferência', null, NR, VEI, 2, { adv: '909' }), rev('Com o advogado · conferência', null, BC, EMP, 2, { adv: '910' })];
+    rev('Com o advogado · conferência', null, PR, EMP, 2, { adv: '908' }), rev('Com o advogado · conferência', null, BC, VEI, 2, { adv: '909' }), rev('Com o advogado · conferência', null, BC, EMP, 2, { adv: '910' })];
   c.devolvidas = [rev('Devolvida · complementar documentos', 'Gustavo H. Teixeira', PR, VEI, 5, { adv: '908' }), rev('Devolvida · complementar documentos', null, CJ, EMP, 4, { adv: '910' })];
   // Aprovada · em elaboração: a petição inicial tem de ser protocolada até o limite (5 dias úteis depois do aceite).
   c.luana = rev('Aprovada · em elaboração', 'Luana T. Freitas', PR, EMP, 5, { adv: '905', numero: 970 });
   c.elaboracao = [c.luana, rev('Aprovada · em elaboração', null, RM, VEI, 3, { adv: '905' }), rev('Aprovada · em elaboração', null, CJ, VEI, 4, { adv: '908' }),
-    rev('Aprovada · em elaboração', null, RM, EMP, 6, { adv: '909' }), rev('Aprovada · em elaboração', null, AD, BUSCA, 7, { adv: '910', urgente: true }), rev('Aprovada · em elaboração', null, NR, VEI, 9, { adv: '910' })];
+    rev('Aprovada · em elaboração', null, RM, EMP, 6, { adv: '909' }), rev('Aprovada · em elaboração', null, CJ, BUSCA, 7, { adv: '910', urgente: true }), rev('Aprovada · em elaboração', null, NR, VEI, 9, { adv: '910' })];
 
   // Protocolada · processo ativo. [nome, parceira, tese, idade em dias úteis, advogado, { fase, detalhe, mov, … }]
   const ano = (idade) => R.somaUteis(util(-idade), 6).slice(0, 4);
@@ -769,18 +799,18 @@ function indicacoes(s, v) {
     ['Lia F. Couto', CJ, VEI, 96, '905', { fase: 'Citação', detalhe: 'Aguardando a citação do banco', mov: dia(-61), banco: 'Banco Atlântico S.A.' }],
     ['Marcos V. Teles', RM, VEI, 110, '905', { fase: 'Instrução e provas', detalhe: 'Intimação para especificar provas', mov: util(-3), processo: cnj(5009876, ano(110), 8, 21, 10), tribunal: 'TJRS · 4ª Vara Cível de Caxias do Sul' }],
     ['Vera L. Campos', RM, EMP, 75, '905', { fase: 'Instrução e provas', detalhe: 'Audiência de instrução designada', mov: util(-10), campos: { AUDIENCIA: true, AUDEM: as(util(1), '10:00') } }],
-    ['Paulo R. Antunes', CJ, VEI, 140, '905', { fase: 'Em recurso', detalhe: 'Apelação do banco recebida', mov: util(-2), processo: cnj(5003456, ano(140), 8, 24, 23), tribunal: 'TJSC · 3ª Câmara de Direito Comercial' }],
+    ['Paulo R. Antunes', CJ, VEI, 380, '905', { fase: 'Em recurso', detalhe: 'Recurso especial interposto · contrarrazões ao recurso do banco', mov: util(-2), numero: 233, processo: cnj(5003456, ano(380), 8, 24, 23), tribunal: 'TJSC · 3ª Câmara de Direito Comercial' }],
     ['Maria A. Souza', RM, VEI, 52, '905', { fase: 'Contestação e réplica', detalhe: 'Contestação apresentada pelo banco', mov: hoje, processo: v.processoMaria, tribunal: 'TJRS · 7ª Vara Cível de Porto Alegre' }],
-    [null, RM, VEI, 12, '905', { fase: 'Distribuído' }], [null, CJ, EMP, 18, '905', { fase: 'Citação', mov: util(-5) }], [null, PR, VEI, 34, '905', { fase: 'Citação', mov: util(-14) }],
-    [null, RM, EMP, 41, '905', { fase: 'Contestação e réplica', mov: util(-11) }], [null, BC, VEI, 58, '905', { fase: 'Contestação e réplica', mov: util(-20) }],
+    [null, RM, VEI, 12, '905', { fase: 'Distribuído' }], [null, CJ, EMP, 18, '905', { fase: 'Contestação e réplica', detalhe: 'Contestação apresentada pelo banco', mov: hoje }], [null, PR, VEI, 34, '905', { fase: 'Citação', mov: util(-14) }],
+    [null, RM, EMP, 41, '905', { fase: 'Contestação e réplica', mov: util(-11) }], [null, NR, VEI, 58, '905', { fase: 'Contestação e réplica', mov: util(-20) }],
     [null, RM, IMO, 66, '905', { fase: 'Instrução e provas', mov: util(-8), orcamento: 3900 }], [null, CJ, VEI, 83, '905', { fase: 'Julgado procedente', detalhe: 'Sentença de procedência parcial', mov: util(-15) }],
     ['Felipe A. Nunes', RM, VEI, 60, '908', { fase: 'Instrução e provas', detalhe: 'Intimação para especificar provas', mov: hoje }],
-    [null, CJ, VEI, 10, '908', { fase: 'Distribuído' }], [null, RM, EMP, 16, '908', { fase: 'Distribuído' }], [null, PR, EMP, 28, '908', { fase: 'Citação', mov: util(-9) }],
-    [null, RM, VEI, 44, '908', { fase: 'Contestação e réplica', mov: util(-6) }], [null, NR, VEI, 72, '908', { fase: 'Instrução e provas', mov: util(-18) }],
+    [null, CJ, VEI, 10, '908', { fase: 'Distribuído' }], [null, AD, EMP, 16, '908', { fase: 'Distribuído' }], [null, PR, EMP, 28, '908', { fase: 'Citação', mov: util(-9) }],
+    [null, RM, VEI, 44, '908', { fase: 'Contestação e réplica', mov: util(-6) }], [null, NR, VEI, 190, '908', { fase: 'Instrução e provas', detalhe: 'Perícia grafotécnica deferida · recurso especial pendente no agravo da tutela', mov: util(-18) }],
     [null, CJ, EMP, 125, '908', { fase: 'Citação', detalhe: 'Carta de citação devolvida', mov: dia(-75) }],
     [null, RM, VEI, 11, '909', { fase: 'Distribuído' }], [null, CJ, VEI, 22, '909', { fase: 'Citação', mov: util(-7) }], [null, RM, EMP, 37, '909', { fase: 'Contestação e réplica', mov: util(-4) }],
     [null, PR, VEI, 49, '909', { fase: 'Distribuído', detalhe: 'Emenda à inicial determinada', mov: util(-8) }], ['Clara B. Fontoura', CJ, VEI, 63, '909', { fase: 'Em recurso', detalhe: 'Apelação do banco · contrarrazões', mov: hoje }],
-    [null, RM, VEI, 90, '909', { fase: 'Julgado procedente', mov: util(-25) }], [null, AD, AGRO, 118, '909', { fase: 'Instrução e provas', detalhe: 'Perícia contábil pendente', mov: dia(-64), orcamento: 2000 }],
+    [null, RM, VEI, 90, '909', { fase: 'Julgado procedente', detalhe: 'Sentença de procedência · apelação do banco', mov: util(-30) }], [null, AD, AGRO, 118, '909', { fase: 'Instrução e provas', detalhe: 'Perícia contábil pendente', mov: dia(-64), orcamento: 2000 }],
     ['Sandra M. Vieira', CJ, EMP, 95, '910', { fase: 'Julgado improcedente', detalhe: 'Sentença de improcedência publicada', mov: hoje }],
     [null, RM, VEI, 14, '910', { fase: 'Distribuído' }], [null, PR, EMP, 31, '910', { fase: 'Citação', mov: util(-12) }], [null, RM, VEI, 55, '910', { fase: 'Contestação e réplica', mov: util(-5) }],
     [null, NR, EMP, 77, '910', { fase: 'Instrução e provas', mov: util(-16) }], [null, AD, AGRO, 132, '910', { fase: 'Citação', detalhe: 'Aguardando retorno da carta precatória', mov: dia(-90), orcamento: 3000 }],
@@ -816,7 +846,7 @@ function indicacoes(s, v) {
   ];
   c.reprovadas = [
     rev('Reprovada', 'Wagner L. Sampaio', NR, VEI, 18, { adv: '910', motivo: 'Contrato quitado há mais de cinco anos: pretensão prescrita.' }),
-    rev('Reprovada', null, BC, EMP, 25, { adv: '908', motivo: 'Os documentos não comprovam a cobrança que o cliente quer discutir.' }),
+    rev('Reprovada', null, AD, EMP, 25, { adv: '908', motivo: 'Os documentos não comprovam a cobrança que o cliente quer discutir.' }),
   ];
   c.canceladas = [
     rev('Cancelada', 'Débora F. Antunes', BC, VEI, 9, { motivo: 'Cancelada pela parceira antes do envio.' }),
@@ -858,7 +888,7 @@ function trabalhistas(s, v) {
   ];
   c.qualificando = [v.leadHumano,
     novo('Em qualificação', 'Douglas F. Lima', 0, META, 'Rescisão', { min: 60, resumo: 'Dispensado há dois meses; diz que não recebeu as verbas da rescisão.' }),
-    novo('Em qualificação', null, 1, GOOGLE, 'Horas extras'), novo('Em qualificação', null, 1, META, 'Vínculo sem registro', { vinculo: 'Entregador · sem registro em CTPS' })];
+    novo('Em qualificação', null, 1, GOOGLE, 'Horas extras'), novo('Em qualificação', null, 1, META, 'Vínculo sem registro', { vinculo: 'Entregas de moto · sem registro em CTPS', reclamada: 'Expresso Tele-Entregas Ltda.' })];
   c.contratos = [v.leadContrato,
     novo('Contrato enviado', 'Paulo T. Ramos', 1, GOOGLE, 'Insalubridade', { contEnv: jaHoje('09:10') }), novo('Contrato enviado', null, 2, META, 'Rescisão'), novo('Contrato enviado', null, 4, META, 'Horas extras')];
   c.reunioes = [
@@ -877,33 +907,34 @@ function trabalhistas(s, v) {
     ativo(null, 34, META, 'Rescisão', 'Audiência inicial', { mov: util(-6), campos: { AUDIENCIA: true, AUDEM: as(util(3), '09:30') } }),
     ativo(null, 38, GOOGLE, 'Insalubridade', 'Audiência inicial', { mov: util(-9), campos: { AUDIENCIA: true, AUDEM: as(util(6), '13:40') } }),
     ativo(null, 45, META, 'Assédio', 'Audiência inicial', { mov: util(-4), campos: { AUDIENCIA: true, AUDEM: as(util(11), '10:20') } }),
-    ativo(null, 70, GOOGLE, 'Horas extras', 'Instrução', { mov: util(-14) }), ativo(null, 88, META, 'Insalubridade', 'Instrução', { mov: util(-21) }),
+    ativo(null, 70, GOOGLE, 'Horas extras', 'Instrução', { mov: util(-6) }), ativo(null, 88, META, 'Insalubridade', 'Instrução', { mov: util(-21) }),
     ativo(null, 120, META, 'Rescisão', 'Sentenciado', { mov: util(-8) }), ativo(null, 135, GOOGLE, 'Horas extras', 'Sentenciado', { mov: util(-17) }),
-    ativo(null, 160, META, 'Vínculo sem registro', 'Recurso', { mov: util(-30), vinculo: 'Pedreiro · sem registro em CTPS' }), ativo(null, 210, GOOGLE, 'Rescisão', 'Execução', { mov: util(-12) }),
+    ativo(null, 160, META, 'Vínculo sem registro', 'Recurso', { mov: util(-30), vinculo: 'Servente de obras · sem registro em CTPS', reclamada: 'Construtora Horizonte Ltda.' }), ativo(null, 210, GOOGLE, 'Rescisão', 'Execução', { mov: util(-12) }),
   ];
-  // [nome, idade, canal, campanha, reclamada, nome curto, valor, parcelas, dia do acordo]
+  // [nome, idade, canal, campanha, reclamada, nome curto, valor, parcelas, dia do acordo, função]
   const acordos = [
-    ['Marcelo A. Silva', 95, META, 'Rescisão', 'Transportes Alfa Ltda.', 'Transportes Alfa', 30000, 10, recente(80)],
-    ['Igor N. Paiva', 60, GOOGLE, 'Rescisão', 'Construtora Sul Ltda.', 'Construtora Sul', 45000, 1, recente(12)],
-    [null, 140, META, 'Horas extras', 'Frigorífico Boa Vista Ltda.', 'Frigorífico Boa Vista', 48000, 8, recente(125)],
-    [null, 80, GOOGLE, 'Assédio', 'Rede Hoteleira Serra Ltda.', 'Rede Hoteleira Serra', 40000, 5, recente(58)],
-    [null, 55, META, 'FGTS', 'Metalúrgica Gaúcha Ltda.', 'Metalúrgica Gaúcha', 27000, 3, recente(40)],
-    [null, 190, GOOGLE, 'Horas extras', 'Supermercado Econômico Ltda.', 'Supermercado Econômico', 60000, 12, recente(226)],
+    ['Marcelo A. Silva', 95, META, 'Rescisão', 'Transportes Alfa Ltda.', 'Transportes Alfa', 30000, 10, recente(80), 'Motorista'],
+    ['Igor N. Paiva', 60, GOOGLE, 'Rescisão', 'Construtora Sul Ltda.', 'Construtora Sul', 45000, 1, recente(12), 'Pedreiro'],
+    [null, 140, META, 'Horas extras', 'Frigorífico Boa Vista Ltda.', 'Frigorífico Boa Vista', 48000, 8, recente(125), 'Auxiliar de produção'],
+    [null, 80, GOOGLE, 'Assédio', 'Rede Hoteleira Serra Ltda.', 'Rede Hoteleira Serra', 40000, 5, recente(58), 'Recepcionista'],
+    [null, 55, META, 'FGTS', 'Metalúrgica Gaúcha Ltda.', 'Metalúrgica Gaúcha', 27000, 3, recente(40), 'Auxiliar de produção'],
+    [null, 190, GOOGLE, 'Horas extras', 'Supermercado Econômico Ltda.', 'Supermercado Econômico', 60000, 12, recente(226), 'Caixa de supermercado'],
   ];
-  c.acordos = [v.acordo, v.repasse, ...acordos.map(([nome, idade, canal, campanha, reclamada, curta, valor, parcelas, quando]) =>
-    Object.assign(ativo(nome, idade, canal, campanha, 'Acordo', { mov: quando, reclamada, acordo: [valor, parcelas] }), { curta }))];
+  c.acordos = [v.acordo, v.repasse, ...acordos.map(([nome, idade, canal, campanha, reclamada, curta, valor, parcelas, quando, funcao]) =>
+    Object.assign(ativo(nome, idade, canal, campanha, 'Acordo', { mov: quando, reclamada, vinculo: `${funcao} · CTPS assinada`, acordo: [valor, parcelas] }), { curta }))];
   [c.marcelo, c.igor, c.frigorifico, c.hotel, c.metalurgica, c.supermercado] = c.acordos.slice(2);
 
   c.trabEncerrados = [
-    novo('Encerrada com êxito ou acordo', 'Fabiana O. Castro', 200, META, 'Rescisão', { fase: 'Arquivado', mov: util(-22), resultado: 'Acordo', reclamada: 'Padaria Estrela Ltda.', acordo: [36000, 1], motivo: 'Acordo pago à vista e repassado à cliente.' }),
-    novo('Encerrada com êxito ou acordo', null, 230, GOOGLE, 'Horas extras', { fase: 'Arquivado', mov: util(-20), resultado: 'Acordo', reclamada: 'Oficina Mecânica Central Ltda.', acordo: [54000, 3], motivo: 'Acordo quitado em três parcelas e repassado ao cliente.' }),
+    novo('Encerrada com êxito ou acordo', 'Fabiana O. Castro', 200, META, 'Rescisão', { fase: 'Arquivado', mov: util(-22), resultado: 'Acordo', reclamada: 'Padaria Estrela Ltda.', vinculo: 'Atendente de balcão · CTPS assinada', acordo: [36000, 1], motivo: 'Acordo pago à vista e repassado à cliente.' }),
+    novo('Encerrada com êxito ou acordo', null, 230, GOOGLE, 'Horas extras', { fase: 'Arquivado', mov: util(-20), resultado: 'Acordo', reclamada: 'Oficina Mecânica Central Ltda.', vinculo: 'Auxiliar de oficina · CTPS assinada', acordo: [54000, 3], motivo: 'Acordo quitado em três parcelas e repassado ao cliente.' }),
     novo('Encerrada com êxito ou acordo', null, 260, META, 'FGTS', { fase: 'Arquivado', mov: util(-44), resultado: 'Com êxito', motivo: 'Sentença de procedência cumprida; valores levantados.' }),
     novo('Encerrada sem êxito', 'Leandro B. Rosa', 220, GOOGLE, 'Horas extras', { fase: 'Arquivado', mov: util(-18), resultado: 'Sem êxito', motivo: 'Improcedência transitada em julgado.' }),
     novo('Encerrada sem êxito', null, 180, META, 'Insalubridade', { fase: 'Arquivado', mov: util(-27), resultado: 'Sem êxito', motivo: 'Perícia não constatou insalubridade; cliente não quis recorrer.' }),
   ];
   c.desqualificados = [
-    novo('Desqualificado', 'Simone A. Brito', 4, META, 'Rescisão', { motivoDesq: 'Prazo prescricional vencido', periodo: '03/2015 a 08/2022', resumo: 'Saiu da empresa há mais de dois anos.' }),
-    novo('Desqualificado', null, 6, GOOGLE, 'Vínculo sem registro', { motivoDesq: 'Sem vínculo de emprego', vinculo: 'Prestador de serviço eventual', resumo: 'Trabalhava por diária, sem subordinação nem habitualidade.' }),
+    novo('Desqualificado', 'Simone A. Brito', 4, META, 'Rescisão', { motivoDesq: 'Prazo prescricional vencido', periodo: `${mesAno(s.mesDe(-130))} a ${mesAno(s.mesDe(-31))}`, resumo: 'Saiu da empresa há mais de dois anos.' }),
+    novo('Desqualificado', null, 6, GOOGLE, 'Vínculo sem registro', { motivoDesq: 'Sem vínculo de emprego', vinculo: 'Serviço eventual em eventos, pago por diária', reclamada: 'Buffet Sabor e Festa Ltda.', periodo: `${mesAno(s.mesDe(-7))} a ${mesAno(s.mesDe(-2))}`,
+      resumo: 'Trabalhava por diária, sem subordinação nem habitualidade.' }),
     novo('Desqualificado', null, 8, META, 'Horas extras', { motivoDesq: 'Sem resposta após 5 dias', resumo: 'Parou de responder depois da primeira mensagem.' }),
   ];
 }
@@ -929,7 +960,7 @@ function operacao(s, v) {
   };
   dilig('Novo · dar ciência', c.vera, 'Testemunhas para a audiência', { criada: 0, pedido: 'A audiência de instrução foi designada. Envie o rol com até três testemunhas (nome completo, CPF e telefone) e os comprovantes de pagamento das parcelas deste ano.',
     itens: ['Rol de testemunhas', 'Comprovantes de pagamento das parcelas'], vence: util(3), fatal: util(5) });
-  dilig('Novo · dar ciência', c.felipe, 'Documentos para as provas', { criada: 1, hora: '16:45', pedido: 'O juízo intimou as partes a especificar provas. Precisamos do laudo de avaliação do veículo e dos e-mails trocados com o banco.',
+  dilig('Novo · dar ciência', c.felipe, 'Documentos para as provas', { criada: 0, hora: '10:40', pedido: 'O juízo intimou hoje as partes a especificar provas. Precisamos do laudo de avaliação do veículo e dos e-mails trocados com o banco.',
     itens: ['Laudo de avaliação do veículo', 'E-mails trocados com o banco'], vence: util(2), fatal: util(4) });
   const emenda = c.novosAtivos.find((x) => x.advogado === '909' && x.dias.d0 === util(-49));
   dilig('Em andamento', emenda, 'Emenda à inicial', { criada: 4, pedido: 'O juízo determinou a emenda da inicial. Envie o contrato de financiamento completo, o comprovante de renda e a declaração de hipossuficiência.',
@@ -973,7 +1004,7 @@ function operacao(s, v) {
   pub('Pendente', c.sandra, 'DJE-RS', hoje, 'Julgo improcedentes os pedidos formulados na inicial. Condeno a parte autora ao pagamento das custas e dos honorários, suspensa a exigibilidade pela gratuidade. Publique-se. Intimem-se.',
     { sugestao: 'Apelação · 15 dias úteis · Dr. Rodrigo Pires · P1' });
   pub('Pendente', c.felipe, 'DJE-RS', hoje, 'Intimem-se as partes para que, no prazo de 5 dias, especifiquem as provas que pretendem produzir, justificando a pertinência.', { sugestao: 'Provas · 5 dias úteis · Dr. André Melo · P2' });
-  pub('Pendente', c.paulo, 'DJE-SC', hoje, 'Ciência às partes da distribuição do recurso de apelação à 3ª Câmara de Direito Comercial.', { sugestao: 'Sem prazo · marcar como ciente' });
+  pub('Pendente', c.paulo, 'DJE-SC', hoje, 'Certifico a juntada do recurso especial interposto pela parte autora. Aguarde-se o decurso do prazo de contrarrazões.', { sugestao: 'Sem prazo · marcar como ciente' });
   pub('Pendente', c.clara, 'DJEN', hoje, 'Recebo a apelação interposta pela parte ré. Intime-se a parte autora para apresentar contrarrazões no prazo de 15 dias.', { sugestao: 'Contrarrazões · 15 dias úteis · Dra. Juliana Reis · P2' });
   pub('Pendente', null, 'DJEN', hoje, 'Intime-se a parte autora para regularizar a representação processual no prazo de 15 dias, sob pena de extinção.',
     { processo: cnj(5031177, util(-70).slice(0, 4), 8, 21, 19), tribunal: 'TJRS · 2ª Vara Cível de Novo Hamburgo', sugestao: 'Processo não encontrado entre os casos do escritório · conferir o número' });
@@ -1304,7 +1335,7 @@ function banco(s, v) {
     [v.retorno, 'Emenda à inicial', 'P2', util(2), util(6), { desde: util(-4), publicacao: 'jose' }], [c.paulo, 'Contrarrazões', 'P2', util(2), util(9), { desde: util(-2) }], [g5[2], 'Manifestação', 'P3', util(2), util(4)],
     [g5[5], 'Provas', 'P2', util(3), util(5), { desde: util(-8) }], [g5[4], 'Manifestação', 'P3', util(3), util(6)], [g5[6], 'Contrarrazões', 'P2', util(3), util(8), { desde: util(-5) }], [g5[0], 'Emenda à inicial', 'P3', util(3), util(8)],
     [c.marcosTeles, 'Manifestação', 'P3', util(3), util(7)],
-    [g5[3], 'Provas', 'P3', util(4), util(9)],
+    [g5[3], 'Manifestação', 'P3', util(4), util(9)],
     [v.otavio, 'Contestação', 'P1', util(8), util(10), { desde: util(-1) }], [g5[1], 'Réplica', 'P2', util(9), util(12), { semCiencia: true, desde: hoje }], [g5[5], 'Audiência', 'P2', util(12), util(12), { semCiencia: true, desde: hoje }],
     // Dr. André Melo: 4 para hoje (um com ajuste pedido pelo supervisor)
     [g8[3], 'Réplica', 'P2', hoje, util(4), { desde: util(-6), reagendamentos: 1, revisao: 'ajuste', revisaoNome: 'replica_v1.docx', revisaoNota: 'Refazer o cálculo do indébito com a taxa média do Banco Central e citar o repetitivo do STJ.', revisaoEm: as(util(-1), '16:05'), revisaoPor: 'Carlos Mendes' }],
@@ -1367,13 +1398,13 @@ function banco(s, v) {
   const feitosNoPeriodo = [
     [c.paulo, 'Recurso especial', util(-14), '17:10'], [v.ana, 'Manifestação', util(-21), '15:05', { arquivo: 'Comprovante de protocolo - manifestação.pdf' }], [g5[3], 'Manifestação', util(-18), '11:40'],
     [g5[4], 'Emenda à inicial', util(-15), '16:20'], [c.vera, 'Provas', util(-11), '14:35'], [c.marcosTeles, 'Manifestação', util(-7), '10:50'], [g5[5], 'Manifestação', hoje, '10:15'], [g5[6], 'Embargos de declaração', hoje, '11:30'],
-    [g8[4], 'Recurso especial', util(-19), '18:02'], [c.felipe, 'Réplica', util(-13), '16:48'], [g8[2], 'Manifestação', util(-20), '10:12', { reagendamentos: 1 }], [g8[4], 'Provas', util(-12), '15:27'],
-    [c.felipe, 'Manifestação', util(-9), '11:05'], [df[3], 'Manifestação', util(-5), '14:14'], [g8[0], 'Emenda à inicial', hoje, '09:55'], [g8[1], 'Manifestação', hoje, '11:48'],
+    [g8[4], 'Recurso especial', util(-19), '18:02', { arquivo: 'Comprovante de protocolo - recurso especial (agravo da tutela).pdf' }], [c.felipe, 'Réplica', util(-13), '16:48'], [g8[2], 'Manifestação', util(-20), '10:12', { reagendamentos: 1 }], [g8[4], 'Provas', util(-12), '15:27'],
+    [c.felipe, 'Manifestação', util(-9), '11:05'], [df[3], 'Manifestação', util(-5), '14:14'], [g8[0], 'Manifestação', hoje, '09:55'], [g8[1], 'Manifestação', hoje, '11:48'],
     [g9[4], 'Contrarrazões', util(-10), '17:25', { reagendamentos: 2 }], [g9[1], 'Dar andamento', util(-13), '10:30', { semProtocolo: 'Processo conferido no sistema do tribunal: a carta de citação já tinha sido expedida.' }],
     [g9[2], 'Emenda à inicial', util(-22), '15:42'], [g9[3], 'Manifestação', util(-17), '11:18'], [g9[4], 'Embargos de declaração', util(-27), '16:05'], [c.clara, 'Manifestação', util(-8), '14:50', { reagendamentos: 1 }],
     [df[0], 'Manifestação', util(-2), '10:40'], [g9[0], 'Emenda à inicial', util(-3), '16:32'], [g9[2], 'Manifestação', hoje, '09:20'], [c.clara, 'Manifestação', hoje, '11:05'],
     [v.atrasado, 'Recurso especial', util(-20), '18:20', { reagendamentos: 1 }], [g0[2], 'Manifestação', util(-14), '15:15', { reagendamentos: 1 }], [g0[3], 'Provas', util(-10), '11:22'], [g0[0], 'Emenda à inicial', hoje, '10:35'],
-    [tr[6], 'Manifestação', util(-12), '14:08'], [tr[3], 'Audiência', util(-6), '10:45', { semProtocolo: 'Audiência realizada: a ata é juntada ao processo pela própria vara.' }], [tr[8], 'Manifestação', util(-8), '16:11'],
+    [tr[6], 'Manifestação', util(-12), '14:08'], [tr[6], 'Audiência', util(-6), '10:45', { semProtocolo: 'Audiência de instrução realizada: a ata é juntada ao processo pela própria vara.' }], [tr[8], 'Manifestação', util(-8), '16:11'],
   ];
   for (const [caso, tipo, quando, hora, o] of feitosNoPeriodo) cumprir(caso, tipo, quando, hora, minutos(caso.advogado, tipo), o);
   // Mais antigos (fora do período do índice): a petição inicial e a emenda de Ana Carolina Prado, como na página 13.
@@ -1382,7 +1413,7 @@ function banco(s, v) {
     arquivo: 'comprovante_protocolo_inicial.pdf', reagendamentos: 1, semEvento: true });
   cumprir(v.ana, 'Emenda à inicial', util(-33), '15:12', 64, { arquivo: 'Comprovante de protocolo - emenda.pdf' });
   cumprir(v.joana, 'Réplica', util(-40), '16:30', 91);
-  cumprir(v.atrasado, 'Provas', util(-36), '11:15', 102);
+  cumprir(v.atrasado, 'Contrarrazões', util(-36), '11:15', 102);
 
   // Tempo indireto dos últimos dias (conferência de pasta, atendimento pela IA, audiência e reunião), em minutos.
   const indireto = { 905: [135, 90, 90, 60], 908: [120, 75, 75, 60], 909: [105, 75, 180, 60], 910: [90, 60, 30, 60], 907: [60, 45, 120, 90] };
@@ -1484,7 +1515,7 @@ function banco(s, v) {
   seguir(v.leadContrato, as(hoje, '10:00'), 'Cobrar assinatura', '24h sem assinar', 'ia', 'WhatsApp automático', { criado: ha(24 * 60) });
   seguir(v.leadHumano, as(hoje, '15:00'), 'Ligar para a cliente', 'Pediu para falar com uma pessoa', '906', 'Telefone', { criado: ha(118) });
   seguir(paula, as(hoje, '14:00'), 'Reunião de assinatura', 'Com a Dra. Renata Moura', '906', 'Videochamada');
-  seguir(diego, hoje, 'Cobrar documentos', 'Faltam a CTPS e os holerites', 'ia', 'WhatsApp automático');
+  seguir(diego, hoje, 'Cobrar documentos', 'Faltam a CTPS e os holerites · 3º aviso', '906', 'Ligação + WhatsApp');
   seguir(rebeca, hoje, 'Enviar a pasta à advogada', 'Documentos completos', '906', 'CRM');
   seguir(v.marcos, hoje, 'Conferir a pasta e dar o aceite', 'Pasta enviada hoje pelo comercial', '907', 'CRM', { criado: jaHoje('09:30') });
   seguir(tais, as(util(-1), '10:00'), 'Retomar o lead', 'Sem resposta há 2 dias', '906', 'WhatsApp', { criado: as(util(-2), '18:00') });
@@ -1497,6 +1528,10 @@ function banco(s, v) {
   seguir(v.marcos, as(util(-1), '14:00'), 'Reunião de assinatura', 'Com a Dra. Renata Moura', '906', 'Videochamada', { status: 'feito', feitoEm: as(util(-1), '14:50'), feitoPor: 'Lúcia Andrade', criado: as(util(-2), '09:00') });
   seguir(c.renataCosta, as(util(-2), '09:00'), 'Enviar a pasta à advogada', 'Documentos completos', '906', 'CRM', { status: 'feito', feitoEm: as(util(-2), '09:40'), feitoPor: 'Lúcia Andrade', criado: as(util(-3), '17:00') });
   seguir(c.desqualificados[2], as(util(-3), '10:00'), 'Retomar o lead', 'Sem resposta', '906', 'WhatsApp', { status: 'cancelado', criado: as(util(-6), '10:00') });
+  // os dois primeiros avisos dos documentos de Diego F. Lima (automáticos, a cada 2 dias úteis) e o lembrete de 72h do contrato de Paulo T. Ramos
+  seguir(diego, as(util(-4), '15:10'), 'Cobrar documentos', 'Lista dos documentos enviada depois da reunião · 1º aviso', 'ia', 'WhatsApp automático', { status: 'feito', feitoEm: as(util(-4), '15:10'), feitoPor: 'IA Fernanda', criado: as(util(-4), '15:00') });
+  seguir(diego, as(util(-2), '10:00'), 'Cobrar documentos', 'Faltam a CTPS e os holerites · 2º aviso', 'ia', 'WhatsApp automático', { status: 'feito', feitoEm: as(util(-2), '10:00'), feitoPor: 'IA Fernanda', criado: as(util(-4), '15:10') });
+  seguir(pauloRamos, as(util(3), '09:10'), 'Cobrar assinatura', 'Lembrete de 72h do contrato', 'ia', 'WhatsApp + aviso ao comercial', { criado: jaHoje('09:10') });
 
   // ----- conversas das IAs (ids 1 a 3, nesta ordem). As conversas dos cenários A e B da página 24 (Carla M. Ribeiro, João P. Lima e
   // Bruno C. Viana) e a que a coordenação assumiu (Otávio B. Ramos) vêm da extensão demo/ia.js, com os textos do módulo da IA. -----

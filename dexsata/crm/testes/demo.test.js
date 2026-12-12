@@ -138,6 +138,14 @@ for (const [nome, quando] of RELOGIOS) {
       if (etapa === 'Paga') assert.ok(R.ehData(dia) && dia <= e.hoje, `${titulo(d)}: paga em ${dia}`);
       if (etapa === 'Agendada') assert.ok(R.ehData(dia) && dia >= e.hoje, `${titulo(d)}: agendada para ${dia}`);
     }
+    // termo de conformidade vencido bloqueia novas indicações: nada da parceira depois do último dia de validade
+    for (const x of e.f.empresas.values()) {
+      const vence = diaDe(x[dx('TERMOSVENC')]);
+      if (!vence || vence >= e.hoje) continue;
+      for (const d of e.doFunil('Indicações')) {
+        if (String(d.COMPANY_ID) === x.ID && d[dx('ENVEM')]) assert.ok(R.hojeBR(new Date(d[dx('ENVEM')])) <= vence, `${x.TITLE}: ${titulo(d)} enviada com os termos vencidos em ${vence}`);
+      }
+    }
     // o painel de prazos tem sempre o mesmo desenho: de hoje, atrasados, da semana e do mês
     const emCurso = e.db.all("SELECT data_interna d FROM prazos WHERE status IN ('aberto', 'com_supervisor')");
     assert.ok(emCurso.filter((p) => p.d === e.hoje).length >= 10, 'prazos para hoje');
@@ -205,6 +213,16 @@ test('parceiras: seis, com pacote, vencimento, código, contatos do financeiro, 
     if (!x[dx('TERMOSEM')]) termos.nunca++; else if (vence < e.hoje) termos.vencidos++; else if (entre(e.hoje, vence) <= 15) termos.vencendo++; else termos.emDia++;
   }
   assert.ok(termos.emDia >= 2 && termos.vencendo >= 1 && termos.vencidos >= 1 && termos.nunca >= 1, `termos de conformidade: ${JSON.stringify(termos)}`);
+  // termo vencido bloqueia novas indicações: nenhuma indicação da parceira depois do último dia de validade;
+  // quem nunca aceitou é a parceira que acabou de chegar (nenhum caso antigo dela)
+  const origem = new Map((await e.bx.dic()).listas.ORIGEM.map((i) => [String(i.id), i.nome]));
+  for (const x of empresas) {
+    const dela = e.doFunil('Indicações').filter((d) => String(d.COMPANY_ID) === x.ID && origem.get(String(d[dx('ORIGEM')])) === 'Indicação' && d[dx('ENVEM')]);
+    assert.ok(dela.length >= 3, `${x.TITLE}: indicações enviadas pelo Portal`);
+    const vence = diaDe(x[dx('TERMOSVENC')]), enviada = (d) => R.hojeBR(new Date(d[dx('ENVEM')]));
+    if (vence && vence < e.hoje) for (const d of dela) assert.ok(enviada(d) <= vence, `${x.TITLE}: ${titulo(d)} enviada em ${enviada(d)}, com os termos vencidos em ${vence}`);
+    if (!x[dx('TERMOSEM')]) for (const d of dela) assert.ok(R.uteisEntre(enviada(d), e.hoje) <= 15, `${x.TITLE} (termos nunca aceitos): ${titulo(d)} é de ${enviada(d)}`);
+  }
   assert.ok(empresas.some((x) => String(x[dx('DOCSMONIT')] || '').length > 0), 'alguma parceira tem documentos monitorados para a captação de defesas');
 });
 
