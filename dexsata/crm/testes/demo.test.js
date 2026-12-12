@@ -151,14 +151,14 @@ for (const [nome, quando] of RELOGIOS) {
 test('valores de lista: tudo o que está gravado existe em bitrix/campos.json', async (t) => {
   const e = await exemplo(t), dic = await e.bx.dic();
   const conferir = (entidade, registros, campo) => {
-    const definicao = CAMPOS[entidade], listas = Object.keys(definicao).filter((k) => definicao[k].tipo === 'lista');
+    const definicao = CAMPOS[entidade], listas = Object.keys(definicao).filter((k) => definicao[k].tipo === 'lista'), doBitrix = entidade === 'empresa' ? dic.listasEmpresa : dic.listas;
     assert.ok(listas.length > 0, `listas de ${entidade}`);
     let vistos = 0;
     for (const reg of registros) {
       for (const codigo of listas) {
         const v = reg[campo(codigo)];
         if (v === undefined || v === null || v === '' || v === false) continue;
-        const itens = new Map((dic.listas[codigo] || []).map((i) => [String(i.id), i.nome]));
+        const itens = new Map((doBitrix[codigo] || []).map((i) => [String(i.id), i.nome]));
         const valores = [].concat(v);
         assert.ok(definicao[codigo].varios || valores.length === 1, `${entidade} ${reg.ID}: ${codigo} não aceita vários valores`);
         for (const um of valores) {

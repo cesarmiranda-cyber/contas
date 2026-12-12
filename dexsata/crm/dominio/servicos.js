@@ -473,8 +473,13 @@ function espelhar(ctx, p, mudanca) {
       try { await ctx.bx.mudarTarefa(p.tarefa_id, mudanca); return; } catch (e) { if (!e || e.status !== 404) throw e; }
     }
     const tarefa = await ctx.bx.criarTarefa(tarefaDe(p));
-    const r = ctx.db.run("UPDATE prazos SET tarefa_id = ? WHERE id = ? AND status IN ('aberto', 'com_supervisor')", tarefa, p.id);
-    if (!r.changes) await ctx.bx.apagarTarefa(tarefa);           // o prazo fechou enquanto a tarefa era criada
+    // Enquanto a tarefa era criada o prazo pode ter fechado, ou outra alteração dele pode ter criado a sua: esta sobra, e a
+    // que ficou recebe o advogado e a data de agora.
+    const r = ctx.db.run("UPDATE prazos SET tarefa_id = ? WHERE id = ? AND status IN ('aberto', 'com_supervisor') AND tarefa_id IS ?", tarefa, p.id, p.tarefa_id ?? null);
+    if (r.changes) return;
+    await complemento(`a tarefa ${tarefa}, criada para o prazo ${p.id}, sobrou no Bitrix24`, () => ctx.bx.apagarTarefa(tarefa));
+    const atual = lerPrazo(ctx, p.id);
+    if (atual && atual.tarefa_id && EM_CURSO.includes(atual.status)) await ctx.bx.mudarTarefa(atual.tarefa_id, { responsavelId: atual.advogado_id, prazo: atual.data_interna });
   });
 }
 // Fecha (ou tira) a tarefa de um prazo que acabou. Tarefa que já não existe não é falha: não há o que fechar.
