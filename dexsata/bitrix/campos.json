@@ -1,0 +1,739 @@
+{
+ "empresa": {
+  "CODIGO": {
+   "rotulo": "Código da parceira",
+   "tipo": "texto",
+   "varios": false
+  },
+  "SITPORTAL": {
+   "rotulo": "Situação no portal",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Ativa",
+    "Suspensa",
+    "Encerrada"
+   ]
+  },
+  "PACOTE": {
+   "rotulo": "Valor do pacote mensal",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "DIAVENC": {
+   "rotulo": "Dia de vencimento",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "FINEMAIL": {
+   "rotulo": "E-mail do financeiro",
+   "tipo": "texto",
+   "varios": false
+  },
+  "FINWHATS": {
+   "rotulo": "WhatsApp do financeiro",
+   "tipo": "texto",
+   "varios": false
+  },
+  "TERMOSEM": {
+   "rotulo": "Termos aceitos em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "TERMOSVENC": {
+   "rotulo": "Termos vencem em",
+   "tipo": "data",
+   "varios": false
+  },
+  "DOCSMONIT": {
+   "rotulo": "Documentos monitorados",
+   "tipo": "texto",
+   "varios": true
+  },
+  "ASAASCLI": {
+   "rotulo": "Cliente no Asaas",
+   "tipo": "texto",
+   "varios": false
+  }
+ },
+ "contato": {
+  "PASTA": {
+   "rotulo": "Pasta no Drive",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "LGPDEM": {
+   "rotulo": "Consentimento LGPD em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "WHATSOK": {
+   "rotulo": "WhatsApp confirmado",
+   "tipo": "sim/não",
+   "varios": false
+  },
+  "BANCO": {
+   "rotulo": "Dados bancários para restituição",
+   "tipo": "texto",
+   "varios": false
+  }
+ },
+ "negocio": {
+  "NUMERO": {
+   "rotulo": "Número",
+   "tipo": "texto",
+   "varios": false
+  },
+  "TESE": {
+   "rotulo": "Tese",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Revisão de veículos",
+    "Revisão de empréstimos",
+    "Revisão de imóveis",
+    "Agronegócio",
+    "Exibição de documentos",
+    "Busca e apreensão",
+    "Defesa da empresa",
+    "Trabalhista",
+    "Outra"
+   ]
+  },
+  "ORIGEM": {
+   "rotulo": "Origem",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Indicação",
+    "Indicação incidental",
+    "Defesa captada",
+    "Defesa manual",
+    "Cadastro manual",
+    "Lead de tráfego"
+   ]
+  },
+  "URGENTE": {
+   "rotulo": "Urgente",
+   "tipo": "sim/não",
+   "varios": false
+  },
+  "RESUMO": {
+   "rotulo": "Resumo do caso",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "ADVOGADO": {
+   "rotulo": "Advogado responsável",
+   "tipo": "funcionário",
+   "varios": false
+  },
+  "ENVPOR": {
+   "rotulo": "Enviado por",
+   "tipo": "texto",
+   "varios": false
+  },
+  "ENVEM": {
+   "rotulo": "Enviado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "DISTEM": {
+   "rotulo": "Distribuído em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "ACEITEEM": {
+   "rotulo": "Aceite do advogado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "LIMPROT": {
+   "rotulo": "Limite de protocolo",
+   "tipo": "data",
+   "varios": false
+  },
+  "PROTEM": {
+   "rotulo": "Protocolado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "PROCESSO": {
+   "rotulo": "Nº do processo",
+   "tipo": "texto",
+   "varios": false
+  },
+  "TRIBUNAL": {
+   "rotulo": "Tribunal e vara",
+   "tipo": "texto",
+   "varios": false
+  },
+  "PARTECONT": {
+   "rotulo": "Parte contrária",
+   "tipo": "texto",
+   "varios": false
+  },
+  "FASE": {
+   "rotulo": "Fase processual",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Distribuído",
+    "Citação",
+    "Contestação e réplica",
+    "Instrução e provas",
+    "Julgado procedente",
+    "Julgado improcedente",
+    "Em recurso",
+    "Acordo homologado",
+    "Arquivado"
+   ]
+  },
+  "FASEDET": {
+   "rotulo": "Detalhe da fase",
+   "tipo": "texto",
+   "varios": false
+  },
+  "FASEEM": {
+   "rotulo": "Fase atualizada em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "ULTMOVEM": {
+   "rotulo": "Última movimentação em",
+   "tipo": "data",
+   "varios": false
+  },
+  "VLCAUSA": {
+   "rotulo": "Valor da causa",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "RESULTADO": {
+   "rotulo": "Resultado",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Em curso",
+    "Com êxito",
+    "Sem êxito",
+    "Acordo",
+    "Sem resultado"
+   ]
+  },
+  "MOTENC": {
+   "rotulo": "Motivo de encerramento",
+   "tipo": "texto",
+   "varios": false
+  },
+  "PASTA": {
+   "rotulo": "Pasta no Drive",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "CHECKLIST": {
+   "rotulo": "Checklist de documentos",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "CASOORIG": {
+   "rotulo": "Caso de origem",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "PROCED": {
+   "rotulo": "Procedimento",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Financiamento veicular",
+    "Financiamento imobiliário",
+    "Empréstimo",
+    "Outro"
+   ]
+  },
+  "ANURESP": {
+   "rotulo": "Anuência: resposta",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Sem resposta",
+    "SIM",
+    "NÃO"
+   ]
+  },
+  "ANUEM": {
+   "rotulo": "Anuência em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "MSG1EM": {
+   "rotulo": "Mensagem 1 enviada em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "LEMBRETES": {
+   "rotulo": "Lembretes enviados",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "ASSUMIDA": {
+   "rotulo": "Conversa assumida por",
+   "tipo": "funcionário",
+   "varios": false
+  },
+  "ORCVALOR": {
+   "rotulo": "Orçamento: valor",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "ORCSIT": {
+   "rotulo": "Orçamento: situação",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Não se aplica",
+    "Aguardando",
+    "Enviado",
+    "Aprovado",
+    "Recusado"
+   ]
+  },
+  "ORCEM": {
+   "rotulo": "Orçamento: enviado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "ORCFATURA": {
+   "rotulo": "Fatura do orçamento",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "ACEITESEM": {
+   "rotulo": "Aceites de conformidade em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "CONTRA": {
+   "rotulo": "Contra",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "CNPJ da empresa",
+    "Sócio"
+   ]
+  },
+  "DOCMONIT": {
+   "rotulo": "Documento monitorado",
+   "tipo": "texto",
+   "varios": false
+  },
+  "AUTOR": {
+   "rotulo": "Autor da ação",
+   "tipo": "texto",
+   "varios": false
+  },
+  "TIPOACAO": {
+   "rotulo": "Tipo de ação",
+   "tipo": "texto",
+   "varios": false
+  },
+  "CAPTFORMA": {
+   "rotulo": "Forma de captação",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "IA",
+    "Pedido manual"
+   ]
+  },
+  "CAPTEM": {
+   "rotulo": "Captado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "AREM": {
+   "rotulo": "Recebimento do AR",
+   "tipo": "data",
+   "varios": false
+  },
+  "PRZDEFESA": {
+   "rotulo": "Prazo de defesa",
+   "tipo": "data",
+   "varios": false
+  },
+  "AUDIENCIA": {
+   "rotulo": "Audiência designada",
+   "tipo": "sim/não",
+   "varios": false
+  },
+  "AUDEM": {
+   "rotulo": "Data da audiência",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "CAMPANHA": {
+   "rotulo": "Campanha de origem",
+   "tipo": "texto",
+   "varios": false
+  },
+  "TIPOPED": {
+   "rotulo": "Tipo de pedido",
+   "tipo": "lista",
+   "varios": true,
+   "lista": [
+    "Rescisão",
+    "Horas extras",
+    "FGTS",
+    "Insalubridade",
+    "Assédio",
+    "Vínculo sem registro",
+    "Outro"
+   ]
+  },
+  "VINCULO": {
+   "rotulo": "Vínculo e cargo",
+   "tipo": "texto",
+   "varios": false
+  },
+  "PERIODO": {
+   "rotulo": "Período trabalhado",
+   "tipo": "texto",
+   "varios": false
+  },
+  "RECLAMADA": {
+   "rotulo": "Reclamada",
+   "tipo": "texto",
+   "varios": false
+  },
+  "COMERCIAL": {
+   "rotulo": "Comercial responsável",
+   "tipo": "funcionário",
+   "varios": false
+  },
+  "CONTENVEM": {
+   "rotulo": "Contrato enviado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "CONTASSEM": {
+   "rotulo": "Contrato assinado em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "REUNIAOEM": {
+   "rotulo": "Reunião em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "MOTDESQ": {
+   "rotulo": "Motivo de desqualificação",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Prazo prescricional vencido",
+    "Sem vínculo de emprego",
+    "Sem resposta após 5 dias",
+    "Outro"
+   ]
+  },
+  "ACVALOR": {
+   "rotulo": "Acordo: valor total",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "ACPARC": {
+   "rotulo": "Acordo: número de parcelas",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "ACPERC": {
+   "rotulo": "Acordo: percentual de honorários",
+   "tipo": "número",
+   "varios": false
+  },
+  "CASO": {
+   "rotulo": "Caso relacionado",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "VENCE": {
+   "rotulo": "Vencimento",
+   "tipo": "data",
+   "varios": false
+  },
+  "PAGOEM": {
+   "rotulo": "Pago em",
+   "tipo": "data",
+   "varios": false
+  },
+  "PRZINT": {
+   "rotulo": "Prazo interno (tarefa)",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "PEDIDO": {
+   "rotulo": "O que foi pedido",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "ITENS": {
+   "rotulo": "Itens pedidos",
+   "tipo": "texto",
+   "varios": true
+  },
+  "PRZFATAL": {
+   "rotulo": "Prazo fatal judicial",
+   "tipo": "data",
+   "varios": false
+  },
+  "CIENCIAEM": {
+   "rotulo": "Ciência em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "CIENCIAPOR": {
+   "rotulo": "Ciência por",
+   "tipo": "texto",
+   "varios": false
+  },
+  "CONCLUSAO": {
+   "rotulo": "Conclusão",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Entrega dos documentos",
+    "Pedido de baixa"
+   ]
+  },
+  "MOTBAIXA": {
+   "rotulo": "Motivo da baixa",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Sem contato com o cliente final",
+    "Cliente não tem o documento",
+    "Outro"
+   ]
+  },
+  "TENTATIVAS": {
+   "rotulo": "Tentativas de contato",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "INFOHIST": {
+   "rotulo": "Informações para o histórico",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "RISCOEM": {
+   "rotulo": "Termo de risco aceito em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "RISCOPOR": {
+   "rotulo": "Termo de risco aceito por",
+   "tipo": "texto",
+   "varios": false
+  },
+  "DECISAO": {
+   "rotulo": "Decisão do advogado",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Pendente",
+    "Validado",
+    "Recusado",
+    "Baixa aprovada"
+   ]
+  },
+  "ORIENT": {
+   "rotulo": "Orientação do advogado",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "RECUSAS": {
+   "rotulo": "Recusas",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "MAISPRAZO": {
+   "rotulo": "Pedido de mais prazo",
+   "tipo": "texto",
+   "varios": false
+  },
+  "FONTE": {
+   "rotulo": "Fonte da publicação",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "DJE-RS",
+    "DJE-SC",
+    "DJEN",
+    "Outro"
+   ]
+  },
+  "PUBEM": {
+   "rotulo": "Data da publicação",
+   "tipo": "data",
+   "varios": false
+  },
+  "TEXTO": {
+   "rotulo": "Texto da publicação",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "SUGESTAO": {
+   "rotulo": "Sugestão da IA",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "PRZCRIADO": {
+   "rotulo": "Prazo criado (tarefa)",
+   "tipo": "inteiro",
+   "varios": false
+  },
+  "DESTINO": {
+   "rotulo": "Destino do chamado",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Financeiro",
+    "Sistemas",
+    "Dúvida técnica"
+   ]
+  },
+  "ABERTOPOR": {
+   "rotulo": "Aberto por",
+   "tipo": "texto",
+   "varios": false
+  },
+  "RESP1EM": {
+   "rotulo": "Primeira resposta em",
+   "tipo": "data e hora",
+   "varios": false
+  },
+  "RESPPOR": {
+   "rotulo": "Respondido por",
+   "tipo": "funcionário",
+   "varios": false
+  },
+  "PARCELA": {
+   "rotulo": "Parcela",
+   "tipo": "texto",
+   "varios": false
+  },
+  "RECEBEM": {
+   "rotulo": "Recebido em",
+   "tipo": "data",
+   "varios": false
+  },
+  "REPVALOR": {
+   "rotulo": "Repasse ao cliente: valor",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "REPEM": {
+   "rotulo": "Repasse em",
+   "tipo": "data",
+   "varios": false
+  },
+  "REPCOMP": {
+   "rotulo": "Comprovante do repasse",
+   "tipo": "arquivo",
+   "varios": false
+  },
+  "HONOR": {
+   "rotulo": "Honorários: valor",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "FATTIPO": {
+   "rotulo": "Tipo de fatura",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Pacote mensal",
+    "Orçamento",
+    "Parcela de acordo"
+   ]
+  },
+  "COMPET": {
+   "rotulo": "Competência",
+   "tipo": "texto",
+   "varios": false
+  },
+  "VLPAGO": {
+   "rotulo": "Valor pago",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "MULTA": {
+   "rotulo": "Multa e juros",
+   "tipo": "dinheiro",
+   "varios": false
+  },
+  "ASAASCOB": {
+   "rotulo": "Cobrança no Asaas",
+   "tipo": "texto",
+   "varios": false
+  },
+  "BOLETO": {
+   "rotulo": "Link do boleto",
+   "tipo": "texto",
+   "varios": false
+  },
+  "PIX": {
+   "rotulo": "Pix copia e cola",
+   "tipo": "texto longo",
+   "varios": false
+  },
+  "REGUA": {
+   "rotulo": "Lembretes da régua enviados",
+   "tipo": "texto",
+   "varios": true
+  },
+  "DESPCAT": {
+   "rotulo": "Categoria da despesa",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Folha e encargos",
+    "Pró-labore",
+    "Tráfego pago",
+    "Aluguel e condomínio",
+    "Sistemas",
+    "Contabilidade",
+    "Energia e telefonia",
+    "Impostos e taxas",
+    "Remuneração sobre honorários",
+    "Outras"
+   ]
+  },
+  "FAVOREC": {
+   "rotulo": "Favorecido",
+   "tipo": "texto",
+   "varios": false
+  },
+  "RECORR": {
+   "rotulo": "Recorrência",
+   "tipo": "lista",
+   "varios": false,
+   "lista": [
+    "Não repete",
+    "Mensal",
+    "Por campanha"
+   ]
+  },
+  "COMPROV": {
+   "rotulo": "Comprovante",
+   "tipo": "arquivo",
+   "varios": false
+  },
+  "DESPORIG": {
+   "rotulo": "Origem da despesa",
+   "tipo": "texto",
+   "varios": false
+  }
+ }
+}

@@ -1,0 +1,286 @@
+{
+ "Indicações": [
+  {
+   "id": "C17:NEW",
+   "nome": "Rascunho",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX18",
+   "nome": "Captado · novo",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:PREPARATION",
+   "nome": "Aguardando anuência do cliente",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:PREPAYMENT_INVOIC",
+   "nome": "Aguardando precificação",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:EXECUTING",
+   "nome": "Orçamento para aprovar",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX19",
+   "nome": "Aprovado · enviar documentos",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:FINAL_INVOICE",
+   "nome": "Aguardando distribuição",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX6",
+   "nome": "Com o advogado · conferência",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX7",
+   "nome": "Devolvida · complementar documentos",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX8",
+   "nome": "Aprovada · em elaboração",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX9",
+   "nome": "Protocolada · processo ativo",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:DX20",
+   "nome": "Em defesa · processo ativo",
+   "tipo": "A"
+  },
+  {
+   "id": "C17:WON",
+   "nome": "Encerrada com êxito",
+   "tipo": "G"
+  },
+  {
+   "id": "C17:LOSE",
+   "nome": "Encerrada sem êxito",
+   "tipo": "P"
+  },
+  {
+   "id": "C17:APOLOGY",
+   "nome": "Cliente respondeu NÃO",
+   "tipo": "P"
+  },
+  {
+   "id": "C17:DX13",
+   "nome": "Orçamento recusado",
+   "tipo": "P"
+  },
+  {
+   "id": "C17:DX14",
+   "nome": "Reprovada",
+   "tipo": "P"
+  },
+  {
+   "id": "C17:DX15",
+   "nome": "Cancelada",
+   "tipo": "P"
+  },
+  {
+   "id": "C17:DX16",
+   "nome": "Não reconheço",
+   "tipo": "P"
+  },
+  {
+   "id": "C17:DX17",
+   "nome": "Arquivado",
+   "tipo": "P"
+  }
+ ],
+ "Trabalhista": [
+  {
+   "id": "C21:NEW",
+   "nome": "Novo lead",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:PREPARATION",
+   "nome": "Em qualificação",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:PREPAYMENT_INVOIC",
+   "nome": "Contrato enviado",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:EXECUTING",
+   "nome": "Assinado · reunião",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:FINAL_INVOICE",
+   "nome": "Documentos pendentes",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:DX6",
+   "nome": "Pasta com a advogada",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:DX7",
+   "nome": "Protocolada · processo ativo",
+   "tipo": "A"
+  },
+  {
+   "id": "C21:WON",
+   "nome": "Encerrada com êxito ou acordo",
+   "tipo": "G"
+  },
+  {
+   "id": "C21:LOSE",
+   "nome": "Encerrada sem êxito",
+   "tipo": "P"
+  },
+  {
+   "id": "C21:APOLOGY",
+   "nome": "Desqualificado",
+   "tipo": "P"
+  }
+ ],
+ "Diligências da parceira": [
+  {
+   "id": "C23:NEW",
+   "nome": "Novo · dar ciência",
+   "tipo": "A"
+  },
+  {
+   "id": "C23:EXECUTING",
+   "nome": "Em andamento",
+   "tipo": "A"
+  },
+  {
+   "id": "C23:PREPARATION",
+   "nome": "Com o advogado · validando",
+   "tipo": "A"
+  },
+  {
+   "id": "C23:WON",
+   "nome": "Cumprido e baixado",
+   "tipo": "G"
+  },
+  {
+   "id": "C23:LOSE",
+   "nome": "Baixado a pedido, com termo de risco",
+   "tipo": "P"
+  },
+  {
+   "id": "C23:APOLOGY",
+   "nome": "Cancelado",
+   "tipo": "P"
+  }
+ ],
+ "Publicações": [
+  {
+   "id": "C15:NEW",
+   "nome": "Pendente",
+   "tipo": "A"
+  },
+  {
+   "id": "C15:WON",
+   "nome": "Distribuída · prazo criado",
+   "tipo": "G"
+  },
+  {
+   "id": "C15:LOSE",
+   "nome": "Ciente · sem prazo",
+   "tipo": "P"
+  }
+ ],
+ "Chamados": [
+  {
+   "id": "C25:NEW",
+   "nome": "Aberto",
+   "tipo": "A"
+  },
+  {
+   "id": "C25:PREPARATION",
+   "nome": "Respondido",
+   "tipo": "A"
+  },
+  {
+   "id": "C25:WON",
+   "nome": "Resolvido",
+   "tipo": "G"
+  },
+  {
+   "id": "C25:LOSE",
+   "nome": "Cancelado",
+   "tipo": "P"
+  }
+ ],
+ "Faturas": [
+  {
+   "id": "C29:NEW",
+   "nome": "A vencer",
+   "tipo": "A"
+  },
+  {
+   "id": "C29:PREPARATION",
+   "nome": "Vence em breve",
+   "tipo": "A"
+  },
+  {
+   "id": "C29:PREPAYMENT_INVOIC",
+   "nome": "Vencida",
+   "tipo": "A"
+  },
+  {
+   "id": "C29:EXECUTING",
+   "nome": "Recebida · aguardando repasse",
+   "tipo": "A"
+  },
+  {
+   "id": "C29:WON",
+   "nome": "Paga",
+   "tipo": "G"
+  },
+  {
+   "id": "C29:LOSE",
+   "nome": "Cancelada",
+   "tipo": "P"
+  }
+ ],
+ "Despesas": [
+  {
+   "id": "C31:NEW",
+   "nome": "A pagar",
+   "tipo": "A"
+  },
+  {
+   "id": "C31:PREPARATION",
+   "nome": "Agendada",
+   "tipo": "A"
+  },
+  {
+   "id": "C31:PREPAYMENT_INVOIC",
+   "nome": "Atrasada",
+   "tipo": "A"
+  },
+  {
+   "id": "C31:WON",
+   "nome": "Paga",
+   "tipo": "G"
+  },
+  {
+   "id": "C31:LOSE",
+   "nome": "Cancelada",
+   "tipo": "P"
+  }
+ ]
+}

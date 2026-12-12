@@ -1,203 +1,670 @@
 'use strict';
-// CRM DEXSATA — área de trabalho dos colaboradores (abre dentro do Bitrix24).
-// Versão base: identidade pelo Bitrix24, perfis, auditoria, conferência da estrutura, CNPJ e CEP.
+// CRM DEXSATA — núcleo HTTP da área de trabalho dos colaboradores (abre dentro do Bitrix24).
+// Identidade pelo Gateway do Vibe, permissão conferida em toda rota, modo de exemplo isolado do Bitrix24 e do banco reais,
+// rotas, selos e rotinas dos módulos, estáticos por lista branca e cabeçalhos de segurança em toda resposta.
+// Contrato: crm/ARQUITETURA.md, seção 2.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
-const { PERFIS, INTERNOS, MODULOS, nivel, soDigitos, docValido } = require('../lib/regras');
-const { comparar } = require('./estrutura');
+const util = require('node:util');
+const R = require('../lib/regras');
+const Banco = require('./banco');
 
-const VERSAO = '0.1.0';
-const PORTA = Number(process.env.PORT || 3000);
-const DADOS = process.env.DX_DATA_DIR || '/opt/data/dexsata';
-const VIBE = 'https://vibecode.bitrix24.com/v1';
-const CHAVE = process.env.VIBE_APP_KEY || '';
-const DEV = process.env.DX_DEV === '1';
+const VERSAO = '0.2.0';
+const CORPO_PADRAO = 262144, CORPO_TETO = 32 * 1024 * 1024;
+const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
+  + 'frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com';
+const SEGURANCA = Object.freeze({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP });
+const INICIO = { diretor: '#executiva', coord_tecnico: '#publicacoes', coord_adm: '#anuencias', financeiro: '#faturas', advogado: '#prazos', comercial: '#followup' };
+const ACOES = ['ver', 'editar', 'total'];
+const RESERVADOS = ['eu', 'selos', 'demo'];                   // /api/eu, /api/selos e /api/demo/… são do núcleo
+const NOME_MODULO = /^[a-z0-9][a-z0-9_-]*$/, NOME_ROTINA = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/, CAMINHO = /^\/api(?:\/[a-z0-9_-]+)+$/;
+// Id de usuário do Bitrix24. O "0" fica de fora: é o id da Automação (rotinas), que ninguém pode assumir.
+const ID_USUARIO = /^[1-9]\d{0,14}$/;
+const SISTEMA = Object.freeze({ id: '0', nome: 'Automação', admin: false, perfil: 'diretor', perfilReal: 'diretor', demo: false, como: false, persona: '', sistema: true });
+const ESTATICOS = { 'base.css': 'text/css; charset=utf-8', 'base.js': 'text/javascript; charset=utf-8', 'icone.svg': 'image/svg+xml' };
+// Anexo só sai com tipo desta lista; qualquer outro vira octet-stream (nada de HTML ou SVG servido pelo endereço do CRM).
+const TIPOS_ANEXO = {
+  pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', doc: 'application/msword', xls: 'application/vnd.ms-excel',
+  csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', zip: 'application/zip',
+};
+const T = {
+  generico: 'Não foi possível concluir. Tente de novo.',
+  semIdentidade: 'Abra o CRM DEXSATA pelo menu do Bitrix24, com seu usuário da DEXSATA.',
+  visitante: 'O CRM DEXSATA é só para colaboradores com usuário no Bitrix24 da DEXSATA.',
+  bloqueado: 'Seu acesso ao CRM DEXSATA está bloqueado. Fale com a diretoria.',
+  semPerfil: 'Seu usuário ainda não tem perfil no CRM DEXSATA. Peça à diretoria para liberar seu acesso.',
+  semAcesso: 'Seu perfil não tem acesso a esta função.',
+  soGestao: 'Somente a diretoria tem acesso a esta função.',
+  naoExiste: 'Endereço não encontrado.',
+  semExemplo: 'Dados de exemplo indisponíveis.',
+  grande: 'O envio passa do tamanho permitido.',
+};
 
-// ---------- banco próprio (perfis e auditoria; os dados do negócio ficam no Bitrix24) ----------
-fs.mkdirSync(DADOS, { recursive: true });
-const db = new DatabaseSync(path.join(DADOS, 'crm.db'));
-db.exec(`
-  PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
-  CREATE TABLE IF NOT EXISTS colaboradores (
-    bitrix_id TEXT PRIMARY KEY, nome TEXT NOT NULL, perfil TEXT NOT NULL, ativo INTEGER NOT NULL DEFAULT 1,
-    criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, alterado_em TEXT
-  );
-  CREATE TABLE IF NOT EXISTS auditoria (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, quem_id TEXT NOT NULL, quem_nome TEXT NOT NULL,
-    acao TEXT NOT NULL, alvo TEXT, detalhe TEXT
-  );
-  CREATE TRIGGER IF NOT EXISTS auditoria_sem_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT, 'auditoria é somente inclusão'); END;
-  CREATE TRIGGER IF NOT EXISTS auditoria_sem_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT, 'auditoria é somente inclusão'); END;
-`);
-const agora = () => new Date().toISOString();
-const auditar = (u, acao, alvo, detalhe) => db.prepare(
-  'INSERT INTO auditoria (quando, quem_id, quem_nome, acao, alvo, detalhe) VALUES (?,?,?,?,?,?)',
-).run(agora(), u.id, u.nome, acao, alvo || null, detalhe ? JSON.stringify(detalhe) : null);
-
-// ---------- utilidades HTTP ----------
 class Erro extends Error { constructor(status, msg) { super(msg); this.status = status; } }
-const json = (res, status, corpo) => {
-  const b = JSON.stringify(corpo);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-  res.end(b);
-};
-const lerCorpo = (req) => new Promise((ok, falha) => {
-  let t = 0; const partes = [];
-  req.on('data', (c) => { t += c.length; if (t > 262144) { falha(new Erro(413, 'Requisição grande demais.')); req.destroy(); } else partes.push(c); });
-  req.on('end', () => { try { ok(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {}); } catch { falha(new Erro(400, 'JSON inválido.')); } });
-  req.on('error', falha);
-});
 
-// ---------- identidade: quem chega vem identificado pelo Gateway do Vibe ----------
-function identificar(req) {
-  const h = req.headers;
-  let id = String(h['x-vibe-user-id'] || '');
-  let nome = '';
-  try { nome = decodeURIComponent(String(h['x-vibe-user-name-encoded'] || '')); } catch { nome = ''; }
-  let admin = String(h['x-vibe-user-role'] || '') === 'ADMIN';
-  if (DEV && !id) { id = '1'; nome = 'Desenvolvimento'; admin = true; }
-  if (!/^\d+$/.test(id)) throw new Erro(401, 'Abra o CRM DEXSATA pelo menu do Bitrix24, com seu usuário da DEXSATA.');
-  const c = db.prepare('SELECT perfil, ativo FROM colaboradores WHERE bitrix_id = ?').get(id);
-  let perfil = c && c.ativo ? c.perfil : '';
-  if (!perfil && admin) perfil = 'diretor';             // administrador do Bitrix24 entra como diretoria até definir os perfis
-  return { id, nome: nome || `Usuário ${id}`, admin, perfil, sessao: String(h['x-vibe-authorization'] || '') };
+const objetoSimples = (v) => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+const mostra = (v) => (typeof v === 'string' ? `"${v.slice(0, 80)}"` : typeof v);
+const umaLinha = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+// O console nunca recebe segredo: endereço de webhook e valor de chave do ambiente são trocados antes de imprimir.
+function semSegredo(texto) {
+  let t = texto.replace(/(\/rest\/\d+\/)[A-Za-z0-9_-]{6,}/g, '$1[segredo]');
+  for (const [nome, v] of Object.entries(process.env)) {
+    if (v && v.length >= 8 && /WEBHOOK|TOKEN|KEY|SECRET|SENHA|PASSWORD/i.test(nome)) t = t.split(v).join('[segredo]');
+  }
+  return t;
 }
-const exigePerfil = (u) => { if (!u.perfil) throw new Erro(403, 'Seu usuário ainda não tem perfil no CRM DEXSATA. Peça à diretoria para liberar seu acesso.'); };
-const exigeGestao = (u) => { exigePerfil(u); if (nivel(u.perfil, 'usuarios') !== 'total' && !u.admin) throw new Erro(403, 'Somente a diretoria gerencia usuários e auditoria.'); };
+function registrar(...partes) {
+  console.error(semSegredo(partes.map((p) => (typeof p === 'string' ? p : util.inspect(p, { depth: 4, breakLength: 160 }))).join(' ')));
+}
 
-// ---------- Bitrix24 por meio da API do Vibe, sempre em nome do colaborador logado ----------
-async function vibe(u, caminho, opcoes = {}) {
-  if (!CHAVE) throw new Erro(503, 'A chave do aplicativo não está configurada no servidor.');
-  if (!u.sessao) throw new Erro(401, 'Sessão do Bitrix24 ausente. Feche e abra o aplicativo de novo pelo menu do Bitrix24.');
-  const r = await fetch(VIBE + caminho, {
-    method: opcoes.metodo || 'GET',
-    headers: { 'X-Api-Key': CHAVE, Authorization: u.sessao, 'Content-Type': 'application/json' },
-    body: opcoes.corpo ? JSON.stringify(opcoes.corpo) : undefined,
-    signal: AbortSignal.timeout(20000),
-    redirect: 'error',
+// ---------- resposta ----------
+function enviar(res, status, cabecalhos, corpo) {
+  if (res.headersSent || res.destroyed) return;
+  res.writeHead(status, { ...SEGURANCA, ...cabecalhos, 'Content-Length': Buffer.byteLength(corpo) });
+  res.end(corpo);
+}
+function json(res, status, dados, extra) {
+  const texto = JSON.stringify(dados);
+  enviar(res, status, { 'Content-Type': 'application/json; charset=utf-8', ...extra }, texto === undefined ? 'null' : texto);
+}
+// Nome que vai no Content-Disposition: sem controle, sem separador de pasta, sem inversão de sentido de leitura, sem ponto nas pontas.
+function nomeDeArquivo(nome) {
+  const limpo = String(nome ?? '').toWellFormed().normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '').replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '');
+  const letras = [...limpo], ponto = limpo.lastIndexOf('.');
+  if (letras.length <= 150) return limpo || 'arquivo';
+  const ext = ponto > 0 && limpo.length - ponto <= 10 ? limpo.slice(ponto) : '';       // nome longo: corta o meio e guarda a extensão
+  return letras.slice(0, 150 - [...ext].length).join('').trim() + ext;
+}
+function tipoDeAnexo(tipo, nome) {
+  const pedido = typeof tipo === 'string' ? tipo.split(';')[0].trim().toLowerCase() : '';
+  const porTipo = pedido && Object.values(TIPOS_ANEXO).find((t) => t.split(';')[0] === pedido);
+  return porTipo || TIPOS_ANEXO[(/\.([a-z0-9]+)$/i.exec(nome) || ['', ''])[1].toLowerCase()] || 'application/octet-stream';
+}
+const ehAnexo = (r) => r !== null && typeof r === 'object' && r.arquivo !== null && typeof r.arquivo === 'object' && r.arquivo.bytes instanceof Uint8Array;
+function anexo(res, a) {
+  const nome = nomeDeArquivo(a.nome);
+  const ascii = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\%]/g, '_');
+  const utf8 = encodeURIComponent(nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const bytes = Buffer.isBuffer(a.bytes) ? a.bytes : Buffer.from(a.bytes.buffer, a.bytes.byteOffset, a.bytes.byteLength);
+  enviar(res, 200, { 'Content-Type': tipoDeAnexo(a.tipo, nome), 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${utf8}` }, bytes);
+}
+
+// ---------- corpo do POST ----------
+// Acima do limite o resto é lido e descartado, para a resposta ser um 413 limpo; só um exagero (4x) derruba a conexão.
+function lerCorpo(req, limite) {
+  return new Promise((ok, falha) => {
+    const exagero = () => Object.assign(new Erro(413, T.grande), { cortar: true });
+    const interrompido = () => falha(new Erro(400, 'O envio foi interrompido.'));
+    if (req.destroyed) return interrompido();    // quem enviava desistiu antes de a leitura começar: nenhum evento viria mais
+    if (Number(req.headers['content-length']) > limite * 4) return falha(exagero());
+    let total = 0, partes = [];
+    req.on('data', (parte) => {
+      total += parte.length;
+      if (total > limite * 4) { partes = []; req.pause(); falha(exagero()); } else if (total > limite) partes = []; else partes.push(parte);
+    });
+    req.on('end', () => (total > limite ? falha(new Erro(413, T.grande)) : ok(Buffer.concat(partes))));
+    req.on('error', interrompido);
+    req.on('close', interrompido);
   });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok || d.success === false) {
-    const e = d.error || {};
-    throw new Erro(r.status === 401 ? 401 : 502, `Bitrix24 recusou a consulta (${e.code || r.status}): ${e.message || 'sem detalhe'}`);
-  }
-  return d;
 }
-
-async function externo(url) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json' } });
-  if (r.status === 404) throw new Erro(404, 'Não encontrado na base consultada.');
-  if (!r.ok) throw new Erro(502, 'O serviço de consulta não respondeu. Tente de novo em instantes.');
-  return r.json();
-}
-
-// ---------- rotas ----------
-const rotas = {
-  'GET /api/eu': async (u) => ({
-    versao: VERSAO, id: u.id, nome: u.nome, admin: u.admin, perfil: u.perfil, perfilNome: PERFIS[u.perfil] || '',
-    modulos: Object.keys(MODULOS).filter((m) => nivel(u.perfil, m)).map((m) => ({ id: m, nome: MODULOS[m], nivel: nivel(u.perfil, m) })),
-    gestao: !!u.perfil && (u.admin || nivel(u.perfil, 'usuarios') === 'total'),
-  }),
-
-  'GET /api/perfis': async (u) => { exigePerfil(u); return INTERNOS.map((p) => ({ id: p, nome: PERFIS[p] })); },
-
-  'GET /api/colaboradores': async (u) => {
-    exigeGestao(u);
-    const locais = db.prepare('SELECT bitrix_id AS id, nome, perfil, ativo, criado_em AS criadoEm FROM colaboradores ORDER BY nome').all();
-    let bitrix = [], aviso = '';
-    try {
-      const d = await vibe(u, '/users?limit=200');
-      bitrix = (d.data || []).filter((x) => x.active !== false).map((x) => ({
-        id: String(x.id), nome: [x.name, x.lastName].filter(Boolean).join(' ') || x.email || `Usuário ${x.id}`, cargo: x.workPosition || '',
-      }));
-    } catch (e) { aviso = e.message; }
-    return { locais: locais.map((c) => ({ ...c, perfilNome: PERFIS[c.perfil] || c.perfil })), bitrix, aviso };
-  },
-
-  'POST /api/colaboradores': async (u, corpo) => {
-    exigeGestao(u);
-    const id = String(corpo.id || ''); const nome = String(corpo.nome || '').trim().slice(0, 120); const perfil = String(corpo.perfil || '');
-    if (!/^\d+$/.test(id) || !nome) throw new Erro(400, 'Escolha o usuário do Bitrix24.');
-    if (!INTERNOS.includes(perfil)) throw new Erro(400, 'Perfil inválido.');
-    const antes = db.prepare('SELECT perfil, ativo FROM colaboradores WHERE bitrix_id = ?').get(id);
-    db.prepare(`INSERT INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES (?,?,?,1,?,?)
-      ON CONFLICT(bitrix_id) DO UPDATE SET nome = excluded.nome, perfil = excluded.perfil, ativo = 1, alterado_em = excluded.criado_em`)
-      .run(id, nome, perfil, agora(), u.id);
-    auditar(u, antes ? 'perfil.alterado' : 'perfil.concedido', `colaborador:${id}`, { nome, de: antes ? antes.perfil : null, para: perfil });
-    return { ok: true };
-  },
-
-  'POST /api/colaboradores/bloquear': async (u, corpo) => {
-    exigeGestao(u);
-    const id = String(corpo.id || '');
-    if (id === u.id) throw new Erro(400, 'Você não pode bloquear o próprio acesso.');
-    const r = db.prepare('UPDATE colaboradores SET ativo = 0, alterado_em = ? WHERE bitrix_id = ?').run(agora(), id);
-    if (!r.changes) throw new Erro(404, 'Colaborador não encontrado.');
-    auditar(u, 'perfil.bloqueado', `colaborador:${id}`);
-    return { ok: true };
-  },
-
-  'GET /api/estrutura': async (u) => {
-    exigePerfil(u);
-    const d = await vibe(u, '/deal-categories?limit=100');
-    const existentes = (d.data || []).map((c) => ({ id: c.id, nome: c.name || c.title || c.NAME || '' }));
-    return comparar(existentes);
-  },
-
-  'GET /api/auditoria': async (u) => {
-    exigeGestao(u);
-    return db.prepare('SELECT id, quando, quem_nome AS quem, acao, alvo, detalhe FROM auditoria ORDER BY id DESC LIMIT 300').all();
-  },
-
-  'GET /api/cnpj': async (u, _c, q) => {
-    exigePerfil(u);
-    const n = soDigitos(q.get('n') || '');
-    if (n.length !== 14 || !docValido(n)) throw new Erro(400, 'CNPJ inválido.');
-    const d = await externo(`https://brasilapi.com.br/api/cnpj/v1/${n}`);
-    return {
-      cnpj: n, razaoSocial: d.razao_social || '', fantasia: d.nome_fantasia || '', situacao: d.descricao_situacao_cadastral || '',
-      abertura: d.data_inicio_atividade || '', atividade: d.cnae_fiscal_descricao || '', porte: d.porte || '',
-      natureza: d.natureza_juridica || '', email: d.email || '', telefone: d.ddd_telefone_1 || '',
-      endereco: { cep: d.cep || '', logradouro: [d.descricao_tipo_de_logradouro, d.logradouro].filter(Boolean).join(' '), numero: d.numero || '', complemento: d.complemento || '', bairro: d.bairro || '', cidade: d.municipio || '', uf: d.uf || '' },
-      socios: (d.qsa || []).map((s) => ({ nome: s.nome_socio, qualificacao: s.qualificacao_socio })),
-    };
-  },
-
-  'GET /api/cep': async (u, _c, q) => {
-    exigePerfil(u);
-    const n = soDigitos(q.get('n') || '');
-    if (n.length !== 8) throw new Erro(400, 'CEP inválido.');
-    const d = await externo(`https://brasilapi.com.br/api/cep/v1/${n}`);
-    return { cep: n, logradouro: d.street || '', bairro: d.neighborhood || '', cidade: d.city || '', uf: d.state || '' };
-  },
-};
-
-const PAGINA = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
-
-const servidor = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://local');
+function objetoDoCorpo(bytes) {
+  if (!bytes.length) return {};
+  let v;
   try {
-    if (url.pathname === '/saude') return json(res, 200, { ok: true, versao: VERSAO });
-    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:",
-      });
-      return res.end(PAGINA);
-    }
-    const rota = rotas[`${req.method} ${url.pathname}`];
-    if (!rota) throw new Erro(404, 'Endereço não encontrado.');
-    const u = identificar(req);
-    const corpo = req.method === 'POST' ? await lerCorpo(req) : {};
-    return json(res, 200, await rota(u, corpo, url.searchParams));
-  } catch (e) {
-    const status = e.status || 500;
-    if (status === 500) console.error(new Date().toISOString(), req.method, url.pathname, e);
-    return json(res, status, { erro: status === 500 ? 'Erro interno. Tente de novo.' : e.message });
+    // "__proto__" vindo de fora não entra: um Object.assign com o corpo trocaria o protótipo do objeto de destino.
+    v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes), (chave, x) => (chave === '__proto__' ? undefined : x));
+  } catch {
+    throw new Erro(400, 'JSON inválido.');
   }
-});
+  if (!objetoSimples(v)) throw new Erro(400, 'O envio tem de ser um objeto JSON.');
+  return v;
+}
 
-servidor.listen(PORTA, () => console.log(`CRM DEXSATA ${VERSAO} na porta ${PORTA}`));
-process.on('SIGTERM', () => servidor.close(() => { db.close(); process.exit(0); }));
+// ---------- o app ----------
+// opcoes: { banco, bitrix, demo, relogio, dev, modulosExtras } (seção 2 do contrato) e, só para os testes,
+// pastas: { publico, modulos, demo }, temporizador: { setInterval, clearInterval }, esperaMs (quanto /api/eu espera o Bitrix24)
+// e rotinas: false (as rotinas ficam registradas, mas só rodam quando pedidas por rodarRotina).
+function criarApp(opcoes = {}) {
+  if (opcoes.demo !== undefined && opcoes.demo !== false && !(objetoSimples(opcoes.demo) && typeof opcoes.demo.criar === 'function')) {
+    throw new Error('criarApp: demo é false ou { criar }.');
+  }
+  if (opcoes.rotinas !== undefined && typeof opcoes.rotinas !== 'boolean') throw new Error('criarApp: rotinas é true ou false.');
+  const rotinasSozinhas = opcoes.rotinas !== false;
+  const relogio = opcoes.relogio || (() => new Date());
+  const DEV = opcoes.dev === undefined ? process.env.DX_DEV === '1' : opcoes.dev === true;
+  const relogioDeParede = opcoes.temporizador || { setInterval, clearInterval };
+  const ESPERA = Number.isFinite(opcoes.esperaMs) ? opcoes.esperaMs : 3500;
+  const pastas = opcoes.pastas || {};
+  const PUBLICO = pastas.publico || path.join(__dirname, 'public');
+  const MODULOS = pastas.modulos || path.join(__dirname, 'modulos');
+  const ARQUIVO_DEMO = pastas.demo || path.join(__dirname, 'demo.js');
+  const demoLigado = opcoes.demo !== false;
+  const agoraISO = () => relogio().toISOString();
+  const bancoDeFora = opcoes.banco !== null && typeof opcoes.banco === 'object';
+  const db = bancoDeFora ? opcoes.banco : Banco.abrir(opcoes.banco || path.join(process.env.DX_DATA_DIR || '/opt/data/dexsata', 'crm.db'));
+
+  const rotas = new Map(), selos = [], rotinas = [], modulos = new Set(), bastidores = new WeakMap();
+  let bx, servidor, guardado = null, registrando = true, fechado = false, encerramento = null, acordou = false;
+  let exemplo = null, fabricando = null;
+
+  // ---------- registro (só na partida; erro aqui derruba a partida: melhor não subir do que subir com rota sem regra) ----------
+  const recusa = (texto) => new Error(`Registro de rotas: ${texto}`);
+
+  function regraDe(regra, onde, acaoPadrao, comCorpo) {
+    if (!objetoSimples(regra)) throw recusa(`${onde} — falta a regra de acesso (2º argumento).`);
+    const formas = ['modulo', 'perfis', 'livre', 'gestao'].filter((k) => Object.hasOwn(regra, k));
+    if (formas.length !== 1) throw recusa(`${onde} — a regra de acesso tem de ter exatamente uma forma: modulo, perfis, livre ou gestao.`);
+    const forma = formas[0], r = {};
+    const aceitas = forma === 'modulo' ? ['modulo', 'acao', 'corpoMax'] : [forma, 'corpoMax'];
+    const estranha = Object.keys(regra).find((k) => !aceitas.includes(k));
+    if (estranha !== undefined) throw recusa(`${onde} — ${mostra(estranha)} não cabe numa regra de acesso com "${forma}".`);
+    if (forma === 'modulo') {
+      r.modulo = regra.modulo;
+      r.acao = regra.acao === undefined ? acaoPadrao : regra.acao;
+      if (typeof r.modulo !== 'string' || !Object.hasOwn(R.MODULOS, r.modulo)) throw recusa(`${onde} — módulo de permissão desconhecido: ${mostra(r.modulo)} (existem: ${Object.keys(R.MODULOS).join(', ')}).`);
+      if (!ACOES.includes(r.acao)) throw recusa(`${onde} — ação desconhecida: ${mostra(r.acao)} (existem: ${ACOES.join(', ')}).`);
+    } else if (forma === 'perfis') {
+      if (!Array.isArray(regra.perfis) || !regra.perfis.length) throw recusa(`${onde} — perfis tem de ser uma lista com pelo menos um perfil.`);
+      const ruim = regra.perfis.findIndex((p) => !R.INTERNOS.includes(p));
+      if (ruim >= 0) throw recusa(`${onde} — perfil desconhecido: ${mostra(regra.perfis[ruim])} (existem: ${R.INTERNOS.join(', ')}).`);
+      r.perfis = Object.freeze([...new Set(regra.perfis)]);
+    } else {
+      if (regra[forma] !== true) throw recusa(`${onde} — "${forma}" tem de ser true.`);
+      r[forma] = true;
+    }
+    let corpoMax = CORPO_PADRAO;
+    if (regra.corpoMax !== undefined) {
+      if (!comCorpo) throw recusa(`${onde} — corpoMax só vale em rota POST.`);
+      if (!Number.isInteger(regra.corpoMax) || regra.corpoMax < 1 || regra.corpoMax > CORPO_TETO) throw recusa(`${onde} — corpoMax tem de ser um inteiro de 1 a ${CORPO_TETO} bytes.`);
+      corpoMax = regra.corpoMax;
+    }
+    return { regra: Object.freeze(r), corpoMax };
+  }
+
+  // O que cada módulo recebe para se registrar. De propósito não leva banco nem Bitrix24: esses só chegam pelo ctx,
+  // que é onde o modo de exemplo troca um e outro.
+  function registrador(modulo) {
+    const dono = modulo ? `Módulo ${modulo}` : 'Núcleo';
+    const naPartida = (onde) => { if (!registrando) throw recusa(`${onde} — o registro só acontece na partida.`); };
+    const rota = (metodo) => (caminho, regra, fn) => {
+      const onde = `${dono}: ${metodo} ${mostra(caminho)}`;
+      naPartida(onde);
+      if (typeof caminho !== 'string' || !CAMINHO.test(caminho)) throw recusa(`${onde} — caminho inválido: /api/<módulo>/<nome>, só com letras minúsculas, números, "-" e "_".`);
+      if (modulo && !caminho.startsWith(`/api/${modulo}/`)) throw recusa(`${onde} — este módulo só registra caminhos que começam com /api/${modulo}/.`);
+      if (rotas.has(`${metodo} ${caminho}`)) throw recusa(`${onde} — caminho repetido.`);
+      // A regra é conferida antes da função: quem esquece a regra passa a função no lugar dela, e é isso que a mensagem tem de dizer.
+      const conferida = regraDe(regra, onde, metodo === 'GET' ? 'ver' : 'editar', metodo === 'POST');
+      if (typeof fn !== 'function') throw recusa(`${onde} — falta a função que atende a rota (3º argumento).`);
+      rotas.set(`${metodo} ${caminho}`, { metodo, caminho, modulo: modulo || '', fn, ...conferida });
+    };
+    return Object.freeze({
+      get: rota('GET'),
+      post: rota('POST'),
+      selo(nome, regra, fn) {
+        const onde = `${dono}: selo ${mostra(nome)}`;
+        naPartida(onde);
+        if (typeof nome !== 'string' || !NOME_MODULO.test(nome)) throw recusa(`${onde} — nome inválido (só letras minúsculas, números, "-" e "_").`);
+        if (selos.some((s) => s.nome === nome)) throw recusa(`${onde} — selo repetido.`);
+        const conferida = regraDe(regra, onde, 'ver', false).regra;
+        if (typeof fn !== 'function') throw recusa(`${onde} — falta a função que conta o selo (3º argumento).`);
+        selos.push({ nome, fn, regra: conferida });
+      },
+      rotina(nome, config, fn) {
+        const onde = `${dono}: rotina ${mostra(nome)}`;
+        naPartida(onde);
+        if (typeof nome !== 'string' || !NOME_ROTINA.test(nome)) throw recusa(`${onde} — nome inválido (use modulo.nome, em minúsculas).`);
+        if (rotinas.some((r) => r.nome === nome)) throw recusa(`${onde} — rotina repetida.`);
+        if (!objetoSimples(config) || Object.keys(config).some((k) => k !== 'cadaMin') || typeof config.cadaMin !== 'number' || !(config.cadaMin >= 1 && config.cadaMin <= 10080)) {
+          throw recusa(`${onde} — informe { cadaMin }, de 1 a 10080 minutos.`);
+        }
+        if (typeof fn !== 'function') throw recusa(`${onde} — falta a função da rotina (3º argumento).`);
+        rotinas.push({ nome, cadaMin: config.cadaMin, fn, emCurso: null, temporizador: null });
+      },
+    });
+  }
+
+  function instalar(nome, montar, origem) {
+    if (typeof nome !== 'string' || !NOME_MODULO.test(nome)) throw recusa(`${origem} — nome de módulo inválido (só letras minúsculas, números, "-" e "_").`);
+    if (RESERVADOS.includes(nome)) throw recusa(`${origem} — o nome "${nome}" é do núcleo (/api/${nome}).`);
+    if (modulos.has(nome)) throw recusa(`${origem} — já existe um módulo "${nome}".`);
+    if (typeof montar !== 'function') throw recusa(`${origem} — o módulo tem de exportar uma função (app) => { … }.`);
+    modulos.add(nome);
+    let retorno;
+    try {
+      retorno = montar(registrador(nome));
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith('Registro de rotas: ')) throw e;
+      throw new Error(`Registro de rotas: ${origem} falhou ao se registrar — ${(e && e.message) || e}`, { cause: e });
+    }
+    if (retorno && typeof retorno.then === 'function') {
+      retorno.then(null, () => {});              // a recusa abaixo já é o erro
+      throw recusa(`${origem} — o registro tem de ser síncrono (a função exportada não pode ser async).`);
+    }
+  }
+
+  function carregarModulos() {
+    let itens = [];
+    try { itens = fs.readdirSync(MODULOS, { withFileTypes: true }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    for (const nome of itens.filter((d) => d.name.endsWith('.js') && !d.isDirectory()).map((d) => d.name.slice(0, -3)).sort()) {
+      const origem = `modulos/${nome.slice(0, 60)}.js`;
+      if (!NOME_MODULO.test(nome)) throw recusa(`${origem} — nome de módulo inválido (só letras minúsculas, números, "-" e "_").`);
+      let montar;
+      try { montar = require(path.join(MODULOS, `${nome}.js`)); } catch (e) { throw new Error(`Registro de rotas: ${origem} não carregou — ${e.message}`, { cause: e }); }
+      instalar(nome, montar, origem);
+    }
+    const extras = opcoes.modulosExtras || {};
+    if (!objetoSimples(extras)) throw recusa('modulosExtras tem de ser um objeto { nome: (app) => { … } }.');
+    for (const [nome, montar] of Object.entries(extras)) instalar(nome, montar, `modulosExtras.${nome.slice(0, 40)}`);
+  }
+
+  // ---------- identidade ----------
+  // Os cabeçalhos x-vibe-* são postos pelo Gateway do Vibe (quem chega de fora não consegue forjar).
+  function identificar(req) {
+    const h = req.headers;
+    let id = String(h['x-vibe-user-id'] || ''), nome = '', admin = String(h['x-vibe-user-role'] || '') === 'ADMIN';
+    try { nome = decodeURIComponent(String(h['x-vibe-user-name-encoded'] || '')); } catch { nome = ''; }
+    // Identidade fixa de desenvolvimento: só quando o pedido não passou pelo Gateway (nenhum cabeçalho x-vibe-*).
+    if (DEV && !Object.keys(h).some((k) => k.startsWith('x-vibe-'))) { id = '1'; nome = 'Desenvolvimento'; admin = true; }
+    if (!id) throw new Erro(401, T.semIdentidade);
+    if (!ID_USUARIO.test(id)) throw new Erro(403, T.visitante);        // net_…, share:…, vibe:… = visitante sem usuário no Bitrix24
+    const c = db.get('SELECT nome, perfil, ativo FROM colaboradores WHERE bitrix_id = ?', id);
+    if (c && !c.ativo) throw new Erro(403, T.bloqueado);
+    let perfil = c && R.INTERNOS.includes(c.perfil) ? c.perfil : '';
+    if (!perfil && admin) perfil = 'diretor';                          // administrador do Bitrix24 entra como diretoria até definir os perfis
+    if (!perfil) throw new Erro(403, T.semPerfil);
+    return Object.freeze({ id, nome: umaLinha(nome, 120) || umaLinha(c && c.nome, 120) || `Usuário ${id}`, admin, perfil });
+  }
+  const ehGestao = (real) => real.perfil === 'diretor' || real.admin;
+
+  // Ver como outro perfil, modo de exemplo e persona: só para quem é diretor de verdade. Para os demais os cabeçalhos
+  // não existem (não é erro e nada muda). Valor que não vale (perfil ou persona desconhecidos) também é ignorado.
+  async function sessaoDe(req, real) {
+    const h = req.headers, diretor = real.perfil === 'diretor';
+    const u = { id: real.id, nome: real.nome, admin: real.admin, perfil: real.perfil, perfilReal: real.perfil, demo: false, como: false, persona: '' };
+    let inst = null;
+    if (diretor && h['x-dx-demo'] === '1') {
+      inst = await pegarExemplo();
+      u.demo = true;
+      const p = inst.personas.get(String(h['x-dx-persona'] || ''));
+      if (p) Object.assign(u, { id: p.id, nome: p.nome, admin: false, perfil: p.perfil, persona: p.id });
+    }
+    const como = String(h['x-dx-como'] || '');
+    if (diretor && !u.persona && como !== real.perfil && R.INTERNOS.includes(como)) { u.perfil = como; u.como = true; }
+    return { u: Object.freeze(u), inst };
+  }
+
+  // gestao olha sempre quem a pessoa é de verdade (quem está "vendo como advogado" tem de conseguir sair desse modo);
+  // as outras formas obedecem o perfil em uso.
+  function permite(regra, u, real) {
+    if (regra.gestao) return ehGestao(real);
+    if (regra.livre) return !!u.perfil;
+    if (regra.perfis) return regra.perfis.includes(u.perfil);
+    return R.pode(u.perfil, regra.modulo, regra.acao);
+  }
+
+  function criarCtx({ u, real, bx: cliente, db: banco, q, corpo, ip }) {
+    const visao = u.persona ? { persona: u.persona, nome: u.nome, perfil: u.perfil } : u.como ? { perfil: u.perfil } : null;
+    const conhecido = (m) => { if (typeof m !== 'string' || !Object.hasOwn(R.MODULOS, m)) throw new Error(`ctx: módulo de permissão desconhecido (${mostra(m)}).`); };
+    const nivel = (m) => { conhecido(m); return R.nivel(u.perfil, m); };
+    return {
+      u, q, corpo, ip, bx: cliente, db: banco,
+      nivel,
+      proprios: (m) => nivel(m) === 'proprios',
+      exige(m, acao = 'ver') {
+        conhecido(m);
+        if (!ACOES.includes(acao)) throw new Error(`ctx.exige: ação desconhecida (${mostra(acao)}).`);
+        if (!R.pode(u.perfil, m, acao)) throw new Erro(403, T.semAcesso);
+      },
+      // Quem fica na auditoria é a pessoa real da sessão; se ela estava vendo como outro perfil ou persona, isso vai no detalhe.
+      auditar(acao, alvo, detalhe) {
+        if (typeof acao !== 'string' || !acao.trim()) throw new Error('ctx.auditar: informe a ação.');
+        let d = detalhe === undefined ? null : detalhe;
+        if (visao) d = objetoSimples(d) ? { ...d, vendoComo: visao } : d === null ? { vendoComo: visao } : { valor: d, vendoComo: visao };
+        let texto = d === null ? null : JSON.stringify(d);
+        if (texto && texto.length > 20000) texto = JSON.stringify({ cortado: true, inicio: texto.slice(0, 4000) });
+        return banco.ins('auditoria', { quando: agoraISO(), quem_id: real.id, quem_nome: real.nome, acao: acao.trim().slice(0, 120), alvo: alvo === undefined || alvo === null ? null : String(alvo).slice(0, 200), detalhe: texto === undefined ? null : texto });
+      },
+      agora: agoraISO,
+      hoje: () => R.hojeBR(relogio()),
+    };
+  }
+
+  // ---------- modo de exemplo ----------
+  // A fábrica devolve um Bitrix24 de mentira e um banco em memória. Roda uma vez por dia de Brasília (as datas do exemplo
+  // são relativas a hoje); pedidos simultâneos esperam a mesma criação; falha não fica guardada.
+  function fabrica() {
+    if (!demoLigado) throw new Erro(503, T.semExemplo);
+    if (opcoes.demo) return opcoes.demo.criar;
+    let modulo;
+    // crm/demo.js só é carregado quando alguém liga o modo de exemplo: o CRM sobe e trabalha sem ele.
+    try { modulo = require(ARQUIVO_DEMO); } catch (e) { registrar(agoraISO(), 'dados de exemplo: demo.js não carregou —', e.code === 'MODULE_NOT_FOUND' ? e.message.split('\n')[0] : e); throw new Erro(503, T.semExemplo); }
+    if (!modulo || typeof modulo.criar !== 'function') { registrar(agoraISO(), 'dados de exemplo: demo.js não exporta criar().'); throw new Erro(503, T.semExemplo); }
+    return modulo.criar;
+  }
+  function personasDe(m) {
+    if (!m || typeof m !== 'object' || !m.bx || !m.db || typeof m.db.ins !== 'function' || !Array.isArray(m.personas)) throw new Error('a fábrica não devolveu { bx, db, personas }.');
+    const mapa = new Map();
+    for (const p of m.personas) {
+      const id = p && (typeof p.id === 'string' || typeof p.id === 'number') ? String(p.id) : '';
+      if (!ID_USUARIO.test(id) || !R.INTERNOS.includes(p.perfil) || typeof p.nome !== 'string' || !p.nome.trim()) throw new Error(`persona inválida nos dados de exemplo (${id || 'sem id'}).`);
+      mapa.set(id, Object.freeze({ id, nome: p.nome.trim(), perfil: p.perfil }));
+    }
+    return mapa;
+  }
+  function fecharExemplo(inst) {
+    if (inst.fechada) return;
+    inst.fechada = true;
+    try { if (typeof inst.db.fechar === 'function') inst.db.fechar(); } catch (e) { registrar(agoraISO(), 'dados de exemplo: o banco não fechou —', e); }
+  }
+  // A instância trocada (virada do dia, restaurar) só fecha quando o último pedido que a usava termina.
+  function aposentar(inst) { if (inst) { inst.aposentada = true; if (!inst.usos) fecharExemplo(inst); } }
+  function soltar(inst) { if (inst) { inst.usos--; if (inst.aposentada && !inst.usos) fecharExemplo(inst); } }
+  function fabricar(dia) {
+    if (fabricando && fabricando.dia === dia) return fabricando.promessa;
+    const promessa = (async () => {
+      const criar = fabrica();
+      let nova;
+      try {
+        const m = await criar({ relogio });
+        nova = { dia, bx: m && m.bx, db: m && m.db, personas: personasDe(m), usos: 0, aposentada: false, fechada: false };
+      } catch (e) {
+        registrar(agoraISO(), 'dados de exemplo: a criação falhou —', e);
+        throw new Erro(503, T.semExemplo);
+      }
+      if (fechado) { fecharExemplo(nova); throw new Erro(503, T.semExemplo); }
+      aposentar(exemplo);
+      exemplo = nova;
+      return nova;
+    })();
+    const meu = { dia, promessa };
+    const livre = () => { if (fabricando === meu) fabricando = null; };
+    fabricando = meu;
+    promessa.then(livre, livre);
+    return promessa;
+  }
+  async function pegarExemplo() {
+    for (;;) {
+      if (fechado) throw new Erro(503, T.semExemplo);
+      const dia = R.hojeBR(relogio());
+      const inst = exemplo && exemplo.dia === dia ? exemplo : await fabricar(dia);
+      // Entre ficar pronta e chegar aqui ela pode ter sido trocada por outra: nesse caso, pega a atual.
+      if (!inst.aposentada) { inst.usos++; return inst; }
+    }
+  }
+
+  // ---------- Bitrix24 visto por /api/eu ----------
+  // Consulta que nunca falha nem segura a resposta: uma por vez, resultado guardado, e quem espera desiste em ESPERA ms
+  // (a consulta continua por baixo e o resultado serve aos próximos).
+  function sonda(nome, consultar, validadeMs) {
+    let valor = false, ate = 0, emCurso = null, desde = 0, falhando = false;
+    return () => {
+      if (relogio().getTime() < ate) return Promise.resolve(valor);
+      if (!emCurso) {
+        desde = Date.now();
+        emCurso = Promise.resolve().then(consultar).then(
+          (v) => { valor = v === true; ate = relogio().getTime() + validadeMs; falhando = false; },
+          (e) => {
+            valor = false; ate = relogio().getTime() + 30000;
+            if (!falhando) registrar(agoraISO(), `${nome}:`, (e && (e.detalhe || e.message)) || e);     // uma linha por queda, não por pedido
+            falhando = true;
+          },
+        ).then(() => { emCurso = null; return valor; });
+      }
+      const resta = ESPERA - (Date.now() - desde);
+      if (resta <= 0) return Promise.resolve(false);
+      const andamento = emCurso;
+      return new Promise((ok) => {
+        const prazo = setTimeout(() => ok(false), resta);
+        andamento.then((v) => { clearTimeout(prazo); ok(v); });
+      });
+    };
+  }
+  const sondaBitrix = sonda('Bitrix24 sem resposta', async () => {
+    if (!bx || typeof bx.dic !== 'function') return false;
+    await bx.dic();
+    return true;
+  }, 60000);
+  const sondaVazio = sonda('Bitrix24 sem resposta (contagem de casos)', async () => {
+    if (!bx || typeof bx.negocios !== 'function') return false;
+    for (const funil of ['Indicações', 'Trabalhista']) if ((await bx.negocios(funil, {}, { max: 1 })).length) return false;
+    return true;
+  }, 300000);
+
+  // ---------- rotas do próprio núcleo ----------
+  function rotasDoNucleo() {
+    const app = registrador('');
+    app.get('/api/eu', { livre: true }, async (ctx) => {
+      const { real, inst } = bastidores.get(ctx), u = ctx.u;
+      const [bitrix, vazio] = u.demo ? [true, false] : await Promise.all([sondaBitrix(), sondaVazio()]);
+      return {
+        versao: VERSAO, id: u.id, nome: u.nome, admin: u.admin, perfil: u.perfil, perfilNome: R.PERFIS[u.perfil], perfilReal: u.perfilReal,
+        niveis: Object.fromEntries(Object.keys(R.MODULOS).map((m) => [m, R.nivel(u.perfil, m)])),
+        gestao: ehGestao(real), podeDemo: real.perfil === 'diretor' && demoLigado,
+        demo: u.demo, como: u.como, persona: u.persona,
+        personas: inst ? [...inst.personas.values()].map((p) => ({ id: p.id, nome: p.nome, perfil: p.perfil, perfilNome: R.PERFIS[p.perfil] })) : [],
+        perfis: R.INTERNOS.map((p) => ({ id: p, nome: R.PERFIS[p] })),
+        inicio: INICIO[u.perfil], vazio,
+        conexoes: { bitrix, whatsapp: false, asaas: false, diarios: false, agenda: false, ia: false },
+      };
+    });
+    app.get('/api/selos', { livre: true }, async (ctx) => {
+      const { real } = bastidores.get(ctx);
+      const pares = await Promise.all(selos.map(async (s) => {
+        if (!permite(s.regra, ctx.u, real)) return [s.nome, 0];
+        try {
+          const n = await s.fn(ctx);
+          return [s.nome, typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 0];
+        } catch (e) {
+          // recusa de acesso lá dentro (4xx) é resposta esperada; o resto é defeito ou Bitrix24 fora e fica no registro
+          if (!(e && e.status >= 400 && e.status < 500)) registrar(agoraISO(), `selo ${s.nome}:`, (e && e.detalhe) || e);
+          return [s.nome, 0];
+        }
+      }));
+      return Object.fromEntries(pares);
+    });
+    app.post('/api/demo/restaurar', { gestao: true }, async (ctx) => {
+      if (!ctx.u.demo) throw new Erro(409, 'Os dados de exemplo só são refeitos dentro do modo de exemplo.');
+      await fabricar(R.hojeBR(relogio()));
+      return { ok: true };
+    });
+  }
+
+  // ---------- rotinas ----------
+  const ctxSistema = () => criarCtx({ u: SISTEMA, real: SISTEMA, bx, db, q: new URLSearchParams(), corpo: {}, ip: '' });
+  // Uma execução por vez de cada rotina: quem pede enquanto ela roda recebe a mesma promessa.
+  function rodar(r) {
+    if (!r.emCurso) r.emCurso = Promise.resolve().then(() => r.fn(ctxSistema())).finally(() => { r.emCurso = null; });
+    return r.emCurso;
+  }
+  const disparar = (r) => rodar(r).then(() => {}, (e) => registrar(agoraISO(), `rotina ${r.nome}:`, e));
+  function armarRotinas() {
+    if (!rotinasSozinhas) return;
+    for (const r of rotinas) {
+      r.temporizador = relogioDeParede.setInterval(() => { if (!fechado && !r.emCurso) disparar(r); }, r.cadaMin * 60000);
+      if (r.temporizador && typeof r.temporizador.unref === 'function') r.temporizador.unref();
+    }
+  }
+  // Primeira rodada: logo depois do primeiro pedido identificado, quando a resposta dele já saiu, uma rotina de cada vez.
+  function acordar(res) {
+    if (acordou || !rotinasSozinhas || !rotinas.length) return;
+    acordou = true;
+    res.once('close', async () => { for (const r of rotinas) { if (fechado) return; await disparar(r); } });
+  }
+
+  // ---------- estáticos ----------
+  // O que pode ser servido sai da lista do disco; texto do pedido nunca vira caminho de arquivo.
+  function lerPublico() {
+    const mapa = new Map(), telas = [];
+    const listar = (pasta) => { try { return fs.readdirSync(pasta, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw e; } };
+    const raiz = listar(PUBLICO);
+    for (const [nome, tipo] of Object.entries(ESTATICOS)) if (raiz.includes(nome)) mapa.set(`/${nome}`, { tipo, bytes: fs.readFileSync(path.join(PUBLICO, nome)) });
+    for (const arquivo of listar(path.join(PUBLICO, 'telas'))) {
+      const m = /^([a-z0-9_-]+)\.js$/.exec(arquivo);
+      if (m) telas.push(m[1]);
+    }
+    telas.sort();
+    for (const nome of telas) mapa.set(`/telas/${nome}.js`, { tipo: ESTATICOS['base.js'], bytes: fs.readFileSync(path.join(PUBLICO, 'telas', `${nome}.js`)) });
+    if (raiz.includes('index.html')) {
+      const marcas = telas.map((n) => `<script src="/telas/${n}.js"></script>`).join('\n');
+      const pagina = fs.readFileSync(path.join(PUBLICO, 'index.html'), 'utf8').replace('<!--TELAS-->', () => marcas);
+      const casca = { tipo: 'text/html; charset=utf-8', bytes: Buffer.from(pagina, 'utf8') };
+      mapa.set('/', casca);
+      mapa.set('/index.html', casca);            // a v0.1.0 abria nos dois endereços; quem tem o antigo guardado continua entrando
+    }
+    return mapa;
+  }
+  const publico = () => (DEV ? lerPublico() : guardado);
+
+  // ---------- pedido ----------
+  // Ordem: identidade (401/403) → a rota existe (404) → regra de acesso (403) → corpo → função do módulo.
+  async function api(req, res, metodo, caminho, consulta) {
+    const real = identificar(req);
+    acordar(res);
+    const { u, inst } = await sessaoDe(req, real);
+    try {
+      const rota = rotas.get(`${metodo} ${caminho}`);
+      if (!rota) throw new Erro(404, T.naoExiste);
+      if (!permite(rota.regra, u, real)) throw new Erro(403, rota.regra.gestao ? T.soGestao : T.semAcesso);
+      let corpo = {};
+      if (metodo === 'POST') {
+        if (req.headers['x-dx'] !== '1') throw new Erro(403, 'Requisição recusada.');
+        if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new Erro(415, 'Formato não aceito: o envio tem de ser JSON.');
+        corpo = objetoDoCorpo(await lerCorpo(req, rota.corpoMax));
+      }
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60);
+      // No modo de exemplo, Bitrix24 e banco são os da fábrica: nada do que o módulo faz chega aos reais.
+      const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip });
+      bastidores.set(ctx, { real, inst });
+      const r = await rota.fn(ctx);
+      // Função que termina sem devolver nada fez o que tinha de fazer: a resposta é um objeto vazio (a casca trata "null" como erro).
+      if (ehAnexo(r)) anexo(res, r.arquivo); else json(res, 200, r === undefined ? {} : r);
+    } finally {
+      soltar(inst);
+    }
+  }
+
+  function falhar(res, metodo, caminho, e) {
+    const status = e && Number.isInteger(e.status) && e.status >= 400 && e.status <= 599 && typeof e.message === 'string' ? e.status : 0;
+    // O registro leva método, caminho e o erro; nunca cabeçalho, consulta ou corpo do pedido.
+    if (!status) registrar(agoraISO(), metodo, caminho.slice(0, 120), e);
+    else if (status >= 500) registrar(agoraISO(), metodo, caminho.slice(0, 120), String(status), e.detalhe || e.message);
+    json(res, status || 500, { erro: (status && e.message) || T.generico }, e && e.cortar ? { Connection: 'close' } : undefined);
+  }
+
+  async function tratar(req, res) {
+    const metodo = req.method, bruto = req.url || '', corte = bruto.indexOf('?');
+    // Caminho comparado como chegou: sem decodificar, sem tirar barra, sem resolver "..".
+    const caminho = corte < 0 ? bruto : bruto.slice(0, corte);
+    try {
+      // /saude responde a qualquer método, como na v0.1.0 e no Portal: é por ele que a hospedagem confere se o app está de pé.
+      if (caminho === '/saude') return json(res, 200, { ok: true, versao: VERSAO });
+      if (metodo !== 'GET' && metodo !== 'POST') return json(res, 405, { erro: 'Método não aceito.' }, { Allow: 'GET, POST' });
+      if (caminho.startsWith('/api/')) return await api(req, res, metodo, caminho, corte < 0 ? '' : bruto.slice(corte + 1));
+      const arquivo = metodo === 'GET' ? publico().get(caminho) : undefined;
+      if (!arquivo) return json(res, 404, { erro: T.naoExiste });
+      return enviar(res, 200, { 'Content-Type': arquivo.tipo }, arquivo.bytes);
+    } catch (e) {
+      return falhar(res, metodo, caminho, e);
+    }
+  }
+
+  // Pedido que o Node recusa antes de chegar aqui (linha malformada, cabeçalho grande demais, tempo esgotado):
+  // a resposta sai na mão, com os mesmos cabeçalhos de segurança.
+  function recusarNoSoquete(erro, soquete) {
+    if (erro.code === 'ECONNRESET' || !soquete.writable) return soquete.destroy();
+    const status = erro.code === 'HPE_HEADER_OVERFLOW' ? 431 : erro.code === 'ERR_HTTP_REQUEST_TIMEOUT' ? 408 : 400;
+    const corpo = JSON.stringify({ erro: status === 408 ? 'O pedido demorou demais para chegar.' : 'Pedido inválido.' });
+    const linhas = [`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}`, ...Object.entries(SEGURANCA).map(([k, v]) => `${k}: ${v}`),
+      'Content-Type: application/json; charset=utf-8', `Content-Length: ${Buffer.byteLength(corpo)}`, 'Connection: close', '', corpo];
+    return soquete.end(linhas.join('\r\n'));
+  }
+
+  // Para os temporizadores, deixa terminar o que está no meio (pedidos e rotinas, com limite) e fecha os bancos.
+  function fechar() {
+    if (encerramento) return encerramento;
+    fechado = true;
+    for (const r of rotinas) if (r.temporizador) relogioDeParede.clearInterval(r.temporizador);
+    encerramento = (async () => {
+      if (servidor.listening) {
+        await new Promise((ok) => {
+          const pressa = setTimeout(() => servidor.closeAllConnections(), 8000);
+          servidor.close(() => { clearTimeout(pressa); ok(); });
+          servidor.closeIdleConnections();
+        });
+      }
+      const pendentes = rotinas.map((r) => r.emCurso).filter(Boolean);
+      if (pendentes.length) {
+        await new Promise((ok) => {
+          const limite = setTimeout(ok, 5000);
+          Promise.allSettled(pendentes).then(() => { clearTimeout(limite); ok(); });
+        });
+      }
+      if (exemplo) fecharExemplo(exemplo);
+      db.fechar();
+    })();
+    return encerramento;
+  }
+
+  try {
+    bx = opcoes.bitrix || require('./bitrix').criar(process.env.DX_BITRIX_WEBHOOK);
+    rotasDoNucleo();
+    carregarModulos();
+    registrando = false;
+    if (!DEV) guardado = lerPublico();
+  } catch (e) {
+    if (!bancoDeFora) db.fechar();
+    throw e;
+  }
+
+  servidor = http.createServer((req, res) => {
+    tratar(req, res).catch((e) => { registrar(agoraISO(), 'falha ao responder:', e); res.destroy(); });
+  });
+  servidor.headersTimeout = 20000;               // cabeçalhos têm de chegar em 20 s
+  servidor.requestTimeout = 300000;              // e o pedido inteiro em 5 min (arquivo de ~14 MB, em conexão lenta, leva uns 2)
+  servidor.on('clientError', recusarNoSoquete);
+  servidor.on('checkExpectation', (req, res) => json(res, 417, { erro: 'Pedido inválido.' }));
+  armarRotinas();
+
+  const achar = (nome) => { const r = rotinas.find((x) => x.nome === nome); if (!r) throw new Error(`Rotina desconhecida: ${mostra(nome)}.`); return r; };
+  return {
+    servidor, db, fechar,
+    // Para os testes: roda uma rotina agora e devolve a promessa dela (erro incluído).
+    rodarRotina: (nome) => rodar(achar(nome)),
+    rotas: Object.freeze([...rotas.values()].map((r) => Object.freeze({ metodo: r.metodo, caminho: r.caminho, modulo: r.modulo, regra: r.regra, corpoMax: r.corpoMax }))),
+    selos: Object.freeze(selos.map((s) => s.nome)),
+    rotinas: Object.freeze(rotinas.map((r) => Object.freeze({ nome: r.nome, cadaMin: r.cadaMin }))),
+  };
+}
+
+// Antes da partida, não no fim do arquivo: os módulos fazem require('../server') para usar o Erro e, quando este arquivo
+// é o programa principal, são carregados dentro do bloco abaixo — com a exportação no fim, receberiam um objeto vazio.
+module.exports = { criarApp, Erro, VERSAO };
+
+if (require.main === module) {
+  const porta = process.env.PORT === undefined || process.env.PORT === '' ? 3000 : Number(process.env.PORT);
+  if (!Number.isInteger(porta) || porta < 0 || porta > 65535) {
+    console.error('CRM DEXSATA: PORT inválida.');
+    process.exit(1);
+  }
+  const app = criarApp();
+  // Promessa esquecida num módulo não derruba o servidor de todo mundo: fica no registro.
+  process.on('unhandledRejection', (e) => registrar(new Date().toISOString(), 'promessa sem tratamento:', e));
+  app.servidor.on('error', (e) => { registrar('CRM DEXSATA: o servidor não subiu —', e.message); process.exit(1); });
+  app.servidor.listen(porta, () => {
+    console.log(`CRM DEXSATA ${VERSAO} na porta ${app.servidor.address().port}`);
+    if (process.env.DX_DEV === '1') console.log('Modo de desenvolvimento (DX_DEV=1): identidade fixa de administrador para pedido que não vem do Gateway.');
+  });
+  let saindo = false;
+  const encerrar = () => {
+    if (saindo) return;
+    saindo = true;
+    app.fechar().then(() => process.exit(0), (e) => { registrar('CRM DEXSATA: falha ao encerrar —', e); process.exit(1); });
+  };
+  process.on('SIGTERM', encerrar);
+  process.on('SIGINT', encerrar);
+}

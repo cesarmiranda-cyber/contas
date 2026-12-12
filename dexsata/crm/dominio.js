@@ -1,0 +1,8 @@
+'use strict';
+// O domínio que os módulos importam (ARQUITETURA.md, seção 5). Só junta os arquivos de crm/dominio.
+module.exports = {
+  ...require('./dominio/base'),
+  ...require('./dominio/servicos'),
+  ...require('./dominio/casos'),
+  ...require('./dominio/operacoes'),
+};
