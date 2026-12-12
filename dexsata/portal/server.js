@@ -187,7 +187,7 @@ function criarApp(opcoes = {}) {
     },
     'GET /api/caso/documento': async (u, _c, qs) => ({ arquivo: await bx.baixarDocumento(u.empresaId, qs.get('id'), String(qs.get('item') || ''), qs.get('n')) }),
     'POST /api/indicacao/enviar': async (u, corpo, _q, ctx) => {
-      const item = await bx.caso(u.empresaId, corpo.id);
+      const item = await bx.resumoCaso(u.empresaId, corpo.id);
       const marcados = Array.isArray(corpo.aceites) ? corpo.aceites : [];
       if (!item.defesa && !ACEITES.every((a) => marcados.includes(a))) throw new Erro(400, 'Marque os quatro aceites obrigatórios para enviar.');
       const quando = agora();
@@ -324,8 +324,9 @@ function criarApp(opcoes = {}) {
   const json = (res, status, corpo, extra = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra }); res.end(JSON.stringify(corpo)); };
   const lerCorpo = (req, limite) => new Promise((ok, falha) => {
     let t = 0; const partes = [];
-    req.on('data', (c) => { t += c.length; if (t > limite) { falha(new Erro(413, 'Requisição grande demais.')); req.destroy(); } else partes.push(c); });
-    req.on('end', () => { try { ok(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {}); } catch { falha(new Erro(400, 'JSON inválido.')); } });
+    // Acima do limite o resto é descartado e a resposta é um 413 limpo; só um exagero (4x) derruba a conexão.
+    req.on('data', (c) => { t += c.length; if (t > limite * 4) { falha(new Erro(413, 'Arquivo grande demais.')); req.destroy(); } else if (t <= limite) partes.push(c); else partes.length = 0; });
+    req.on('end', () => { if (t > limite) return falha(new Erro(413, limite > 65536 ? 'O PDF passa de 10 MB.' : 'Requisição grande demais.')); try { ok(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {}); } catch { falha(new Erro(400, 'JSON inválido.')); } });
     req.on('error', falha);
   });
 

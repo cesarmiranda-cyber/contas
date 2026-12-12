@@ -186,14 +186,14 @@ function criar(webhook, buscar = fetch) {
       const m = await dic(), l = await listar(empresaId, 'casos'), cs = await contatos(l.map((d) => d.CONTACT_ID));
       return Promise.all(l.map((d) => caso(m, d, cs)));
     },
+    async resumoCaso(empresaId, id) { const m = await dic(), d = await bruto(empresaId, 'casos', id); return { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, defesa: nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA }; },
     async caso(empresaId, id) {
-      const m = await dic(), d = await bruto(empresaId, 'casos', id), cs = await contatos([d.CONTACT_ID]);
-      const c = await caso(m, d, cs);
-      const irmaos = Number(d.CONTACT_ID) ? (await listar(empresaId, 'casos', { CONTACT_ID: Number(d.CONTACT_ID) })).filter((x) => Number(x.ID) !== c.id) : [];
-      const outros = await Promise.all(irmaos.map((x) => caso(m, x, cs)));
-      const casosPorId = new Map([[c.id, c]]);
-      const prazos = (await listar(empresaId, 'prazos', { [dx('CASO')]: c.id })).map((p) => prazo(m, p, cs, casosPorId));
-      return { ...c, checklist: publico(lista(m, d)), outros: outros.map((o) => ({ id: o.id, numero: o.numero, tese: o.tese, etapa: o.etapa, etapaTipo: o.etapaTipo })), prazos, observacoes: await conversa(c.id) };
+      const m = await dic(), d = await bruto(empresaId, 'casos', id), cid = Number(d.ID);
+      const [cs, irmaos, brutosPrazos, observacoes] = await Promise.all([contatos([d.CONTACT_ID]),
+        Number(d.CONTACT_ID) ? listar(empresaId, 'casos', { CONTACT_ID: Number(d.CONTACT_ID) }) : [], listar(empresaId, 'prazos', { [dx('CASO')]: cid }), conversa(cid)]);
+      const c = await caso(m, d, cs), casosPorId = new Map([[c.id, c]]);
+      return { ...c, checklist: publico(lista(m, d)), outros: irmaos.filter((x) => Number(x.ID) !== cid).map((x) => ({ id: Number(x.ID), numero: x[dx('NUMERO')] || `#${x.ID}`, tese: nomeDe(m, 'TESE', x[dx('TESE')]), etapa: etapaDe(m, 'casos', x.STAGE_ID).nome, etapaTipo: etapaDe(m, 'casos', x.STAGE_ID).tipo })),
+        prazos: brutosPrazos.map((p) => prazo(m, p, cs, casosPorId)), observacoes };
     },
 
     // O aviso de "cliente já cadastrado" só considera casos da PRÓPRIA parceira: nada sobre outras empresas é revelado.
@@ -305,8 +305,7 @@ function criar(webhook, buscar = fetch) {
 
     // ---- prazos e diligências ----
     async prazos(empresaId) {
-      const m = await dic(), l = await listar(empresaId, 'prazos');
-      const cs = await this.casos(empresaId), porId = new Map(cs.map((c) => [c.id, c]));
+      const m = await dic(), [l, cs] = await Promise.all([listar(empresaId, 'prazos'), this.casos(empresaId)]), porId = new Map(cs.map((c) => [c.id, c]));
       return l.map((d) => prazo(m, d, null, porId));
     },
     async _prazo(empresaId, id, colunas) {

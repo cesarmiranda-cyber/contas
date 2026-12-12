@@ -72,7 +72,7 @@ async function api(caminho, corpo) {
   return d;
 }
 async function dados(nome, novo) { if (novo || !S.cache[nome]) S.cache[nome] = await api('/api/' + nome); return S.cache[nome]; }
-const limpar = (...n) => n.forEach((k) => delete S.cache[k]);
+const limpar = (...n) => n.forEach((k) => { delete S.cache[k]; if (k === 'casos' || k === 'prazos') S.caso = null; });
 const ir = (h) => { if (location.hash === '#' + h) rota(); else location.hash = h; };
 const lerPdf = () => new Promise((ok, falha) => {
   const i = $('#arq'); i.value = '';
@@ -251,7 +251,9 @@ T.carteira = async () => {
 /* ---- pasta do cliente ---- */
 const FASES = ['Distribuído', 'Citação', 'Contestação e réplica', 'Instrução e provas', 'Julgado procedente', 'Em recurso', 'Arquivado'];
 T.caso = async (id, aba = 'resumo') => {
-  const c = await api('/api/caso?id=' + encodeURIComponent(id));
+  // trocar de aba não volta ao servidor: a pasta fica em memória por 1 minuto ou até uma ação alterá-la
+  if (!S.caso || String(S.caso.id) !== String(id) || Date.now() - S.caso.em > 60000) S.caso = { id, em: Date.now(), dados: await api('/api/caso?id=' + encodeURIComponent(id)) };
+  const c = S.caso.dados;
   const docsEdit = ['Rascunho', 'Devolvida · complementar documentos', 'Aprovado · enviar documentos'].includes(c.etapa), fi = FASES.indexOf(c.fase);
   const hist = [[c.criadoEm, c.defesa ? 'Caso registrado' : 'Indicação criada'], [c.captadoEm, 'Processo captado na consulta CPF/CNPJ'], [c.enviadoEm, c.defesa ? 'Pedido de defesa enviado à DEXSATA' : 'Indicação enviada · pedido de anuência ao cliente'], [c.anuenciaEm, 'Cliente respondeu à anuência'], [c.orcamentoEm, `Orçamento ${c.orcamentoSituacao ? c.orcamentoSituacao.toLowerCase() : ''} ${c.orcamentoValor ? '· ' + rs(c.orcamentoValor) : ''}`], [c.distribuidoEm, `Distribuído ao advogado ${c.advogado}`], [c.aceiteEm, 'Advogado aceitou o caso'], [c.protocoladoEm, `Ação protocolada ${c.processo ? '· ' + c.processo : ''}`], [c.faseEm, `Fase: ${c.fase}${c.faseDetalhe ? ' — ' + c.faseDetalhe : ''}`], [c.ultimaMovimentacao, 'Última movimentação processual']].filter((h) => h[0]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const abas = { resumo: `<div class="col"><div><div class="cd"><h2>Fase processual</h2>${c.processo ? `<div class="st">${FASES.map((n, i) => `<span class="${i < fi ? 'ok' : i === fi ? 'on' : ''}">${n}</span>`).join('')}</div>${fi < 0 && c.fase ? `<p><span class="ch">${esc(c.fase)}</span></p>` : ''}${c.faseDetalhe ? `<p class="pq">${esc(c.faseDetalhe)}</p>` : ''}<p class="mt pq">Atualizado em ${dt(c.faseEm || c.ultimaMovimentacao)}</p>` : `<p>Ainda sem processo distribuído. Situação atual: ${chip(c)}</p>`}</div>
@@ -348,15 +350,17 @@ async function rota() {
   document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('on', a.dataset.m === ({ caso: 'carteira', prazo: 'prazos' }[tela] || tela)));
   $('#menu').classList.remove('ab');
   if (!t.innerHTML) t.innerHTML = vazio('Carregando…');
+  t.style.opacity = '.55';
   try { const h = await T[tela](...args.map(decodeURIComponent)); if (minha === vez && typeof h === 'string') { t.innerHTML = h; selos(); } }
   catch (e) { if (minha === vez && S.eu) t.innerHTML = topo('Não foi possível abrir', '') + `<div class="cd vm">${esc(e.message)}</div><a class="bt" href="#painel">Voltar ao painel</a>`; }
+  if (minha === vez) t.style.opacity = '';
 }
 const redesenhar = (...cache) => { limpar(...cache); return rota(); };
 
 /* ---------- ações ---------- */
 const AC = {
   menu: () => $('#menu').classList.toggle('ab'),
-  sair: async () => { await api('/api/sair', {}); S.eu = null; S.cache = {}; S.nv = null; history.replaceState(null, '', location.pathname); telaEntrar(); },
+  sair: async () => { await api('/api/sair', {}); S.eu = null; S.cache = {}; S.nv = null; S.caso = null; history.replaceState(null, '', location.pathname); telaEntrar(); },
   sino: () => $('#alertas')?.scrollIntoView({ behavior: 'smooth' }),
   filtro: (d) => { S.f[d.t] = d.v; rota(); },
   abrir: (d, el, ev) => { if (!ev.target.closest('a,button')) ir(`${d.r}/${d.id}`); },
@@ -399,7 +403,7 @@ const FM = {
   incidental: async (f) => { const c = campos(f); const r = await api('/api/indicacoes', { casoOrigem: Number(c.casoOrigem), tese: c.tese, procedimento: c.procedimento, resumo: c.resumo, urgente: f.urgente.checked }); limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id); },
   defesa: async (f) => { const c = campos(f); const r = await api('/api/defesas', { ...c, audiencia: f.audiencia.checked }); limpar('casos'); aviso(`Rascunho ${r.numero} salvo.`); ir('defesa/' + r.id); },
   monitorado: async (f) => { await api('/api/monitorados', campos(f)); aviso('Documento incluído no monitoramento.'); await redesenhar('monitorados'); },
-  observacao: async (f) => { const c = campos(f); await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); await rota(); },
+  observacao: async (f) => { const c = campos(f); await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); S.caso = null; await rota(); },
   movimento: async (f) => { const c = campos(f); await api('/api/prazo/movimento', { id: Number(c.id), texto: c.texto }); f.reset(); aviso('Andamento registrado.'); },
   baixa: async (f) => { const c = campos(f); if (!confirm('Pedir a baixa deste prazo sem entregar os documentos?')) return;
     await api('/api/prazo/baixa', { id: Number(c.id), motivo: c.motivo, informacoes: c.informacoes, termoRisco: f.termoRisco.checked, tentativas: [0, 1, 2, 3].map((i) => ({ data: c['d' + i], meio: c['m' + i], resultado: c['r' + i] })).filter((t) => t.data || t.meio || t.resultado) }); aviso('Pedido de baixa enviado ao advogado.'); await redesenhar('prazos'); },
