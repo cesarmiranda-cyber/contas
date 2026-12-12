@@ -49,15 +49,26 @@ function ref(v, nome, opcional = false) {
   if (!n) throw new Erro(400, `${nome}: identificador inválido.`);
   return n;
 }
+// O que se lê de um texto: letras, números, pontuação e símbolos, com os espaços entre eles. Caractere invisível (largura zero,
+// marca de direção, controle, espaço exótico, acento solto) sai da conta, e também as letras e símbolos que não desenham nada.
+const EM_BRANCO = /[\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{1D159}]/gu;
+const NAO_SE_LE = /[^\p{L}\p{N}\p{P}\p{S} \n\t]/gu;
+const oQueSeLe = (t) => String(t ?? '').normalize('NFC').replace(EM_BRANCO, '').replace(NAO_SE_LE, '').trim();
 // Texto digitado: sem caracteres de controle (quebra de linha e tabulação ficam). Passou do máximo é recusa, não corte calado.
+// O mínimo conta o que se lê: texto só com caracteres invisíveis é texto vazio — obrigatório, é recusado; opcional, vale como
+// "não escreveu" e volta ''. É o que impede mensagem em branco de sair para a parceira, para o cliente ou para o histórico.
 function texto(v, nome, { min = 0, max = 2000, linha = false } = {}) {
   if (vazio(v)) v = '';
   if (typeof v !== 'string') throw new Erro(400, `${nome}: texto inválido.`);
   let t = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
   if (linha) t = t.replace(/\s+/g, ' ');
   t = t.trim();
-  if (!t && min > 0) throw new Erro(400, `${nome}: preencha.`);
-  if (t.length < min) throw new Erro(400, `${nome}: escreva pelo menos ${min} caracteres.`);
+  const lido = oQueSeLe(t).length;
+  if (!lido) {
+    if (min > 0) throw new Erro(400, `${nome}: preencha.`);
+    return '';
+  }
+  if (lido < min) throw new Erro(400, `${nome}: escreva pelo menos ${min} caracteres.`);
   if (t.length > max) throw new Erro(400, `${nome}: no máximo ${max} caracteres.`);
   return t;
 }
@@ -144,17 +155,23 @@ async function etapasDoFiltro(bx, funil, etapas) {
   const nomes = varios(etapas, (await bx.dic()).etapas[funil].map((e) => e.nome), 'Etapas');
   return Promise.all(nomes.map((nome) => bx.etapa(funil, nome)));
 }
-// Dono do caso: advogado pelo UF_CRM_DX_ADVOGADO, comercial pelo UF_CRM_DX_COMERCIAL. Os outros perfis não têm "seus" casos.
+// Dono do caso: advogado pelo UF_CRM_DX_ADVOGADO, comercial pelo UF_CRM_DX_COMERCIAL. Os outros perfis não têm "seus" casos:
+// se um dia o mapa de permissões lhes der só "os próprios", não veem nenhum (a mesma regra de D.casos).
+const CAMPO_DO_DONO = { advogado: 'ADVOGADO', comercial: 'COMERCIAL' };
 function ehDono(ctx, caso) {
-  if (!caso) return false;
-  if (ctx.u.perfil === 'advogado') return String(caso[dx('ADVOGADO')] ?? '') === String(ctx.u.id);
-  if (ctx.u.perfil === 'comercial') return String(caso[dx('COMERCIAL')] ?? '') === String(ctx.u.id);
-  return true;
+  const eu = inteiro(ctx.u.id);
+  if (!caso || !eu || !Object.hasOwn(CAMPO_DO_DONO, ctx.u.perfil)) return false;
+  return inteiro(caso[dx(CAMPO_DO_DONO[ctx.u.perfil])]) === eu;
 }
 const resumoDoCaso = (c, caso) => { if (!caso) return null; const m = D().caso(c, caso); return { id: m.id, numero: m.numero, cliente: m.cliente }; };
 
 // ---------- conversa com a parceira (as marcas são as do Portal) ----------
-const paraParceira = (ctx, negocioId, mensagem) => ctx.bx.comentar(negocioId, `${B.MARCA_DEXSATA} ${mensagem}`);
+// Mensagem sem nada para ler não sai. Cada operação já valida o que a pessoa escreveu (texto); esta é a última conferência,
+// no único ponto por onde a marca "[Para a parceira]" é escrita neste arquivo.
+async function paraParceira(ctx, negocioId, mensagem) {
+  if (typeof mensagem !== 'string' || !oQueSeLe(mensagem)) throw new Erro(400, 'Escreva a mensagem.');
+  return ctx.bx.comentar(negocioId, `${B.MARCA_DEXSATA} ${mensagem}`);
+}
 // O comentário entra no Bitrix24 pelo webhook, e lá o autor é sempre o dono do webhook. Quem respondeu pelo CRM está na
 // auditoria, onde a operação deixou o id do comentário.
 function quemEscreveu(ctx, alvo) {
@@ -179,13 +196,33 @@ async function conversaDe(ctx, negocioId, alvo) {
   return saida;
 }
 
+// ---------- uma alteração de cada vez por registro ----------
+// Como D.transicao faz com o caso (neste processo): de dois pedidos quase juntos para o mesmo registro — clique dobrado, duas
+// pessoas na mesma fatura — o segundo espera o primeiro acabar, relê o registro e já o encontra mudado (409). Sem isto os dois
+// passariam pela conferência do estado e a operação sairia em dobro no histórico, na auditoria e nos comprovantes.
+const filas = new Map();
+async function umPorVez(chave, fazer) {
+  const minha = (filas.get(chave) || Promise.resolve()).then(() => fazer());
+  const fim = minha.catch(() => {});            // quem vem atrás espera o fim, tenha dado certo ou não
+  filas.set(chave, fim);
+  try { return await minha; } finally { if (filas.get(chave) === fim) filas.delete(chave); }
+}
+
 // ---------- depois de gravar: histórico do caso e auditoria ----------
 const anotar = (oQue, e) => console.error(`${new Date().toISOString()} operações: ${oQue} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
+// D.historico.registrar recusa título acima de 200 caracteres e texto acima de 4000; aqui o texto junta o título do registro
+// (que vem do Bitrix24) com o que a pessoa escreveu e pode passar disso: o histórico leva o começo, em vez de ficar sem o fato.
+function cortar(t, max) {
+  const s = String(t ?? '');
+  if (s.length <= max) return s;
+  const fim = /[\uD800-\uDBFF]/.test(s[max - 2]) ? max - 2 : max - 1;   // não parte um caractere de dois códigos ao meio
+  return `${s.slice(0, fim)}…`;
+}
 // O que vem depois da gravação não desfaz a operação: se o histórico falhar, a falta fica anotada na auditoria.
 async function depois(ctx, acao, alvo, detalhe, evento) {
   const d = { ...detalhe };
   if (evento && evento.casoId) {
-    try { await D().historico.registrar(ctx, evento); } catch (e) { d.semHistorico = true; anotar(`o histórico de ${acao} (${alvo}) não foi gravado`, e); }
+    try { await D().historico.registrar(ctx, { ...evento, titulo: cortar(evento.titulo, 200), texto: cortar(evento.texto, 4000) }); } catch (e) { d.semHistorico = true; anotar(`o histórico de ${acao} (${alvo}) não foi gravado`, e); }
   }
   ctx.auditar(acao, alvo, d);
 }
@@ -275,17 +312,19 @@ const diligencias = {
     p = corpo(p);
     const recusa = umDe(p.decisao, ['validar', 'recusar'], 'Decisão') === 'recusar';
     const orientacao = texto(p.orientacao, 'Orientação', { min: recusa ? 10 : 0, max: 2000 });
-    const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
-    if ((await etapaDe(bx, F.dilig, d)) !== DILIG.validando) throw new Erro(409, 'Esta diligência não está aguardando a validação do advogado.');
-    const baixa = (await bx.nomeLista('CONCLUSAO', d[dx('CONCLUSAO')])) === 'Pedido de baixa';
-    const etapa = recusa ? DILIG.andamento : baixa ? DILIG.baixado : DILIG.cumprido;
-    const campos = recusa ? { DECISAO: 'Recusado', ORIENT: orientacao, RECUSAS: (Number(d[dx('RECUSAS')]) || 0) + 1 } : { DECISAO: baixa ? 'Baixa aprovada' : 'Validado' };
-    await bx.moverNegocio(d.ID, F.dilig, etapa, await bx.campos(campos));
-    const aviso = orientacao ? await avisar(ctx, d.ID, orientacao) : {};
-    const titulo = recusa ? 'Diligência devolvida à parceira' : baixa ? 'Baixa da diligência aprovada, com termo de risco' : 'Diligência validada';
-    await depois(ctx, 'diligencias.decidir', alvoDilig(Number(d.ID)), { decisao: recusa ? 'recusar' : 'validar', etapa, ...aviso },
-      { casoId, tipo: 'parceira', titulo, texto: orientacao ? `${d.TITLE} — ${orientacao}` : String(d.TITLE || '') });
-    return etapa;
+    return umPorVez(alvoDilig(idDe(id)), async () => {
+      const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
+      if ((await etapaDe(bx, F.dilig, d)) !== DILIG.validando) throw new Erro(409, 'Esta diligência não está aguardando a validação do advogado.');
+      const baixa = (await bx.nomeLista('CONCLUSAO', d[dx('CONCLUSAO')])) === 'Pedido de baixa';
+      const etapa = recusa ? DILIG.andamento : baixa ? DILIG.baixado : DILIG.cumprido;
+      const campos = recusa ? { DECISAO: 'Recusado', ORIENT: orientacao, RECUSAS: (Number(d[dx('RECUSAS')]) || 0) + 1 } : { DECISAO: baixa ? 'Baixa aprovada' : 'Validado' };
+      await bx.moverNegocio(d.ID, F.dilig, etapa, await bx.campos(campos));
+      const aviso = orientacao ? await avisar(ctx, d.ID, orientacao) : {};
+      const titulo = recusa ? 'Diligência devolvida à parceira' : baixa ? 'Baixa da diligência aprovada, com termo de risco' : 'Diligência validada';
+      await depois(ctx, 'diligencias.decidir', alvoDilig(Number(d.ID)), { decisao: recusa ? 'recusar' : 'validar', etapa, ...aviso },
+        { casoId, tipo: 'parceira', titulo, texto: orientacao ? `${d.TITLE} — ${orientacao}` : String(d.TITLE || '') });
+      return etapa;
+    });
   },
 
   async prorrogar(ctx, id, p) {
@@ -293,33 +332,37 @@ const diligencias = {
     p = corpo(p);
     const vence = data(p.vence, 'Novo vencimento');
     const resposta = texto(p.resposta, 'Resposta', { max: 2000 });
-    const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
-    if (![DILIG.novo, DILIG.andamento].includes(await etapaDe(bx, F.dilig, d))) throw new Erro(409, 'O vencimento só muda enquanto a diligência está com a parceira.');
-    const atual = B.dia(d[dx('VENCE')] || ''), fatal = B.dia(d[dx('PRZFATAL')] || ''), pedido = String(d[dx('MAISPRAZO')] || '').trim();
-    if (vence < ctx.hoje()) throw new Erro(400, 'Novo vencimento: a data já passou.');
-    if (fatal && vence > fatal) throw new Erro(400, `Novo vencimento: não pode passar do prazo fatal (${br(fatal)}).`);
-    // Mesma data só faz sentido como resposta a um pedido de mais prazo que não será atendido — e aí a explicação é obrigatória.
-    const mantem = vence === atual;
-    if (mantem && !pedido) throw new Erro(400, 'Novo vencimento: é a data que já está valendo.');
-    if (mantem && resposta.length < 10) throw new Erro(400, 'Resposta: explique à parceira por que o prazo não muda (pelo menos 10 caracteres).');
-    await bx.mudarNegocio(d.ID, await bx.campos({ VENCE: vence, MAISPRAZO: '' }));
-    const mensagem = `${mantem ? `O vencimento continua em ${br(vence)}.` : `Novo vencimento: ${br(vence)}.`}${resposta ? ` ${resposta}` : ''}`;
-    const aviso = await avisar(ctx, d.ID, mensagem);
-    await depois(ctx, 'diligencias.prorrogar', alvoDilig(Number(d.ID)), { de: atual, para: vence, pedido, ...aviso },
-      { casoId, tipo: 'parceira', titulo: mantem ? 'Pedido de mais prazo da parceira não atendido' : 'Vencimento da diligência alterado', texto: `${d.TITLE} — ${mensagem}` });
-    return vence;
+    return umPorVez(alvoDilig(idDe(id)), async () => {
+      const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
+      if (![DILIG.novo, DILIG.andamento].includes(await etapaDe(bx, F.dilig, d))) throw new Erro(409, 'O vencimento só muda enquanto a diligência está com a parceira.');
+      const atual = B.dia(d[dx('VENCE')] || ''), fatal = B.dia(d[dx('PRZFATAL')] || ''), pedido = String(d[dx('MAISPRAZO')] || '').trim();
+      if (vence < ctx.hoje()) throw new Erro(400, 'Novo vencimento: a data já passou.');
+      if (fatal && vence > fatal) throw new Erro(400, `Novo vencimento: não pode passar do prazo fatal (${br(fatal)}).`);
+      // Mesma data só faz sentido como resposta a um pedido de mais prazo que não será atendido — e aí a explicação é obrigatória.
+      const mantem = vence === atual;
+      if (mantem && !pedido) throw new Erro(400, 'Novo vencimento: é a data que já está valendo.');
+      if (mantem && oQueSeLe(resposta).length < 10) throw new Erro(400, 'Resposta: explique à parceira por que o prazo não muda (pelo menos 10 caracteres).');
+      await bx.mudarNegocio(d.ID, await bx.campos({ VENCE: vence, MAISPRAZO: '' }));
+      const mensagem = `${mantem ? `O vencimento continua em ${br(vence)}.` : `Novo vencimento: ${br(vence)}.`}${resposta ? ` ${resposta}` : ''}`;
+      const aviso = await avisar(ctx, d.ID, mensagem);
+      await depois(ctx, 'diligencias.prorrogar', alvoDilig(Number(d.ID)), { de: atual, para: vence, pedido, ...aviso },
+        { casoId, tipo: 'parceira', titulo: mantem ? 'Pedido de mais prazo da parceira não atendido' : 'Vencimento da diligência alterado', texto: `${d.TITLE} — ${mensagem}` });
+      return vence;
+    });
   },
 
   async cancelar(ctx, id, p) {
     ctx.exige('indicacoes', 'editar');
     const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 });
-    const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
-    if ((await bx.nomeEtapa(F.dilig, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Esta diligência já foi encerrada.');
-    await bx.moverNegocio(d.ID, F.dilig, DILIG.cancelado);
-    const aviso = await avisar(ctx, d.ID, `Diligência cancelada pela DEXSATA. Motivo: ${motivo}`);
-    await depois(ctx, 'diligencias.cancelar', alvoDilig(Number(d.ID)), { motivo, ...aviso },
-      { casoId, tipo: 'parceira', titulo: 'Diligência cancelada', texto: `${d.TITLE} — ${motivo}` });
-    return DILIG.cancelado;
+    return umPorVez(alvoDilig(idDe(id)), async () => {
+      const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
+      if ((await bx.nomeEtapa(F.dilig, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Esta diligência já foi encerrada.');
+      await bx.moverNegocio(d.ID, F.dilig, DILIG.cancelado);
+      const aviso = await avisar(ctx, d.ID, `Diligência cancelada pela DEXSATA. Motivo: ${motivo}`);
+      await depois(ctx, 'diligencias.cancelar', alvoDilig(Number(d.ID)), { motivo, ...aviso },
+        { casoId, tipo: 'parceira', titulo: 'Diligência cancelada', texto: `${d.TITLE} — ${motivo}` });
+      return DILIG.cancelado;
+    });
   },
 
   async comentar(ctx, id, mensagem) {
@@ -350,27 +393,34 @@ function alcanceChamados(ctx) {
   if (p === 'advogado') return 'casos';
   throw new Erro(403, T.semAcesso);
 }
+// Lê o chamado e o caso a que ele se refere (quando há). Financeiro só alcança o de destino "Financeiro"; advogado, só o de
+// caso dele (pelo caso de hoje). Caso que não está mais no Bitrix24 é chamado sem caso: não há histórico para onde ir.
 async function chamadoDe(ctx, id, alcance) {
-  const bx = ctx.bx, d = await bx.negocio(idDe(id), F.chamados), casoId = casoDe(d);
+  const bx = ctx.bx, d = await bx.negocio(idDe(id), F.chamados);
   if (alcance === 'financeiro' && (await bx.nomeLista('DESTINO', d[dx('DESTINO')])) !== 'Financeiro') throw new Erro(404, T.sumiu);
-  if (alcance === 'casos' && !ehDono(ctx, await casoOuNada(bx, casoId))) throw new Erro(404, T.sumiu);
-  return { d, casoId, numero: d[dx('NUMERO')] || B.numeroCaso(F.chamados, Number(d.ID)) };
+  const casoId = casoDe(d), caso = await casoOuNada(bx, casoId);
+  if (alcance === 'casos' && !ehDono(ctx, caso)) throw new Erro(404, T.sumiu);
+  return { d, caso, casoId: caso ? casoId : 0, numero: d[dx('NUMERO')] || B.numeroCaso(F.chamados, Number(d.ID)) };
 }
 const alvoChamado = (id) => `chamado:${id}`;
 async function encerrarChamado(ctx, id, etapa, motivo) {
   const alcance = alcanceChamados(ctx), bx = ctx.bx;
-  const { d, casoId, numero } = await chamadoDe(ctx, id, alcance);
-  if ((await bx.nomeEtapa(F.chamados, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado.');
-  await bx.moverNegocio(d.ID, F.chamados, etapa);
-  const aviso = motivo ? await avisar(ctx, d.ID, `Chamado cancelado pela DEXSATA. Motivo: ${motivo}`) : {};
-  await depois(ctx, motivo ? 'chamados.cancelar' : 'chamados.resolver', alvoChamado(Number(d.ID)), { etapa, ...(motivo ? { motivo } : {}), ...aviso },
-    { casoId, tipo: 'parceira', titulo: `Chamado ${numero} ${motivo ? 'cancelado' : 'resolvido'}`, texto: motivo ? `${d.TITLE} — ${motivo}` : String(d.TITLE || '') });
-  return etapa;
+  return umPorVez(alvoChamado(idDe(id)), async () => {
+    const { d, casoId, numero } = await chamadoDe(ctx, id, alcance);
+    if ((await bx.nomeEtapa(F.chamados, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado.');
+    await bx.moverNegocio(d.ID, F.chamados, etapa);
+    const aviso = motivo ? await avisar(ctx, d.ID, `Chamado cancelado pela DEXSATA. Motivo: ${motivo}`) : {};
+    await depois(ctx, motivo ? 'chamados.cancelar' : 'chamados.resolver', alvoChamado(Number(d.ID)), { etapa, ...(motivo ? { motivo } : {}), ...aviso },
+      { casoId, tipo: 'parceira', titulo: `Chamado ${numero} ${motivo ? 'cancelado' : 'resolvido'}`, texto: motivo ? `${d.TITLE} — ${motivo}` : String(d.TITLE || '') });
+    return etapa;
+  });
 }
 
 const chamados = {
+  // Uma chamada para os chamados e uma para os casos deles, em lote: nunca uma por item. Os casos vão juntos para o contexto,
+  // que é de onde saem o número do caso, o cliente e o advogado de cada chamado.
   async listar(ctx, f) {
-    const alcance = alcanceChamados(ctx), bx = ctx.bx, filtro = {};
+    const alcance = alcanceChamados(ctx), bx = ctx.bx, filtro = {}, proprios = alcance === 'casos';
     f = corpo(f);
     const etapas = await etapasDoFiltro(bx, F.chamados, f.etapas);
     if (etapas) filtro.STAGE_ID = etapas;
@@ -378,36 +428,41 @@ const chamados = {
     if (casoId) filtro[dx('CASO')] = casoId;
     if (empresaId) filtro.COMPANY_ID = empresaId;
     if (alcance === 'financeiro') filtro[dx('DESTINO')] = await bx.lista('DESTINO', 'Financeiro');
-    let brutos = await bx.negocios(F.chamados, filtro);
-    if (alcance === 'casos') {
-      const ids = [...new Set(brutos.map(casoDe).filter(Boolean))];
-      const meus = new Set((await bx.negocios('Indicações', { ID: ids, [dx('ADVOGADO')]: String(ctx.u.id) })).map((c) => Number(c.ID)));
-      brutos = brutos.filter((d) => meus.has(casoDe(d)));
-    }
-    const c = await D().contexto(ctx, brutos);
-    return brutos.map((d) => D().chamado(c, d));
+    const brutos = await bx.negocios(F.chamados, filtro);
+    const ids = [...new Set(brutos.map(casoDe).filter(Boolean))];
+    const casos = await bx.negocios('Indicações', { ID: ids, ...(proprios ? { [dx('ADVOGADO')]: String(ctx.u.id) } : {}) });
+    const porId = new Map(casos.map((c) => [Number(c.ID), c]));
+    const visiveis = proprios ? brutos.filter((d) => ehDono(ctx, porId.get(casoDe(d)))) : brutos;
+    const c = await D().contexto(ctx, [...visiveis, ...casos]);
+    return visiveis.map((d) => D().chamado(c, d));
   },
 
   async obter(ctx, id) {
-    const { d } = await chamadoDe(ctx, id, alcanceChamados(ctx));
-    const [c, conversa] = await Promise.all([D().contexto(ctx, [d]), conversaDe(ctx, d.ID, alvoChamado(Number(d.ID)))]);
+    const { d, caso } = await chamadoDe(ctx, id, alcanceChamados(ctx));
+    const [c, conversa] = await Promise.all([D().contexto(ctx, caso ? [d, caso] : [d]), conversaDe(ctx, d.ID, alvoChamado(Number(d.ID)))]);
     return { chamado: D().chamado(c, d), conversa };
   },
 
   // A resposta vai primeiro: é ela que a parceira espera. Se a mudança de etapa falhar depois, o chamado continua em aberto
-  // (com a resposta à vista) em vez de aparecer como respondido sem resposta nenhuma.
+  // (com a resposta à vista) em vez de aparecer como respondido sem resposta nenhuma — e a auditoria guarda quem escreveu o
+  // que a parceira já está lendo, com a marca de que a etapa não mudou.
   async responder(ctx, id, mensagem) {
     const alcance = alcanceChamados(ctx), bx = ctx.bx;
     const resposta = texto(mensagem, 'Resposta', { min: 2, max: 4000 });
-    const { d, casoId, numero } = await chamadoDe(ctx, id, alcance);
-    if ((await bx.nomeEtapa(F.chamados, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado: não aceita resposta.');
-    const primeira = !d[dx('RESP1EM')];
-    const campos = await bx.campos({ ...(primeira ? { RESP1EM: ctx.agora() } : {}), ...(inteiro(ctx.u.id) ? { RESPPOR: String(ctx.u.id) } : {}) });
-    const comentario = await paraParceira(ctx, d.ID, resposta);
-    await bx.moverNegocio(d.ID, F.chamados, 'Respondido', campos);
-    await depois(ctx, 'chamados.responder', alvoChamado(Number(d.ID)), { comentario, primeira },
-      { casoId, tipo: 'parceira', titulo: `Resposta ao chamado ${numero}`, texto: `${d.TITLE} — ${resposta}` });
-    return 'Respondido';
+    return umPorVez(alvoChamado(idDe(id)), async () => {
+      const { d, casoId, numero } = await chamadoDe(ctx, id, alcance);
+      if ((await bx.nomeEtapa(F.chamados, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado: não aceita resposta.');
+      const primeira = !d[dx('RESP1EM')], alvo = alvoChamado(Number(d.ID));
+      const campos = await bx.campos({ ...(primeira ? { RESP1EM: ctx.agora() } : {}), ...(inteiro(ctx.u.id) ? { RESPPOR: String(ctx.u.id) } : {}) });
+      const comentario = await paraParceira(ctx, d.ID, resposta);
+      try { await bx.moverNegocio(d.ID, F.chamados, 'Respondido', campos); } catch (e) {
+        ctx.auditar('chamados.responder', alvo, { comentario, primeira, semEtapa: true });
+        throw e;
+      }
+      await depois(ctx, 'chamados.responder', alvo, { comentario, primeira },
+        { casoId, tipo: 'parceira', titulo: `Resposta ao chamado ${numero}`, texto: `${d.TITLE} — ${resposta}` });
+      return 'Respondido';
+    });
   },
 
   resolver: (ctx, id) => encerrarChamado(ctx, id, 'Resolvido', ''),
@@ -506,45 +561,59 @@ const consultas = {
 };
 
 // ================= Revisão da peça pelo supervisor (campos revisao_* do prazo) =================
+const PECAS = 'Peças do escritório';
 const alvoPrazo = (id) => `prazo:${id}`;
-// Guarda o novo estado só se o prazo ainda está no estado de origem: quem leu antes pode ter perdido a vez.
-function mudarRevisao(ctx, prazoId, de, campos) {
+// Guarda o novo estado só se o prazo ainda está no estado de origem (e, quando pedido, com o mesmo advogado): quem leu antes
+// pode ter perdido a vez.
+function mudarRevisao(ctx, prazo, de, campos, mesmoAdvogado = false) {
   const nomes = Object.keys(campos);
-  const r = ctx.db.run(`UPDATE prazos SET ${nomes.map((n) => `${n} = ?`).join(', ')} WHERE id = ? AND status = ?`, ...nomes.map((n) => campos[n]), prazoId, de);
+  const r = ctx.db.run(`UPDATE prazos SET ${nomes.map((n) => `${n} = ?`).join(', ')} WHERE id = ? AND status = ?${mesmoAdvogado ? ' AND advogado_id IS ?' : ''}`,
+    ...nomes.map((n) => campos[n]), prazo.id, de, ...(mesmoAdvogado ? [prazo.advogado_id] : []));
   return r.changes === 1;
 }
+// D.prazos.obter é síncrona: entre a leitura e a gravação não há espera, e o UPDATE condicional cobre o resto.
 async function decidirRevisao(ctx, prazoId, p, revisao) {
   if (ctx.nivel('prazos') !== 'total') throw new Erro(403, T.semAcesso);
   const ajuste = revisao === 'ajuste';
   const nota = texto(corpo(p).nota, 'Nota', { min: ajuste ? 10 : 0, max: 2000 });
-  const prazo = await D().prazos.obter(ctx, idDe(prazoId));
+  const prazo = D().prazos.obter(ctx, idDe(prazoId));
   const recusa = () => new Erro(409, 'Este prazo não está com o supervisor.');
   if (prazo.status !== 'com_supervisor' || prazo.revisao !== 'enviada') throw recusa();
-  if (!mudarRevisao(ctx, prazo.id, 'com_supervisor', { status: 'aberto', revisao, revisao_nota: nota, revisao_em: ctx.agora(), revisao_por: ctx.u.nome })) throw recusa();
+  if (!mudarRevisao(ctx, prazo, 'com_supervisor', { status: 'aberto', revisao, revisao_nota: nota, revisao_em: ctx.agora(), revisao_por: ctx.u.nome })) throw recusa();
   await depois(ctx, ajuste ? 'revisao.pedirAjuste' : 'revisao.validar', alvoPrazo(prazo.id), { revisao },
     { casoId: Number(prazo.caso_id) || 0, prazoId: prazo.id, tipo: 'coordenador', titulo: ajuste ? 'Supervisor pediu ajuste na peça' : 'Peça validada pelo supervisor', texto: nota });
   return revisao;
 }
+const prazoForaDeRevisao = (status) => new Erro(409, status === 'com_supervisor' ? 'A peça deste prazo já está com o supervisor.'
+  : status === 'aberto' ? 'O prazo mudou enquanto você trabalhava nele. Abra de novo e repita.' : 'Este prazo não está mais aberto.');
 
 const revisao = {
   async enviar(ctx, prazoId, p) {
     ctx.exige('prazos', 'editar');
     p = corpo(p);
-    const peca = pecaDe(p.arquivo), nota = texto(p.nota, 'Nota', { max: 2000 });
-    const prazo = await D().prazos.obter(ctx, idDe(prazoId));
-    if (String(prazo.advogado_id) !== String(ctx.u.id)) throw new Erro(403, 'Só o advogado do prazo envia a peça para revisão.');
-    const recusa = () => new Erro(409, prazo.status === 'com_supervisor' ? 'A peça deste prazo já está com o supervisor.' : 'Este prazo não está mais aberto.');
-    if (prazo.status !== 'aberto') throw recusa();
-    const caso = await ctx.bx.negocio(prazo.caso_id, F.casos);
-    const guardado = await D().arquivos.enviar(ctx, caso, 'Peças do escritório', peca.nome, peca.base64);
-    const campos = { status: 'com_supervisor', revisao: 'enviada', revisao_arquivo: guardado.id, revisao_nome: guardado.nome, revisao_nota: nota, revisao_em: ctx.agora(), revisao_por: ctx.u.nome };
-    if (!mudarRevisao(ctx, prazo.id, 'aberto', campos)) {
-      await ctx.bx.apagarArquivo(guardado.id).catch((e) => anotar(`a peça ${guardado.id} ficou sem prazo no Drive`, e));
-      throw recusa();
-    }
-    await depois(ctx, 'revisao.enviar', alvoPrazo(prazo.id), { arquivo: guardado.id, nome: guardado.nome },
-      { casoId: Number(prazo.caso_id) || 0, prazoId: prazo.id, tipo: 'coordenador', titulo: 'Peça enviada para revisão do supervisor', texto: nota ? `${guardado.nome} — ${nota}` : guardado.nome });
-    return 'enviada';
+    const peca = pecaDe(p.arquivo), nota = texto(p.nota, 'Nota', { max: 2000 }), numero = idDe(prazoId);
+    return umPorVez(alvoPrazo(numero), async () => {
+      const prazo = D().prazos.obter(ctx, numero);
+      if (String(prazo.advogado_id) !== String(ctx.u.id)) throw new Erro(403, 'Só o advogado do prazo envia a peça para revisão.');
+      if (prazo.status !== 'aberto') throw prazoForaDeRevisao(prazo.status);
+      let caso;
+      try { caso = await ctx.bx.negocio(prazo.caso_id, F.casos); } catch (e) {
+        if (e && e.status === 404) throw new Erro(409, 'O caso deste prazo não está mais no Bitrix24: não há pasta para guardar a peça.');
+        throw e;
+      }
+      // Direto no Drive, como D.prazos.cumprir faz com o protocolo: D.arquivos.enviar gravaria "Documento anexado" no histórico
+      // e na auditoria — em dobro com o registro desta operação, e também quando o envio perde a vez e a peça vai para a lixeira.
+      const guardado = await ctx.bx.enviar(await D().arquivos.pasta(ctx, caso, PECAS), peca.nome, peca.base64);
+      const campos = { status: 'com_supervisor', revisao: 'enviada', revisao_arquivo: guardado.id, revisao_nome: guardado.nome, revisao_nota: nota, revisao_em: ctx.agora(), revisao_por: ctx.u.nome };
+      // o envio do arquivo demora: o prazo pode ter sido cancelado, cumprido ou transferido nesse meio-tempo
+      if (!mudarRevisao(ctx, prazo, 'aberto', campos, true)) {
+        await ctx.bx.apagarArquivo(guardado.id).catch((e) => anotar(`a peça ${guardado.id} ficou sem prazo no Drive`, e));
+        throw prazoForaDeRevisao((ctx.db.get('SELECT status FROM prazos WHERE id = ?', prazo.id) || {}).status);
+      }
+      await depois(ctx, 'revisao.enviar', alvoPrazo(prazo.id), { arquivo: guardado.id, nome: guardado.nome },
+        { casoId: Number(prazo.caso_id) || 0, prazoId: prazo.id, tipo: 'coordenador', titulo: 'Peça enviada para revisão do supervisor', texto: nota ? `${guardado.nome} — ${nota}` : guardado.nome });
+      return 'enviada';
+    });
   },
 
   validar: (ctx, prazoId, p) => decidirRevisao(ctx, prazoId, p, 'validada'),
@@ -552,7 +621,7 @@ const revisao = {
 
   async arquivo(ctx, prazoId) {
     ctx.exige('prazos', 'editar');
-    const prazo = await D().prazos.obter(ctx, idDe(prazoId));
+    const prazo = D().prazos.obter(ctx, idDe(prazoId));
     if (!inteiro(prazo.revisao_arquivo)) throw new Erro(404, T.sumiu);
     return D().arquivos.baixar(ctx, await ctx.bx.negocio(prazo.caso_id, F.casos), prazo.revisao_arquivo);
   },
@@ -722,15 +791,27 @@ function avisoDias(ctx) {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 // Uma listagem só; grava apenas onde a etapa que a data pede é outra. Rodar de novo não muda nada.
-async function sincronizar(ctx, funil, abertas, alvoDe, acao) {
+// A listagem envelhece enquanto a rotina anda. Por isso cada registro que vai mudar é relido na vez dele, na mesma fila das
+// operações: a fatura que alguém recebeu nesse meio-tempo não volta para "Vencida".
+async function sincronizar(ctx, funil, abertas, alvoDe, chaveDe, acao) {
   const bx = ctx.bx, ids = await Promise.all(abertas.map((nome) => bx.etapa(funil, nome)));
   const nomeDe = new Map(ids.map((id, i) => [id, abertas[i]])), idDaEtapa = new Map(ids.map((id, i) => [abertas[i], id]));
+  const destino = (d) => { const atual = nomeDe.get(d.STAGE_ID), alvo = atual ? alvoDe(d, atual) : ''; return alvo && alvo !== atual ? alvo : ''; };
   let mudaram = 0;
   try {
-    for (const d of await bx.negocios(funil, { STAGE_ID: ids }, { ordem: { ID: 'ASC' } })) {
-      const atual = nomeDe.get(d.STAGE_ID), alvo = alvoDe(d, atual);
-      if (!atual || !alvo || alvo === atual) continue;
-      try { await bx.mudarNegocio(d.ID, { STAGE_ID: idDaEtapa.get(alvo) }); mudaram++; } catch (e) { if (!e || e.status !== 404) throw e; }   // apagado no meio do caminho
+    for (const listado of await bx.negocios(funil, { STAGE_ID: ids }, { ordem: { ID: 'ASC' } })) {
+      if (!destino(listado)) continue;
+      mudaram += await umPorVez(chaveDe(Number(listado.ID)), async () => {
+        try {
+          const alvo = destino(await bx.negocio(listado.ID, funil));
+          if (!alvo) return 0;
+          await bx.mudarNegocio(listado.ID, { STAGE_ID: idDaEtapa.get(alvo) });
+          return 1;
+        } catch (e) {
+          if (e && e.status === 404) return 0;               // apagado no meio do caminho
+          throw e;
+        }
+      });
     }
   } finally {
     if (mudaram) ctx.auditar(acao, null, { mudaram });
@@ -799,18 +880,20 @@ const faturas = {
     p = corpo(p);
     const hoje = ctx.hoje(), pagoEm = vazio(p.pagoEm) ? hoje : data(p.pagoEm, 'Pago em');
     if (pagoEm > hoje) throw new Erro(400, 'Pago em: a data ainda não chegou.');
-    const informado = valorDe(p.valorPago, 'Valor pago', true);
-    const bx = ctx.bx, d = await bx.negocio(idDe(id), F.faturas);
-    if (!FAT_ABERTAS.includes(await etapaDe(bx, F.faturas, d))) throw new Erro(409, 'Esta fatura não está em aberto.');
-    const valor = Number(d.OPPORTUNITY) || 0, pago = informado ?? centavos(valor);
-    if (!(pago > 0)) throw new Erro(400, 'Valor pago: informe o valor.');
-    // Parcela de acordo: o que passa dos honorários é do cliente e fica aguardando o repasse.
-    const acordo = (await tipoDaFatura(bx, d)) === ACORDO, repasse = acordo ? centavos(pago - B.dinheiro(d[dx('HONOR')])) : 0;
-    const etapa = repasse > 0 ? FAT.repasse : FAT.paga;
-    await bx.moverNegocio(d.ID, F.faturas, etapa, await bx.campos({ PAGOEM: pagoEm, VLPAGO: pago, MULTA: pago > valor ? centavos(pago - valor) : '', ...(acordo ? { RECEBEM: pagoEm } : {}) }));
-    await depois(ctx, 'faturas.receber', alvoFatura(Number(d.ID)), { pagoEm, valorPago: pago, etapa, ...(repasse > 0 ? { repasse } : {}) },
-      eventoDaFatura(d, acordo ? 'Parcela de acordo recebida' : 'Fatura recebida', `${d.TITLE} — ${reais(pago)} em ${br(pagoEm)}${repasse > 0 ? `; repasse ao cliente de ${reais(repasse)}` : ''}`));
-    return etapa;
+    const informado = valorDe(p.valorPago, 'Valor pago', true), numero = idDe(id);
+    return umPorVez(alvoFatura(numero), async () => {
+      const bx = ctx.bx, d = await bx.negocio(numero, F.faturas);
+      if (!FAT_ABERTAS.includes(await etapaDe(bx, F.faturas, d))) throw new Erro(409, 'Esta fatura não está em aberto.');
+      const valor = Number(d.OPPORTUNITY) || 0, pago = informado ?? centavos(valor);
+      if (!(pago > 0)) throw new Erro(400, 'Valor pago: informe o valor.');
+      // Parcela de acordo: o que passa dos honorários é do cliente e fica aguardando o repasse.
+      const acordo = (await tipoDaFatura(bx, d)) === ACORDO, repasse = acordo ? centavos(pago - B.dinheiro(d[dx('HONOR')])) : 0;
+      const etapa = repasse > 0 ? FAT.repasse : FAT.paga;
+      await bx.moverNegocio(d.ID, F.faturas, etapa, await bx.campos({ PAGOEM: pagoEm, VLPAGO: pago, MULTA: pago > valor ? centavos(pago - valor) : '', ...(acordo ? { RECEBEM: pagoEm } : {}) }));
+      await depois(ctx, 'faturas.receber', alvoFatura(numero), { pagoEm, valorPago: pago, etapa, ...(repasse > 0 ? { repasse } : {}) },
+        eventoDaFatura(d, acordo ? 'Parcela de acordo recebida' : 'Fatura recebida', `${d.TITLE} — ${reais(pago)} em ${br(pagoEm)}${repasse > 0 ? `; repasse ao cliente de ${reais(repasse)}` : ''}`));
+      return etapa;
+    });
   },
 
   async repassar(ctx, id, p) {
@@ -825,36 +908,40 @@ const faturas = {
       if ((await etapaDe(bx, F.faturas, d)) !== FAT.repasse) throw new Erro(409, 'Esta fatura não está aguardando repasse.');
       return d;
     };
-    const d = await ler();
-    const recebido = B.dinheiro(d[dx('VLPAGO')]), valor = informado ?? centavos(recebido - B.dinheiro(d[dx('HONOR')]));
-    if (!(valor > 0)) throw new Erro(400, 'Valor do repasse: informe o valor.');
-    if (valor > recebido) throw new Erro(400, `Valor do repasse: não pode passar do valor recebido (${reais(recebido)}).`);
-    const recebidoEm = B.dia(d[dx('RECEBEM')] || '') || B.dia(d[dx('PAGOEM')] || '');
-    if (recebidoEm && repasseEm < recebidoEm) throw new Erro(400, `Repasse em: não pode ser antes do recebimento (${br(recebidoEm)}).`);
-    const arquivo = await guardarComprovante(ctx, `Repasse - fatura ${numero}`, repasseEm, pdf);
-    try {
-      await ler();                                           // o envio do arquivo demora: a fatura pode ter mudado nesse meio-tempo
-      await bx.moverNegocio(numero, F.faturas, FAT.paga, await bx.campos({ REPEM: repasseEm, REPVALOR: valor }));
-    } catch (e) {
-      await descartar(ctx, arquivo);
-      throw e;
-    }
-    anexar(ctx, 'comprovante_repasse', numero, arquivo);
-    await depois(ctx, 'faturas.repassar', alvoFatura(numero), { repasseEm, valor, arquivo: arquivo.id },
-      eventoDaFatura(d, 'Repasse ao cliente feito', `${d.TITLE} — ${reais(valor)} em ${br(repasseEm)}, com comprovante`));
-    return FAT.paga;
+    return umPorVez(alvoFatura(numero), async () => {
+      const d = await ler();
+      const recebido = B.dinheiro(d[dx('VLPAGO')]), valor = informado ?? centavos(recebido - B.dinheiro(d[dx('HONOR')]));
+      if (!(valor > 0)) throw new Erro(400, 'Valor do repasse: informe o valor.');
+      if (valor > recebido) throw new Erro(400, `Valor do repasse: não pode passar do valor recebido (${reais(recebido)}).`);
+      const recebidoEm = B.dia(d[dx('RECEBEM')] || '') || B.dia(d[dx('PAGOEM')] || '');
+      if (recebidoEm && repasseEm < recebidoEm) throw new Erro(400, `Repasse em: não pode ser antes do recebimento (${br(recebidoEm)}).`);
+      const arquivo = await guardarComprovante(ctx, `Repasse - fatura ${numero}`, repasseEm, pdf);
+      try {
+        await ler();                                         // o envio do arquivo demora: a fatura pode ter mudado no Bitrix24 nesse meio-tempo
+        await bx.moverNegocio(numero, F.faturas, FAT.paga, await bx.campos({ REPEM: repasseEm, REPVALOR: valor }));
+      } catch (e) {
+        await descartar(ctx, arquivo);
+        throw e;
+      }
+      anexar(ctx, 'comprovante_repasse', numero, arquivo);
+      await depois(ctx, 'faturas.repassar', alvoFatura(numero), { repasseEm, valor, arquivo: arquivo.id },
+        eventoDaFatura(d, 'Repasse ao cliente feito', `${d.TITLE} — ${reais(valor)} em ${br(repasseEm)}, com comprovante`));
+      return FAT.paga;
+    });
   },
 
   async cancelar(ctx, id, p) {
     ctx.exige('faturas', 'total');
-    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 });
-    const bx = ctx.bx, d = await bx.negocio(idDe(id), F.faturas);
-    if (!FAT_ABERTAS.includes(await etapaDe(bx, F.faturas, d))) throw new Erro(409, 'Só fatura em aberto pode ser cancelada.');
-    await bx.moverNegocio(d.ID, F.faturas, FAT.cancelada);
-    // O motivo fica no histórico do caso; fatura sem caso guarda o motivo na própria linha do tempo.
-    const nota = casoDe(d) ? {} : await notaInterna(ctx, d.ID, `Fatura cancelada por ${ctx.u.nome}. Motivo: ${motivo}`);
-    await depois(ctx, 'faturas.cancelar', alvoFatura(Number(d.ID)), { motivo, ...nota }, eventoDaFatura(d, 'Fatura cancelada', `${d.TITLE} — ${motivo}`));
-    return FAT.cancelada;
+    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 }), numero = idDe(id);
+    return umPorVez(alvoFatura(numero), async () => {
+      const bx = ctx.bx, d = await bx.negocio(numero, F.faturas);
+      if (!FAT_ABERTAS.includes(await etapaDe(bx, F.faturas, d))) throw new Erro(409, 'Só fatura em aberto pode ser cancelada.');
+      await bx.moverNegocio(d.ID, F.faturas, FAT.cancelada);
+      // O motivo fica no histórico do caso; fatura sem caso guarda o motivo na própria linha do tempo.
+      const nota = casoDe(d) ? {} : await notaInterna(ctx, d.ID, `Fatura cancelada por ${ctx.u.nome}. Motivo: ${motivo}`);
+      await depois(ctx, 'faturas.cancelar', alvoFatura(numero), { motivo, ...nota }, eventoDaFatura(d, 'Fatura cancelada', `${d.TITLE} — ${motivo}`));
+      return FAT.cancelada;
+    });
   },
 
   // Pela etapa quando ela encerra a fatura; pela data enquanto está em aberto (a etapa pode estar atrasada em relação ao dia).
@@ -870,10 +957,11 @@ const faturas = {
   },
 
   // Multa (uma vez) e juros (por dia de atraso) sobre o valor da fatura. total = valor + multa + juros.
+  // Sem `hoje` (ou com data que não é data) vale o dia do relógio: melhor do que dizer "sem encargos" a uma fatura vencida.
   encargos(ctx, fatura, hoje) {
     const multaPct = D().param(ctx, 'multa_pct'), jurosPct = D().param(ctx, 'juros_dia_pct');
     if (vazio(multaPct) || vazio(jurosPct) || !Number.isFinite(Number(multaPct)) || !Number.isFinite(Number(jurosPct))) return null;
-    const f = corpo(fatura), valor = Number(f.valor) || 0, vence = B.dia(String(f.vence || '')), dia = B.dia(String(hoje || ''));
+    const f = corpo(fatura), valor = Number(f.valor) || 0, vence = B.dia(String(f.vence || '')), dia = B.dia(String(hoje || '')) || ctx.hoje();
     const dias = faturas.situacao(f, dia, 0) === 'vencida' ? diasEntre(vence, dia) : 0;
     const multa = dias > 0 ? centavos(valor * Number(multaPct) / 100) : 0, jurosDia = centavos(valor * Number(jurosPct) / 100);
     const juros = centavos(valor * Number(jurosPct) / 100 * dias);
@@ -883,7 +971,7 @@ const faturas = {
   async sincronizarEtapas(ctx) {
     ctx.exige('faturas', 'total');
     const hoje = ctx.hoje(), aviso = avisoDias(ctx);
-    return sincronizar(ctx, F.faturas, FAT_ABERTAS, (d, atual) => { const vence = B.dia(d[dx('VENCE')] || ''); return vence ? etapaDaFatura(vence, hoje, aviso) : atual; }, 'faturas.sincronizarEtapas');
+    return sincronizar(ctx, F.faturas, FAT_ABERTAS, (d, atual) => { const vence = B.dia(d[dx('VENCE')] || ''); return vence ? etapaDaFatura(vence, hoje, aviso) : atual; }, alvoFatura, 'faturas.sincronizarEtapas');
   },
 };
 
@@ -920,49 +1008,56 @@ const despesas = {
     const hoje = ctx.hoje(), pagoEm = vazio(p.pagoEm) ? hoje : data(p.pagoEm, 'Pago em');
     if (pagoEm > hoje) throw new Erro(400, 'Pago em: a data ainda não chegou.');
     const informado = valorDe(p.valorPago, 'Valor pago', true), pdf = pdfDe(p.comprovante, 'Comprovante', true);
-    const bx = ctx.bx, numero = idDe(id), { d } = await despesaAberta(ctx, numero);
-    const pago = informado ?? centavos(Number(d.OPPORTUNITY) || 0);
-    if (!(pago > 0)) throw new Erro(400, 'Valor pago: informe o valor.');
-    const arquivo = pdf ? await guardarComprovante(ctx, `Despesa ${numero}`, pagoEm, pdf) : null;
-    try {
-      if (arquivo) await despesaAberta(ctx, numero);         // o envio do arquivo demora: a despesa pode ter mudado nesse meio-tempo
-      await bx.moverNegocio(numero, F.despesas, DESP.paga, await bx.campos({ PAGOEM: pagoEm, VLPAGO: pago }));
-    } catch (e) {
-      if (arquivo) await descartar(ctx, arquivo);
-      throw e;
-    }
-    if (arquivo) anexar(ctx, 'comprovante_despesa', numero, arquivo);
-    await depois(ctx, 'despesas.pagar', alvoDespesa(numero), { pagoEm, valorPago: pago, ...(arquivo ? { arquivo: arquivo.id } : {}) });
-    return DESP.paga;
+    const bx = ctx.bx, numero = idDe(id);
+    return umPorVez(alvoDespesa(numero), async () => {
+      const { d } = await despesaAberta(ctx, numero);
+      const pago = informado ?? centavos(Number(d.OPPORTUNITY) || 0);
+      if (!(pago > 0)) throw new Erro(400, 'Valor pago: informe o valor.');
+      const arquivo = pdf ? await guardarComprovante(ctx, `Despesa ${numero}`, pagoEm, pdf) : null;
+      try {
+        if (arquivo) await despesaAberta(ctx, numero);       // o envio do arquivo demora: a despesa pode ter mudado no Bitrix24 nesse meio-tempo
+        await bx.moverNegocio(numero, F.despesas, DESP.paga, await bx.campos({ PAGOEM: pagoEm, VLPAGO: pago }));
+      } catch (e) {
+        if (arquivo) await descartar(ctx, arquivo);
+        throw e;
+      }
+      if (arquivo) anexar(ctx, 'comprovante_despesa', numero, arquivo);
+      await depois(ctx, 'despesas.pagar', alvoDespesa(numero), { pagoEm, valorPago: pago, ...(arquivo ? { arquivo: arquivo.id } : {}) });
+      return DESP.paga;
+    });
   },
 
   // Não há campo próprio para a data do agendamento: enquanto a etapa é "Agendada", PAGOEM guarda o dia previsto.
   async agendar(ctx, id, p) {
     ctx.exige('dre', 'total');
-    const para = data(corpo(p).para, 'Agendar para');
+    const para = data(corpo(p).para, 'Agendar para'), numero = idDe(id);
     if (para < ctx.hoje()) throw new Erro(400, 'Agendar para: a data já passou.');
-    const { d } = await despesaAberta(ctx, id);
-    await ctx.bx.moverNegocio(d.ID, F.despesas, DESP.agendada, await ctx.bx.campos({ PAGOEM: para }));
-    await depois(ctx, 'despesas.agendar', alvoDespesa(Number(d.ID)), { para });
-    return DESP.agendada;
+    return umPorVez(alvoDespesa(numero), async () => {
+      await despesaAberta(ctx, numero);
+      await ctx.bx.moverNegocio(numero, F.despesas, DESP.agendada, await ctx.bx.campos({ PAGOEM: para }));
+      await depois(ctx, 'despesas.agendar', alvoDespesa(numero), { para });
+      return DESP.agendada;
+    });
   },
 
   async cancelar(ctx, id, p) {
     ctx.exige('dre', 'total');
-    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 });
-    const { d, etapa } = await despesaAberta(ctx, id);
-    // Agendada tinha em PAGOEM só a data prevista: cancelada, não pode parecer paga.
-    await ctx.bx.moverNegocio(d.ID, F.despesas, DESP.cancelada, etapa === DESP.agendada ? await ctx.bx.campos({ PAGOEM: '' }) : {});
-    const nota = await notaInterna(ctx, d.ID, `Despesa cancelada por ${ctx.u.nome}. Motivo: ${motivo}`);
-    await depois(ctx, 'despesas.cancelar', alvoDespesa(Number(d.ID)), { motivo, ...nota });
-    return DESP.cancelada;
+    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 }), numero = idDe(id);
+    return umPorVez(alvoDespesa(numero), async () => {
+      const { etapa } = await despesaAberta(ctx, numero);
+      // Agendada tinha em PAGOEM só a data prevista: cancelada, não pode parecer paga.
+      await ctx.bx.moverNegocio(numero, F.despesas, DESP.cancelada, etapa === DESP.agendada ? await ctx.bx.campos({ PAGOEM: '' }) : {});
+      const nota = await notaInterna(ctx, numero, `Despesa cancelada por ${ctx.u.nome}. Motivo: ${motivo}`);
+      await depois(ctx, 'despesas.cancelar', alvoDespesa(numero), { motivo, ...nota });
+      return DESP.cancelada;
+    });
   },
 
   // A pagar ↔ Atrasada pela data do vencimento. Agendada fica como está: o pagamento já tem dia marcado.
   async sincronizarEtapas(ctx) {
     ctx.exige('dre', 'total');
     const hoje = ctx.hoje();
-    return sincronizar(ctx, F.despesas, [DESP.aPagar, DESP.atrasada], (d, atual) => { const vence = B.dia(d[dx('VENCE')] || ''); return !vence ? atual : vence < hoje ? DESP.atrasada : DESP.aPagar; }, 'despesas.sincronizarEtapas');
+    return sincronizar(ctx, F.despesas, [DESP.aPagar, DESP.atrasada], (d, atual) => { const vence = B.dia(d[dx('VENCE')] || ''); return !vence ? atual : vence < hoje ? DESP.atrasada : DESP.aPagar; }, alvoDespesa, 'despesas.sincronizarEtapas');
   },
 };
 

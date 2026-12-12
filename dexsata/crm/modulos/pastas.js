@@ -1,0 +1,438 @@
+'use strict';
+// CRM DEXSATA — módulo "pastas": #pastas (pastas dos clientes do funil Indicações) e #pasta/<casoId>/<seção> (Pasta do cliente,
+// página 13 do PDF: resumo, prazos, documentos, histórico, IA Caroline, jurisprudências, processo, chamados da parceira,
+// anotações internas e a conferência do advogado). Contrato: crm/ARQUITETURA.md.
+// Toda rota que recebe o id de uma pasta passa por D.casoPorId com o módulo "indicacoes": advogado só alcança a pasta que é
+// dele (para os outros, 404) e caso de outro funil não entra aqui.
+const R = require('../../lib/regras');
+const D = require('../dominio');
+const IDS = require('../../bitrix/ids.json');
+const { Erro } = D;
+
+const FUNIL = 'Indicações';
+const SECOES = ['resumo', 'prazos', 'documentos', 'historico', 'ia', 'jurisprudencias', 'processo', 'chamados', 'anotacoes', 'conferir'];
+const TABELA = D.TRANSICOES[FUNIL], ACOES = Object.keys(TABELA);
+// Os perfis que a tabela de transições deixa agir em alguma etapa do funil ("advogado do caso" entra como advogado: se o
+// caso é dele, quem confere é o domínio).
+const QUEM_TRANSITA = [...new Set(ACOES.flatMap((a) => TABELA[a].quem.map((q) => (q.startsWith('advogado') ? 'advogado' : q))))].filter((p) => R.INTERNOS.includes(p));
+// Conversa da IA e chamados da parceira: os perfis que o domínio atende e que têm esta tela.
+const ATENDE = ['diretor', 'coord_adm', 'coord_tecnico', 'advogado'];
+const DEVOLVE_PELOS_OUTROS = ['diretor', 'coord_adm', 'coord_tecnico'];
+const EM_CURSO = ['aberto', 'com_supervisor'];
+const PRIORIDADES = ['P1', 'P2', 'P3'];
+// O que o escritório anexa pela pasta. Os termos aceitos são a prova do aceite da parceira (só o Portal grava) e
+// "Documentos do cliente" é a categoria das pastas trabalhistas.
+const ENVIO = D.CATEGORIAS_DRIVE.filter((c) => c !== 'Indicação e termos aceitos' && c !== 'Documentos do cliente');
+const MAX_LISTA = 200, MAX_OUTROS = 50, MAX_ANOTACOES = 500, CINCO_MIN = 300000;
+
+// ---------- entrada do navegador ----------
+function idDe(v, rotulo = 'Identificador') {
+  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (!/^[1-9]\d{0,14}$/.test(s)) throw new Erro(400, `${rotulo} inválido.`);
+  return Number(s);
+}
+function umDe(v, lista, rotulo) {
+  if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: valor inválido.`);
+  return v;
+}
+const vazio = (v) => v === undefined || v === null || v === '';
+const opcional = (v, lista, rotulo) => (vazio(v) ? '' : umDe(v, lista, rotulo));
+const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
+function textoDe(v, rotulo, { min = 0, max, linha = false }) {
+  if (vazio(v)) v = '';
+  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
+  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
+  if (linha) t = t.replace(/\s+/g, ' ');
+  t = t.trim();
+  // o que não se vê (largura zero, marcas de direção) não conta para o mínimo
+  if (t.replace(INVISIVEL, '').trim().length < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
+  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
+  return t;
+}
+function diaDe(v, rotulo, podeFaltar = false) {
+  if (vazio(v)) {
+    if (podeFaltar) return '';
+    throw new Erro(400, `${rotulo}: informe a data.`);
+  }
+  if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v) throw new Erro(400, `${rotulo}: data inválida.`);
+  return v;
+}
+// Os dados de uma transição: só as chaves que a tabela declara para a ação, e só valores simples. O que cada um tem de
+// ser (texto com mínimo, dinheiro, número CNJ, advogado ativo) quem confere é D.transicao.
+function dadosDe(acao, bruto) {
+  if (bruto === undefined || bruto === null) return {};
+  if (typeof bruto !== 'object' || Array.isArray(bruto)) throw new Erro(400, 'Dados da ação: formato inválido.');
+  const dados = {};
+  for (const chave of Object.keys(TABELA[acao].dados)) {
+    const v = Object.hasOwn(bruto, chave) ? bruto[chave] : undefined;
+    if (v === undefined || v === null) continue;
+    const simples = typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 5000);
+    if (!simples) throw new Erro(400, 'Dados da ação: valor inválido.');
+    dados[chave] = v;
+  }
+  return dados;
+}
+
+// ---------- leitura ----------
+const naPasta = (ctx, id) => D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: FUNIL });
+const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const cnj = (d) => `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d.slice(13, 14)}.${d.slice(14, 16)}.${d.slice(16)}`;
+const parceiraDe = (c) => c.empresa || (c.empresaId ? `Empresa ${c.empresaId}` : '');
+
+// Quem pode receber pasta e prazo: colaborador ativo com perfil advogado (a mesma regra que o domínio confere ao gravar).
+function advogadosAtivos(ctx) {
+  return ctx.db.all("SELECT bitrix_id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1 ORDER BY nome, bitrix_id")
+    .map((l) => ({ id: String(l.bitrix_id), nome: l.nome || `Usuário ${l.bitrix_id}` }));
+}
+// A carga de cada advogado, para quem distribui escolher: prazos em curso e, deles, os atrasados.
+function advogadosComCarga(ctx) {
+  const carga = new Map();
+  for (const p of D.prazos.listar(ctx, { status: EM_CURSO })) {
+    const c = carga.get(String(p.advogado_id)) || { abertos: 0, atrasados: 0 };
+    c.abertos += 1;
+    if (p.situacao === 'atrasado') c.atrasados += 1;
+    carga.set(String(p.advogado_id), c);
+  }
+  return advogadosAtivos(ctx).map((a) => ({ ...a, ...(carga.get(a.id) || { abertos: 0, atrasados: 0 }) }));
+}
+
+const daLista = (c) => ({
+  id: c.id, numero: c.numero, cliente: c.cliente, titulo: c.titulo, cpf: c.cpfMascarado, tese: c.tese, etapa: c.etapa, etapaTipo: c.etapaTipo,
+  urgente: c.urgente, parceira: parceiraDe(c), advogado: c.advogado, processo: c.processo, entrada: c.enviadoEm || c.criadoEm,
+  limiteProtocolo: c.protocoladoEm ? '' : c.limiteProtocolo, docs: c.docs,
+});
+// O CPF inteiro não vai ao navegador: a tela mostra o mascarado. O id da pasta no Drive também fica aqui.
+const daPasta = (c) => ({
+  id: c.id, numero: c.numero, titulo: c.titulo, cliente: c.cliente, cpf: c.cpfMascarado, telefone: c.telefone, email: c.email,
+  tese: c.tese, defesa: c.defesa, origem: c.origem, etapa: c.etapa, etapaTipo: c.etapaTipo, urgente: c.urgente, resumo: c.resumo,
+  parceira: parceiraDe(c), advogadoId: c.advogadoId, advogado: c.advogado,
+  criadoEm: c.criadoEm, enviadoEm: c.enviadoEm, enviadoPor: c.enviadoPor, anuencia: c.anuencia,
+  distribuidoEm: c.distribuidoEm, aceiteEm: c.aceiteEm, limiteProtocolo: c.limiteProtocolo, protocoladoEm: c.protocoladoEm,
+  processo: c.processo, tribunal: c.tribunal, parteContraria: c.parteContraria, fase: c.fase, faseDetalhe: c.faseDetalhe, faseEm: c.faseEm,
+  ultimaMovimentacao: c.ultimaMovimentacao, valorCausa: c.valorCausa, resultado: c.resultado, motivoEncerramento: c.motivoEncerramento,
+  orcamento: c.orcamento, comOrcamento: D.COM_ORCAMENTO.includes(c.tese), defesaDados: c.defesa ? c.defesaDados : null, docs: c.docs,
+});
+const doPrazo = (p) => ({
+  id: p.id, tipo: p.tipo, nivel: p.nivel, prioridade: p.prioridade, auto: !!p.auto, advogado: p.advogado_nome || '', dataInterna: p.data_interna || '',
+  dataFatal: p.data_fatal || '', status: p.status, situacao: p.situacao, diasUteis: p.diasUteis, cumpridoEm: p.cumprido_em || '', protocolo: p.protocolo_nome || '',
+});
+const fim = (p) => p.cumpridoEm || p.dataInterna || '';
+// Primeiro o que está em curso, pela data interna; depois o que já acabou, do mais recente para o mais antigo.
+function prazosDaPasta(ctx, id) {
+  if (!ctx.nivel('prazos')) return [];
+  const todos = D.prazos.listar(ctx, { casoId: id }).map(doPrazo);
+  const emCurso = todos.filter((p) => EM_CURSO.includes(p.status)), fechados = todos.filter((p) => !EM_CURSO.includes(p.status));
+  return emCurso.concat(fechados.sort((a, b) => (fim(a) < fim(b) ? 1 : fim(a) > fim(b) ? -1 : b.id - a.id)));
+}
+
+// A conversa mais recente do caso (a lista do domínio já vem da mais nova para a mais antiga).
+function conversaDaPasta(ctx, casoId) {
+  let lista;
+  // perfil que o domínio não atende nas conversas fica sem o bloco, em vez de perder a pasta inteira
+  try { lista = D.ia.listar(ctx, { casoId }); } catch (e) { if (e && e.status === 403) return null; throw e; }
+  if (!lista.length) return null;
+  const c = D.ia.conversa(ctx, lista[0].id), minha = c.estado === 'humano' && c.assumida_por_id === String(ctx.u.id);
+  return {
+    id: c.id, iaNome: c.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline', cliente: c.cliente || '', estado: c.estado, aguardaDesde: c.aguarda_desde || '',
+    assumidaPorNome: c.assumida_por_nome || '', assumidaEm: c.assumida_em || '', minha,
+    mensagens: c.mensagens.map((m) => ({ de: m.de, texto: m.texto, quando: m.quando || '' })),
+    pode: {
+      assumir: c.estado === 'ativa' || c.estado === 'aguarda_humano',
+      devolver: c.estado === 'humano' && (minha || DEVOLVE_PELOS_OUTROS.includes(ctx.u.perfil)),
+      responder: minha,
+    },
+  };
+}
+function conversaDestaPasta(ctx, casoId, conversaId) {
+  if (Number(D.ia.conversa(ctx, conversaId).caso_id) !== casoId) throw new Erro(404, 'Conversa não encontrada nesta pasta.');
+}
+async function chamadoDestaPasta(ctx, casoId, chamadoId) {
+  const d = await ctx.bx.negocio(chamadoId, 'Chamados');
+  if (Number(d[D.dx('CASO')]) !== casoId) throw new Erro(404, 'Chamado não encontrado nesta pasta.');
+}
+
+// O acervo é o mesmo para todas as pastas e ler as subpastas dele custa vários pedidos ao Bitrix24: a lista fica guardada
+// por cinco minutos, por cliente do Bitrix24 (o de exemplo e o de verdade nunca se misturam). A seção Jurisprudências lê de novo.
+const acervoGuardado = new WeakMap();
+async function jurisprudenciasDaTese(ctx, tese, fresco) {
+  if (!ctx.nivel('acervo')) return null;                    // null = o perfil não tem o acervo
+  try {
+    let g = acervoGuardado.get(ctx.bx);
+    if (fresco || !g || g.ate <= Date.now()) {
+      g = { itens: await D.acervo.listar(ctx, 'Jurisprudências'), ate: Date.now() + CINCO_MIN };
+      acervoGuardado.set(ctx.bx, g);
+    }
+    const itens = tese ? g.itens.filter((j) => j.categoria === tese) : [];
+    return { total: itens.length, itens: itens.map((j) => ({ nome: j.nome, em: j.em || '' })) };
+  } catch (e) {
+    if (e && e.status === 403) return null;
+    // A pasta abre mesmo com o acervo fora do ar: a tela diz que não deu para ler, em vez de mostrar zero.
+    console.error(`${new Date().toISOString()} pastas: o acervo de jurisprudências não pôde ser lido — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
+    return { indisponivel: true };
+  }
+}
+
+// O que o aceite vai criar, para a conferência mostrar antes do clique. Quem grava (e decide) é D.transicao, na hora.
+function previsaoDoAceite(ctx, caso) {
+  const v = D.param(ctx, 'dias_protocolo'), dias = Number.isInteger(v) && v >= 0 ? v : null;
+  const prazo = caso.defesa ? 'Contestação' : 'Petição inicial';
+  if (dias === null) return { diasProtocolo: null, limitePrevisto: '', prazoDoAceite: prazo };
+  const limite = R.somaUteis(ctx.hoje(), dias), fatal = caso.defesa ? caso.defesaDados.prazoDefesa : '';
+  return { diasProtocolo: dias, limitePrevisto: fatal && fatal < limite ? fatal : limite, prazoDoAceite: prazo };
+}
+// O que os formulários das ações precisam, só para as ações que este usuário pode fazer agora.
+async function apoioDasAcoes(ctx, caso, acoes, pode) {
+  const a = {};
+  if (acoes.includes('movimentar')) a.fases = ((await ctx.bx.dic()).listas.FASE || []).map((i) => i.nome);
+  if (acoes.includes('distribuir') || acoes.includes('redistribuir') || (pode.prazo && !ctx.proprios('prazos'))) a.advogados = advogadosComCarga(ctx);
+  if (acoes.includes('aceitar-pasta')) Object.assign(a, previsaoDoAceite(ctx, caso));
+  return a;
+}
+
+// "Pasta única": os outros casos do mesmo contato, nos funis que a pessoa pode ver (advogado: só os dele).
+async function outrosCasos(ctx, caso) {
+  if (!caso.contatoId) return [];
+  const ler = (funil, modulo) => D.casos(ctx, { funil, filtro: { CONTACT_ID: caso.contatoId }, modulo, max: MAX_OUTROS });
+  const [indicacoes, trabalhistas] = await Promise.all([ler(FUNIL, 'indicacoes'), ctx.nivel('leads') ? ler('Trabalhista', 'leads') : []]);
+  return indicacoes.concat(trabalhistas).filter((c) => !(c.id === caso.id && c.funil === caso.funil)).sort((a, b) => b.id - a.id)
+    .map((c) => ({ id: c.id, funil: c.funil, numero: c.numero, tese: c.tese || (c.trabalhista ? 'Trabalhista' : ''), etapa: c.etapa, etapaTipo: c.etapaTipo, advogado: c.advogado }));
+}
+
+const eventosDe = async (ctx, id) => (await D.historico.doCaso(ctx, id, { funil: FUNIL }))
+  .map((e) => ({ quando: e.quando, tipo: e.tipo, titulo: e.titulo, texto: e.texto, quem: e.quem, origem: e.origem, paraParceira: e.paraParceira }));
+const daDiligencia = (g) => ({
+  id: g.id, titulo: g.titulo, etapa: g.etapa, etapaTipo: g.etapaTipo, coluna: g.coluna, criadoEm: g.criadoEm, pedido: g.pedido,
+  itens: g.itens.map((i) => ({ n: i.n, nome: i.nome, arquivo: i.arquivo, tamanho: i.tamanho, em: i.em })),
+  vence: g.vence, fatal: g.fatal, cienciaEm: g.cienciaEm, conclusao: g.conclusao, decisao: g.decisao, maisPrazo: g.maisPrazo,
+});
+const doChamado = (c) => ({
+  id: c.id, numero: c.numero, assunto: c.assunto, destino: c.destino, etapa: c.etapa, etapaTipo: c.etapaTipo, abertoEm: c.abertoEm, abertoPor: c.abertoPor,
+  primeiraResposta: c.primeiraResposta, responsavel: c.responsavel,
+});
+// O checklist só precisa dos nomes das listas: contexto sem negócio nenhum não faz pedido novo ao Bitrix24.
+async function documentosDe(x) {
+  const [c, arquivos] = await Promise.all([D.contexto(x.ctx, []), x.arquivos]);
+  return {
+    checklist: D.checklist(c, x.d).map((i) => ({ n: i.n, nome: i.nome, situacao: i.situacao, arquivos: i.arquivos, justificativa: i.justificativa })),
+    arquivos, envio: x.pode.editar ? ENVIO : [],
+  };
+}
+
+// O que cada seção busca além do que toda abertura da pasta traz.
+const SECAO = {
+  historico: async (x) => ({ historico: await eventosDe(x.ctx, x.id) }),
+  resumo: async (x) => ({ outros: await outrosCasos(x.ctx, x.caso) }),
+  prazos: async (x) => ({ diligencias: (await D.diligencias.listar(x.ctx, { casoId: x.id })).map(daDiligencia), tiposPrazo: x.pode.prazo ? Object.keys(R.TIPOS_PRAZO) : [] }),
+  documentos: documentosDe,
+  conferir: documentosDe,
+  processo: async (x) => ({ movimentacoes: (await eventosDe(x.ctx, x.id)).filter((e) => e.tipo === 'processo') }),
+  async chamados(x) {
+    const lista = await D.chamados.listar(x.ctx, { casoId: x.id });
+    // os que ainda esperam resposta ou solução vêm primeiro
+    lista.sort((a, b) => (a.etapaTipo === 'A' ? 0 : 1) - (b.etapaTipo === 'A' ? 0 : 1) || b.id - a.id);
+    const escolhido = lista.find((c) => c.id === x.chamado) || lista[0] || null;
+    const aberto = escolhido ? await D.chamados.obter(x.ctx, escolhido.id) : null;
+    return {
+      chamados: lista.map(doChamado),
+      chamado: aberto && { ...doChamado(aberto.chamado), emAberto: aberto.chamado.etapaTipo === 'A', conversa: aberto.conversa.map((m) => ({ de: m.de, quem: m.quem, texto: m.texto, quando: m.quando || '' })) },
+    };
+  },
+  anotacoes: async (x) => ({
+    anotacoes: x.ctx.db.all("SELECT quando, quem_nome, texto FROM eventos WHERE caso_id = ? AND tipo = 'anotacao' ORDER BY id DESC LIMIT ?", x.id, MAX_ANOTACOES)
+      .map((e) => ({ quando: e.quando || '', quem: e.quem_nome || '', texto: e.texto || '' })),
+  }),
+  ia: async () => ({}),
+  jurisprudencias: async () => ({}),
+};
+
+module.exports = (app) => {
+  // A lista de #pastas. Etapa, tese, advogado e parceira são filtrados no Bitrix24; a busca também (nome no título do
+  // negócio, número do caso, número do processo, ou o CPF completo pelo contato). Sem filtro, vêm as mais recentes.
+  app.get('/api/pastas/lista', { modulo: 'indicacoes' }, async (ctx) => {
+    const bx = ctx.bx, q = ctx.q, dic = await bx.dic(), proprios = ctx.proprios('indicacoes');
+    const etapas = dic.etapas[FUNIL].map((e) => e.nome), teses = (dic.listas.TESE || []).map((i) => i.nome).filter((n) => n !== 'Trabalhista');
+    const f = {
+      busca: textoDe(q.get('busca'), 'Busca', { max: 80, linha: true }),
+      etapa: opcional(q.get('etapa'), etapas, 'Etapa'), tese: opcional(q.get('tese'), teses, 'Tese'),
+      // advogado só vê as pastas dele: o filtro por advogado não existe para ele (D.casos põe o dono no lugar)
+      advogado: vazio(q.get('advogado')) || proprios ? '' : String(idDe(q.get('advogado'), 'Advogado')),
+      parceira: vazio(q.get('parceira')) ? 0 : idDe(q.get('parceira'), 'Parceira'),
+    };
+    if (f.busca && f.busca.length < 2) throw new Erro(400, 'Busca: escreva pelo menos 2 caracteres.');
+    const filtro = {};
+    if (f.etapa) filtro.STAGE_ID = await bx.etapa(FUNIL, f.etapa);
+    if (f.tese) filtro[D.dx('TESE')] = await bx.lista('TESE', f.tese);
+    if (f.advogado) filtro[D.dx('ADVOGADO')] = f.advogado;
+    if (f.parceira) filtro.COMPANY_ID = f.parceira;
+    const ler = (extra) => D.casos(ctx, { funil: FUNIL, filtro: { ...filtro, ...extra }, modulo: 'indicacoes', max: MAX_LISTA });
+
+    const digitos = f.busca.replace(/\D/g, '');
+    async function achar() {
+      if (!f.busca) return [await ler({})];
+      if (digitos.length === 11 && /^[\d.\s-]+$/.test(f.busca)) {
+        // CPF completo: a pasta é do contato, e é por ele que os casos são achados (o CPF não está no negócio).
+        const contato = await bx.contatoPorDoc(digitos);
+        return contato ? [await ler({ CONTACT_ID: contato.id })] : [];
+      }
+      // o processo fica gravado com a máscara do CNJ: quem digita só os 20 dígitos acha do mesmo jeito
+      const processo = digitos.length === 20 && digitos === f.busca ? cnj(digitos) : f.busca;
+      return Promise.all([ler({ '%TITLE': f.busca }), ler({ [`%${D.dx('NUMERO')}`]: f.busca }), ler({ [`%${D.dx('PROCESSO')}`]: processo })]);
+    }
+    const [achados, parceiras] = await Promise.all([achar(), bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira })]);
+
+    const porId = new Map();
+    for (const lista of achados) for (const c of lista) porId.set(c.id, c);
+    let casos = [...porId.values()];
+    if (f.busca && achados.length > 1) {
+      // Confere aqui o que o Bitrix24 devolveu: se ele ignorar uma das condições de "contém", a lista não ganha linha errada.
+      const alvo = semAcento(f.busca);
+      casos = casos.filter((c) => semAcento(`${c.cliente} ${c.titulo} ${c.numero} ${c.processo}`).includes(alvo)
+        || (digitos.length >= 4 && `${R.soDigitos(c.numero)} ${R.soDigitos(c.processo)}`.includes(digitos)));
+    }
+    casos.sort((a, b) => b.id - a.id);
+    return {
+      filtros: f, maximo: MAX_LISTA, cortado: achados.some((l) => l.length >= MAX_LISTA),
+      opcoes: { etapas, teses, advogados: proprios ? null : advogadosAtivos(ctx), parceiras: parceiras.map((e) => ({ id: e.id, nome: e.nome })) },
+      itens: casos.slice(0, MAX_LISTA).map(daLista),
+    };
+  });
+
+  // Tudo o que a pasta aberta mostra, numa chamada só: o caso, as ações desta pessoa nesta etapa, os prazos, a conversa da
+  // IA e a seção pedida. base=0: a tela já tem a contagem dos documentos e das jurisprudências e não precisa lê-las de novo.
+  app.get('/api/pastas/abrir', { modulo: 'indicacoes' }, async (ctx) => {
+    const q = ctx.q, id = idDe(q.get('id')), secao = vazio(q.get('secao')) ? 'historico' : umDe(q.get('secao'), SECOES, 'Seção');
+    const chamado = vazio(q.get('chamado')) ? 0 : idDe(q.get('chamado'), 'Chamado'), comBase = q.get('base') !== '0';
+    let lido;
+    try { lido = await naPasta(ctx, id); } catch (e) {
+      if (!e || e.status !== 404 || !ctx.nivel('leads')) throw e;
+      // O id pode ser de uma pasta trabalhista: a tela dela é outra. Só fica sabendo disso quem pode vê-la lá.
+      await D.casoPorId(ctx, id, { modulo: 'leads', funil: 'Trabalhista' });
+      return { trabalhista: true, id };
+    }
+    const { d, caso } = lido, perfil = ctx.u.perfil;
+    const acoes = D.acoesPossiveis(ctx, caso);
+    const pode = {
+      editar: R.pode(perfil, 'indicacoes', 'editar'),
+      prazo: R.pode(perfil, 'prazos', 'editar') && (!ctx.proprios('prazos') || caso.advogadoId === String(ctx.u.id)),
+      diligencia: R.pode(perfil, 'indicacoes', 'editar') && !!caso.empresaId,
+    };
+    const arquivos = comBase || secao === 'documentos' || secao === 'conferir' ? D.arquivos.listar(ctx, d) : null;
+    const [lista, jurisprudencias, apoio, parte] = await Promise.all([
+      arquivos,
+      comBase || secao === 'jurisprudencias' ? jurisprudenciasDaTese(ctx, caso.tese, secao === 'jurisprudencias') : undefined,
+      apoioDasAcoes(ctx, caso, acoes, pode),
+      SECAO[secao]({ ctx, id, d, caso, pode, chamado, arquivos }),
+    ]);
+    const prazos = prazosDaPasta(ctx, id), emCurso = prazos.find((p) => EM_CURSO.includes(p.status));
+    return {
+      id, secao, caso: daPasta(caso), acoes, pode, apoio,
+      prazos, prazoEmCurso: emCurso ? { id: emCurso.id, tipo: emCurso.tipo } : null,
+      ia: conversaDaPasta(ctx, id),
+      // contagem para o menu da pasta; os arquivos em si só vão nas seções Documentos e Conferir
+      documentos: lista ? { total: lista.reduce((n, c) => n + c.arquivos.length, 0), categorias: lista.map((c) => ({ categoria: c.categoria, total: c.arquivos.length })) } : undefined,
+      jurisprudencias: jurisprudencias === undefined || secao === 'jurisprudencias' || !jurisprudencias || jurisprudencias.indisponivel
+        ? jurisprudencias : { total: jurisprudencias.total },
+      ...parte,
+    };
+  });
+
+  // Arquivo da pasta (checklist ou categoria do Drive): só sai o que está debaixo da pasta deste caso.
+  app.get('/api/pastas/arquivo', { modulo: 'indicacoes' }, async (ctx) => {
+    const id = idDe(ctx.q.get('id')), arquivo = idDe(ctx.q.get('arquivo'), 'Arquivo');
+    const { d } = await naPasta(ctx, id);
+    const a = await D.arquivos.baixar(ctx, d, arquivo);
+    return { arquivo: { nome: a.nome, bytes: a.bytes } };
+  });
+  // Documento que a parceira entregou numa diligência deste caso (o id do arquivo nunca vai ao navegador: vale o número do item).
+  app.get('/api/pastas/diligencia-arquivo', { modulo: 'indicacoes' }, async (ctx) => {
+    const id = idDe(ctx.q.get('id')), diligencia = idDe(ctx.q.get('diligencia'), 'Diligência'), n = idDe(ctx.q.get('n'), 'Item');
+    await naPasta(ctx, id);
+    const g = await ctx.bx.negocio(diligencia, 'Diligências da parceira');
+    if (Number(g[D.dx('CASO')]) !== id) throw new Erro(404, 'Diligência não encontrada nesta pasta.');
+    const a = await D.diligencias.arquivo(ctx, diligencia, n);
+    return { arquivo: { nome: a.nome, bytes: a.bytes } };
+  });
+
+  // As ações da pasta. Quem pode, de qual etapa e com quais dados, quem decide é a tabela de transições do domínio.
+  app.post('/api/pastas/transicao', { perfis: QUEM_TRANSITA }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), acao = umDe(ctx.corpo.acao, ACOES, 'Ação'), dados = dadosDe(acao, ctx.corpo.dados);
+    await naPasta(ctx, id);
+    const r = await D.transicao(ctx, id, acao, dados);
+    return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
+  });
+
+  app.post('/api/pastas/prazo-novo', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const c = ctx.corpo, id = idDe(c.id);
+    const dados = {
+      casoId: id, funil: FUNIL, tipo: umDe(c.tipo, Object.keys(R.TIPOS_PRAZO), 'Tipo do prazo'), prioridade: opcional(c.prioridade, PRIORIDADES, 'Prioridade') || undefined,
+      advogadoId: vazio(c.advogadoId) ? undefined : String(idDe(c.advogadoId, 'Advogado')),
+      dataInterna: diaDe(c.dataInterna, 'Data interna'), dataFatal: diaDe(c.dataFatal, 'Prazo fatal', true) || undefined,
+    };
+    await naPasta(ctx, id);
+    return { ok: true, prazo: await D.prazos.criar(ctx, dados) };
+  });
+
+  // "Criar prazo para parceira": a diligência nasce no Portal dela, em "Novo · dar ciência".
+  app.post('/api/pastas/diligencia-nova', { modulo: 'indicacoes', acao: 'editar' }, async (ctx) => {
+    const c = ctx.corpo, id = idDe(c.id);
+    if (!vazio(c.itens) && (!Array.isArray(c.itens) || c.itens.length > 20 || c.itens.some((i) => typeof i !== 'string'))) throw new Erro(400, 'Itens: no máximo 20, um por linha.');
+    const dados = {
+      casoId: id, titulo: textoDe(c.titulo, 'Título', { min: 5, max: 160, linha: true }), pedido: textoDe(c.pedido, 'Pedido', { min: 10, max: 4000 }),
+      itens: (c.itens || []).map((i) => i.trim()).filter(Boolean), vence: diaDe(c.vence, 'Vencimento'), prazoFatal: diaDe(c.prazoFatal, 'Prazo fatal', true),
+    };
+    await naPasta(ctx, id);
+    return { ok: true, diligencia: await D.diligencias.criar(ctx, dados) };
+  });
+
+  app.post('/api/pastas/enviar', { modulo: 'indicacoes', acao: 'editar', corpoMax: 14_500_000 }, async (ctx) => {
+    const c = ctx.corpo, id = idDe(c.id), categoria = umDe(c.categoria, ENVIO, 'Categoria');
+    if (typeof c.nome !== 'string' || typeof c.base64 !== 'string' || !c.nome.trim() || !c.base64) throw new Erro(400, 'Anexe o arquivo.');
+    const { d } = await naPasta(ctx, id);
+    // O domínio confere o arquivo (PDF; Word só em "Peças do escritório"), registra "Documento anexado" no histórico e audita.
+    const a = await D.arquivos.enviar(ctx, d, categoria, c.nome, c.base64);
+    return { ok: true, arquivo: { id: a.id, nome: a.nome } };
+  });
+
+  // Anotação interna: evento do caso com a cópia interna na linha do tempo — nunca com a marca que o Portal mostra à parceira.
+  app.post('/api/pastas/anotar', { modulo: 'indicacoes', acao: 'editar' }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Anotação', { min: 3, max: 4000 });
+    await naPasta(ctx, id);
+    const evento = await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'anotacao', titulo: 'Anotação interna', texto });
+    ctx.auditar('pastas.anotar', `caso:${id}`, { evento });
+    return { ok: true };
+  });
+
+  // Conversa da IA Caroline deste caso. Só grava no banco do CRM: sem o WhatsApp conectado, nada chega ao cliente.
+  app.post('/api/pastas/ia-assumir', { perfis: ATENDE }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa');
+    await naPasta(ctx, id);
+    conversaDestaPasta(ctx, id, conversa);
+    return { ok: true, estado: D.ia.assumir(ctx, conversa) };
+  });
+  app.post('/api/pastas/ia-devolver', { perfis: ATENDE }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa');
+    await naPasta(ctx, id);
+    conversaDestaPasta(ctx, id, conversa);
+    return { ok: true, estado: D.ia.devolver(ctx, conversa) };
+  });
+  app.post('/api/pastas/ia-responder', { perfis: ATENDE }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa'), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
+    await naPasta(ctx, id);
+    conversaDestaPasta(ctx, id, conversa);
+    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto) };
+  });
+
+  // Chamados que a parceira abriu sobre este caso: a resposta vai para ela, no Portal.
+  app.post('/api/pastas/chamado-responder', { perfis: ATENDE }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), chamado = idDe(ctx.corpo.chamado, 'Chamado'), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    await naPasta(ctx, id);
+    await chamadoDestaPasta(ctx, id, chamado);
+    return { ok: true, etapa: await D.chamados.responder(ctx, chamado, texto) };
+  });
+  app.post('/api/pastas/chamado-resolver', { perfis: ATENDE }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), chamado = idDe(ctx.corpo.chamado, 'Chamado');
+    await naPasta(ctx, id);
+    await chamadoDestaPasta(ctx, id, chamado);
+    return { ok: true, etapa: await D.chamados.resolver(ctx, chamado) };
+  });
+};

@@ -1,0 +1,633 @@
+'use strict';
+// CRM DEXSATA — módulo "publicacoes": #publicacoes (Publicações e distribuição, página 14 do layout — coordenador técnico).
+// Contrato: crm/ARQUITETURA.md. A captura automática dos diários não está conectada: as publicações entram à mão
+// ("+ Registrar publicação") e a sugestão de prazo é feita POR REGRA, a partir das palavras do texto — não há IA aqui.
+// O que a regra sugere é sempre explicado na tela e pode ser ajustado antes de distribuir.
+const R = require('../../lib/regras');
+const D = require('../dominio');
+const { Erro, dx } = D;
+
+const QUEM = Object.freeze({ perfis: ['diretor', 'coord_tecnico'] });
+const PUB = 'Publicações', IND = 'Indicações', TRAB = 'Trabalhista', CASOS = [IND, TRAB];
+const PENDENTE = 'Pendente', DISTRIBUIDA = 'Distribuída · prazo criado', CIENTE = 'Ciente · sem prazo';
+const PRECIFICAR = 'Aguardando precificação', DISTRIBUIR = 'Aguardando distribuição', CONFERENCIA = 'Com o advogado · conferência';
+const ATIVAS = { [IND]: ['Protocolada · processo ativo', 'Em defesa · processo ativo'], [TRAB]: ['Protocolada · processo ativo'] };
+const ANDAMENTO = 'Dar andamento';
+const TIPOS = Object.freeze(Object.keys(R.TIPOS_PRAZO));
+const PRIORIDADES = ['P1', 'P2', 'P3'], PERIODOS = ['dia', 'semana', 'mes'];
+const EM_CURSO = ['aberto', 'com_supervisor'];
+const HORA_DA_AUTOMACAO = 7;                    // página 24: no dia útil seguinte, a partir das 7h de Brasília
+const MAX_CAIXA = 100, MAX_LISTA = 60;
+const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+// ---------- entrada do navegador ----------
+const inteiro = (v) => { const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : ''; return /^[1-9]\d{0,14}$/.test(s) ? Number(s) : 0; };
+const vazio = (v) => v === undefined || v === null || v === '';
+function idDe(v, rotulo = 'Identificador') {
+  const n = inteiro(v);
+  if (!n) throw new Erro(400, `${rotulo}: inválido.`);
+  return n;
+}
+function umDe(v, lista, rotulo) {
+  if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: escolha uma das opções.`);
+  return v;
+}
+function dataDe(v, rotulo) {
+  if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
+  return v;
+}
+function textoDe(v, rotulo, { min = 0, max }) {
+  if (vazio(v)) v = '';
+  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
+  const t = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  if (t.length < min) throw new Erro(400, t ? `${rotulo}: escreva pelo menos ${min} caracteres.` : `${rotulo}: preencha.`);
+  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
+  return t;
+}
+// Número único do processo: confere os dígitos e devolve na máscara do CNJ, que é como o caso guarda depois do protocolo.
+const mascaraCnj = (d) => `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d[13]}.${d.slice(14, 16)}.${d.slice(16)}`;
+function processoDe(v) {
+  if (typeof v !== 'string' || !D.cnjValido(v)) throw new Erro(400, 'Nº do processo: confira os 20 dígitos do número único (NNNNNNN-DD.AAAA.J.TR.OOOO).');
+  return mascaraCnj(R.soDigitos(v));
+}
+
+// ---------- datas ----------
+const ms = (v) => { const t = typeof v === 'string' && v ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : 0; };
+const diaBR = (iso) => (ms(iso) ? R.hojeBR(new Date(ms(iso))) : '');
+const br = (dia) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
+const horaBR = (iso) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).format(new Date(iso)));
+const diasEntre = (de, ate) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86400000);
+function uteisAntes(dia, n) {
+  let d = dia, r = n;
+  while (r > 0) { d = R.somaDias(d, -1); if (R.diaUtil(d)) r--; }
+  return d;
+}
+function faixa(periodo, hoje) {
+  if (periodo === 'semana') { const de = R.somaDias(hoje, -((new Date(`${hoje}T12:00:00Z`).getUTCDay() + 6) % 7)); return { de, ate: R.somaDias(de, 6) }; }
+  if (periodo === 'mes') { const fim = new Date(Date.UTC(Number(hoje.slice(0, 4)), Number(hoje.slice(5, 7)), 0)).getUTCDate(); return { de: `${hoje.slice(0, 8)}01`, ate: `${hoje.slice(0, 8)}${String(fim).padStart(2, '0')}` }; }
+  return { de: hoje, ate: hoje };
+}
+// Parâmetro inteiro do escritório; sem valor definido a tela mostra o colchete do layout ([N], [DIAS]).
+function numero(ctx, chave) {
+  const n = D.param(ctx, chave);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+// ---------- sugestão por regra ----------
+// Dias úteis quando o texto não diz o prazo, e a prioridade de cada tipo. A folga da data interna segue a complexidade.
+const PADRAO = {
+  'Apelação': [15, 'P1'], 'Recurso especial': [15, 'P1'], 'Recurso extraordinário': [15, 'P1'], 'Contestação': [15, 'P1'],
+  'Petição inicial': [15, 'P2'], 'Réplica': [15, 'P2'], 'Contrarrazões': [15, 'P2'], 'Emenda à inicial': [15, 'P2'], 'Provas': [5, 'P2'],
+  'Embargos de declaração': [5, 'P2'], 'Audiência': [null, 'P2'], 'Manifestação': [5, 'P3'], 'Dar andamento': [5, 'P3'], 'Outro': [5, 'P3'],
+};
+const FOLGA = { N1: 3, N2: 2, N3: 1 };
+// O texto é comparado sem acento e em minúsculas. Vale a primeira regra que casar; `so` restringe a regra a um tipo de caso.
+const TEM_ORDEM = /intim|emende|manifeste|apresente|regularize|especifi|comprove|recolha|cumpra|julgo|sentenca|designo|prazo (?:comum |sucessivo |legal |improrrogavel )?de \d/;
+const sentenca = (t) => (/improcedente/.test(t) ? 'Sentença de improcedência' : /procedente/.test(t) ? 'Sentença de procedência' : 'Sentença');
+const REGRAS = [
+  { tipo: 'Embargos de declaração', se: /embargos de declaracao/, pista: 'embargos de declaração', titulo: 'Embargos de declaração' },
+  { tipo: 'Réplica', se: /replica|manifest\w* sobre a contestacao/, pista: 'réplica', titulo: 'Intimação para réplica' },
+  { tipo: 'Contrarrazões', se: /contrarrazoes|contra-razoes/, pista: 'contrarrazões', titulo: 'Intimação para contrarrazões' },
+  { tipo: 'Emenda à inicial', se: /emend/, pista: 'emenda', titulo: 'Despacho: emenda à inicial' },
+  { tipo: 'Provas', se: /provas/, pista: 'provas', titulo: 'Despacho: especificação de provas' },
+  { tipo: 'Audiência', se: /audiencia/, pista: 'audiência', titulo: 'Designação de audiência' },
+  { tipo: 'Apelação', se: /julgo|sentenca/, pista: 'julgo / sentença', titulo: sentenca },
+  { tipo: 'Contestação', se: /contest|cit/, so: (caso) => !!caso && caso.defesa, pista: 'contestação, em caso de defesa', titulo: 'Citação para contestar' },
+  { tipo: 'Réplica', se: /contestacao/, pista: 'contestação', titulo: 'Intimação sobre a contestação' },
+  { tipo: 'Manifestação', se: /./, pista: '', titulo: 'Intimação para manifestação' },
+];
+const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ');
+function diasNoTexto(t) {
+  const m = /prazo (?:comum |sucessivo |legal |improrrogavel )?de (\d{1,3})(?: \([a-z ]+\))? dias/.exec(t) || /\bem (\d{1,3})(?: \([a-z ]+\))? dias/.exec(t);
+  const n = m ? Number(m[1]) : 0;
+  return n >= 1 && n <= 180 ? n : 0;
+}
+function dataNoTexto(t) {
+  const m = /\b(\d{2})\/(\d{2})\/(\d{4})\b/.exec(t), dia = m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+  return dia && D.dia(dia) === dia ? dia : '';
+}
+const menorCarga = (advs) => advs.reduce((m, a) => (!m || a.carga < m.carga ? a : m), null);
+
+// sugerir(publicação mapeada, caso mapeado | null, advogados com carga, hoje, { tipo }?) → o que a regra propõe e por quê.
+// `completa` diz se dá para distribuir sem ninguém mexer; `falta` diz o que falta quando não dá.
+function sugerir(pub, caso, advs, hoje, forcar) {
+  const t = semAcento(pub.texto), base = pub.publicadaEm || hoje;
+  const regra = TEM_ORDEM.test(t) ? REGRAS.find((r) => r.se.test(t) && (!r.so || r.so(caso))) : null;
+  const tipo = (forcar && forcar.tipo) || (regra ? regra.tipo : '');
+  const s = {
+    titulo: regra ? (typeof regra.titulo === 'function' ? regra.titulo(t) : regra.titulo) : /juntada/.test(t) ? 'Ato ordinatório: ciência de juntada' : /cit/.test(t) ? 'Citação da parte contrária' : 'Ato sem prazo para o escritório',
+    semPrazo: !tipo, tipo, nivel: tipo ? R.TIPOS_PRAZO[tipo] : '', pista: regra && regra.tipo === tipo ? regra.pista : '',
+    dias: null, diasDoTexto: false, folga: tipo ? FOLGA[R.TIPOS_PRAZO[tipo]] : 0, inicio: hoje, dataFatal: '', dataInterna: '', prioridade: '', motivoPrioridade: '',
+    advogadoId: '', advogado: '', motivoAdvogado: '', completa: false, falta: '',
+  };
+  if (!tipo) { s.falta = 'A regra não encontrou intimação nem prazo no texto.'; return s; }
+
+  const noTexto = diasNoTexto(t), [padrao, prioridade] = PADRAO[tipo];
+  s.dias = noTexto || padrao;
+  s.diasDoTexto = !!noTexto;
+  if (tipo === 'Audiência') { s.dias = null; s.diasDoTexto = false; s.folga = 0; s.dataFatal = dataNoTexto(t); s.dataInterna = s.dataFatal; }
+  else if (s.dias) {
+    s.dataFatal = R.somaUteis(base, s.dias);
+    const interna = uteisAntes(s.dataFatal, FOLGA[s.nivel]);
+    s.dataInterna = interna >= hoje ? interna : s.dataFatal < hoje ? s.dataFatal : hoje;
+  }
+  if (caso && caso.urgente) { s.prioridade = 'P1'; s.motivoPrioridade = 'o caso está marcado como urgente'; }
+  else if (/sob pena de/.test(t)) { s.prioridade = 'P1'; s.motivoPrioridade = 'o texto traz "sob pena de"'; }
+  else { s.prioridade = prioridade; s.motivoPrioridade = `padrão do tipo ${tipo}`; }
+
+  const menor = menorCarga(advs), doCaso = caso && caso.advogadoId ? advs.find((a) => a.id === caso.advogadoId) : null;
+  const escolhido = doCaso || menor;
+  if (escolhido) {
+    s.advogadoId = escolhido.id;
+    s.advogado = escolhido.nome;
+    s.motivoAdvogado = doCaso ? (menor && menor.id === doCaso.id ? 'menor carga e já atua no caso' : 'já atua no caso')
+      : `menor carga (${escolhido.carga} em curso)${caso && caso.advogadoId ? '; o advogado do caso não está ativo' : ''}`;
+  }
+  if (!caso) s.falta = 'Processo não encontrado entre os casos do escritório: confira o número.';
+  else if (!s.advogadoId) s.falta = 'Não há advogado ativo cadastrado em Perfis e permissões.';
+  else if (!s.dataInterna) s.falta = 'A regra não calcula a data deste tipo de prazo: ajuste as datas.';
+  s.completa = !s.falta;
+  return s;
+}
+
+// ---------- advogados e carga ----------
+// Carga = prazos em curso + pastas em conferência (ainda sem prazo). É o que decide o "menor carga" da sugestão e da automação.
+function advogadosComCarga(ctx, emConferencia) {
+  const prazos = new Map(ctx.db.all("SELECT advogado_id AS id, COUNT(*) AS n FROM prazos WHERE status IN ('aberto', 'com_supervisor') GROUP BY advogado_id").map((l) => [String(l.id ?? ''), l.n]));
+  const pastas = new Map();
+  for (const d of emConferencia) { const id = String(d[dx('ADVOGADO')] ?? ''); if (id) pastas.set(id, (pastas.get(id) || 0) + 1); }
+  return ctx.db.all("SELECT bitrix_id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1 ORDER BY nome, bitrix_id").map((a) => {
+    const id = String(a.bitrix_id), n = prazos.get(id) || 0, p = pastas.get(id) || 0;
+    return { id, nome: a.nome || `Usuário ${id}`, prazos: n, pastas: p, carga: n + p };
+  });
+}
+const emConferencia = async (bx) => bx.negocios(IND, { STAGE_ID: await bx.etapa(IND, CONFERENCIA) });
+// Pastas livres, na ordem em que vão para os advogados: urgentes primeiro, depois as que esperam há mais tempo.
+// Cada pasta vai para quem tem a menor carga naquele momento (a anterior já conta).
+function planoDasPastas(pastas, advs) {
+  const cargas = advs.map((a) => ({ ...a }));
+  return [...pastas].sort((a, b) => Number(b.urgente) - Number(a.urgente) || ms(a.desde) - ms(b.desde) || a.id - b.id).map((p) => {
+    const adv = menorCarga(cargas);
+    if (!adv) return { ...p, sugestao: null };
+    const sugestao = { advogadoId: adv.id, advogado: adv.nome, carga: adv.carga };
+    adv.carga += 1;
+    return { ...p, sugestao };
+  });
+}
+// Desde quando o caso está na etapa: a mudança de etapa do Bitrix24 e, por garantia, as datas que o próprio caso guarda.
+const teseCurta = (caso) => (caso.defesa ? 'Defesa' : (Object.values(R.TESES).find((t) => t.nome === caso.tese) || {}).curto || caso.tese);
+const desdeDe = (d, caso) => { const t = Math.max(ms(d.MOVED_TIME), ms(caso.anuencia.em), ms(caso.enviadoEm), ms(caso.criadoEm)); return t ? new Date(t).toISOString() : ''; };
+
+// ---------- publicação ↔ caso ----------
+function numerosDe(processo) {
+  const bruto = String(processo || '').trim(), d = R.soDigitos(bruto);
+  return [...new Set(d.length === 20 ? [mascaraCnj(d), d, bruto] : bruto ? [bruto] : [])];
+}
+const chaveDoProcesso = (v) => R.soDigitos(v) || String(v || '').trim();
+// Entre dois casos com o mesmo número, vale o que está em andamento.
+function indicePorProcesso(casos, tipoDaEtapa) {
+  const mapa = new Map();
+  for (const d of casos) {
+    const k = chaveDoProcesso(d[dx('PROCESSO')]);
+    if (k && (!mapa.has(k) || (tipoDaEtapa(d) === 'A' && tipoDaEtapa(mapa.get(k)) !== 'A'))) mapa.set(k, d);
+  }
+  return mapa;
+}
+// Os casos das publicações, em lote: pelo campo CASO e, onde ele falta, pelo número do processo.
+async function casosDasPublicacoes(ctx, pubs) {
+  const bx = ctx.bx, ids = new Set(), numeros = new Set();
+  for (const d of pubs) {
+    const casoId = inteiro(d[dx('CASO')]);
+    if (casoId) ids.add(casoId); else for (const n of numerosDe(d[dx('PROCESSO')])) numeros.add(n);
+  }
+  const listas = await Promise.all(CASOS.flatMap((funil) => [bx.negocios(funil, { ID: [...ids] }), bx.negocios(funil, { [dx('PROCESSO')]: [...numeros] })]));
+  return listas.flat();
+}
+function casoDe(d, porId, porProcesso) {
+  return porId.get(inteiro(d[dx('CASO')])) || porProcesso.get(chaveDoProcesso(d[dx('PROCESSO')])) || null;
+}
+
+// ---------- o painel ----------
+async function painel(ctx, periodo) {
+  const bx = ctx.bx, hoje = ctx.hoje(), agora = ctx.agora(), f = faixa(periodo, hoje);
+  const paradoDias = numero(ctx, 'parado_dias'), corte = paradoDias ? R.somaDias(hoje, 1 - paradoDias) : '';
+  const etapa = (funil, nomes) => Promise.all([].concat(nomes).map((n) => bx.etapa(funil, n)));
+  const [ePend, eFila, eAtivasInd, eAtivasTrab] = await Promise.all([bx.etapa(PUB, PENDENTE), etapa(IND, [PRECIFICAR, DISTRIBUIR, CONFERENCIA]), etapa(IND, ATIVAS[IND]), etapa(TRAB, ATIVAS[TRAB])]);
+  const [pendentes, doPeriodo, fila, paradosInd, paradosTrab, chamados] = await Promise.all([
+    bx.negocios(PUB, { STAGE_ID: ePend }),
+    bx.negocios(PUB, { [`>=${dx('PUBEM')}`]: f.de, [`<${dx('PUBEM')}`]: R.somaDias(f.ate, 1) }),
+    bx.negocios(IND, { STAGE_ID: eFila }),
+    paradoDias ? bx.negocios(IND, { STAGE_ID: eAtivasInd, [`<${dx('ULTMOVEM')}`]: corte }) : [],
+    paradoDias ? bx.negocios(TRAB, { STAGE_ID: eAtivasTrab, [`<${dx('ULTMOVEM')}`]: corte }) : [],
+    D.chamados.listar(ctx, { etapas: ['Aberto'] }),
+  ]);
+  pendentes.sort((a, b) => Number(a.ID) - Number(b.ID));                  // ordem de chegada
+  const naCaixa = pendentes.slice(0, MAX_CAIXA), casosDasPubs = await casosDasPublicacoes(ctx, naCaixa);
+  const c = await D.contexto(ctx, [...naCaixa, ...fila, ...paradosInd, ...paradosTrab, ...casosDasPubs]);
+  const nomeDaEtapa = (d) => (c.etapas.get(d.STAGE_ID) || {}).nome || '', tipoDaEtapa = (d) => (c.etapas.get(d.STAGE_ID) || {}).tipo || '';
+  const advs = advogadosComCarga(ctx, fila.filter((d) => nomeDaEtapa(d) === CONFERENCIA));
+  const dic = await bx.dic();
+
+  // caixa de publicações: cada sugestão conta com a carga que as anteriores já deram
+  const porId = new Map(casosDasPubs.map((d) => [Number(d.ID), d])), porProcesso = indicePorProcesso(casosDasPubs, tipoDaEtapa);
+  const cargas = advs.map((a) => ({ ...a }));
+  const caixa = naCaixa.map((d) => {
+    const pub = D.publicacao(c, d), bruto = casoDe(d, porId, porProcesso), caso = bruto ? D.caso(c, bruto) : null;
+    const sugestao = sugerir(pub, caso, cargas, hoje);
+    if (sugestao.completa) cargas.find((a) => a.id === sugestao.advogadoId).carga += 1;
+    return {
+      id: pub.id, fonte: pub.fonte, publicadaEm: pub.publicadaEm, processo: pub.processo, tribunal: pub.tribunal, texto: pub.texto,
+      caso: caso ? { id: caso.id, funil: caso.funil, numero: caso.numero, cliente: caso.cliente || caso.titulo, empresa: caso.empresa } : null,
+      sugestao,
+    };
+  });
+
+  // indicadores das publicações do período (pela data da publicação)
+  const etapas = doPeriodo.map(nomeDaEtapa);
+  const publicacoes = {
+    total: doPeriodo.length, distribuidas: etapas.filter((e) => e === DISTRIBUIDA).length, cientes: etapas.filter((e) => e === CIENTE).length,
+    pendentes: etapas.filter((e) => e === PENDENTE).length, deAntes: pendentes.filter((d) => { const dia = D.dia(d[dx('PUBEM')]); return !dia || dia < f.de; }).length,
+  };
+
+  // pedidos a precificar e pastas a distribuir
+  const precificar = [], livres = [];
+  for (const d of fila) {
+    const e = nomeDaEtapa(d);
+    if (e !== PRECIFICAR && e !== DISTRIBUIR) continue;
+    const caso = D.caso(c, d);
+    const item = { id: caso.id, numero: caso.numero, tese: caso.tese, teseCurta: teseCurta(caso), defesa: caso.defesa, cliente: caso.cliente, empresa: caso.empresa, urgente: caso.urgente, resumo: caso.resumo, desde: desdeDe(d, caso) };
+    (e === PRECIFICAR ? precificar : livres).push(item);
+  }
+  precificar.sort((a, b) => ms(b.desde) - ms(a.desde) || b.id - a.id);
+  const pastas = planoDasPastas(livres, advs);
+  const autoLigado = D.param(ctx, 'auto_distribuir') === true, deAntes = livres.some((p) => diaBR(p.desde) < hoje);
+  const automatico = { ligado: autoLigado, hora: HORA_DA_AUTOMACAO, quando: R.diaUtil(hoje) && deAntes ? hoje : R.somaUteis(hoje, 1) };
+
+  // prazos (banco do app)
+  const emCurso = D.prazos.listar(ctx, { status: EM_CURSO });
+  const doPrazo = (p) => ({ id: p.id, casoId: p.caso_id, funil: p.funil, tipo: p.tipo, cliente: p.cliente, advogadoId: String(p.advogado_id ?? ''), advogado: p.advogado_nome || '', prioridade: p.prioridade, dataInterna: p.data_interna || '', dataFatal: p.data_fatal || '' });
+  const atrasados = emCurso.filter((p) => p.situacao === 'atrasado').map(doPrazo);
+  const em48h = R.somaDias(hoje, 2), vence = (p) => p.data_fatal || p.data_interna || '';
+  const validar = emCurso.filter((p) => p.status === 'com_supervisor' && p.revisao === 'enviada')
+    .sort((a, b) => (vence(a) || '9999').localeCompare(vence(b) || '9999') || a.id - b.id)
+    .map((p) => ({ ...doPrazo(p), arquivo: p.revisao_nome || '', nota: p.revisao_nota || '', enviadaEm: p.revisao_em || '', enviadaPor: p.revisao_por || '' }));
+  const prazosDoPeriodo = D.prazos.listar(ctx, { de: f.de, ate: f.ate }).filter((p) => p.status !== 'cancelado').length;
+
+  // processos parados
+  const parados = [...paradosInd, ...paradosTrab].map((d) => D.caso(c, d)).filter((x) => x.ultimaMovimentacao && x.ultimaMovimentacao < corte);
+  const andamentos = new Map();
+  for (let i = 0; i < parados.length; i += 400) {
+    const lote = parados.slice(i, i + 400).map((x) => x.id);
+    for (const p of ctx.db.all(`SELECT id, caso_id, status, criado_em, data_interna FROM prazos WHERE tipo = ? AND status <> 'cancelado' AND caso_id IN (${lote.map(() => '?').join(', ')}) ORDER BY id`, ANDAMENTO, ...lote)) andamentos.set(Number(p.caso_id), p);
+  }
+  const itensParados = parados.map((x) => {
+    const p = andamentos.get(x.id), vale = p && diaBR(p.criado_em) >= x.ultimaMovimentacao;       // prazo criado depois de o processo parar
+    return {
+      id: x.id, funil: x.funil, numero: x.numero, cliente: x.cliente || x.titulo, processo: x.processo, advogadoId: x.advogadoId, advogado: x.advogado,
+      ultimaMovimentacao: x.ultimaMovimentacao, dias: diasEntre(x.ultimaMovimentacao, hoje),
+      andamento: vale ? { prazoId: p.id, situacao: p.status === 'cumprido' ? 'peticionado' : 'com_advogado', dataInterna: p.data_interna || '' } : null,
+    };
+  }).sort((a, b) => b.dias - a.dias || a.id - b.id);
+  const diasAndamento = numero(ctx, 'dias_andamento');
+
+  // esperando resposta: chamados da parceira sem resposta e clientes que pediram uma pessoa à IA
+  const naIa = D.ia.listar(ctx, { estado: 'aguarda_humano' });
+  const esperando = {
+    chamados: chamados.map((x) => ({ id: x.id, numero: x.numero, assunto: x.assunto, destino: x.destino, empresa: x.empresa, abertoEm: x.abertoEm, abertoPor: x.abertoPor }))
+      .sort((a, b) => ms(a.abertoEm) - ms(b.abertoEm) || a.id - b.id),
+    ia: naIa.map((x) => ({ id: x.id, cliente: x.cliente || '', ia: x.ia, desde: x.aguarda_desde || x.atualizado_em || '' })).sort((a, b) => ms(a.desde) - ms(b.desde) || a.id - b.id),
+  };
+
+  // consultas dos advogados: as que esperam o supervisor primeiro; as respondidas ficam até serem validadas
+  const abertas = D.consultas.listar(ctx, { status: ['aguardando', 'respondida'] });
+  const prazoDe = new Map();
+  const idsDePrazo = [...new Set(abertas.map((x) => Number(x.prazo_id)).filter(Boolean))];
+  for (let i = 0; i < idsDePrazo.length; i += 400) {
+    const lote = idsDePrazo.slice(i, i + 400);
+    for (const p of ctx.db.all(`SELECT id, tipo, cliente, data_fatal, data_interna FROM prazos WHERE id IN (${lote.map(() => '?').join(', ')})`, ...lote)) prazoDe.set(p.id, p);
+  }
+  const consultas = abertas.map((x) => {
+    const p = prazoDe.get(Number(x.prazo_id)), doAutor = x.mensagens.filter((m) => m.autor_id === x.autor_id), ultima = doAutor[doAutor.length - 1] || x.mensagens[x.mensagens.length - 1];
+    return {
+      id: x.id, status: x.status, autor: x.autor_nome || '', assunto: x.assunto, pergunta: ultima ? ultima.texto : '', enviadaEm: ultima ? ultima.quando : x.criado_em,
+      dataFatal: p ? p.data_fatal || p.data_interna || '' : '', prazoId: p ? p.id : 0,
+      mensagens: x.mensagens.map((m) => ({ deQuem: m.autor_id === x.autor_id ? 'advogado' : 'supervisor', autor: m.autor_nome || '', texto: m.texto, quando: m.quando })),
+    };
+  }).sort((a, b) => Number(b.status === 'aguardando') - Number(a.status === 'aguardando') || ms(a.enviadaEm) - ms(b.enviadaEm) || a.id - b.id);
+
+  const nomes = new Map(ctx.db.all('SELECT bitrix_id, nome FROM colaboradores').map((l) => [String(l.bitrix_id), l.nome || '']));
+  const avisos = ctx.db.all('SELECT id, autor_nome, alvo, texto, criado_em FROM avisos WHERE ativo = 1 ORDER BY id DESC LIMIT 50')
+    .map((a) => ({ id: a.id, autor: a.autor_nome || '', alvo: a.alvo === 'equipe' ? 'equipe' : String(a.alvo), alvoNome: a.alvo === 'equipe' ? '' : nomes.get(String(a.alvo)) || '', texto: a.texto, criadoEm: a.criado_em }));
+
+  return {
+    periodo, hoje, agora, de: f.de, ate: f.ate,
+    indicadores: {
+      publicacoes, prazosDoPeriodo, emAtraso: atrasados.length,
+      vencem48h: emCurso.filter((p) => { const d = vence(p); return d && d >= hoje && d <= em48h; }).length,
+      pastas: pastas.length, automatico,
+    },
+    cartoes: {
+      precificar: { total: precificar.length, itens: precificar.slice(0, MAX_LISTA) },
+      validar: { total: validar.length, itens: validar.slice(0, MAX_LISTA) },
+      parados: {
+        dias: paradoDias, diasAndamento, total: itensParados.length, comAdvogado: itensParados.filter((x) => x.andamento && x.andamento.situacao === 'com_advogado').length,
+        peticionados: itensParados.filter((x) => x.andamento && x.andamento.situacao === 'peticionado').length, semPrazo: itensParados.filter((x) => !x.andamento).length,
+        maisAntigo: itensParados.length ? itensParados[0].dias : 0, itens: itensParados.slice(0, MAX_LISTA),
+      },
+      esperando: { ...esperando, chamados: esperando.chamados.slice(0, MAX_LISTA), ia: esperando.ia.slice(0, MAX_LISTA), totalChamados: esperando.chamados.length, totalIa: esperando.ia.length },
+    },
+    caixa: { total: pendentes.length, itens: caixa, completas: caixa.filter((x) => x.sugestao.completa).length },
+    pastas: { total: pastas.length, itens: pastas.slice(0, MAX_LISTA) },
+    advogados: advs.map((a) => ({ id: a.id, nome: a.nome, carga: a.carga })),
+    tipos: TIPOS, fontes: (dic.listas.FONTE || []).map((i) => i.nome), prioridades: PRIORIDADES,
+    tempo: { dias: 30, niveis: R.NIVEIS, linhas: D.tempo.indice(ctx, { dias: 30 }) },
+    atrasados: atrasados.slice(0, MAX_LISTA),
+    consultas: { aguardando: consultas.filter((x) => x.status === 'aguardando').length, itens: consultas.slice(0, MAX_LISTA) },
+    avisos,
+  };
+}
+
+// ---------- ações sobre uma publicação ----------
+// Uma de cada vez por publicação (neste processo): o clique dobrado não cria dois prazos para a mesma intimação.
+const naVez = new Map();
+function umPorVez(chave, fazer) {
+  const vez = (naVez.get(chave) || Promise.resolve()).then(fazer);
+  const fim = vez.then(() => {}, () => {}).then(() => { if (naVez.get(chave) === fim) naVez.delete(chave); });
+  naVez.set(chave, fim);
+  return vez;
+}
+// A publicação é lida agora, não como a tela a mostrava: se já saiu da caixa, nada é gravado.
+async function publicacaoPendente(ctx, id) {
+  const d = await ctx.bx.negocio(id, PUB);
+  if ((await ctx.bx.nomeEtapa(PUB, d.STAGE_ID)).nome !== PENDENTE) throw new Erro(409, 'Esta publicação já foi distribuída ou marcada como ciente. Atualize a tela.');
+  return d;
+}
+async function casoDaPublicacao(ctx, d) {
+  const bx = ctx.bx, casoId = inteiro(d[dx('CASO')]);
+  if (casoId) {
+    try { return await bx.negocio(casoId, CASOS); } catch (e) { if (!e || e.status !== 404) throw e; }
+  }
+  const numeros = numerosDe(d[dx('PROCESSO')]);
+  const achados = (await Promise.all(CASOS.map((funil) => bx.negocios(funil, { [dx('PROCESSO')]: numeros })))).flat();
+  if (!achados.length) return null;
+  const tipos = new Map(Object.values((await bx.dic()).etapas).flat().map((e) => [e.id, e.tipo]));
+  return indicePorProcesso(achados, (x) => tipos.get(x.STAGE_ID) || '').values().next().value;
+}
+const trecho = (texto, max = 600) => (texto.length > max ? `${texto.slice(0, max - 1)}…` : texto);
+const cabecalhoDaPub = (pub) => [pub.fonte, pub.publicadaEm ? `publicada em ${br(pub.publicadaEm)}` : '', pub.processo].filter(Boolean).join(' · ');
+// O registro no histórico do caso vem depois da gravação: se falhar, a ação vale e a falta volta como aviso.
+async function noHistorico(ctx, evento, avisos) {
+  try { await D.historico.registrar(ctx, evento); } catch (e) {
+    console.error(`${new Date().toISOString()} publicações: o histórico do caso ${evento.casoId} não foi gravado — ${String((e && e.message) || e).slice(0, 200)}`);
+    avisos.push('O registro no histórico do caso não foi gravado.');
+  }
+}
+
+// ajuste: { tipo, advogadoId, inicio, dataInterna, dataFatal ('' = sem prazo fatal), prioridade } — o que faltar vem da regra.
+function ajusteDe(corpo) {
+  const a = {};
+  if (!vazio(corpo.tipo)) a.tipo = umDe(corpo.tipo, TIPOS, 'Tipo');
+  if (!vazio(corpo.advogadoId)) a.advogadoId = String(idDe(corpo.advogadoId, 'Advogado'));
+  if (!vazio(corpo.inicio)) a.inicio = dataDe(corpo.inicio, 'Início');
+  if (!vazio(corpo.dataInterna)) a.dataInterna = dataDe(corpo.dataInterna, 'Data limite interna');
+  if (corpo.dataFatal !== undefined && corpo.dataFatal !== null) a.dataFatal = corpo.dataFatal === '' ? '' : dataDe(corpo.dataFatal, 'Prazo fatal');
+  if (!vazio(corpo.prioridade)) a.prioridade = umDe(corpo.prioridade, PRIORIDADES, 'Prioridade');
+  return a;
+}
+function distribuir(ctx, id, ajuste) {
+  return umPorVez(`pub:${id}`, async () => {
+    const bx = ctx.bx, hoje = ctx.hoje(), d = await publicacaoPendente(ctx, id), bruto = await casoDaPublicacao(ctx, d);
+    if (!bruto) throw new Erro(409, 'O processo desta publicação não foi encontrado entre os casos do escritório: confira o número ou marque como ciente.');
+    const c = await D.contexto(ctx, [d, bruto]), pub = D.publicacao(c, d), caso = D.caso(c, bruto);
+    const completo = ajuste.tipo && ajuste.advogadoId && ajuste.dataInterna && ajuste.dataFatal !== undefined && ajuste.prioridade;
+    const regra = completo ? null : sugerir(pub, caso, advogadosComCarga(ctx, await emConferencia(bx)), hoje, ajuste.tipo ? { tipo: ajuste.tipo } : null);
+    const de = (campo) => (ajuste[campo] !== undefined ? ajuste[campo] : regra ? regra[campo] : '');
+    const tipo = de('tipo'), advogadoId = de('advogadoId'), fatal = de('dataFatal'), interna = de('dataInterna') || fatal, inicio = ajuste.inicio || hoje, prioridade = de('prioridade') || 'P2';
+    if (!tipo) throw new Erro(409, 'A regra não encontrou prazo nesta publicação: use "Ajustar" para escolher o tipo e as datas, ou marque como ciente.');
+    if (!advogadoId) throw new Erro(409, 'Não há advogado ativo para receber o prazo: cadastre um em Perfis e permissões.');
+    if (!interna) throw new Erro(400, 'Data limite interna: informe a data.');
+    if (inicio > interna) throw new Erro(400, 'Data limite interna: não pode ser antes do início.');
+
+    // Se uma tentativa anterior criou o prazo e parou antes de mover a publicação, o prazo que existe é aproveitado.
+    const ja = ctx.db.get("SELECT id, advogado_id, data_fatal FROM prazos WHERE publicacao_id = ? AND status <> 'cancelado' ORDER BY id LIMIT 1", id);
+    const prazoId = ja ? ja.id : await D.prazos.criar(ctx, { casoId: caso.id, tipo, prioridade, advogadoId, inicio, dataInterna: interna, dataFatal: fatal || undefined, publicacaoId: id });
+    const dono = ja ? String(ja.advogado_id ?? '') : advogadoId, fatalGravado = ja ? ja.data_fatal || '' : fatal;
+    await bx.moverNegocio(id, PUB, DISTRIBUIDA, {
+      ...(inteiro(dono) ? { ASSIGNED_BY_ID: Number(dono) } : {}),
+      ...(await bx.campos({ PRZCRIADO: prazoId, ADVOGADO: dono, DISTEM: ctx.agora(), PRZFATAL: fatalGravado, CASO: caso.id })),
+    });
+    const avisos = [];
+    await noHistorico(ctx, { casoId: caso.id, prazoId, tipo: 'processo', titulo: 'Publicação distribuída', texto: `${cabecalhoDaPub(pub)}\n${trecho(pub.texto)}` }, avisos);
+    ctx.auditar('publicacoes.distribuir', `publicacao:${id}`, { prazoId, casoId: caso.id, tipo, advogadoId: dono, dataInterna: interna, dataFatal: fatalGravado || null, prioridade, porRegra: !!regra, reaproveitado: !!ja });
+    return { prazoId, advogadoId: dono, tipo, avisos };
+  });
+}
+function marcarCiente(ctx, id) {
+  return umPorVez(`pub:${id}`, async () => {
+    const bx = ctx.bx, d = await publicacaoPendente(ctx, id), bruto = await casoDaPublicacao(ctx, d), avisos = [];
+    await bx.moverNegocio(id, PUB, CIENTE, await bx.campos({ DISTEM: ctx.agora(), ...(bruto ? { CASO: Number(bruto.ID) } : {}) }));
+    if (bruto) {
+      const pub = D.publicacao(await D.contexto(ctx, [d]), d);
+      await noHistorico(ctx, { casoId: Number(bruto.ID), tipo: 'processo', titulo: 'Publicação sem prazo: ciente', texto: `${cabecalhoDaPub(pub)}\n${trecho(pub.texto)}` }, avisos);
+    }
+    ctx.auditar('publicacoes.ciente', `publicacao:${id}`, { casoId: bruto ? Number(bruto.ID) : null });
+    return { avisos };
+  });
+}
+
+module.exports = (app) => {
+  app.get('/api/publicacoes/painel', QUEM, async (ctx) => {
+    const periodo = ctx.q.get('periodo');
+    return painel(ctx, vazio(periodo) ? 'dia' : umDe(periodo, PERIODOS, 'Período'));
+  });
+
+  // ----- caixa de publicações -----
+  app.post('/api/publicacoes/registrar', QUEM, async (ctx) => {
+    const bx = ctx.bx, e = ctx.corpo, hoje = ctx.hoje();
+    const fonte = umDe(e.fonte, ((await bx.dic()).listas.FONTE || []).map((i) => i.nome), 'Fonte');
+    const data = dataDe(e.data, 'Data da publicação');
+    if (data > hoje) throw new Erro(400, 'Data da publicação: não pode ser futura.');
+    if (data < R.somaDias(hoje, -730)) throw new Erro(400, 'Data da publicação: confira o ano.');
+    const processo = processoDe(e.processo), texto = textoDe(e.texto, 'Texto da publicação', { min: 10, max: 4000 });
+    const [mesmas, bruto] = await Promise.all([
+      bx.negocios(PUB, { [dx('PROCESSO')]: numerosDe(processo), [`>=${dx('PUBEM')}`]: data, [`<${dx('PUBEM')}`]: R.somaDias(data, 1) }),
+      casoDaPublicacao(ctx, { [dx('PROCESSO')]: processo }),
+    ]);
+    if (mesmas.some((d) => String(d[dx('TEXTO')] || '').trim() === texto)) throw new Erro(409, 'Esta publicação já foi registrada (mesmo processo, mesma data e mesmo texto).');
+    const caso = bruto ? D.caso(await D.contexto(ctx, [bruto]), bruto) : null, cliente = caso ? caso.cliente || caso.titulo : '';
+    const id = await bx.criarNegocio(PUB, PENDENTE, {
+      TITLE: [fonte, processo, cliente].filter(Boolean).join(' · ').slice(0, 250), ...(caso && caso.empresaId ? { COMPANY_ID: caso.empresaId } : {}),
+      ...(await bx.campos({ FONTE: fonte, PUBEM: data, PROCESSO: processo, TEXTO: texto, ...(caso ? { CASO: caso.id, TRIBUNAL: caso.tribunal } : {}) })),
+    });
+    ctx.auditar('publicacoes.registrar', `publicacao:${id}`, { fonte, data, processo, casoId: caso ? caso.id : null });
+    return { ok: true, id, casoId: caso ? caso.id : 0 };
+  });
+
+  app.post('/api/publicacoes/corrigir-processo', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), processo = processoDe(ctx.corpo.processo);
+    return umPorVez(`pub:${id}`, async () => {
+      const d = await publicacaoPendente(ctx, id), antes = String(d[dx('PROCESSO')] || '');
+      const bruto = await casoDaPublicacao(ctx, { [dx('PROCESSO')]: processo });
+      await ctx.bx.mudarNegocio(id, await ctx.bx.campos({ PROCESSO: processo, CASO: bruto ? Number(bruto.ID) : '' }));
+      ctx.auditar('publicacoes.corrigir-processo', `publicacao:${id}`, { de: antes, para: processo, casoId: bruto ? Number(bruto.ID) : null });
+      return { ok: true, casoId: bruto ? Number(bruto.ID) : 0 };
+    });
+  });
+
+  app.post('/api/publicacoes/distribuir', QUEM, async (ctx) => {
+    const r = await distribuir(ctx, idDe(ctx.corpo.id), ajusteDe(ctx.corpo));
+    return { ok: true, ...r };
+  });
+
+  app.post('/api/publicacoes/ciente', QUEM, async (ctx) => ({ ok: true, ...(await marcarCiente(ctx, idDe(ctx.corpo.id))) }));
+
+  // Aplica as sugestões completas, na ordem de chegada. O que a regra não resolve fica na caixa, com o motivo.
+  // Publicação sem prazo NÃO é arquivada em lote: dispensar uma intimação é decisão de quem leu o texto.
+  app.post('/api/publicacoes/aceitar-todas', QUEM, async (ctx) => {
+    const d = await painel(ctx, 'dia'), fora = [], feitas = [];
+    let parou = false;
+    for (const item of d.caixa.itens) {
+      const s = item.sugestao, rotulo = [item.fonte, item.processo].filter(Boolean).join(' · ');
+      if (parou) { fora.push({ id: item.id, rotulo, motivo: 'Não processada: o Bitrix24 falhou no meio da distribuição. Tente de novo.' }); continue; }
+      if (!s.completa) { fora.push({ id: item.id, rotulo, motivo: s.semPrazo ? 'Sem prazo no texto: leia e marque como ciente.' : s.falta }); continue; }
+      try {
+        const r = await distribuir(ctx, item.id, { tipo: s.tipo, advogadoId: s.advogadoId, inicio: s.inicio, dataInterna: s.dataInterna, dataFatal: s.dataFatal, prioridade: s.prioridade });
+        feitas.push({ id: item.id, prazoId: r.prazoId });
+      } catch (e) {
+        if (e && e.status >= 400 && e.status < 500) fora.push({ id: item.id, rotulo, motivo: e.message });
+        else { parou = true; console.error(`${new Date().toISOString()} publicações: aceitar todas parou na publicação ${item.id} —`, e); fora.push({ id: item.id, rotulo, motivo: 'O Bitrix24 não respondeu ao distribuir esta publicação. Tente de novo.' }); }
+      }
+    }
+    if (d.caixa.total > d.caixa.itens.length) fora.push({ id: 0, rotulo: `${d.caixa.total - d.caixa.itens.length} publicações mais novas`, motivo: 'Ficaram para a próxima rodada: clique de novo em "Aceitar todas".' });
+    ctx.auditar('publicacoes.aceitar-todas', 'publicacoes', { distribuidas: feitas.map((x) => x.id), fora: fora.map((x) => x.id) });
+    return { ok: true, distribuidas: feitas.length, fora };
+  });
+
+  // ----- cartões do topo -----
+  app.post('/api/publicacoes/precificar', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), valor = ctx.corpo.valor;
+    if ((typeof valor !== 'string' && typeof valor !== 'number') || String(valor).length > 30) throw new Erro(400, 'Valor do orçamento: informe o valor.');
+    await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
+    const r = await D.transicao(ctx, id, 'precificar', { valor });
+    return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
+  });
+
+  app.get('/api/publicacoes/peca', QUEM, async (ctx) => {
+    const a = await D.revisao.arquivo(ctx, idDe(ctx.q.get('id')));
+    return { arquivo: { nome: a.nome, tipo: /\.docx$/i.test(a.nome) ? WORD : 'application/pdf', bytes: a.bytes } };
+  });
+
+  app.post('/api/publicacoes/revisao', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), decisao = umDe(ctx.corpo.decisao, ['validar', 'ajuste'], 'Decisão');
+    const nota = textoDe(ctx.corpo.nota, 'Nota', { min: decisao === 'ajuste' ? 10 : 0, max: 2000 });
+    const revisao = decisao === 'ajuste' ? await D.revisao.pedirAjuste(ctx, id, { nota }) : await D.revisao.validar(ctx, id, { nota });
+    return { ok: true, revisao };
+  });
+
+  // Prazo "Dar andamento" para o advogado de um processo parado (o mesmo que a automação cria quando está ligada).
+  app.post('/api/publicacoes/andamento', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), hoje = ctx.hoje(), paradoDias = numero(ctx, 'parado_dias'), dias = numero(ctx, 'dias_andamento');
+    const data = vazio(ctx.corpo.data) ? (dias ? R.somaUteis(hoje, dias) : '') : dataDe(ctx.corpo.data, 'Data limite interna');
+    if (!data) throw new Erro(400, 'Data limite interna: informe a data (os dias do prazo "Dar andamento" ainda não foram definidos em Parâmetros).');
+    if (data < hoje || data > R.somaDias(hoje, 365)) throw new Erro(400, 'Data limite interna: escolha uma data de hoje em diante, em até um ano.');
+    const { caso } = await D.casoPorId(ctx, id, { modulo: 'prazos' });
+    if (!ATIVAS[caso.funil].includes(caso.etapa)) throw new Erro(409, 'Este caso não está com processo ativo.');
+    if (!paradoDias || !caso.ultimaMovimentacao || diasEntre(caso.ultimaMovimentacao, hoje) < paradoDias) throw new Erro(409, 'Este processo teve movimentação recente: não está parado.');
+    if (!caso.advogadoId) throw new Erro(409, 'Este caso está sem advogado responsável: distribua o caso antes de criar o prazo.');
+    if (ctx.db.get("SELECT id FROM prazos WHERE caso_id = ? AND tipo = ? AND status IN ('aberto', 'com_supervisor') LIMIT 1", caso.id, ANDAMENTO)) throw new Erro(409, 'Este processo já tem um prazo "Dar andamento" em aberto.');
+    const prazoId = await D.prazos.criar(ctx, { casoId: caso.id, tipo: ANDAMENTO, prioridade: 'P2', dataInterna: data });
+    return { ok: true, prazoId };
+  });
+
+  app.get('/api/publicacoes/chamado', QUEM, async (ctx) => D.chamados.obter(ctx, idDe(ctx.q.get('id'))));
+  app.post('/api/publicacoes/chamado-responder', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    return { ok: true, etapa: await D.chamados.responder(ctx, id, texto) };
+  });
+
+  // ----- pastas aguardando distribuição -----
+  app.post('/api/publicacoes/distribuir-pasta', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), advogadoId = String(idDe(ctx.corpo.advogadoId, 'Advogado'));
+    await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
+    const r = await D.transicao(ctx, id, 'distribuir', { advogadoId });
+    return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
+  });
+
+  // ----- prazos em atraso -----
+  app.post('/api/publicacoes/prazo-transferir', QUEM, async (ctx) => {
+    const p = await D.prazos.transferir(ctx, idDe(ctx.corpo.id), String(idDe(ctx.corpo.advogadoId, 'Advogado')));
+    return { ok: true, advogado: p.advogado_nome || '' };
+  });
+  app.post('/api/publicacoes/prazo-urgente', QUEM, async (ctx) => {
+    const p = await D.prazos.priorizar(ctx, idDe(ctx.corpo.id), 'P1');
+    return { ok: true, prioridade: p.prioridade };
+  });
+
+  // ----- consultas dos advogados -----
+  app.post('/api/publicacoes/consulta-responder', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    return { ok: true, status: D.consultas.responder(ctx, id, texto) };
+  });
+  app.post('/api/publicacoes/consulta-validar', QUEM, async (ctx) => ({ ok: true, status: D.consultas.validar(ctx, idDe(ctx.corpo.id)) }));
+
+  // ----- avisos de prioridade (tabela avisos): para a equipe ou para um advogado -----
+  app.post('/api/publicacoes/aviso', QUEM, async (ctx) => {
+    const texto = textoDe(ctx.corpo.texto, 'Aviso', { min: 5, max: 500 }), db = ctx.db;
+    let alvo = 'equipe';
+    if (ctx.corpo.alvo !== 'equipe' && !vazio(ctx.corpo.alvo)) {
+      alvo = String(idDe(ctx.corpo.alvo, 'Para'));
+      if (!db.get("SELECT 1 AS ok FROM colaboradores WHERE bitrix_id = ? AND perfil = 'advogado' AND ativo = 1", alvo)) throw new Erro(400, 'Para: escolha a equipe ou um advogado ativo.');
+    }
+    const id = db.tx(() => {
+      const novo = db.ins('avisos', { autor_id: String(ctx.u.id), autor_nome: ctx.u.nome, alvo, texto, ativo: 1, criado_em: ctx.agora() });
+      ctx.auditar('publicacoes.aviso', `aviso:${novo}`, { alvo, texto });
+      return novo;
+    });
+    return { ok: true, id };
+  });
+  app.post('/api/publicacoes/aviso-encerrar', QUEM, async (ctx) => {
+    const id = idDe(ctx.corpo.id), db = ctx.db;
+    db.tx(() => {
+      const a = db.get('SELECT id, ativo FROM avisos WHERE id = ?', id);
+      if (!a) throw new Erro(404, 'Aviso não encontrado.');
+      if (!a.ativo) throw new Erro(409, 'Este aviso já foi encerrado.');
+      db.upd('avisos', id, { ativo: 0 });
+      ctx.auditar('publicacoes.aviso-encerrar', `aviso:${id}`, null);
+    });
+    return { ok: true };
+  });
+
+  // Selo do menu: o que espera a coordenação nesta tela — publicações na caixa e pastas livres.
+  app.selo('publicacoes', QUEM, async (ctx) => {
+    const bx = ctx.bx;
+    const [pubs, pastas] = await Promise.all([bx.negocios(PUB, { STAGE_ID: await bx.etapa(PUB, PENDENTE) }), bx.negocios(IND, { STAGE_ID: await bx.etapa(IND, DISTRIBUIR) })]);
+    return pubs.length + pastas.length;
+  });
+
+  // Distribuição automática das pastas (página 24): só com o parâmetro ligado, em dia útil, das 7h de Brasília em diante, e só
+  // as pastas que estão livres desde antes de hoje — cada uma para o advogado ativo de menor carga. Rodar de novo não repete
+  // nada: a pasta distribuída já saiu da etapa.
+  app.rotina('publicacoes.distribuir', { cadaMin: 15 }, async (ctx) => {
+    const feitas = [], bx = ctx.bx, hoje = ctx.hoje();
+    if (D.param(ctx, 'auto_distribuir') !== true) return { motivo: 'desligada', feitas };
+    if (!R.diaUtil(hoje) || horaBR(ctx.agora()) < HORA_DA_AUTOMACAO) return { motivo: 'fora do horário', feitas };
+    const [livres, conferindo] = await Promise.all([bx.negocios(IND, { STAGE_ID: await bx.etapa(IND, DISTRIBUIR) }), emConferencia(bx)]);
+    if (!livres.length) return { motivo: 'nada a distribuir', feitas };
+    const c = await D.contexto(ctx, livres);
+    const deAntes = livres.map((d) => { const caso = D.caso(c, d); return { id: caso.id, urgente: caso.urgente, desde: desdeDe(d, caso) }; }).filter((p) => diaBR(p.desde) < hoje);
+    for (const p of planoDasPastas(deAntes, advogadosComCarga(ctx, conferindo))) {
+      if (!p.sugestao) return { motivo: 'sem advogado ativo', feitas };
+      try {
+        await D.transicao(ctx, p.id, 'distribuir', { advogadoId: p.sugestao.advogadoId });
+      } catch (e) {
+        if (e && (e.status === 409 || e.status === 404)) continue;        // alguém distribuiu enquanto a rotina rodava
+        throw e;
+      }
+      feitas.push({ id: p.id, advogadoId: p.sugestao.advogadoId });
+      await noHistorico(ctx, { casoId: p.id, tipo: 'sistema', titulo: 'Distribuição automática',
+        texto: `A pasta estava livre desde ${br(diaBR(p.desde))}. Foi para ${p.sugestao.advogado}, o advogado ativo de menor carga (${p.sugestao.carga} em curso).` }, []);
+    }
+    return { motivo: '', feitas };
+  });
+};
+module.exports.sugerir = sugerir;

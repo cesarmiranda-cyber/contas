@@ -1,0 +1,424 @@
+'use strict';
+// CRM DEXSATA — módulo "perfis": #perfis/<aba> (Perfis e permissões). Layout: página 25 do PDF. Contrato: crm/ARQUITETURA.md.
+// Só a diretoria (ou o administrador do Bitrix24) entra: toda rota é { gestao: true }, que olha quem a pessoa é de verdade.
+// Abas: permissoes (o mapa que o servidor aplica), colaboradores, termos, parametros, auditoria, estrutura, consultas, conexoes.
+const R = require('../../lib/regras');
+const D = require('../dominio');
+const Estrutura = require('../estrutura');
+const IDS = require('../../bitrix/ids.json');
+const { Erro } = D;
+
+const GESTAO = { gestao: true };
+const ABAS = ['permissoes', 'colaboradores', 'termos', 'parametros', 'auditoria', 'estrutura', 'consultas', 'conexoes'];
+// A legenda da página 25, na ordem do layout. O que cada nível deixa fazer está em regras.pode.
+const NIVEIS = [
+  { id: 'total', rotulo: 'Total', explicacao: 'cria, edita e exclui' },
+  { id: 'editar', rotulo: 'Editar', explicacao: 'altera sem excluir' },
+  { id: 'ver', rotulo: 'Ver', explicacao: 'somente leitura' },
+  { id: 'proprios', rotulo: 'Próprios', explicacao: 'só o que é seu ou da sua empresa' },
+];
+const AVISO_TERMOS = 30;                      // dias antes do vencimento em que o termo aparece como "vencendo"
+const POR_PAGINA = 50, MAX_EXPORTAR = 50000;
+const DIA_MS = 86400000;
+
+// ---------- entrada do navegador ----------
+const vazio = (v) => v === null || v === undefined || v === '';
+const objeto = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+function idDe(v, rotulo = 'Identificador') {
+  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (!/^[1-9]\d{0,14}$/.test(s)) throw new Erro(400, `${rotulo} inválido.`);
+  return s;
+}
+function umDe(v, lista, rotulo) {
+  if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: valor inválido.`);
+  return v;
+}
+function dataDe(v, rotulo, obrigatoria) {
+  if (vazio(v)) {
+    if (obrigatoria) throw new Erro(400, `${rotulo}: informe a data.`);
+    return '';
+  }
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
+  return v;
+}
+const br = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+const diasEntre = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DIA_MS);
+
+// O que depende do Bitrix24 não derruba a aba: o que é do banco do CRM continua aparecendo, com o aviso do que faltou.
+async function doBitrix(ler) {
+  try { return { ok: true, dados: await ler() }; } catch (e) {
+    if (e instanceof Erro && e.status >= 500) return { ok: false, erro: e.message };
+    throw e;
+  }
+}
+
+// ---------- permissões (o mapa que o servidor aplica de verdade) ----------
+const mapa = () => ({
+  niveis: NIVEIS,
+  perfis: R.ORDEM.map((id) => ({ id, nome: R.PERFIS[id] })),
+  modulos: Object.keys(R.MODULOS).map((id) => ({ id, nome: R.MODULOS[id], niveis: R.ORDEM.map((p) => R.nivel(p, id)) })),
+});
+
+// ---------- colaboradores ----------
+const perfilValido = (p) => (R.INTERNOS.includes(p) ? p : '');
+const linhaDe = (ctx, id) => ctx.db.get('SELECT bitrix_id, nome, perfil, ativo FROM colaboradores WHERE bitrix_id = ?', id);
+const outrosDiretores = (ctx, id) => ctx.db.get("SELECT COUNT(*) AS n FROM colaboradores WHERE perfil = 'diretor' AND ativo = 1 AND bitrix_id <> ?", id).n;
+const ULTIMO_DIRETOR = 'Tem de restar ao menos uma pessoa ativa na diretoria: dê o perfil de diretoria a outra pessoa antes.';
+
+async function colaboradores(ctx) {
+  const eu = String(ctx.u.id);
+  const linhas = ctx.db.all('SELECT bitrix_id, nome, perfil, ativo, criado_em, alterado_em FROM colaboradores');
+  const bitrix = await doBitrix(() => ctx.bx.usuarios());
+  const doBanco = new Map(linhas.map((l) => [String(l.bitrix_id), l])), vistos = new Set();
+  const pessoa = (id, u, l) => {
+    const perfil = l ? perfilValido(l.perfil) : '';
+    return {
+      id, nome: (u && u.nome) || (l && l.nome) || `Usuário ${id}`, cargo: u ? u.cargo : '', noBitrix: !!u, perfil, perfilNome: perfil ? R.PERFIS[perfil] : '',
+      situacao: !perfil ? 'sem_perfil' : l.ativo ? 'ativo' : 'bloqueado', desde: l ? l.criado_em : '', alteradoEm: (l && l.alterado_em) || '', voce: id === eu,
+    };
+  };
+  const pessoas = [];
+  for (const u of bitrix.ok ? bitrix.dados : []) { vistos.add(u.id); pessoas.push(pessoa(u.id, u, doBanco.get(u.id))); }
+  for (const [id, l] of doBanco) if (!vistos.has(id)) pessoas.push(pessoa(id, null, l));
+  const ordem = { ativo: 0, bloqueado: 1, sem_perfil: 2 };
+  pessoas.sort((a, b) => ordem[a.situacao] - ordem[b.situacao] || a.nome.localeCompare(b.nome, 'pt-BR') || a.id.localeCompare(b.id));
+  const conta = (s) => pessoas.filter((p) => p.situacao === s).length;
+  return {
+    bitrix: bitrix.ok ? { ok: true } : { ok: false, erro: bitrix.erro },
+    perfis: R.INTERNOS.map((id) => ({ id, nome: R.PERFIS[id] })), pessoas,
+    resumo: { comAcesso: conta('ativo'), bloqueados: conta('bloqueado'), semPerfil: conta('sem_perfil'), diretores: pessoas.filter((p) => p.situacao === 'ativo' && p.perfil === 'diretor').length },
+  };
+}
+
+// ---------- termos de conformidade ----------
+// "Termos aceitos em" chega no fuso do portal do Bitrix24: o instante vale como está, e o dia do aceite é o de Brasília.
+const instanteDe = (v) => { const ms = Date.parse(typeof v === 'string' ? v : ''); return Number.isNaN(ms) ? null : new Date(ms); };
+const diaDoAceite = (e) => { const d = instanteDe(e.termosEm); return d ? D.dia(d) : ''; };
+function situacaoDoTermo(e, hoje) {
+  if (!diaDoAceite(e)) return 'nunca';
+  if (e.termosVenc && e.termosVenc < hoje) return 'vencido';
+  if (e.termosVenc && e.termosVenc <= R.somaDias(hoje, AVISO_TERMOS)) return 'vencendo';
+  return 'em_dia';
+}
+const ORDEM_TERMO = { vencido: 0, vencendo: 1, nunca: 2, em_dia: 3 };
+async function termos(ctx) {
+  const hoje = ctx.hoje();
+  const parceiras = (await ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira })).map((e) => ({
+    id: e.id, nome: e.nome, codigo: e.codigo, cnpj: e.cnpj, sitPortal: e.sitPortal, aceitoEm: instanteDe(e.termosEm) ? instanteDe(e.termosEm).toISOString() : '', vencimento: e.termosVenc || '',
+    situacao: situacaoDoTermo(e, hoje), dias: e.termosVenc ? diasEntre(hoje, e.termosVenc) : null,
+  })).sort((a, b) => ORDEM_TERMO[a.situacao] - ORDEM_TERMO[b.situacao] || a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
+  const conta = (s) => parceiras.filter((p) => p.situacao === s).length;
+  return { avisoDias: AVISO_TERMOS, parceiras, resumo: { total: parceiras.length, emDia: conta('em_dia'), vencendo: conta('vencendo'), vencido: conta('vencido'), nunca: conta('nunca') } };
+}
+
+// ---------- parâmetros do escritório ----------
+// O que a tela explica de cada chave de D.PARAMS. Chave que o domínio ganhar depois aparece em "Outros", só com o rótulo dele.
+const GRUPOS = ['Prazos e andamento', 'Faturas e cobrança', 'Honorários, impostos e repasses', 'Outros'];
+const SEM_COLCHETE = 'Enquanto não for definido, as telas mostram o valor entre colchetes, como no layout.';
+const SOBRE = {
+  dias_protocolo: { grupo: 0, unidade: 'dias úteis', explicacao: 'Quando o advogado aceita a pasta, o CRM calcula com este número a data-limite do protocolo e cria o prazo da petição inicial (ou da contestação, na defesa).' },
+  dias_protocolo_trab: { grupo: 0, unidade: 'dias úteis', explicacao: 'Na pasta trabalhista, é o prazo para protocolar a ação depois da conferência. Sem valor definido, quem inicia a conferência informa a data-limite à mão.' },
+  dias_andamento: { grupo: 0, unidade: 'dias úteis', explicacao: `Quantos dias úteis o advogado tem para cumprir o prazo "Dar andamento" de um processo parado. ${SEM_COLCHETE}` },
+  parado_dias: { grupo: 0, unidade: 'dias', explicacao: 'Depois de quantos dias sem movimentação um processo ativo conta como parado.' },
+  anuencia_aviso_h: { grupo: 0, unidade: 'horas', explicacao: 'Depois de quantas horas sem resposta do cliente à mensagem de anuência a parceira deve ser avisada.' },
+  fatura_aviso_dias: { grupo: 1, unidade: 'dias', explicacao: 'Quantos dias antes do vencimento a fatura passa de "A vencer" para "Vence em breve".' },
+  multa_pct: { grupo: 1, unidade: '%', explicacao: `Multa aplicada uma vez sobre a fatura vencida. Os encargos só são calculados com multa e juros definidos. ${SEM_COLCHETE}` },
+  juros_dia_pct: { grupo: 1, unidade: '%', explicacao: `Juros por dia de atraso da fatura vencida. Os encargos só são calculados com multa e juros definidos. ${SEM_COLCHETE}` },
+  aliquota_pct: { grupo: 2, unidade: '%', explicacao: `Impostos descontados da receita no DRE. ${SEM_COLCHETE}` },
+  honorarios_pct: { grupo: 2, unidade: '%', explicacao: 'Honorários do escritório usados quando o acordo do caso não traz um percentual próprio.' },
+  rem_advogada_pct: { grupo: 2, unidade: '%', explicacao: 'Percentual usado no cálculo da remuneração da advogada do caso.' },
+  rem_comercial_pct: { grupo: 2, unidade: '%', explicacao: 'Percentual usado no cálculo da remuneração do comercial.' },
+  repasse_dias: { grupo: 2, unidade: 'dias', explicacao: 'Prazo para repassar ao cliente a parcela de acordo depois de recebida.' },
+};
+// O que cada automação passa a gravar sozinha, pelas operações do domínio que a rotina dela chama; `acoes` são as ações que
+// essas operações deixam na auditoria em nome da Automação (é por elas que a tela mostra a última gravação de cada uma).
+const AUTOMACOES = {
+  auto_distribuir: {
+    titulo: 'Distribuir sozinho as pastas novas', acoes: ['casos.distribuir'],
+    grava: 'Em cada negócio do funil Indicações que fica em "Aguardando distribuição" sem ninguém distribuir: escolhe o advogado ativo de menor carga, muda a etapa para "Com o advogado · conferência", preenche "Advogado responsável" e "Distribuído em", troca o responsável do negócio e deixa o comentário "Pasta distribuída" na linha do tempo.',
+  },
+  auto_andamento: {
+    titulo: 'Criar o prazo "Dar andamento" nos processos parados', acoes: ['prazos.criar'],
+    grava: 'Para cada processo ativo sem movimentação há mais dias do que o parâmetro acima: cria o prazo "Dar andamento" para o advogado do caso, cria a tarefa desse prazo no Bitrix24 e deixa o comentário "Prazo criado" na linha do tempo do negócio.',
+  },
+  auto_faturas_etapa: {
+    titulo: 'Mudar a etapa das faturas pela data', acoes: ['faturas.sincronizarEtapas'],
+    grava: 'Em cada fatura aberta do funil Faturas: muda só a etapa, entre "A vencer", "Vence em breve" e "Vencida", conforme a data de vencimento. Nenhum outro campo é alterado.',
+  },
+};
+function parametros(ctx) {
+  const gravados = new Set(ctx.db.all('SELECT k FROM config').map((l) => l.k));
+  const grupos = GRUPOS.map((titulo) => ({ titulo, itens: [] })), automacoes = [];
+  for (const [chave, def] of Object.entries(D.PARAMS)) {
+    const valor = D.param(ctx, chave);
+    if (def.tipo === 'sim_nao') {
+      const a = AUTOMACOES[chave] || { titulo: def.rotulo, grava: '', acoes: [] };
+      const ultima = a.acoes.length ? ctx.db.get(`SELECT quando FROM auditoria WHERE quem_id = '0' AND acao IN (${a.acoes.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`, ...a.acoes) : null;
+      automacoes.push({ chave, titulo: a.titulo, grava: a.grava, ligada: valor === true, ultimaGravacao: ultima ? ultima.quando : '' });
+      continue;
+    }
+    const s = SOBRE[chave] || { grupo: GRUPOS.length - 1, unidade: def.tipo === 'percentual' ? '%' : '', explicacao: '' };
+    grupos[s.grupo].itens.push({ chave, rotulo: def.rotulo, explicacao: s.explicacao, tipo: def.tipo, unidade: s.unidade, valor, padrao: def.padrao, doEscritorio: valor !== null && gravados.has(chave) });
+  }
+  return { podeDefinir: ctx.u.perfilReal === 'diretor', grupos: grupos.filter((g) => g.itens.length), automacoes };
+}
+
+// ---------- auditoria ----------
+const MODULO_DA_ACAO = {
+  casos: 'Casos', prazos: 'Prazos', tempo: 'Tempo', parametros: 'Parâmetros', historico: 'Histórico', arquivos: 'Arquivos', acervo: 'Acervo', ia: 'IA',
+  diligencias: 'Diligências', chamados: 'Chamados', faturas: 'Faturas', despesas: 'Despesas', consultas: 'Consultas', revisao: 'Revisão', followups: 'Follow-up',
+  perfis: 'Perfis', perfil: 'Perfis', termos: 'Termos',
+};
+// "prazos.criar" → "Prazos · criar"; "faturas.sincronizarEtapas" → "Faturas · sincronizar etapas". Ação fora do padrão sai como está.
+function rotuloDaAcao(acao) {
+  const m = /^([a-z]+)\.(.+)$/.exec(acao);
+  if (!m) return acao;
+  const resto = m[2].replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_.]+/g, ' ').toLowerCase();
+  return `${MODULO_DA_ACAO[m[1]] || m[1][0].toUpperCase() + m[1].slice(1)} · ${resto}`;
+}
+function curto(v, max) {
+  if (v === null || v === undefined) return '—';
+  if (typeof v === 'boolean') return v ? 'sim' : 'não';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+// O detalhe gravado (JSON) em pares para a tela: sem HTML, com tamanho contido; o que não é JSON aparece como texto.
+function detalheDe(texto) {
+  if (vazio(texto)) return { pares: [], vendoComo: '' };
+  const d = D.ler(texto, undefined);
+  if (!objeto(d)) return { pares: [{ chave: 'detalhe', valor: curto(d === undefined ? String(texto) : d, 600) }], vendoComo: '' };
+  const v = objeto(d.vendoComo) ? d.vendoComo : null;
+  return {
+    pares: Object.entries(d).filter(([k]) => k !== 'vendoComo').slice(0, 30).map(([k, x]) => ({ chave: k.slice(0, 60), valor: curto(x, 600) })),
+    vendoComo: v ? [v.nome, R.PERFIS[v.perfil]].filter((x) => typeof x === 'string' && x).join(' · ').slice(0, 160) : '',
+  };
+}
+// Os dias do filtro são de Brasília (UTC−3, sem horário de verão); `quando` está gravado em UTC.
+function filtrosDaAuditoria(q) {
+  const de = dataDe(q.get('de'), 'De'), ate = dataDe(q.get('ate'), 'Até');
+  if (de && ate && de > ate) throw new Erro(400, 'Período: a data inicial é depois da final.');
+  const quem = vazio(q.get('quem')) ? '' : q.get('quem'), acao = vazio(q.get('acao')) ? '' : q.get('acao');
+  if (quem && !/^\d{1,15}$/.test(quem)) throw new Erro(400, 'Pessoa: valor inválido.');
+  if (acao && !/^[\p{L}\p{N} ._:-]{1,120}$/u.test(acao)) throw new Erro(400, 'Ação: valor inválido.');
+  const onde = [], valores = [];
+  if (de) { onde.push('quando >= ?'); valores.push(`${de}T03:00:00.000Z`); }
+  if (ate) { onde.push('quando < ?'); valores.push(`${R.somaDias(ate, 1)}T03:00:00.000Z`); }
+  if (quem) { onde.push('quem_id = ?'); valores.push(quem); }
+  if (acao) { onde.push('acao = ?'); valores.push(acao); }
+  return { filtros: { de, ate, quem, acao }, onde: onde.length ? ` WHERE ${onde.join(' AND ')}` : '', valores };
+}
+function auditoria(ctx) {
+  const { filtros, onde, valores } = filtrosDaAuditoria(ctx.q);
+  const p = vazio(ctx.q.get('pagina')) ? '1' : ctx.q.get('pagina');
+  if (!/^[1-9]\d{0,5}$/.test(p)) throw new Erro(400, 'Página: valor inválido.');
+  const total = ctx.db.get(`SELECT COUNT(*) AS n FROM auditoria${onde}`, ...valores).n;
+  const paginas = Math.max(1, Math.ceil(total / POR_PAGINA)), pagina = Math.min(Number(p), paginas);
+  const linhas = ctx.db.all(`SELECT id, quando, quem_id, quem_nome, acao, alvo, detalhe FROM auditoria${onde} ORDER BY id DESC LIMIT ? OFFSET ?`, ...valores, POR_PAGINA, (pagina - 1) * POR_PAGINA);
+  return {
+    filtros: { ...filtros, pagina }, total, paginas, porPagina: POR_PAGINA, geral: ctx.db.get('SELECT COUNT(*) AS n FROM auditoria').n,
+    pessoas: ctx.db.all('SELECT quem_id AS id, quem_nome AS nome FROM auditoria WHERE id IN (SELECT MAX(id) FROM auditoria GROUP BY quem_id) ORDER BY quem_nome COLLATE NOCASE, quem_id'),
+    acoes: ctx.db.all('SELECT DISTINCT acao FROM auditoria ORDER BY acao').map((l) => ({ id: l.acao, nome: rotuloDaAcao(l.acao) })),
+    linhas: linhas.map((l) => ({ id: l.id, quando: l.quando, quemId: l.quem_id, quem: l.quem_nome, acao: l.acao, acaoRotulo: rotuloDaAcao(l.acao), alvo: l.alvo || '', ...detalheDe(l.detalhe) })),
+  };
+}
+// Planilha: ; e BOM para o Excel; a célula que começaria uma fórmula ganha um apóstrofo na frente.
+function csv(linhas) {
+  const celula = (v) => { const s = v === null || v === undefined ? '' : String(v); return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`; };
+  return Buffer.from(`﻿${linhas.map((l) => l.map(celula).join(';')).join('\r\n')}\r\n`, 'utf8');
+}
+const horaDeBrasilia = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? String(iso) : `${br(new Date(t - 10800000).toISOString().slice(0, 10))} ${new Date(t - 10800000).toISOString().slice(11, 19)}`; };
+
+// ---------- estrutura do Bitrix24 ----------
+async function estrutura(ctx) {
+  const camposDe = async (entidade) => (await ctx.bx.todos(`crm.${entidade}.userfield.list`, { order: { SORT: 'ASC' } })).map((f) => ({
+    nome: String(f.FIELD_NAME || ''), tipo: String(f.USER_TYPE_ID || ''), varios: f.MULTIPLE === 'Y' || f.MULTIPLE === true, itens: [].concat(f.LIST || []).map((i) => String(i.VALUE)),
+  }));
+  const [dic, negocio, empresa, contato, ...pastas] = await Promise.all([
+    ctx.bx.dic(), camposDe('deal'), camposDe('company'), camposDe('contact'), ...Estrutura.PASTAS.map((nome) => ctx.bx.pasta(IDS.drive[nome])),
+  ]);
+  const r = Estrutura.conferir({ etapas: dic.etapas, campos: { negocio, empresa, contato }, pastas: Object.fromEntries(Estrutura.PASTAS.map((nome, i) => [nome, pastas[i]])) });
+  // Para a tela vai o que confere e o que falta; ids de funil e de pasta ficam no servidor.
+  return {
+    resumo: r.resumo,
+    funis: r.funis.map(({ id, ...f }) => f),
+    campos: r.campos,
+    pastas: r.pastas.map(({ id, ...p }) => p),
+  };
+}
+
+// ---------- consultas públicas (BrasilAPI) ----------
+// O endereço é fixo e só recebe dígitos já conferidos: texto do navegador nunca escolhe para onde o servidor liga.
+const BRASILAPI = 'https://brasilapi.com.br';
+const FORA = 'O serviço de consulta não respondeu. Tente de novo em instantes.';
+// Por onde o servidor sai para a internet; os testes trocam `buscar` para não depender da rede.
+const rede = { buscar: (url, opcoes) => fetch(url, opcoes), tempoMs: 12000 };
+async function brasilApi(caminho) {
+  let r, d;
+  try {
+    r = await rede.buscar(`${BRASILAPI}${caminho}`, { signal: AbortSignal.timeout(rede.tempoMs), headers: { Accept: 'application/json' }, redirect: 'error' });
+  } catch { throw new Erro(502, FORA); }
+  if (r.status === 404) throw new Erro(404, 'Não encontrado na base consultada.');
+  if (!r.ok) throw new Erro(502, FORA);
+  try { d = await r.json(); } catch { throw new Erro(502, FORA); }
+  if (!objeto(d)) throw new Erro(502, FORA);
+  return d;
+}
+const digitosDe = (v, n, rotulo) => {
+  const d = typeof v === 'string' && v.length <= 40 ? v.replace(/[\s./-]/g, '') : '';
+  if (!new RegExp(`^\\d{${n}}$`).test(d)) throw new Erro(400, `${rotulo}: informe os ${n} dígitos.`);
+  return d;
+};
+const t = (v, max = 200) => (typeof v === 'string' || typeof v === 'number' ? R.txt(v, max) : '');
+
+// ---------- conexões ----------
+const INTEGRACOES = [
+  { id: 'whatsapp', nome: 'WhatsApp e IAs (Caroline e Fernanda)', falta: 'Um número de WhatsApp Business na API oficial e o serviço das IAs ligado a este CRM.',
+    aMao: 'As mensagens saem pelo WhatsApp do escritório. Em "IA Caroline", o CRM mostra o texto pronto para copiar e registra o que foi enviado e o que o cliente respondeu.' },
+  { id: 'asaas', nome: 'Asaas (boletos e cobrança)', falta: 'A chave da conta do escritório no Asaas.',
+    aMao: 'Os boletos são emitidos no Asaas. Em "Faturas", registram-se a fatura, o pagamento e o comprovante.' },
+  { id: 'diarios', nome: 'Diários de justiça (captura de publicações)', falta: 'A assinatura de um serviço de leitura dos diários, com os nomes e as OABs a monitorar.',
+    aMao: 'As publicações são cadastradas à mão em "Publicações", de onde viram prazo.' },
+  { id: 'agenda', nome: 'Agenda do Google / Outlook', falta: 'A autorização de cada pessoa para o CRM escrever na agenda dela.',
+    aMao: 'Cada prazo vira uma tarefa do Bitrix24 para o advogado, com a data interna; quem usa agenda externa copia de lá.' },
+  { id: 'ia', nome: 'IA de minutas', falta: 'A contratação de um serviço de IA e a chave dele.',
+    aMao: 'As peças são escritas a partir dos modelos e das jurisprudências do acervo.' },
+];
+async function conexoes(ctx) {
+  const sonda = await doBitrix(async () => {
+    const [dic, usuarios] = await Promise.all([ctx.bx.dic(), ctx.bx.usuarios()]);
+    return { funis: Object.values(dic.etapas).filter((l) => l.length).length, usuarios: usuarios.length };
+  });
+  return {
+    bitrix: sonda.ok ? { conectado: true, funis: sonda.dados.funis, funisEsperados: D.FUNIS.length, usuarios: sonda.dados.usuarios } : { conectado: false, erro: sonda.erro },
+    integracoes: INTEGRACOES,
+  };
+}
+
+module.exports = (app) => {
+  // Tudo o que a aba aberta mostra, numa chamada só.
+  app.get('/api/perfis/painel', GESTAO, async (ctx) => {
+    const aba = vazio(ctx.q.get('aba')) ? ABAS[0] : umDe(ctx.q.get('aba'), ABAS, 'Aba');
+    if (aba === 'permissoes') {
+      // Os dois cartões da página 25 ganham um resumo de verdade; sem o Bitrix24, o mapa (que é do servidor) aparece igual.
+      const lidos = await doBitrix(() => termos(ctx));
+      const ultima = ctx.db.get('SELECT quando FROM auditoria ORDER BY id DESC LIMIT 1');
+      return {
+        aba, ...mapa(), termos: lidos.ok ? { ok: true, ...lidos.dados.resumo } : { ok: false, erro: lidos.erro },
+        auditoria: { total: ctx.db.get('SELECT COUNT(*) AS n FROM auditoria').n, ultima: ultima ? ultima.quando : '' },
+      };
+    }
+    if (aba === 'colaboradores') return { aba, ...(await colaboradores(ctx)) };
+    if (aba === 'termos' || aba === 'estrutura') {
+      const r = await doBitrix(() => (aba === 'termos' ? termos(ctx) : estrutura(ctx)));
+      return r.ok ? { aba, bitrix: { ok: true }, ...r.dados } : { aba, bitrix: { ok: false, erro: r.erro } };
+    }
+    if (aba === 'parametros') return { aba, ...parametros(ctx) };
+    if (aba === 'auditoria') return { aba, ...auditoria(ctx) };
+    if (aba === 'conexoes') return { aba, ...(await conexoes(ctx)) };
+    return { aba };
+  });
+
+  // Dar ou trocar o perfil de um usuário ativo do Bitrix24. O nome vem do Bitrix24, nunca do navegador; quem está bloqueado
+  // continua bloqueado (desbloquear é outra ação).
+  app.post('/api/perfis/colaborador', GESTAO, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Pessoa'), perfil = umDe(ctx.corpo.perfil, R.INTERNOS, 'Perfil');
+    const pessoa = (await ctx.bx.usuarios()).find((u) => u.id === id);
+    if (!pessoa) throw new Erro(404, 'Esta pessoa não está entre os usuários ativos do Bitrix24.');
+    return ctx.db.tx(() => {
+      const antes = linhaDe(ctx, id), de = antes ? antes.perfil : null;
+      if (antes && antes.perfil === perfil) return { ok: true, mudou: false };
+      if (de === 'diretor') {
+        if (id === String(ctx.u.id)) throw new Erro(400, 'Você não pode tirar o seu próprio perfil de diretoria. Peça a outra pessoa da diretoria.');
+        if (antes.ativo && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
+      }
+      if (antes) ctx.db.upd('colaboradores', id, { nome: pessoa.nome, perfil, alterado_em: ctx.agora() });
+      else ctx.db.ins('colaboradores', { bitrix_id: id, nome: pessoa.nome, perfil, ativo: 1, criado_em: ctx.agora(), criado_por: ctx.u.nome });
+      ctx.auditar(antes ? 'perfis.trocar' : 'perfis.conceder', `colaborador:${id}`, { nome: pessoa.nome, de, para: perfil });
+      return { ok: true, mudou: true };
+    });
+  });
+
+  app.post('/api/perfis/bloquear', GESTAO, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Pessoa');
+    return ctx.db.tx(() => {
+      const c = linhaDe(ctx, id);
+      if (!c) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
+      if (id === String(ctx.u.id)) throw new Erro(400, 'Você não pode bloquear o seu próprio acesso.');
+      if (!c.ativo) return { ok: true, mudou: false };
+      if (c.perfil === 'diretor' && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
+      ctx.db.upd('colaboradores', id, { ativo: 0, alterado_em: ctx.agora() });
+      ctx.auditar('perfis.bloquear', `colaborador:${id}`, { nome: c.nome, perfil: c.perfil });
+      return { ok: true, mudou: true };
+    });
+  });
+
+  app.post('/api/perfis/desbloquear', GESTAO, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Pessoa');
+    return ctx.db.tx(() => {
+      const c = linhaDe(ctx, id);
+      if (!c) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
+      if (c.ativo) return { ok: true, mudou: false };
+      ctx.db.upd('colaboradores', id, { ativo: 1, alterado_em: ctx.agora() });
+      ctx.auditar('perfis.desbloquear', `colaborador:${id}`, { nome: c.nome, perfil: c.perfil });
+      return { ok: true, mudou: true };
+    });
+  });
+
+  // O aceite é da parceira, no Portal. Aqui a diretoria só define até quando ele vale (campo "Termos vencem em" da empresa).
+  app.post('/api/perfis/termos-vencimento', GESTAO, async (ctx) => {
+    const id = Number(idDe(ctx.corpo.id, 'Parceira')), vencimento = dataDe(ctx.corpo.vencimento, 'Vencimento', true);
+    const e = await ctx.bx.empresa(id);
+    if (!e || e.tipo !== IDS.tipoEmpresaParceira) throw new Erro(404, 'Empresa parceira não encontrada.');
+    const aceito = diaDoAceite(e);
+    if (aceito && vencimento < aceito) throw new Erro(400, `Vencimento: não pode ser antes do aceite (${br(aceito)}).`);
+    const mudou = e.termosVenc !== vencimento;
+    if (mudou) {
+      await ctx.bx.mudarEmpresa(id, await ctx.bx.campos({ TERMOSVENC: vencimento }, 'empresa'));
+      ctx.auditar('termos.vencimento', `empresa:${id}`, { nome: e.nome, de: e.termosVenc || null, para: vencimento });
+    }
+    return { ok: true, mudou, situacao: situacaoDoTermo({ ...e, termosVenc: vencimento }, ctx.hoje()) };
+  });
+
+  // Valor vazio tira o que o escritório definiu: volta a valer o padrão (ou "não definido"). A regra de cada tipo é do domínio.
+  app.post('/api/perfis/parametro', GESTAO, async (ctx) => {
+    const { chave, valor } = ctx.corpo;
+    if (typeof chave !== 'string' || !Object.hasOwn(D.PARAMS, chave)) throw new Erro(400, 'Parâmetro desconhecido.');
+    if (!vazio(valor) && !['string', 'number', 'boolean'].includes(typeof valor)) throw new Erro(400, `${D.PARAMS[chave].rotulo}: valor inválido.`);
+    if (typeof valor === 'string' && valor.length > 20) throw new Erro(400, `${D.PARAMS[chave].rotulo}: valor inválido.`);
+    return { ok: true, valor: D.definirParam(ctx, chave, typeof valor === 'string' ? valor.trim() : valor) };
+  });
+
+  app.get('/api/perfis/auditoria-exportar', GESTAO, async (ctx) => {
+    const { onde, valores } = filtrosDaAuditoria(ctx.q);
+    const total = ctx.db.get(`SELECT COUNT(*) AS n FROM auditoria${onde}`, ...valores).n;
+    if (total > MAX_EXPORTAR) throw new Erro(400, `O filtro tem ${total} registros e a planilha leva até ${MAX_EXPORTAR}. Reduza o período.`);
+    const linhas = ctx.db.all(`SELECT quando, quem_nome, quem_id, acao, alvo, detalhe FROM auditoria${onde} ORDER BY id DESC`, ...valores);
+    return { arquivo: {
+      nome: `auditoria-${ctx.hoje()}.csv`, tipo: 'text/csv; charset=utf-8',
+      bytes: csv([['Quando (Brasília)', 'Quem', 'Id de quem', 'Ação', 'Alvo', 'Detalhe'], ...linhas.map((l) => [horaDeBrasilia(l.quando), l.quem_nome, l.quem_id, l.acao, l.alvo, l.detalhe])]),
+    } };
+  });
+
+  app.get('/api/perfis/cnpj', GESTAO, async (ctx) => {
+    const n = digitosDe(ctx.q.get('n'), 14, 'CNPJ');
+    if (!R.docValido(n)) throw new Erro(400, 'CNPJ: os dígitos verificadores não conferem.');
+    const d = await brasilApi(`/api/cnpj/v1/${n}`);
+    return {
+      cnpj: n, razaoSocial: t(d.razao_social), fantasia: t(d.nome_fantasia), situacao: t(d.descricao_situacao_cadastral, 80), abertura: D.dia(d.data_inicio_atividade),
+      atividade: t(d.cnae_fiscal_descricao), porte: t(d.porte, 80), natureza: t(d.natureza_juridica, 120), email: t(d.email, 120), telefone: t(d.ddd_telefone_1, 30),
+      endereco: {
+        cep: R.soDigitos(t(d.cep, 12)), logradouro: [t(d.descricao_tipo_de_logradouro, 40), t(d.logradouro)].filter(Boolean).join(' '), numero: t(d.numero, 20),
+        complemento: t(d.complemento, 120), bairro: t(d.bairro, 120), cidade: t(d.municipio, 120), uf: t(d.uf, 2),
+      },
+      socios: (Array.isArray(d.qsa) ? d.qsa : []).filter(objeto).slice(0, 40).map((s) => ({ nome: t(s.nome_socio), qualificacao: t(s.qualificacao_socio, 120) })),
+    };
+  });
+
+  app.get('/api/perfis/cep', GESTAO, async (ctx) => {
+    const n = digitosDe(ctx.q.get('n'), 8, 'CEP');
+    const d = await brasilApi(`/api/cep/v1/${n}`);
+    return { cep: n, logradouro: t(d.street), bairro: t(d.neighborhood, 120), cidade: t(d.city, 120), uf: t(d.state, 2) };
+  });
+};
+// A saída para a internet, para os testes simularem a BrasilAPI.
+module.exports.rede = rede;

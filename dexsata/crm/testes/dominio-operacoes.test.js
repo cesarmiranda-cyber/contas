@@ -23,16 +23,40 @@ const F = { dilig: 'Diligências da parceira', chamados: 'Chamados', faturas: 'F
 const TABELAS = ['auditoria', 'eventos', 'consultas', 'consulta_msgs', 'followups', 'anexos', 'ia_conversas', 'ia_mensagens', 'prazos'];
 const dataUf = (dia) => `${dia}T03:00:00+03:00`;   // como o Bitrix24 devolve um campo de data
 
+const voltas = async (n) => { for (let i = 0; i < n; i++) await new Promise((ok) => setImmediate(ok)); };
+
 // Sobe o CRM com um módulo de teste que chama a operação pedida com o ctx de verdade (identidade, perfil, relógio).
+// Só esse módulo é carregado (modulos: []): as telas que estão sendo escritas em crm/modulos não entram neste teste.
 async function cena(t) {
-  const relogio = { agora: new Date(AGORA) }, rotina = {};
+  const relogio = { agora: new Date(AGORA) }, rotina = {}, ganchos = [], pedidos = { n: 0 };
+  // Gancho sobre o cliente do Bitrix24 que a operação recebe: roda uma vez, antes ou depois da próxima chamada ao método
+  // citado — é como o teste põe outra pessoa mexendo no registro exatamente no meio da operação.
+  const comGanchos = (ctx) => ({
+    ...ctx,
+    bx: new Proxy(ctx.bx, {
+      get(alvo, nome) {
+        if (!ganchos.some((g) => g.metodo === nome)) return alvo[nome];
+        return async (...args) => {
+          const usar = (quando) => { const i = ganchos.findIndex((g) => g.metodo === nome && g.quando === quando); return i < 0 ? null : ganchos.splice(i, 1)[0]; };
+          const antes = usar('antes');
+          if (antes) await antes.fazer(...args);
+          const r = await alvo[nome](...args);
+          const depois = usar('depois');
+          if (depois) await depois.fazer(r, ...args);
+          return r;
+        };
+      },
+    }),
+  });
   const a = await montar({
+    modulos: [],
     relogio: () => new Date(relogio.agora),
     modulosExtras: {
       ops: (app) => {
         app.post('/api/ops/chamar', { livre: true, corpoMax: 2000000 }, async (ctx) => {
           const { grupo, operacao, args } = ctx.corpo;
-          const r = await O[grupo][operacao](ctx, ...args);
+          pedidos.n++;
+          const r = await O[grupo][operacao](ganchos.length ? comGanchos(ctx) : ctx, ...args);
           if (r && Buffer.isBuffer(r.bytes)) return { r: { nome: r.nome, base64: r.bytes.toString('base64') } };
           return { r: r === undefined ? null : r };
         });
@@ -82,9 +106,19 @@ async function cena(t) {
     caso_id: caso.id, funil: 'Indicações', cliente: caso.cliente, tipo: 'Petição inicial', nivel: 'N2', prioridade: 'P2', advogado_id: String(BEATRIZ), advogado_nome: 'Dra. Beatriz Lopes',
     inicio: HOJE, data_interna: '2026-12-15', data_fatal: '2026-12-18', status: 'aberto', criado_em: AGORA, ...extra,
   });
+  const noMeio = (quando, metodo, fazer) => { ganchos.push({ quando, metodo, fazer }); };
+  // O mesmo pedido duas vezes, quase juntos (clique dobrado, duas pessoas no mesmo registro): quem chega primeiro a `metodo`
+  // fica parado ali até o outro pedido ter entrado e tido tempo de sobra para andar até onde conseguir.
+  async function juntos(usuario, caminho, metodo, ...args) {
+    const alvo = pedidos.n + 2;
+    noMeio('antes', metodo, async () => { for (let i = 0; i < 5000 && pedidos.n < alvo; i++) await voltas(1); await voltas(50); });
+    const r = await Promise.all([chamar(usuario, caminho, ...args), chamar(usuario, caminho, ...args)]);
+    assert.equal(ganchos.length, 0, `${caminho} não passou por ${metodo}`);
+    return r.map((x) => x.status).sort();
+  }
 
   return {
-    a, f, db: a.db, RM, CJ, relogio, rotina, chamar, ok, recusa, novoCaso, novoPrazo,
+    a, f, db: a.db, RM, CJ, relogio, rotina, chamar, ok, recusa, novoCaso, novoPrazo, noMeio, juntos,
     portal: Portal.criar(Falso.BASE, f.buscar),
     bruto: (id) => f.negocios.get(id),
     campo: (id, codigo) => f.negocios.get(id)[dx(codigo)],
@@ -96,6 +130,15 @@ async function cena(t) {
   };
 }
 const DILIGENCIA = { titulo: 'Documentos do veículo', pedido: 'Precisamos do CRLV e do contrato de financiamento assinado.', itens: ['CRLV', 'Contrato de financiamento'], vence: '2026-12-20', prazoFatal: '2026-12-28' };
+
+// A linha do tempo de um negócio lida pela regra de conversa do Portal (portal/bitrix.js, "conversa"), com o cliente do Portal:
+// só entra o que começa por uma das duas marcas. O Portal aplica essa leitura à pasta do caso e ao chamado; da diligência,
+// hoje, ele mostra os campos (etapa, vencimento, orientação da recusa) — é por esta leitura que a conversa dela chegará lá.
+async function comoOPortalLe(c, negocioId) {
+  const { result } = await c.portal.chamar('crm.timeline.comment.list', { filter: { ENTITY_ID: Number(negocioId), ENTITY_TYPE: 'deal' }, select: ['ID', 'CREATED', 'COMMENT', 'AUTHOR_ID'], order: { ID: 'ASC' } });
+  return result.map((x) => String(x.COMMENT || '')).flatMap((t) => (t.startsWith(Portal.MARCA_DEXSATA) ? [['dexsata', t.slice(Portal.MARCA_DEXSATA.length).trim()]]
+    : t.startsWith(Portal.MARCA_PARCEIRA) ? [['parceira', t.slice(Portal.MARCA_PARCEIRA.length).split('\n').slice(1).join('\n').trim()]] : []));
+}
 
 test('o módulo exporta os nove grupos do contrato', () => {
   assert.deepEqual(Object.keys(O).sort(), ['anexos', 'chamados', 'consultas', 'despesas', 'diligencias', 'faturas', 'followups', 'ia', 'revisao']);
@@ -256,6 +299,9 @@ test('diligência: recusa com orientação volta para a parceira, conta as recus
   assert.equal(noPortal.recusas, 1);
   const { conversa } = await c.ok(COORD_TEC, 'diligencias.obter', id);
   assert.deepEqual(conversa.map((m) => [m.de, m.quem, m.texto]), [['dexsata', 'Dra. Beatriz Lopes', orientacao]]);
+  // e, lida pela regra de conversa do Portal, a orientação é uma mensagem da DEXSATA para a parceira
+  assert.deepEqual(await comoOPortalLe(c, id), [['dexsata', orientacao]]);
+  assert.deepEqual((await c.portal.caso(c.RM, caso.id)).observacoes, [], 'a conversa do caso não recebe a orientação da diligência');
 
   // a parceira entrega de novo e é recusada outra vez: a conta sobe
   await c.portal.entregar(c.RM, id);
@@ -295,6 +341,63 @@ test('diligência: Bitrix24 falha no meio da decisão — sem a atualização na
   assert.equal(c.campo(id, 'ORIENT'), recusar.orientacao, 'a orientação está no campo que o Portal mostra');
   assert.deepEqual(c.comentariosDe(id), []);
   assert.equal(c.auditoria('diligencias.decidir')[0].detalhe.semMensagem, true);
+});
+
+test('diligência: decidir, prorrogar, comentar e cancelar são recusados por perfil, dono e identificador — e nada é gravado', async (t) => {
+  const c = await cena(t), caso = c.novoCaso();
+  const id = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20' });
+  await c.portal.ciencia(c.RM, id, 'Ana da Revisa', AGORA);
+  await c.portal.entregar(c.RM, id);
+  // perfil e dono vêm antes do estado: quem não alcança a diligência não fica sabendo nem em que etapa ela está
+  const pedidos = [
+    ['diligencias.decidir', { decisao: 'validar' }], ['diligencias.decidir', { decisao: 'recusar', orientacao: 'Falta o contrato assinado.' }],
+    ['diligencias.prorrogar', { vence: '2026-12-24', resposta: 'Prorrogado até a véspera do Natal.' }], ['diligencias.cancelar', { motivo: 'O cliente desistiu da ação.' }],
+    ['diligencias.comentar', 'Mensagem de quem não cuida deste caso.'],
+  ];
+  for (const [caminho, dados] of pedidos) {
+    // quem só lê (coordenação administrativa) e quem nem vê (financeiro, comercial)
+    for (const perfil of [COORD_ADM, FINANCEIRO, COMERCIAL]) assert.equal(await c.recusa(403, perfil, caminho, id, dados), 'Seu perfil não tem acesso a esta função.');
+    assert.equal(await c.recusa(404, RENATA, caminho, id, dados), 'Registro não encontrado.', 'advogada de outro caso não alcança a diligência');
+    for (const ruim of ['abc', 0, -1, 999999, caso.id]) await c.recusa(404, DIRETOR, caminho, ruim, dados);
+  }
+  c.naEtapa(id, F.dilig, 'Com o advogado · validando');
+  assert.deepEqual([c.linhas('auditoria').length, c.linhas('eventos').length], [1, 1], 'só a criação ficou registrada');
+});
+
+test('diligência: Bitrix24 falha no meio de prorrogar e de cancelar — sem a atualização nada muda; sem o comentário a mudança vale', async (t) => {
+  const c = await cena(t), caso = c.novoCaso();
+  const id = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, ...DILIGENCIA });
+  const prorrogar = { vence: '2026-12-24', resposta: 'Prorrogado até a véspera do Natal.' }, cancelar = { motivo: 'O cliente desistiu da ação.' };
+  for (const metodo of ['crm.deal.get', 'crm.deal.update']) {
+    c.f.falhar(metodo);
+    assert.equal(await c.recusa(502, BEATRIZ, 'diligencias.prorrogar', id, prorrogar), 'O Bitrix24 não respondeu. Tente de novo em instantes.');
+    c.f.falhar(metodo);
+    await c.recusa(502, BEATRIZ, 'diligencias.cancelar', id, cancelar);
+  }
+  assert.equal(c.campo(id, 'VENCE'), dataUf('2026-12-20'));
+  c.naEtapa(id, F.dilig, 'Novo · dar ciência');
+
+  // a atualização passa e o aviso não: a data nova vale (é o que o Portal mostra) e a falta do aviso fica na auditoria
+  c.f.falhar('crm.timeline.comment.add', 5);
+  assert.equal(await c.ok(BEATRIZ, 'diligencias.prorrogar', id, prorrogar), '2026-12-24');
+  assert.equal(c.campo(id, 'VENCE'), dataUf('2026-12-24'));
+  assert.equal((await c.portal.prazos(c.RM))[0].vence.slice(0, 10), '2026-12-24');
+  assert.deepEqual(c.auditoria('diligencias.prorrogar').map((l) => [l.detalhe.para, l.detalhe.semMensagem, l.detalhe.semHistorico]), [['2026-12-24', true, undefined]]);
+  assert.equal(c.linhas('eventos', "titulo = 'Vencimento da diligência alterado'").length, 1, 'o evento fica no banco mesmo sem a cópia no Bitrix24');
+
+  c.f.falhar('crm.timeline.comment.add', 5);
+  assert.equal(await c.ok(BEATRIZ, 'diligencias.cancelar', id, cancelar), 'Cancelado');
+  c.naEtapa(id, F.dilig, 'Cancelado');
+  assert.equal(c.auditoria('diligencias.cancelar')[0].detalhe.semMensagem, true);
+  assert.deepEqual(c.comentariosDe(id), []);
+
+  // listar e abrir com o Bitrix24 fora do ar: 502, sem inventar lista vazia
+  c.f.falhar('crm.deal.list');
+  await c.recusa(502, BEATRIZ, 'diligencias.listar');
+  c.f.falhar('crm.deal.get');
+  await c.recusa(502, BEATRIZ, 'diligencias.obter', id);
+  c.f.falhar('crm.timeline.comment.list');
+  await c.recusa(502, BEATRIZ, 'diligencias.obter', id);
 });
 
 test('diligência: prorrogar muda o vencimento, limpa o pedido de mais prazo e responde à parceira', async (t) => {
@@ -559,11 +662,80 @@ test('chamado: Bitrix24 falha no meio da resposta — sem o comentário nada mud
   assert.equal(r.status, 502);
   c.naEtapa(id, F.chamados, 'Aberto');
   assert.equal(c.campo(id, 'RESP1EM'), '');
-  assert.equal(c.auditoria('chamados.responder').length, 0, 'operação que falhou não entra na auditoria como feita');
-  assert.equal(c.linhas('eventos').length, 0);
+  assert.equal(c.linhas('eventos').length, 0, 'operação que falhou não entra no histórico do caso como feita');
+  // mas a resposta já está à vista da parceira: a auditoria guarda quem a escreveu, com a marca de que a etapa não mudou
+  assert.deepEqual((await c.portal.conversaChamado(c.RM, id)).map((m) => [m.de, m.texto])[1], ['dexsata', 'Resposta gravada, etapa não.']);
+  assert.deepEqual(c.auditoria('chamados.responder').map((l) => [l.alvo, l.quem_id, l.detalhe.semEtapa, l.detalhe.primeira]), [[`chamado:${id}`, String(COORD_ADM), true, true]]);
+  assert.deepEqual((await c.ok(DIRETOR, 'chamados.obter', id)).conversa.map((m) => [m.de, m.quem])[1], ['dexsata', 'Patrícia Rocha']);
+
+  // a pessoa tenta de novo: agora a etapa muda, e a primeira resposta continua sendo a primeira
+  assert.equal(await c.ok(COORD_ADM, 'chamados.responder', id, 'Resposta gravada, etapa também.'), 'Respondido');
+  assert.equal(c.campo(id, 'RESP1EM'), '2026-12-10T18:00:00+03:00');
+  assert.deepEqual(c.auditoria('chamados.responder').map((l) => l.detalhe.semEtapa === true), [true, false]);
 
   c.f.falhar('crm.deal.update');
   await c.recusa(502, COORD_ADM, 'chamados.resolver', id);
+  // cancelar: a etapa muda e o aviso não vai — o cancelamento vale e a falta do aviso fica na auditoria
+  c.f.falhar('crm.timeline.comment.add', 5);
+  assert.equal(await c.ok(COORD_ADM, 'chamados.cancelar', id, { motivo: 'Aberto em duplicidade com o anterior.' }), 'Cancelado');
+  assert.deepEqual(c.auditoria('chamados.cancelar').map((l) => [l.detalhe.etapa, l.detalhe.semMensagem]), [['Cancelado', true]]);
+  // listar e abrir com o Bitrix24 fora do ar: 502, sem inventar lista vazia
+  c.f.falhar('crm.deal.list');
+  await c.recusa(502, COORD_ADM, 'chamados.listar');
+  c.f.falhar('crm.timeline.comment.list');
+  await c.recusa(502, COORD_ADM, 'chamados.obter', id);
+});
+
+test('chamado: a lista e a ficha trazem o caso — número, cliente e advogado —, com uma chamada para os chamados e uma para os casos', async (t) => {
+  const c = await cena(t), caso = c.novoCaso({ cliente: 'Paula Ramos Dias' }), deOutra = c.novoCaso({ advogado: RENATA, cliente: 'Diego Lima' });
+  const comCaso = (await chamadoDoPortal(c, caso)).id, daRenata = (await chamadoDoPortal(c, deOutra, 'Financeiro')).id, semCaso = (await chamadoDoPortal(c, null, 'Financeiro')).id;
+  const doCaso = (x) => [x.casoId, x.numeroCaso, x.cliente, x.advogadoId, x.advogado];
+  const daPaula = [caso.id, caso.numero, 'Paula Ramos Dias', String(BEATRIZ), 'Dra. Beatriz Lopes'], doDiego = [deOutra.id, deOutra.numero, 'Diego Lima', String(RENATA), 'Dra. Renata Moura'];
+
+  c.f.chamadas.length = 0;
+  const porId = new Map((await c.ok(COORD_ADM, 'chamados.listar')).map((x) => [x.id, x]));
+  assert.equal(c.chamadas('crm.deal.list').length, 2, 'uma listagem para os chamados, uma para os casos');
+  assert.equal(c.chamadas('crm.deal.get').length, 0, 'nunca uma leitura por item');
+  assert.deepEqual(doCaso(porId.get(comCaso)), daPaula);
+  assert.deepEqual(doCaso(porId.get(daRenata)), doDiego);
+  assert.deepEqual(doCaso(porId.get(semCaso)), [0, '', '', '', ''], 'chamado sem caso: campos do caso vazios, nunca indefinidos');
+  assert.deepEqual([porId.get(comCaso).empresa, porId.get(comCaso).destino, porId.get(comCaso).abertoPor], ['Revisa Mais Consultoria', 'Dúvida técnica', 'Ana da Revisa']);
+
+  assert.deepEqual(doCaso((await c.ok(BEATRIZ, 'chamados.obter', comCaso)).chamado), daPaula);
+  assert.deepEqual((await c.ok(BEATRIZ, 'chamados.listar')).map(doCaso), [daPaula]);
+  // o financeiro vê os de destino "Financeiro" — com o caso, quando há
+  assert.deepEqual((await c.ok(FINANCEIRO, 'chamados.listar')).map(doCaso).sort((a, b) => a[0] - b[0]), [[0, '', '', '', ''], doDiego]);
+  assert.deepEqual(doCaso((await c.ok(FINANCEIRO, 'chamados.obter', daRenata)).chamado), doDiego);
+
+  // o dono é o advogado do caso HOJE: redistribuído o caso, o chamado muda de mãos
+  c.bruto(caso.id)[dx('ADVOGADO')] = String(RENATA);
+  assert.deepEqual(await c.ok(BEATRIZ, 'chamados.listar'), []);
+  await c.recusa(404, BEATRIZ, 'chamados.obter', comCaso);
+  await c.recusa(404, BEATRIZ, 'chamados.responder', comCaso, 'Resposta de quem já não cuida do caso.');
+  assert.deepEqual((await c.ok(RENATA, 'chamados.listar')).map((x) => x.id).sort(), [comCaso, daRenata].sort());
+
+  // caso que saiu do Bitrix24: para a coordenação o chamado continua (sem os dados do caso e sem histórico de caso);
+  // para a advogada, chamado sem caso não é de ninguém
+  c.f.negocios.delete(caso.id);
+  assert.deepEqual(doCaso((await c.ok(COORD_ADM, 'chamados.obter', comCaso)).chamado), [caso.id, '', '', '', '']);
+  await c.recusa(404, RENATA, 'chamados.obter', comCaso);
+  assert.equal(await c.ok(COORD_ADM, 'chamados.responder', comCaso, 'O processo foi arquivado; seguimos por e-mail.'), 'Respondido');
+  assert.deepEqual([c.linhas('eventos').length, c.auditoria('chamados.responder')[0].detalhe.semHistorico], [0, undefined]);
+});
+
+test('histórico do caso: texto que passa do limite entra cortado, em vez de o fato ficar sem registro', async (t) => {
+  const c = await cena(t), caso = c.novoCaso(), { id, numero } = await chamadoDoPortal(c, caso);
+  const longa = 'Resposta longa, com todos os detalhes. '.repeat(102).trim();
+  assert.ok(longa.length > 3900 && longa.length <= 4000, String(longa.length));
+  assert.equal(await c.ok(BEATRIZ, 'chamados.responder', id, longa), 'Respondido');
+  const [evento] = c.linhas('eventos', 'caso_id = ?', caso.id);
+  assert.equal(evento.titulo, `Resposta ao chamado ${numero}`);
+  assert.equal(evento.texto.length, 4000, 'o assunto do chamado mais a resposta passariam de 4000');
+  assert.ok(evento.texto.startsWith('Andamento do processo do Marcos — Resposta longa') && evento.texto.endsWith('…'), evento.texto.slice(-40));
+  assert.equal(c.auditoria('chamados.responder')[0].detalhe.semHistorico, undefined);
+  assert.equal(c.comentariosDe(caso.id).length, 1, 'a cópia interna do evento está na linha do tempo do caso');
+  // a parceira recebe a resposta inteira
+  assert.equal((await c.portal.conversaChamado(c.RM, id))[1].texto, longa);
 });
 
 // ================= Consultas ao supervisor =================
@@ -1001,6 +1173,16 @@ test('fatura: encargos só existem com multa e juros definidos em Parâmetros; m
   assert.deepEqual(await c.ok(FINANCEIRO, 'faturas.encargos', vencida, HOJE), { dias: 13, multa: 20, juros: 4.29, jurosDia: 0.33, total: 1024.29 });
   assert.deepEqual(await c.ok(FINANCEIRO, 'faturas.encargos', { ...vencida, vence: HOJE }, HOJE), { dias: 0, multa: 0, juros: 0, jurosDia: 0.33, total: 1000 });
   assert.deepEqual(await c.ok(FINANCEIRO, 'faturas.encargos', { ...vencida, etapa: 'Paga' }, HOJE), { dias: 0, multa: 0, juros: 0, jurosDia: 0.33, total: 1000 });
+  // sem a data (ou com uma que não é data) vale o dia do relógio: fatura vencida não pode sair como "sem encargos"
+  assert.deepEqual(await c.ok(FINANCEIRO, 'faturas.encargos', vencida), { dias: 13, multa: 20, juros: 4.29, jurosDia: 0.33, total: 1024.29 });
+  assert.equal((await c.ok(FINANCEIRO, 'faturas.encargos', vencida, 'amanhã')).dias, 13);
+  assert.equal((await c.ok(FINANCEIRO, 'faturas.encargos', vencida, '2026-12-01')).dias, 4);
+  // a fatura como D.fatura devolve (vence e vencimento) e a que vem sem valor ou sem data: números, nunca NaN
+  assert.equal((await c.ok(FINANCEIRO, 'faturas.encargos', { etapa: 'A vencer', vence: dataUf('2026-12-03'), vencimento: '2026-12-03', valor: 250.5 }, HOJE)).total, 256.09);
+  for (const semDados of [{}, null, { etapa: 'Vencida', valor: 'mil', vence: 'ontem' }]) assert.deepEqual(await c.ok(FINANCEIRO, 'faturas.encargos', semDados, HOJE), { dias: 0, multa: 0, juros: 0, jurosDia: 0, total: 0 });
+  // quem lê parâmetro inválido no banco não recebe conta errada: sem número, não há encargo
+  c.db.run("UPDATE config SET v = 'dois' WHERE k = 'multa_pct'");
+  assert.equal(await c.ok(FINANCEIRO, 'faturas.encargos', vencida, HOJE), null);
 });
 
 test('fatura: sincronizarEtapas põe cada fatura aberta na etapa que a data pede — uma listagem, só o que mudou, idempotente', async (t) => {
@@ -1016,7 +1198,7 @@ test('fatura: sincronizarEtapas põe cada fatura aberta na etapa que a data pede
   assert.equal(await c.ok(FINANCEIRO, 'faturas.sincronizarEtapas'), 3);
   assert.equal(c.chamadas('crm.deal.list').length, 1, 'uma listagem só');
   assert.equal(c.chamadas('crm.deal.update').length, 3, 'só grava o que mudou');
-  assert.equal(c.chamadas('crm.deal.get').length, 0);
+  assert.equal(c.chamadas('crm.deal.get').length, 3, 'e relê, na vez dele, só o que vai mudar');
   c.naEtapa(venceu, F.faturas, 'Vencida');
   c.naEtapa(chegando, F.faturas, 'Vence em breve');
   c.naEtapa(longe, F.faturas, 'A vencer');
@@ -1049,6 +1231,21 @@ test('fatura: sincronizarEtapas põe cada fatura aberta na etapa que a data pede
   assert.equal(await c.ok(FINANCEIRO, 'faturas.sincronizarEtapas'), 2);
   c.naEtapa(longe, F.faturas, 'Vencida');
   c.naEtapa(renegociada, F.faturas, 'Vencida');
+
+  // a listagem envelhece enquanto a rotina anda: a fatura recebida (ou apagada) nesse meio-tempo não volta para "Vencida"
+  c.relogio.agora = new Date('2027-02-10T12:00:00.000Z');
+  const recebida = nova('A vencer', '2027-01-15'), apagada = nova('A vencer', '2027-01-16'), atrasou = nova('A vencer', '2027-01-17');
+  c.noMeio('depois', 'negocios', () => { c.bruto(recebida).STAGE_ID = c.f.etapa('Faturas', 'Paga'); c.f.negocios.delete(apagada); });
+  assert.equal(await c.ok(FINANCEIRO, 'faturas.sincronizarEtapas'), 1);
+  c.naEtapa(recebida, F.faturas, 'Paga');
+  c.naEtapa(atrasou, F.faturas, 'Vencida');
+  assert.equal(c.auditoria('faturas.sincronizarEtapas').at(-1).detalhe.mudaram, 1);
+  // e a fatura que a rotina está acertando não é recebida pela metade: o recebimento espera a vez e encontra a etapa nova
+  const naFila = nova('A vencer', '2027-01-20');
+  c.noMeio('antes', 'mudarNegocio', () => voltas(50));
+  const [sincronizou, recebeu] = await Promise.all([c.chamar(FINANCEIRO, 'faturas.sincronizarEtapas'), c.chamar(DIRETOR, 'faturas.receber', naFila, {})]);
+  assert.deepEqual([sincronizou.status, recebeu.status, recebeu.corpo.r], [200, 200, 'Paga']);
+  c.naEtapa(naFila, F.faturas, 'Paga');
 });
 
 // ================= Despesas =================
@@ -1135,6 +1332,54 @@ test('despesa: sincronizarEtapas troca "A pagar" e "Atrasada" pela data e não m
   c.naEtapa(paga, F.despesas, 'Paga');
   assert.equal(await c.ok(DIRETOR, 'despesas.sincronizarEtapas'), 0);
   assert.deepEqual(c.auditoria('despesas.sincronizarEtapas').map((l) => l.detalhe), [{ mudaram: 2 }]);
+});
+
+test('fatura e despesa: quem não é do financeiro não cancela, não repassa nem agenda; identificador errado não existe; falha do Bitrix24 não deixa rastro', async (t) => {
+  const c = await cena(t), caso = c.novoCaso({ funil: 'Trabalhista', empresa: null });
+  const fatura = await c.ok(FINANCEIRO, 'faturas.criar', { empresaId: c.RM, tipo: 'Pacote mensal', titulo: 'Pacote mensal · dezembro', valor: 4500, vence: '2026-12-21', competencia: '2026-12' });
+  const parcela = await c.ok(FINANCEIRO, 'faturas.criar', { casoId: caso.id, tipo: 'Parcela de acordo', titulo: 'Acordo · parcela 1/2', valor: 2000, vence: '2026-12-05', parcela: '1/2', honorarios: 600 });
+  await c.ok(FINANCEIRO, 'faturas.receber', parcela, { pagoEm: '2026-12-08' });
+  const despesa = await c.ok(FINANCEIRO, 'despesas.criar', { titulo: 'Aluguel da sede', valor: 3200, vence: '2026-12-15', categoria: 'Aluguel e condomínio' });
+  const comprovante = { nome: 'comprovante.pdf', base64: PDF }, motivo = { motivo: 'Lançamento em duplicidade.' };
+  const pedidos = [['faturas.cancelar', fatura, motivo], ['faturas.repassar', parcela, { comprovante }], ['despesas.agendar', despesa, { para: '2026-12-14' }], ['despesas.cancelar', despesa, motivo], ['despesas.pagar', despesa, { comprovante }]];
+
+  for (const [caminho, id, dados] of pedidos) {
+    for (const perfil of [COORD_TEC, COORD_ADM, BEATRIZ, COMERCIAL]) assert.equal(await c.recusa(403, perfil, caminho, id, dados), 'Seu perfil não tem acesso a esta função.', caminho);
+    // o que não é número, o que não existe e o negócio de outro funil (o caso; a fatura para a despesa e vice-versa)
+    for (const ruim of ['abc', 0, -1, 999999, caso.id, caminho.startsWith('faturas') ? despesa : fatura]) assert.equal(await c.recusa(404, FINANCEIRO, caminho, ruim, dados), 'Registro não encontrado.', `${caminho} ${ruim}`);
+  }
+
+  // Bitrix24 fora do ar na leitura ou na gravação: 502 e tudo como estava (o comprovante que subiu volta para a lixeira)
+  for (const [caminho, id, dados] of pedidos) {
+    for (const metodo of ['crm.deal.get', 'crm.deal.update']) {
+      c.f.falhar(metodo);
+      const r = await c.chamar(FINANCEIRO, caminho, id, dados);
+      assert.equal(r.status, 502, `${caminho} com ${metodo} fora do ar`);
+    }
+  }
+  c.naEtapa(fatura, F.faturas, 'A vencer');
+  c.naEtapa(parcela, F.faturas, 'Recebida · aguardando repasse');
+  c.naEtapa(despesa, F.despesas, 'A pagar');
+  assert.deepEqual([c.f.arquivos.size, c.linhas('anexos').length, c.linhas('auditoria').length, c.campo(despesa, 'PAGOEM')], [0, 0, 4, ''], 'na auditoria, só as três criações e o recebimento');
+
+  // o envio do comprovante falha: nada muda
+  c.f.falhar('disk.folder.uploadfile');
+  assert.equal((await c.chamar(FINANCEIRO, 'faturas.repassar', parcela, { comprovante })).status, 502);
+  c.f.falhar('disk.folder.uploadfile');
+  assert.equal((await c.chamar(FINANCEIRO, 'despesas.pagar', despesa, { comprovante })).status, 502);
+  assert.deepEqual([c.f.arquivos.size, c.linhas('anexos').length, c.linhas('auditoria').length], [0, 0, 4]);
+
+  // cancelamento que vale mesmo sem a nota interna: a falta da nota fica na auditoria
+  c.f.falhar('crm.timeline.comment.add', 5);
+  assert.equal(await c.ok(FINANCEIRO, 'faturas.cancelar', fatura, motivo), 'Cancelada');
+  c.f.falhar('crm.timeline.comment.add', 5);
+  assert.equal(await c.ok(FINANCEIRO, 'despesas.cancelar', despesa, motivo), 'Cancelada');
+  assert.deepEqual(['faturas.cancelar', 'despesas.cancelar'].map((acao) => c.auditoria(acao).map((l) => [l.detalhe.motivo, l.detalhe.semNota])), [[['Lançamento em duplicidade.', true]], [['Lançamento em duplicidade.', true]]]);
+  // baixar comprovante com o Drive fora do ar: 502, nunca "não encontrado"
+  await c.ok(FINANCEIRO, 'faturas.repassar', parcela, { comprovante });
+  c.f.falhar(/^disk\./);
+  await c.recusa(502, FINANCEIRO, 'anexos.baixar', 'comprovante_repasse', parcela);
+  assert.equal((await c.ok(FINANCEIRO, 'anexos.baixar', 'comprovante_repasse', parcela)).base64, PDF);
 });
 
 test('anexos: só entrega comprovante que está na pasta de comprovantes', async (t) => {
@@ -1245,6 +1490,202 @@ test('IA: diretoria e coordenações veem todas; advogado e comercial só as dos
   for (const ruim of ['abc', 0, 999999]) await c.recusa(404, DIRETOR, 'ia.conversa', ruim);
   assert.equal(await c.ok(COMERCIAL, 'ia.assumir', d), 'humano');
   assert.equal((await c.ok(COMERCIAL, 'ia.conversa', d)).assumida_por_nome, 'Lúcia Andrade');
+});
+
+// ================= Dois pedidos para o mesmo registro =================
+test('dois pedidos quase juntos para o mesmo registro: o segundo espera, relê e é recusado (409) — nada sai em dobro', async (t) => {
+  const c = await cena(t), caso = c.novoCaso(), prazo = c.novoPrazo(caso), comprovante = { nome: 'comprovante.pdf', base64: PDF };
+  const umSoPassou = [200, 409];
+
+  // fatura: receber duas vezes
+  const fatura = await c.ok(FINANCEIRO, 'faturas.criar', { casoId: caso.id, tipo: 'Orçamento', titulo: 'Orçamento do caso', valor: 800, vence: '2026-12-30' });
+  assert.deepEqual(await c.juntos(FINANCEIRO, 'faturas.receber', 'moverNegocio', fatura, {}), umSoPassou);
+  assert.deepEqual([c.auditoria('faturas.receber').length, c.linhas('eventos', "titulo = 'Fatura recebida'").length], [1, 1]);
+  c.naEtapa(fatura, F.faturas, 'Paga');
+
+  // parcela de acordo: repassar duas vezes não deixa dois comprovantes
+  const parcela = await c.ok(FINANCEIRO, 'faturas.criar', { casoId: caso.id, tipo: 'Parcela de acordo', titulo: 'Acordo · parcela 1/2', valor: 2000, vence: '2026-12-05', parcela: '1/2', honorarios: 600 });
+  await c.ok(FINANCEIRO, 'faturas.receber', parcela, { pagoEm: '2026-12-08' });
+  assert.deepEqual(await c.juntos(FINANCEIRO, 'faturas.repassar', 'moverNegocio', parcela, { comprovante }), umSoPassou);
+  assert.deepEqual([c.f.arquivos.size, c.linhas('anexos').length, c.auditoria('faturas.repassar').length], [1, 1, 1]);
+
+  // fatura: cancelar e receber ao mesmo tempo — vale um dos dois, nunca os dois
+  const disputada = await c.ok(FINANCEIRO, 'faturas.criar', { empresaId: c.RM, tipo: 'Pacote mensal', titulo: 'Pacote mensal · dezembro', valor: 4500, vence: '2026-12-21', competencia: '2026-12' });
+  const feitas = () => c.auditoria('faturas.cancelar').length + c.auditoria('faturas.receber').length, antes = feitas();
+  c.noMeio('antes', 'moverNegocio', () => voltas(50));
+  const [cancelou, recebeu] = await Promise.all([c.chamar(FINANCEIRO, 'faturas.cancelar', disputada, { motivo: 'Lançada em duplicidade.' }), c.chamar(DIRETOR, 'faturas.receber', disputada, {})]);
+  assert.deepEqual([cancelou.status, recebeu.status].sort(), umSoPassou);
+  assert.equal(feitas(), antes + 1, 'só a operação que valeu entra na auditoria');
+  c.naEtapa(disputada, F.faturas, cancelou.status === 200 ? 'Cancelada' : 'Paga');
+
+  // despesa: pagar duas vezes com comprovante
+  const despesa = await c.ok(FINANCEIRO, 'despesas.criar', { titulo: 'Aluguel da sede', valor: 3200, vence: '2026-12-15', categoria: 'Aluguel e condomínio' });
+  assert.deepEqual(await c.juntos(FINANCEIRO, 'despesas.pagar', 'moverNegocio', despesa, { comprovante }), umSoPassou);
+  assert.deepEqual([c.f.arquivos.size, c.linhas('anexos').length, c.auditoria('despesas.pagar').length], [2, 2, 1]);
+  const outra = await c.ok(FINANCEIRO, 'despesas.criar', { titulo: 'Contabilidade', valor: 900, vence: '2026-12-15', categoria: 'Contabilidade' });
+  assert.deepEqual(await c.juntos(FINANCEIRO, 'despesas.cancelar', 'moverNegocio', outra, { motivo: 'Contrato encerrado em novembro.' }), umSoPassou);
+  assert.deepEqual([c.auditoria('despesas.cancelar').length, c.comentariosDe(outra).length], [1, 1]);
+
+  // diligência: validar duas vezes, cancelar duas vezes
+  const semItens = { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20' };
+  const entregue = await c.ok(BEATRIZ, 'diligencias.criar', semItens), aberta = await c.ok(BEATRIZ, 'diligencias.criar', semItens);
+  await c.portal.ciencia(c.RM, entregue, 'Ana da Revisa', AGORA);
+  await c.portal.entregar(c.RM, entregue);
+  assert.deepEqual(await c.juntos(BEATRIZ, 'diligencias.decidir', 'moverNegocio', entregue, { decisao: 'recusar', orientacao: 'Falta o CRLV: anexe o documento.' }), umSoPassou);
+  assert.deepEqual([c.campo(entregue, 'RECUSAS'), c.comentariosDe(entregue).length, c.auditoria('diligencias.decidir').length, c.linhas('eventos', "titulo = 'Diligência devolvida à parceira'").length], ['1', 1, 1, 1]);
+  assert.deepEqual(await c.juntos(BEATRIZ, 'diligencias.cancelar', 'moverNegocio', aberta, { motivo: 'O cliente desistiu da ação.' }), umSoPassou);
+  assert.deepEqual([c.comentariosDe(aberta).length, c.auditoria('diligencias.cancelar').length], [1, 1]);
+
+  // chamado: resolver duas vezes
+  const chamado = (await chamadoDoPortal(c, caso)).id;
+  assert.deepEqual(await c.juntos(COORD_ADM, 'chamados.resolver', 'moverNegocio', chamado), umSoPassou);
+  assert.deepEqual([c.auditoria('chamados.resolver').length, c.linhas('eventos', "titulo LIKE 'Chamado % resolvido'").length], [1, 1]);
+
+  // revisão: a peça enviada duas vezes — a segunda nem chega a subir
+  const arquivosAntes = c.f.arquivos.size;
+  assert.deepEqual(await c.juntos(BEATRIZ, 'revisao.enviar', 'enviar', prazo, { arquivo: { nome: 'peca.pdf', base64: PDF } }), umSoPassou);
+  assert.deepEqual([c.f.arquivos.size - arquivosAntes, c.auditoria('revisao.enviar').length, c.linhas('eventos', "titulo = 'Peça enviada para revisão do supervisor'").length], [1, 1, 1]);
+
+  // registros diferentes não esperam um pelo outro
+  const [a, b] = await Promise.all([1, 2].map(() => c.ok(FINANCEIRO, 'despesas.criar', { titulo: 'Internet do escritório', valor: 300, vence: '2026-12-15', categoria: 'Outras' })));
+  c.noMeio('antes', 'moverNegocio', () => voltas(50));
+  assert.deepEqual((await Promise.all([c.chamar(FINANCEIRO, 'despesas.pagar', a, {}), c.chamar(FINANCEIRO, 'despesas.pagar', b, {})])).map((r) => r.status), [200, 200]);
+});
+
+test('revisão: o prazo muda de mãos, é encerrado ou perde o caso durante o envio — 409, a peça vai para a lixeira e nada entra no histórico', async (t) => {
+  const c = await cena(t), caso = c.novoCaso(), envio = { arquivo: { nome: 'peca.pdf', base64: PDF }, nota: 'Atenção ao pedido de tutela.' };
+  const semRastro = () => [c.f.arquivos.size, c.linhas('eventos').length, c.linhas('auditoria').length];
+
+  // transferido para outra advogada enquanto o arquivo subia
+  const transferido = c.novoPrazo(caso);
+  c.noMeio('depois', 'enviar', () => c.db.run('UPDATE prazos SET advogado_id = ?, advogado_nome = ? WHERE id = ?', String(RENATA), 'Dra. Renata Moura', transferido));
+  let r = await c.chamar(BEATRIZ, 'revisao.enviar', transferido, envio);
+  assert.deepEqual([r.status, r.corpo.erro], [409, 'O prazo mudou enquanto você trabalhava nele. Abra de novo e repita.']);
+  const linha = c.linhas('prazos', 'id = ?', transferido)[0];
+  assert.deepEqual([linha.status, linha.revisao, linha.revisao_arquivo, linha.advogado_id], ['aberto', '', null, String(RENATA)], 'o prazo que agora é de outra advogada não recebeu a peça');
+  assert.deepEqual(semRastro(), [0, 0, 0]);
+
+  // cancelado enquanto o arquivo subia
+  const cancelado = c.novoPrazo(caso);
+  c.noMeio('depois', 'enviar', () => c.db.run("UPDATE prazos SET status = 'cancelado' WHERE id = ?", cancelado));
+  r = await c.chamar(BEATRIZ, 'revisao.enviar', cancelado, envio);
+  assert.deepEqual([r.status, r.corpo.erro], [409, 'Este prazo não está mais aberto.']);
+  assert.deepEqual(semRastro(), [0, 0, 0]);
+
+  // a lixeira do Drive falha: o envio continua recusado (o arquivo solto fica anotado no registro do servidor)
+  const comLixeiraFora = c.novoPrazo(caso);
+  c.noMeio('depois', 'enviar', () => { c.db.run("UPDATE prazos SET status = 'cumprido' WHERE id = ?", comLixeiraFora); c.f.falhar(/^disk\.file\./, 3); });
+  const avisos = t.mock.method(console, 'error', () => {});
+  r = await c.chamar(BEATRIZ, 'revisao.enviar', comLixeiraFora, envio);
+  assert.equal(r.status, 409);
+  assert.equal(avisos.mock.calls.filter((x) => /ficou sem prazo no Drive/.test(String(x.arguments[0]))).length, 1);
+  avisos.mock.restore();
+  assert.deepEqual(semRastro(), [1, 0, 0], 'só o arquivo que a lixeira não levou ficou no Drive');
+
+  // o caso do prazo não está mais no Bitrix24: não há pasta onde guardar
+  const orfao = c.novoPrazo(c.novoCaso());
+  c.f.negocios.delete(c.linhas('prazos', 'id = ?', orfao)[0].caso_id);
+  assert.match(await c.recusa(409, BEATRIZ, 'revisao.enviar', orfao, envio), /não está mais no Bitrix24/);
+  await c.recusa(404, BEATRIZ, 'revisao.arquivo', orfao);
+
+  // e quando dá certo, o histórico tem um fato só: nada de "Documento anexado" nem de auditoria de arquivo por baixo
+  const certo = c.novoPrazo(c.novoCaso());
+  assert.equal(await c.ok(BEATRIZ, 'revisao.enviar', certo, envio), 'enviada');
+  assert.deepEqual(c.linhas('eventos').map((e) => [e.titulo, e.texto]), [['Peça enviada para revisão do supervisor', 'peca.pdf — Atenção ao pedido de tutela.']]);
+  assert.deepEqual(c.linhas('auditoria').map((l) => l.acao), ['revisao.enviar']);
+});
+
+// ================= Mensagem em branco não sai =================
+// Textos sem nada para ler, montados pelo código de cada caractere: este arquivo não guarda caractere invisível nenhum.
+const cp = (...codigos) => String.fromCodePoint(...codigos);
+const LARGURA_ZERO = cp(0x200B);
+const SEM_LEITURA = {
+  'vazio': '',
+  'só espaços': '     ',
+  'quebras de linha e tabulação': ['', '\t', ' ', ''].join('\n'),
+  'caracteres de controle': cp(0x00, 0x01, 0x07, 0x1B, 0x7F).repeat(3),
+  'espaço de largura zero': LARGURA_ZERO.repeat(12),
+  'junções de largura zero': cp(0x200C, 0x200D).repeat(8),
+  'marcas de direção': cp(0x200E, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x061C).repeat(3),
+  'junção de palavras e marca de ordem de bytes': cp(0x2060, 0xFEFF).repeat(8),
+  'hífen condicional': cp(0x00AD).repeat(12),
+  'espaços exóticos': cp(0x00A0, 0x2003, 0x202F, 0x3000, 0x2028, 0x2029).repeat(3),
+  'preenchimento coreano': cp(0x3164, 0x115F, 0x1160, 0xFFA0).repeat(4),
+  'braile em branco': cp(0x2800).repeat(12),
+  'seletores de variação': cp(0xFE0F, 0x034F, 0xE0101).repeat(6),
+  'etiquetas invisíveis': cp(0xE0020, 0xE0041, 0xE007F).repeat(5),
+  'tudo misturado': [' ', LARGURA_ZERO, '\n', cp(0x2060), ' ', cp(0x3164), '\t', cp(0xFEFF, 0x00AD, 0x2800), ' '].join('').repeat(3),
+};
+
+test('mensagem sem nada para ler não sai para a parceira: vazio, espaços, controle e caracteres invisíveis são recusados em diligências e chamados', async (t) => {
+  const c = await cena(t), caso = c.novoCaso();
+  const sem = { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20', prazoFatal: '2026-12-28' };
+  const aberta = await c.ok(BEATRIZ, 'diligencias.criar', sem), entregue = await c.ok(BEATRIZ, 'diligencias.criar', sem);
+  await c.portal.maisPrazo(c.RM, aberta, 'Ana da Revisa', 'Preciso de mais 5 dias: o cliente está viajando.');
+  await c.portal.ciencia(c.RM, entregue, 'Ana da Revisa', AGORA);
+  await c.portal.entregar(c.RM, entregue);
+  const chamado = (await chamadoDoPortal(c, caso)).id;
+
+  for (const [nome, v] of Object.entries(SEM_LEITURA)) {
+    const com = (operacao) => `${operacao} com ${nome}`;
+    assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.comentar', aberta, v), 'Mensagem: preencha.', com('comentar'));
+    assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.decidir', entregue, { decisao: 'recusar', orientacao: v }), 'Orientação: preencha.', com('recusar'));
+    assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.cancelar', aberta, { motivo: v }), 'Motivo: preencha.', com('cancelar'));
+    // manter a data é negar o pedido de mais prazo: a explicação é obrigatória e tem de ter o que ler
+    assert.match(await c.recusa(400, BEATRIZ, 'diligencias.prorrogar', aberta, { vence: '2026-12-20', resposta: v }), /^Resposta: explique à parceira/, com('prorrogar'));
+    assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.criar', { ...sem, titulo: v }), 'Título: preencha.', com('criar (título)'));
+    assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.criar', { ...sem, pedido: v }), 'Pedido: preencha.', com('criar (pedido)'));
+    assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.criar', { ...sem, itens: ['CRLV', v] }), 'Item: preencha.', com('criar (item)'));
+    assert.equal(await c.recusa(400, COORD_ADM, 'chamados.responder', chamado, v), 'Resposta: preencha.', com('responder'));
+    assert.equal(await c.recusa(400, COORD_ADM, 'chamados.cancelar', chamado, { motivo: v }), 'Motivo: preencha.', com('cancelar o chamado'));
+  }
+
+  // o que não se lê não conta para o mínimo: uma letra cercada de caracteres invisíveis continua sendo uma letra
+  const enchimento = LARGURA_ZERO.repeat(20);
+  assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.comentar', aberta, `a${enchimento}`), 'Mensagem: escreva pelo menos 2 caracteres.');
+  assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.cancelar', aberta, { motivo: `cur${enchimento}to` }), 'Motivo: escreva pelo menos 10 caracteres.');
+  assert.equal(await c.recusa(400, BEATRIZ, 'diligencias.decidir', entregue, { decisao: 'recusar', orientacao: `Refazer${cp(0x3164).repeat(9)}` }), 'Orientação: escreva pelo menos 10 caracteres.');
+  assert.match(await c.recusa(400, BEATRIZ, 'diligencias.prorrogar', aberta, { vence: '2026-12-20', resposta: `Não dá.${enchimento}` }), /^Resposta: explique à parceira/);
+  assert.equal(await c.recusa(400, COORD_ADM, 'chamados.responder', chamado, `x${cp(0x2060, 0xFEFF).repeat(4)}`), 'Resposta: escreva pelo menos 2 caracteres.');
+  assert.equal(await c.recusa(400, COORD_ADM, 'chamados.cancelar', chamado, { motivo: `duplicado${cp(0x00AD).repeat(30)}` }), 'Motivo: escreva pelo menos 10 caracteres.');
+  assert.deepEqual([c.comentariosDe(aberta), c.comentariosDe(entregue), c.comentariosDe(chamado).length], [[], [], 1], 'nada saiu: no chamado só há a mensagem da parceira');
+
+  // texto opcional sem nada para ler é o mesmo que não escrever: a operação vale e nenhuma mensagem vazia sai
+  assert.equal(await c.ok(BEATRIZ, 'diligencias.decidir', entregue, { decisao: 'validar', orientacao: enchimento }), 'Cumprido e baixado');
+  assert.deepEqual(c.comentariosDe(entregue), [], 'validar sem nota legível não manda mensagem');
+  assert.equal(c.linhas('eventos', "titulo = 'Diligência validada'")[0].texto, 'CRLV do veículo');
+  assert.equal(await c.ok(BEATRIZ, 'diligencias.prorrogar', aberta, { vence: '2026-12-24', resposta: ` ${LARGURA_ZERO}${cp(0x2060)} ` }), '2026-12-24');
+  assert.deepEqual(c.comentariosDe(aberta), [`${Portal.MARCA_DEXSATA} Novo vencimento: 24/12/2026.`]);
+
+  // e o que se lê sai como foi escrito: acento, emoji e a junção que forma um emoji composto ficam
+  const escrito = `Ok ${cp(0x1F44D)} — recebido; ${cp(0x1F469, 0x200D, 0x1F467)} já foram avisadas.`;
+  await c.ok(BEATRIZ, 'diligencias.comentar', aberta, `  ${escrito}\n`);
+  assert.equal(c.comentariosDe(aberta)[1], `${Portal.MARCA_DEXSATA} ${escrito}`);
+  assert.equal(await c.ok(COORD_ADM, 'chamados.responder', chamado, cp(0x1F44D)), 'Respondido', 'um emoji sozinho se lê: vale como resposta');
+  assert.deepEqual(await comoOPortalLe(c, aberta), [['dexsata', 'Novo vencimento: 24/12/2026.'], ['dexsata', escrito]]);
+  assert.deepEqual((await c.portal.conversaChamado(c.RM, chamado)).map((m) => [m.de, m.texto]), [['parceira', 'O cliente pergunta quando sai a decisão da liminar.'], ['dexsata', cp(0x1F44D)]]);
+  // nenhuma mensagem para a parceira, em negócio nenhum, ficou só com a marca
+  for (const texto of [...c.f.comentarios.values()].map((x) => x.COMMENT).filter((x) => x.startsWith(Portal.MARCA_DEXSATA))) assert.match(texto.slice(Portal.MARCA_DEXSATA.length), /[\p{L}\p{N}\p{P}\p{S}]/u);
+});
+
+test('texto em branco também não entra no que é interno nem no que vai ao cliente pela conversa da IA', async (t) => {
+  const c = await cena(t), caso = c.novoCaso(), prazo = c.novoPrazo(caso), invisivel = cp(0x200B, 0x2060, 0x3164).repeat(6);
+  const consulta = await c.ok(BEATRIZ, 'consultas.abrir', { prazoId: prazo, assunto: 'Tese da capitalização de juros', texto: 'Recorro só desse ponto ou também da tarifa?' });
+  const conversa = conversaDeIa(c, { caso_id: caso.id, estado: 'humano', assumida_por_id: String(BEATRIZ), assumida_por_nome: 'Dra. Beatriz Lopes', assumida_em: AGORA });
+  const fatura = await c.ok(FINANCEIRO, 'faturas.criar', { empresaId: c.RM, tipo: 'Pacote mensal', titulo: 'Pacote mensal · dezembro', valor: 4500, vence: '2026-12-21', competencia: '2026-12' });
+  const followup = await c.ok(COMERCIAL, 'followups.criar', { quando: '2026-12-12', oque: 'Ligar para o cliente' });
+
+  assert.equal(await c.recusa(400, BEATRIZ, 'ia.responder', conversa, invisivel), 'Mensagem: preencha.');
+  assert.equal(await c.recusa(400, COORD_TEC, 'consultas.responder', consulta, invisivel), 'Mensagem: preencha.');
+  await c.recusa(400, BEATRIZ, 'consultas.abrir', { prazoId: prazo, assunto: invisivel, texto: 'Recorro só desse ponto ou também da tarifa?' });
+  await c.recusa(400, COORD_TEC, 'revisao.pedirAjuste', prazo, { nota: invisivel });
+  await c.recusa(400, FINANCEIRO, 'faturas.criar', { empresaId: c.RM, tipo: 'Pacote mensal', titulo: invisivel, valor: 4500, vence: '2026-12-21', competencia: '2026-12' });   // o título aparece no Portal
+  await c.recusa(400, FINANCEIRO, 'faturas.cancelar', fatura, { motivo: invisivel });
+  await c.recusa(400, FINANCEIRO, 'despesas.criar', { titulo: invisivel, valor: 100, vence: '2026-12-21', categoria: 'Outras' });
+  await c.recusa(400, COMERCIAL, 'followups.cancelar', followup, { motivo: invisivel });
+  // nota opcional em branco não vira nota
+  assert.equal(await c.ok(COMERCIAL, 'followups.concluir', followup, { nota: invisivel }), 'feito');
+  assert.deepEqual([c.linhas('followups', 'id = ?', followup)[0].detalhe, c.auditoria('followups.concluir')[0].detalhe], ['', {}]);
 });
 
 // ================= O que a parceira nunca vê =================
