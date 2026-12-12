@@ -4,18 +4,14 @@
 const F = (nome, grupo, etapas) => ({ nome, grupo, etapas: etapas.map(([n, t]) => ({ nome: n, tipo: t })) });
 
 const FUNIS = [
+  // Indicações também recebe as defesas (campo Tese = Defesa da empresa): o plano do Bitrix24 limita o número de funis.
   F('Indicações', 'Casos', [
-    ['Rascunho', 'A'], ['Aguardando anuência do cliente', 'A'], ['Aguardando precificação', 'A'],
-    ['Orçamento para aprovar', 'A'], ['Aguardando distribuição', 'A'], ['Com o advogado · conferência', 'A'],
-    ['Devolvida · complementar documentos', 'A'], ['Aprovada · em elaboração', 'A'], ['Protocolada · processo ativo', 'A'],
+    ['Rascunho', 'A'], ['Captado · novo', 'A'], ['Aguardando anuência do cliente', 'A'], ['Aguardando precificação', 'A'],
+    ['Orçamento para aprovar', 'A'], ['Aprovado · enviar documentos', 'A'], ['Aguardando distribuição', 'A'],
+    ['Com o advogado · conferência', 'A'], ['Devolvida · complementar documentos', 'A'], ['Aprovada · em elaboração', 'A'],
+    ['Protocolada · processo ativo', 'A'], ['Em defesa · processo ativo', 'A'],
     ['Encerrada com êxito', 'G'], ['Encerrada sem êxito', 'P'], ['Cliente respondeu NÃO', 'P'],
-    ['Orçamento recusado', 'P'], ['Reprovada', 'P'], ['Cancelada', 'P'],
-  ]),
-  F('Defesas', 'Casos', [
-    ['Captado · novo', 'A'], ['Aguardando orçamento', 'A'], ['Orçamento para aprovar', 'A'],
-    ['Aprovado · enviar documentos', 'A'], ['Aguardando distribuição', 'A'], ['Com o advogado · conferência', 'A'],
-    ['Em defesa · processo ativo', 'A'], ['Encerrada com êxito', 'G'], ['Encerrada sem êxito', 'P'],
-    ['Não reconheço', 'P'], ['Arquivado', 'P'], ['Orçamento recusado', 'P'],
+    ['Orçamento recusado', 'P'], ['Reprovada', 'P'], ['Cancelada', 'P'], ['Não reconheço', 'P'], ['Arquivado', 'P'],
   ]),
   F('Trabalhista', 'Casos', [
     ['Novo lead', 'A'], ['Em qualificação', 'A'], ['Contrato enviado', 'A'], ['Assinado · reunião', 'A'],
@@ -32,12 +28,10 @@ const FUNIS = [
   F('Chamados', 'Apoio', [
     ['Aberto', 'A'], ['Respondido', 'A'], ['Resolvido', 'G'], ['Cancelado', 'P'],
   ]),
-  F('Parcelas de acordo', 'Apoio', [
-    ['A receber', 'A'], ['Atrasada', 'A'], ['Recebida · aguardando repasse', 'A'],
-    ['Repassada ao cliente', 'G'], ['Cancelada', 'P'],
-  ]),
+  // Faturas também recebe as parcelas de acordo trabalhista (campo Tipo de fatura = Parcela de acordo).
   F('Faturas', 'Financeiro', [
-    ['A vencer', 'A'], ['Vence em breve', 'A'], ['Vencida', 'A'], ['Paga', 'G'], ['Cancelada', 'P'],
+    ['A vencer', 'A'], ['Vence em breve', 'A'], ['Vencida', 'A'], ['Recebida · aguardando repasse', 'A'],
+    ['Paga', 'G'], ['Cancelada', 'P'],
   ]),
   F('Despesas', 'Financeiro', [
     ['A pagar', 'A'], ['Agendada', 'A'], ['Atrasada', 'A'], ['Paga', 'G'], ['Cancelada', 'P'],

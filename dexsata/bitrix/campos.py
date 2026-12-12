@@ -61,7 +61,7 @@ NEGOCIO = [
  ('PARCELA','Parcela','s'), ('RECEBEM','Recebido em','d'), ('REPVALOR','Repasse ao cliente: valor','m'), ('REPEM','Repasse em','d'),
  ('REPCOMP','Comprovante do repasse','f'), ('HONOR','Honorários: valor','m'),
  # faturas
- ('FATTIPO','Tipo de fatura','e',['Pacote mensal','Orçamento']), ('COMPET','Competência','s'), ('VLPAGO','Valor pago','m'),
+ ('FATTIPO','Tipo de fatura','e',['Pacote mensal','Orçamento','Parcela de acordo']), ('COMPET','Competência','s'), ('VLPAGO','Valor pago','m'),
  ('MULTA','Multa e juros','m'), ('ASAASCOB','Cobrança no Asaas','s'), ('BOLETO','Link do boleto','s'), ('PIX','Pix copia e cola','t'),
  ('REGUA','Lembretes da régua enviados','s*'),
  # despesas

@@ -53,6 +53,7 @@ def etapas(cat, f):
     sem = lambda s: (s.get('SEMANTICS') or (s.get('EXTRA') or {}).get('SEMANTICS') or '')
     livres = {'A': [s for s in atuais if sem(s) not in ('S', 'F')], 'G': [s for s in atuais if sem(s) == 'S'], 'P': [s for s in atuais if sem(s) == 'F']}
     usados, n = set(), 0
+    prox = max([int(s['STATUS_ID'].split(':DX')[1]) for s in atuais if ':DX' in s['STATUS_ID']] + [0])
     # etapas finais primeiro: o Bitrix24 só aceita etapa em andamento com ordem menor que a da etapa de ganho
     for i, e in sorted(enumerate(f['etapas']), key=lambda p: p[1]['tipo'] == 'A'):
         ordem = (i + 1) * 10 + (0 if e['tipo'] == 'A' else 1000)
@@ -62,8 +63,8 @@ def etapas(cat, f):
             usados.add(s['ID'])
             chamar('crm.status.update', id=s['ID'], fields={'NAME': e['nome'], 'SORT': ordem, 'COLOR': CORES[e['tipo']]})
         else:
-            n += 1
-            campos = {'ENTITY_ID': ent, 'STATUS_ID': f'C{cat}:DX{i + 1}', 'NAME': e['nome'], 'SORT': ordem, 'COLOR': CORES[e['tipo']]}
+            n += 1; prox += 1
+            campos = {'ENTITY_ID': ent, 'STATUS_ID': f'C{cat}:DX{prox}', 'NAME': e['nome'], 'SORT': ordem, 'COLOR': CORES[e['tipo']]}
             if e['tipo'] == 'P': campos['SEMANTICS'] = 'F'
             chamar('crm.status.add', fields=campos)
     sobras = [s for s in atuais if s['ID'] not in usados]
