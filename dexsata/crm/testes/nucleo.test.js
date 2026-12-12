@@ -1854,7 +1854,7 @@ test('selos: número de cada selo para quem tem acesso; sem acesso, erro ou valo
   // Defeito e Bitrix24 fora do ar ficam no registro; recusa de acesso (4xx) não.
   assert.equal(erros.length, 2);
   assert.match(erros.join('\n'), /selo quebrado:.*selo-quebrado-detalhe/s);
-  assert.match(erros.join('\n'), /selo rejeitado: detalhe-do-selo/);
+  assert.match(erros.join('\n'), /selo rejeitado: Bitrix24 sem resposta — detalhe-do-selo/);
 
   chamados.length = 0;
   erros.length = 0;
@@ -1862,6 +1862,9 @@ test('selos: número de cada selo para quem tem acesso; sem acesso, erro ou valo
   assert.deepEqual(adv.corpo, { prazos: 5, publicacoes: 0, faturas: 0, gestao: 0, config: 2, ...ZEROS, recusado: 0 });
   assert.deepEqual(chamados, ['prazos:905'], 'selo sem acesso nem chega a ser calculado');
   assert.ok(!erros.join('\n').includes('recusado'));
+  // Bitrix24 fora: uma linha por queda, não por consulta; defeito aparece toda vez.
+  assert.equal(erros.length, 1, erros.join('\n'));
+  assert.match(erros[0], /selo quebrado:/);
   assert.deepEqual((await a.get('/api/selos', { usuario: 904 })).corpo, { prazos: 0, publicacoes: 0, faturas: 4, gestao: 0, config: 2, ...ZEROS, recusado: 0 });
   assert.deepEqual((await a.get('/api/selos', { usuario: 902 })).corpo, { prazos: 12, publicacoes: 9, faturas: 0, gestao: 0, config: 2, ...ZEROS, recusado: 0 });
 

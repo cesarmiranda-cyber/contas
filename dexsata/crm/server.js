@@ -458,10 +458,16 @@ function criarApp(opcoes = {}) {
         if (!permite(s.regra, ctx.u, real)) return [s.nome, 0];
         try {
           const n = await s.fn(ctx);
+          s.fora = false;
           return [s.nome, typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 0];
         } catch (e) {
-          // recusa de acesso lá dentro (4xx) é resposta esperada; o resto é defeito ou Bitrix24 fora e fica no registro
-          if (!(e && e.status >= 400 && e.status < 500)) registrar(agoraISO(), `selo ${s.nome}:`, (e && e.detalhe) || e);
+          // Recusa de acesso lá dentro (4xx) é resposta esperada. Bitrix24 fora ou não conectado (502/503) vira uma linha por
+          // queda, não por consulta (os selos são pedidos de tempos em tempos por toda tela aberta). O resto é defeito: sempre.
+          const st = e && e.status;
+          if (st === 502 || st === 503) {
+            if (!s.fora) registrar(agoraISO(), `selo ${s.nome}: Bitrix24 sem resposta —`, String((e && (e.detalhe || e.message)) || e));
+            s.fora = true;
+          } else if (!(st >= 400 && st < 500)) registrar(agoraISO(), `selo ${s.nome}:`, (e && e.detalhe) || e);
           return [s.nome, 0];
         }
       }));
