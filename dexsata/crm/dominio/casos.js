@@ -458,8 +458,10 @@ const congelar = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o))
 
 const TRANSICOES = congelar({
   'Indicações': {
+    // O NÃO não encerra a indicação (página 24 do layout: "pedido segue pendente até ser esclarecido ou cancelado por ela"):
+    // se o cliente esclarece e concorda, o SIM é registrado a partir de "Cliente respondeu NÃO" também.
     'anuencia-sim': {
-      de: ['Aguardando anuência do cliente'], para: [{ se: 'orcamento', etapa: 'Aguardando precificação' }, { etapa: 'Aguardando distribuição' }], quem: ANUENCIA,
+      de: ['Aguardando anuência do cliente', 'Cliente respondeu NÃO'], para: [{ se: 'orcamento', etapa: 'Aguardando precificação' }, { etapa: 'Aguardando distribuição' }], quem: ANUENCIA,
       dados: { como: 'texto, 10 a 1000 caracteres: como o cliente respondeu' },
       preparar: (x) => ({ campos: { ANURESP: 'SIM', ANUEM: x.agora }, historico: { tipo: 'cliente', titulo: 'Anuência do cliente: SIM', texto: textoDe(x.dados.como, 'Como o cliente respondeu', { min: 10, max: 1000 }) } }),
     },
@@ -468,7 +470,7 @@ const TRANSICOES = congelar({
       dados: { como: 'texto, até 1000 caracteres (opcional)' },
       preparar: (x) => ({
         campos: { ANURESP: 'NÃO', ANUEM: x.agora }, historico: { tipo: 'cliente', titulo: 'Anuência do cliente: NÃO', texto: textoDe(x.dados.como, 'Como o cliente respondeu', { max: 1000 }) },
-        parceira: 'O cliente respondeu NÃO ao pedido de anuência. Sem a concordância dele a indicação não segue para o advogado e foi encerrada. Se o cliente mudar de ideia, envie uma nova indicação pelo Portal.',
+        parceira: 'O cliente respondeu NÃO ao pedido de anuência. Sem a concordância dele a indicação não segue para o advogado. O pedido fica pendente: converse com o cliente e, se ele concordar, avise por aqui para registrarmos a anuência; se a indicação não for seguir, peça o cancelamento por aqui.',
       }),
     },
     precificar: {

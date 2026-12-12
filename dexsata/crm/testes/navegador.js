@@ -18,6 +18,7 @@
 //   const d = await n.baixar(() => n.pagina.click('[data-a="prazos.exportar"]'));   // → { nome, bytes }
 //   await n.escolherArquivo(() => n.pagina.click('[data-a="prazo.anexar"]'), { nome: 'protocolo.pdf', bytes: pdfMinimo() });
 //   await n.imagem('/tmp/…/prazos.png');           // a tela inteira (a casca rola por dentro; fullPage sozinho não pega)
+//   await n.largura(1070);                         // muda a largura da janela e espera a tela se rearrumar (depois: n.imagem de novo)
 //   c.ok(n.semErros(), 'sem erro de JavaScript nem violação de CSP: ' + n.erros.join(' | '));
 //   await n.fechar();
 //   c.fim();                                       // imprime "N verificações, M falhas" e marca o código de saída
@@ -71,7 +72,10 @@ async function abrir(o = {}) {
   } catch (e) { limpar(); throw e; }
   let navegador;
   try {
-    navegador = await chromium.launch({ args: ['--no-proxy-server'] });
+    // Sem isto, nesta máquina os campos de data saem em formato americano e nome de arquivo com acento vira "download".
+    const ambiente = { ...process.env, LANGUAGE: 'pt_BR' };
+    if (!/utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || '')) ambiente.LC_ALL = 'C.UTF-8';
+    navegador = await chromium.launch({ args: ['--no-proxy-server', '--lang=pt-BR'], env: ambiente });
     const conhecido = usuario ? USUARIOS.find((u) => u.id === String(usuario)) : null;
     const identidade = usuario ? { 'x-vibe-user-id': String(usuario), 'x-vibe-user-role': o.papel || 'MEMBER', ...(conhecido ? { 'x-vibe-user-name-encoded': encodeURIComponent(conhecido.nome) } : {}) } : null;
     const contexto = await navegador.newContext({ viewport: { width: largura, height: altura }, acceptDownloads: true, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', ...(identidade ? { extraHTTPHeaders: identidade } : {}) });
@@ -99,6 +103,8 @@ async function abrir(o = {}) {
     await pagina.goto(`${t.url}/?${consulta}${rota ? `#${rota}` : ''}`);
     await pronto();
 
+    // Depois de mudar o tamanho da janela, o desenho só fica pronto alguns quadros adiante.
+    const assentar = async () => { await pagina.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))); await pagina.waitForTimeout(60); };
     const n = {
       pagina, erros, pronto, app: t.app, url: t.url, f: t.f, db: t.db,
       // Vai para outra rota (ou refaz a atual) e espera a tela terminar.
@@ -127,23 +133,37 @@ async function abrir(o = {}) {
         await seletor.setFiles({ name: nome, mimeType: tipo, buffer: bytes });
       },
       // Imagem da tela inteira: a casca tem a altura da janela e rola por dentro, então a janela é esticada até caber tudo.
+      // Muda a largura da janela (por exemplo 1070) e espera a tela se rearrumar.
+      async largura(px, alturaPx) {
+        await pagina.setViewportSize({ width: px, height: alturaPx || pagina.viewportSize().height });
+        await assentar();
+      },
+      // Imagem da tela inteira: a casca tem a altura da janela e rola por dentro, então a janela é esticada até caber tudo.
+      // Bloco que rola por conta própria (tabela alta, quadro, conversa) aparece como a pessoa vê: com a rolagem dele.
       async imagem(caminho) {
-        const sobra = await pagina.evaluate(() => {
-          // Qualquer área que role por dentro (tela, menu, corpo de modal): a maior sobra manda.
-          let maior = Math.max(0, document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight);
-          for (const el of document.querySelectorAll('body *')) {
-            if (el.scrollHeight - el.clientHeight < 2) continue;
-            const rolagem = getComputedStyle(el).overflowY;
-            if (rolagem === 'auto' || rolagem === 'scroll') maior = Math.max(maior, el.scrollHeight - el.clientHeight);
-          }
-          return maior;
-        });
         const janela = pagina.viewportSize();
-        if (sobra) await pagina.setViewportSize({ width: janela.width, height: Math.min(janela.height + sobra + 8, 16000) });
-        await pagina.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+        await assentar();
+        for (let volta = 0; volta < 5; volta += 1) {
+          const sobra = await pagina.evaluate(() => {
+            const falta = (el) => (el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0);
+            let maior = Math.max(falta(document.scrollingElement), falta(document.querySelector('main#tela')));
+            const modal = document.querySelector('dialog[open], [role="dialog"]');
+            if (modal) for (const el of [modal, ...modal.querySelectorAll('*')]) {
+              const rolagem = getComputedStyle(el).overflowY;
+              if (rolagem === 'auto' || rolagem === 'scroll') maior = Math.max(maior, falta(el));
+            }
+            return maior;
+          });
+          if (sobra < 2) break;
+          const atual = pagina.viewportSize();
+          if (atual.height >= 16000) break;
+          await pagina.setViewportSize({ width: atual.width, height: Math.min(atual.height + sobra + (volta ? 0 : 8), 16000) });
+          await assentar();
+        }
         fs.mkdirSync(path.dirname(caminho), { recursive: true });
         await pagina.screenshot({ path: caminho });
-        if (sobra) await pagina.setViewportSize(janela);
+        const depois = pagina.viewportSize();
+        if (depois.height !== janela.height) { await pagina.setViewportSize(janela); await assentar(); }
         return caminho;
       },
       async fechar() { await navegador.close().catch(() => {}); await t.fechar(); limpar(); },
@@ -163,7 +183,11 @@ function conferidor() {
   const falhas = [];
   return {
     ok(condicao, descricao) { total += 1; if (!condicao) { falhas.push(descricao); console.log(`FALHA: ${descricao}`); } return Boolean(condicao); },
-    igual(obtido, esperado, descricao) { return this.ok(obtido === esperado, `${descricao} (esperado ${JSON.stringify(esperado)}, veio ${JSON.stringify(obtido)})`); },
+    // Texto, número e booleano por identidade; lista e objeto pelo conteúdo.
+    igual(obtido, esperado, descricao) {
+      const mesmo = obtido === esperado || (obtido !== null && esperado !== null && typeof obtido === 'object' && typeof esperado === 'object' && JSON.stringify(obtido) === JSON.stringify(esperado));
+      return this.ok(mesmo, `${descricao} (esperado ${JSON.stringify(esperado)}, veio ${JSON.stringify(obtido)})`);
+    },
     get falhas() { return falhas.slice(); },
     fim() { console.log(`${total} verificações, ${falhas.length} falhas`); if (falhas.length) process.exitCode = 1; return falhas.length; },
   };

@@ -29,7 +29,7 @@ dexsata/
     banco.js               SQLite do app: esquema completo (seção 6) e ajudantes
     bitrix.js              cliente genérico do Bitrix24 por webhook (seção 3)
     bitrix-falso.js        Bitrix24 de mentira, no nível dos métodos REST (testes e modo de exemplo)
-    dominio.js             junta os três arquivos abaixo; é o que os módulos importam (seção 5)
+    dominio.js             junta os quatro arquivos (base, servicos, casos, operacoes) abaixo; é o que os módulos importam (seção 5)
     dominio/base.js        ajudantes puros (formatos do Bitrix24, validação de arquivo, constantes)
     dominio/servicos.js    prazos, histórico, tempo, arquivos do caso, acervo, parâmetros
     dominio/casos.js       mapeadores, contexto de nomes, lista de casos com `proprios`, transições de etapa
@@ -182,8 +182,8 @@ Cada ação só vale a partir das etapas de origem; fora delas → Erro 409. Sem
 Funil Indicações:
 | ação | de | para | quem | grava |
 |---|---|---|---|---|
-| `anuencia-sim` | Aguardando anuência do cliente | tese com orçamento → Aguardando precificação; senão → Aguardando distribuição | diretor, coord_adm, coord_tecnico | ANURESP=SIM, ANUEM; `dados.como` (texto ≥ 10) vai para o histórico |
-| `anuencia-nao` | Aguardando anuência do cliente | Cliente respondeu NÃO | idem | ANURESP=NÃO, ANUEM; comentário para a parceira |
+| `anuencia-sim` | Aguardando anuência do cliente; Cliente respondeu NÃO (o cliente esclareceu e concordou) | tese com orçamento → Aguardando precificação; senão → Aguardando distribuição | diretor, coord_adm, coord_tecnico | ANURESP=SIM, ANUEM; `dados.como` (texto ≥ 10) vai para o histórico |
+| `anuencia-nao` | Aguardando anuência do cliente | Cliente respondeu NÃO | idem | ANURESP=NÃO, ANUEM; comentário para a parceira. Como na página 24 do layout, o NÃO não encerra: o pedido fica pendente nessa etapa até o cliente esclarecer (aí vale `anuencia-sim`) ou a parceira pedir o cancelamento; as telas de anuência listam esses pedidos como "Cliente respondeu NÃO · aguardando esclarecimento" |
 | `precificar` | Aguardando precificação | Orçamento para aprovar | diretor, coord_tecnico | ORCVALOR (`dados.valor` > 0), ORCSIT=Enviado, ORCEM; comentário para a parceira |
 | `distribuir` | Aguardando distribuição | Com o advogado · conferência | diretor, coord_tecnico | ADVOGADO=`dados.advogadoId`, ASSIGNED_BY_ID, DISTEM |
 | `aceitar-pasta` | Com o advogado · conferência | Aprovada · em elaboração | advogado do caso, coord_tecnico, diretor | ACEITEEM, LIMPROT = hoje + `dias_protocolo` úteis; cria prazo "Petição inicial" (defesa: "Contestação", fatal = PRZDEFESA) |
@@ -531,4 +531,17 @@ Cliente do Bitrix24 (conferido contra o portal real)
 - `bx.apagarArquivo` manda para a lixeira do Drive. Tarefa com prazo só de dia vale até as 18h de Brasília; `concluirTarefa` é idempotente.
 - Bitrix de mentira: `f.falhar(metodoOuRegex, vezes, tipo)` com tipo `'erro' | 'limite' | '503' | 'rede' | 'lento'`; `f.etapa(funil, nome)`, `f.lista(campo, nome)`, `f.usuarios`. Quando ele responde um erro `FALSO_*`, o pedido é um que o Bitrix24 real trataria errado em silêncio: conserte quem chamou.
 - Operação: o fuso do usuário dono do webhook tem de continuar em Brasília (os filtros por data e hora são lidos no fuso dele).
+
+### Como ficaram o domínio e os dados de exemplo (para quem escreve módulo de tela)
+
+- `crm/dominio.js` junta quatro arquivos: `base`, `servicos`, `casos` e `operacoes`. O formato de cada objeto mapeado (caso, diligência, publicação, chamado, fatura, despesa) está documentado no topo de `crm/dominio/casos.js`; o de cada serviço, no topo de `servicos.js` e de `operacoes.js`. Leia os cabeçalhos e as funções que for chamar — não é preciso ler os arquivos inteiros.
+- Antes de `D.transicao`, confira o acesso ao módulo com `D.casoPorId(ctx, id, { modulo })` (transicao só confere a tabela de transições e o dono). `D.transicao` devolve `{ etapa, avisos? }`: mostre `avisos` a quem fez a ação. Use `D.acoesPossiveis(ctx, casoMapeado)` para decidir os botões (também existem `D.TRANSICOES` e `D.COM_ORCAMENTO`). Em `D.contexto`, passe juntos os registros e os casos a que eles se referem.
+- `D.prazos.listar(ctx, filtros)`: só as chaves `advogadoId`, `status` (um nome ou lista), `de`, `ate`, `casoId` — chave desconhecida é erro 500; nunca repasse `ctx.q` inteiro. Cada prazo sai com `situacao` e `diasUteis`. São síncronas: `prazos.listar`, `prazos.obter`, `tempo.registrar`, `tempo.indice`, `param`, `definirParam`; as demais são assíncronas.
+- `D.casos(ctx, { funil, filtro, modulo, max })`: filtro com LOGIC, grupo aninhado ou chave fora do padrão é erro de programação (500). `D.casoPorId(ctx, id, { modulo, funil })` devolve 404 para o que não é do usuário.
+- `D.arquivos.enviar` já registra "Documento anexado" no histórico e audita. `D.arquivos.*` não conferem permissão: recebem o negócio já conferido por quem chama.
+- `D.historico.doCaso` devolve, além dos seis campos, `prazoId` e `paraParceira`. `D.tempo.indice` exige `desempenho: ver` (advogado recebe 403) e traz também `real`, `reagendadosPct` e `minIndireto`.
+- Evento gravado junto com uma data do negócio: use o tipo do marco, para o histórico mostrar o fato uma vez só — MSG1EM, ANUEM, CONTENVEM, CONTASSEM = `cliente`; ENVEM, ORCEM = `parceira`; DISTEM = `coordenador` (Indicações) ou `documento` (Trabalhista); ACEITEEM = `documento`; PROTEM, FASEEM = `processo`; CAPTEM = `sistema`.
+- Caso sem empresa parceira (cadastro manual): `anuencia-nao` e `reprovar` não geram mensagem; `devolver-pasta` e `precificar` devolvem um aviso, porque dessas etapas só a parceira tira o caso, pelo Portal.
+- Dados de exemplo: o elenco e os casos-vitrine estão no bloco de comentário do topo de `crm/demo.js` (leia só esse bloco: o arquivo tem 166 KB) e `Demo.VITRINE` traz os ids. São 384 negócios nos 7 funis (toda etapa com 2 ou mais), 129 clientes, 6 parceiras, 119 prazos, 19 follow-ups, 103 faturas, 98 despesas, acervo com 24 jurisprudências e 21 modelos. A tabela `providencias` nasce vazia. As extensões (`crm/demo/<m>.js`) juntas não podem levar a criação a mais de meio segundo.
+- Módulo pronto e revisado, para servir de referência de estilo e de estrutura: `crm/modulos/ia.js`, `crm/public/telas/ia.js`, `crm/testes/ia.test.js`, `crm/testes/ia.navegador.js` e `crm/demo/ia.js`.
 

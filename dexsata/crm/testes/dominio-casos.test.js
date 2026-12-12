@@ -32,7 +32,7 @@ const TEC = [ADV, 'coord_tecnico', 'diretor'], GES = ['diretor', 'coord_tecnico'
 const ATIVAS = ['Protocolada · processo ativo', 'Em defesa · processo ativo'];
 const CONTRATO = {
   'Indicações': {
-    'anuencia-sim': { de: ['Aguardando anuência do cliente'], quem: ANU },
+    'anuencia-sim': { de: ['Aguardando anuência do cliente', 'Cliente respondeu NÃO'], quem: ANU },
     'anuencia-nao': { de: ['Aguardando anuência do cliente'], quem: ANU },
     precificar: { de: ['Aguardando precificação'], quem: GES },
     distribuir: { de: ['Aguardando distribuição'], quem: GES },

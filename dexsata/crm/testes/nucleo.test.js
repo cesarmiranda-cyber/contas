@@ -11,8 +11,17 @@ const net = require('node:net');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 const Banco = require('../banco');
-const { criarApp, Erro, VERSAO } = require('../server');
-const { montar, USUARIOS } = require('./apoio');
+const Servidor = require('../server');
+const Apoio = require('./apoio');
+const { Erro, VERSAO } = Servidor;
+const { USUARIOS } = Apoio;
+
+// Os testes do núcleo não dependem dos módulos de verdade (crm/modulos): sem `pastas.modulos` no próprio teste, nenhum é carregado.
+// (Com os módulos reais na árvore, as contagens de rota mudariam e um modulosExtras chamado "prazos" bateria com o arquivo real.)
+const SEM_MODULOS = path.join(__dirname, 'nenhum-modulo');
+const isolado = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { ...o, pastas: { modulos: SEM_MODULOS, ...(o.pastas || {}) } } : o);
+const criarApp = (o, ...resto) => Servidor.criarApp(isolado(o), ...resto);
+const montar = (o, ...resto) => Apoio.montar(isolado(o), ...resto);
 
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
   + 'frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com';
