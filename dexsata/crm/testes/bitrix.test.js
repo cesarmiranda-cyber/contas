@@ -379,6 +379,11 @@ describe('negócios', () => {
     assert.equal((await f.bx.negocios('Indicações', { STAGE_ID: await f.bx.etapa('Indicações', 'Rascunho'), [dx('ADVOGADO')]: '907' })).length, 60);
     assert.deepEqual((await f.bx.negocios('Indicações', { [dx('ADVOGADO')]: '905' }, { ordem: { TITLE: 'ASC' } })).map((d) => d.TITLE).slice(0, 3), ['Caso 001', 'Caso 002', 'Caso 003']);
     assert.equal((await f.bx.negocios('Indicações', {}, { max: 7 })).length, 7);
+    // corte que o chamador quer (sonda "existe algum?") não vai para o registro; o corte comum continua avisando
+    const calado = await comLog(() => f.bx.negocios('Indicações', {}, { max: 1, quieto: true }));
+    assert.equal(calado.valor.length, 1);
+    assert.equal(calado.linhas.length, 0, 'quieto: sem aviso de corte');
+    assert.match((await comLog(() => f.bx.negocios('Indicações', {}, { max: 1 }))).linhas.join('\n'), /passou de 1 itens/);
     // o funil pedido manda: filtro nenhum leva a outro funil
     assert.equal((await f.bx.negocios('Trabalhista', { CATEGORY_ID: IDS.funis['Indicações'] })).length, 5);
     assert.equal((await f.bx.negocios('Chamados')).length, 0);

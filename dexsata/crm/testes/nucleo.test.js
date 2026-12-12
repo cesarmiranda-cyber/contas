@@ -2174,7 +2174,7 @@ test('/api/eu: vazio — nenhum negócio em Indicações nem em Trabalhista; con
   const a = await subir(t, { bitrix: bx, relogio });
   const vazio = async (o) => { const r = await a.get('/api/eu', o); assert.equal(r.status, 200); return r.corpo.vazio; };
   assert.equal(await vazio(), true);
-  assert.deepEqual(consultasDeCasos(bx), [['negocios', 'Indicações', {}, { max: 1 }], ['negocios', 'Trabalhista', {}, { max: 1 }]], 'pergunta barata: um negócio de cada funil');
+  assert.deepEqual(consultasDeCasos(bx), [['negocios', 'Indicações', {}, { max: 1, quieto: true }], ['negocios', 'Trabalhista', {}, { max: 1, quieto: true }]], 'pergunta barata: um negócio de cada funil');
   assert.equal(await vazio({ usuario: 905 }), true);
   // Chegou o primeiro caso: por até 5 minutos a conta guardada ainda vale.
   bx.casos['Indicações'] = [{ id: 1 }];

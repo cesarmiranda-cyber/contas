@@ -431,7 +431,7 @@ function criarApp(opcoes = {}) {
   }, 60000);
   const sondaVazio = sonda('Bitrix24 sem resposta (contagem de casos)', async () => {
     if (!bx || typeof bx.negocios !== 'function') return false;
-    for (const funil of ['Indicações', 'Trabalhista']) if ((await bx.negocios(funil, {}, { max: 1 })).length) return false;
+    for (const funil of ['Indicações', 'Trabalhista']) if ((await bx.negocios(funil, {}, { max: 1, quieto: true })).length) return false;
     return true;
   }, 300000);
 

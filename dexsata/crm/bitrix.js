@@ -224,7 +224,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   const exigeId = (v) => { const id = idDe(v); if (!id) throw new Erro(404, SUMIU); return id; };
 
   const chamar = async (metodo, params) => (await pedir(metodo, params)).result;
-  async function todos(metodo, params = {}, max = 3000) {
+  // quieto: o corte em max é o que o chamador quer (uma sonda que só pergunta "existe algum?") e não vai para o registro.
+  async function todos(metodo, params = {}, max = 3000, quieto = false) {
     if (!Number.isInteger(max) || max < 1) throw new Error('todos: max inválido.');
     const itens = []; let inicio = 0;
     for (;;) {
@@ -234,7 +235,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       const proximo = Number(d.next);
       const temMais = d.next != null && proximo > inicio && pagina.length > 0;
       if (itens.length >= max) {
-        if (itens.length > max || temMais) anotar(metodo, `a lista passou de ${max} itens e foi cortada`);
+        if (!quieto && (itens.length > max || temMais)) anotar(metodo, `a lista passou de ${max} itens e foi cortada`);
         return itens.slice(0, max);
       }
       if (!temMais) return itens;
@@ -356,10 +357,10 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
 
   // ---------- negócios ----------
-  async function negocios(funil, filtro = {}, { ordem, max = 3000 } = {}) {
+  async function negocios(funil, filtro = {}, { ordem, max = 3000, quieto = false } = {}) {
     const cat = categoria(funil), seguro = filtroSeguro(filtro, 'negocios', 'negocio');
     if (!seguro) return [];
-    const l = await todos('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: ['*', 'UF_*'], order: ordem || { ID: 'DESC' } }, max);
+    const l = await todos('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: ['*', 'UF_*'], order: ordem || { ID: 'DESC' } }, max, quieto === true);
     return l.filter((d) => Number(d.CATEGORY_ID) === cat);
   }
   // Sem `funil`, vale qualquer um dos 7 funis do projeto — nunca um negócio de fora deles.
