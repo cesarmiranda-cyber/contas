@@ -1601,7 +1601,7 @@ function desenharMenu() {
   const grupos = MENU.map((g) => ({ grupo: g.grupo, itens: g.itens.filter(ve) })).filter((g) => g.itens.length);
   montar(nav, H`<div class="dx-marca">${LOGO}<span class="dx-marca-t"><b>DEXSATA</b><small>CRM INTERNO</small></span></div>
     <label class="dx-mbusca">${icone('busca')}<input type="search" id="dx-mbusca" placeholder="Buscar no menu" aria-label="Buscar no menu" autocomplete="off" spellcheck="false"></label>
-    <div class="dx-mlista">${grupos.map((g) => H`<div class="dx-mgrupo" role="group" aria-label="${g.grupo}"><p class="dx-mgrupo-t">${g.grupo}</p>${g.itens.map((it) => H`<a class="dx-mi" href="${rota(it.rota)}" data-m="${it.rota}" data-dica-lado="direita">${icone(it.icone)}<span class="dx-mi-t">${it.rotulo}</span><span class="dx-selo" data-selo="${it.rota}" hidden></span></a>`)}</div>`)}<p class="dx-mnada" hidden>Nada encontrado no menu.</p></div>
+    <div class="dx-mlista">${grupos.map((g) => H`<div class="dx-mgrupo" role="group" aria-label="${g.grupo}"><p class="dx-mgrupo-t">${g.grupo}</p>${g.itens.map((it) => H`<a class="${telas[it.rota] ? 'dx-mi' : 'dx-mi dx-mi-breve'}" href="${rota(it.rota)}" data-m="${it.rota}" data-dica-lado="direita">${icone(it.icone)}<span class="dx-mi-t">${it.rotulo}</span><span class="dx-selo" data-selo="${it.rota}" hidden></span></a>`)}</div>`)}<p class="dx-mnada" hidden>Nada encontrado no menu.</p></div>
     <div class="dx-mpe">${controlesDoModo()}<div class="dx-eu">${avatar(eu.nome)}<span class="dx-eu-t"><b title="${eu.nome}">${eu.nome}</b><small>${eu.perfilNome || ''}</small></span><button type="button" class="dx-mrec" data-a="dx.menu" data-dica-lado="direita"></button></div></div>`);
   pintarSelos();
   aplicarMenu();
@@ -1807,6 +1807,10 @@ function tela(nome, def) {
 }
 function inicio() {
   const ini = eu && typeof eu.inicio === 'string' ? eu.inicio : '';
+  const haTelas = MENU.some((g) => g.itens.some((it) => telas[it.rota]));
+  const entregue = (nome) => !haTelas || !!telas[nome];
+  if (/^#[a-z]/.test(ini) && entregue(ini.slice(1).split(/[/?]/)[0])) return ini;
+  for (const g of MENU) for (const it of g.itens) if (ve(it) && entregue(it.rota)) return rota(it.rota);
   if (/^#[a-z]/.test(ini)) return ini;
   for (const g of MENU) for (const it of g.itens) if (ve(it)) return rota(it.rota);
   return '#simulacao';
@@ -1827,6 +1831,14 @@ function indisponivel(nome, porPerfil) {
   return cartao({
     titulo: 'Esta tela não está disponível',
     corpo: H`<p>${porPerfil ? 'O seu perfil não tem acesso a' : 'Não existe tela no endereço'} <b>#${nome}</b>${porPerfil ? '. Se precisar dela, fale com a diretoria.' : '. Confira o endereço ou volte ao início.'}</p>${fila(botao({ rotulo: 'Ir para o início', href: inicio(), tipo: 'primario' }))}`,
+  });
+}
+// Item que está no menu de quem entrou, mas cuja tela ainda não veio nesta versão (entrega em etapas).
+function emConstrucao(item) {
+  const prontas = MENU.flatMap((g) => g.itens).filter((it) => telas[it.rota] && ve(it));
+  return cartao({
+    titulo: 'Tela em construção',
+    corpo: H`<p><b>${item.rotulo}</b> faz parte do CRM DEXSATA e entra em uma próxima atualização.</p>${prontas.length ? H`<p class="dx-sub">Já estão prontas: ${prontas.map((it, i) => H`${i ? ' · ' : ''}<a href="${rota(it.rota)}">${it.rotulo}</a>`)}.</p>` : ''}${fila(botao({ rotulo: 'Ir para o início', href: inicio(), tipo: 'primario' }))}`,
   });
 }
 // Depois de refazer a tela o elemento que tinha o foco já é outro: procura o equivalente pelo id, pelo nome do campo ou pela ação.
@@ -1862,7 +1874,7 @@ async function navegar(op) {
   if (!t || (item && !ve(item))) {
     document.title = 'CRM DEXSATA';
     main.classList.remove('dx-recarregando');
-    montar(main, indisponivel(r.nome, !!t));
+    montar(main, !t && item && ve(item) ? emConstrucao(item) : indisponivel(r.nome, !!t));
     main.scrollTop = 0;
     pronto(true);
     return;

@@ -141,6 +141,10 @@ p:last-child { margin-bottom: 0; }
 .dx-mi:hover .dx-ic { opacity: 1; }
 .dx-mi.on .dx-ic { opacity: 1; color: var(--ci); }
 .dx-mi-t { flex: 1; min-width: 0; }
+/* Tela do menu que ainda não veio nesta versão: o item continua lá, apagado, com a etiqueta. */
+.dx-mi-breve { opacity: .62; }
+.dx-mi-breve::after { content: 'em breve'; flex: none; font-size: 10px; line-height: 1; letter-spacing: .04em; text-transform: uppercase; padding: 3px 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .28); color: #c9d4ee; }
+body.dx-menu-recolhido .dx-mi-breve::after { display: none; }
 .dx-selo {
   flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px;
   border-radius: 999px; background: var(--az); color: #fff; font-size: 11px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums;
