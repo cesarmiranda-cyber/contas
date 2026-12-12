@@ -484,9 +484,11 @@ function espelhar(ctx, p, mudanca) {
 }
 // Fecha (ou tira) a tarefa de um prazo que acabou. Tarefa que já não existe não é falha: não há o que fechar.
 function encerrarTarefa(ctx, p, comoFazer, oQue) {
-  if (!p.tarefa_id) return undefined;
+  // a tarefa de agora, não a da leitura: enquanto o comprovante subia, outra alteração pode ter criado a tarefa do prazo
+  const tarefa = (lerPrazo(ctx, p.id) || p).tarefa_id;
+  if (!tarefa) return undefined;
   return complemento(`a tarefa-espelho do prazo ${p.id} não foi ${oQue}`, async () => {
-    try { await comoFazer(p.tarefa_id); } catch (e) { if (!e || e.status !== 404) throw e; }
+    try { await comoFazer(tarefa); } catch (e) { if (!e || e.status !== 404) throw e; }
   });
 }
 

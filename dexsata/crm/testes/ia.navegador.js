@@ -554,6 +554,8 @@ async function calado(fazer) {
 const cores = (n, seletor) => n.pagina.locator(seletor).evaluateAll((l) => l.map((e) => getComputedStyle(e).color));
 const textos = (n, seletor) => n.pagina.locator(seletor).allInnerTexts().then((l) => l.map((t) => t.replace(/\s+/g, ' ').trim()));
 const horasDe = (t) => t.match(/\b\d{2}:\d{2}\b/g) || [];
+// Cabe numa linha só? Compara a altura do elemento com a que ele teria sem poder quebrar.
+const numaLinha = (n, seletor) => n.pagina.locator(seletor).evaluateAll((l) => l.map((e) => { const como = e.getBoundingClientRect().height, antes = e.style.whiteSpace; e.style.whiteSpace = 'nowrap'; const semQuebra = e.getBoundingClientRect().height; e.style.whiteSpace = antes; return como <= semQuebra + 1; }));
 
 // A página 24 bloco a bloco: ordem, rótulos, horários e cores do cartão "O que acontece no CRM" e do cartão do pedido.
 async function fidelidade() {
@@ -562,6 +564,9 @@ async function fidelidade() {
     const p = n.pagina, A = '#ia-sim-a', B = '#ia-sim-b';
     c.igual((await textos(n, 'main#tela .dx-trilha')).join(''), 'IA Caroline / Simulação', '#simulacao (página 24): trilha "IA Caroline / Simulação"');
     c.igual((await textos(n, 'main#tela .dx-cab-sub')).join(''), 'Regra: nada é protocolado sem a anuência expressa do cliente. Sem anuência, a indicação fica Aguardando anuência do cliente.', '#simulacao (página 24): a regra sob o título, com as palavras do documento');
+    c.ok((await numaLinha(n, 'main#tela .dx-cab-sub')).join() === 'true', '#simulacao (página 24): na largura do documento a regra sob o título cabe numa linha só');
+    const notas = await numaLinha(n, '.ia-fone .dx-msg.de-sistema > span');
+    c.ok(notas.length === 3 && notas.every(Boolean), `#simulacao (página 24): os três avisos do CRM dentro dos telefones cabem numa linha, como no documento (veio ${notas.join()})`);
     c.ok(await p.evaluate(() => ['a', 'b'].every((id) => { const f = document.querySelector(`#ia-sim-${id} .ia-fone`).getBoundingClientRect(), l = document.querySelector(`#ia-sim-${id} .ia-sim-lado`).getBoundingClientRect(); return f.right <= l.left && Math.abs(f.top - l.top) < 4 && l.width > f.width; })), '#simulacao (página 24): em cada cenário o telefone fica à esquerda e o cartão do CRM, mais largo, à direita');
     c.ok(await p.evaluate(() => document.querySelector('#ia-sim-a').getBoundingClientRect().bottom <= document.querySelector('#ia-sim-b').getBoundingClientRect().top), '#simulacao (página 24): o cenário A vem antes do cenário B');
 

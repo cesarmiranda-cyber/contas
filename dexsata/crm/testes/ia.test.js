@@ -1139,3 +1139,29 @@ test('simulação em qualquer dia do ano: os dois dias do roteiro são úteis, s
     assert.equal(A.passos[0].texto.slice(0, 13), `SOL-${diaA.slice(0, 4)}-0981`, nome);
   }
 });
+
+test('GET não muda nada: as rotas que gravam só existem como POST — o mesmo pedido por GET, com os dados no endereço, não é atendido e não grava', async (t) => {
+  const a = await cena(t), x = cenaDeAcesso(a);
+  const pelaUrl = [
+    `/api/ia/assumir?id=${x.c}`, `/api/ia/responder?id=${x.c}&texto=Bom+dia%21+J%C3%A1+vou+te+atender.`, `/api/ia/devolver?id=${x.c}`,
+    `/api/ia/msg1-enviada?id=${x.id}&envios=1`, `/api/ia/avisar-parceira?id=${x.id}&texto=Por+favor%2C+falem+com+o+cliente.`,
+    `/api/ia/resposta-cliente?id=${x.id}&resposta=sim&como=Respondeu+1+no+WhatsApp+do+escrit%C3%B3rio.`,
+  ];
+  // Toda rota POST do módulo está na lista: rota nova que grava entra aqui também.
+  assert.deepEqual(pelaUrl.map((u) => `POST ${u.split('?')[0]}`).sort(), ROTAS_POR_PERFIL.map(([rota]) => rota).filter((r) => r.startsWith('POST ')).sort());
+  const antes = foto(a), etapa = etapaDe(a, x.id);
+  for (const caminho of pelaUrl) {
+    for (const usuario of [DIRETOR, COORD_ADM, BEATRIZ]) {
+      const r = await a.get(caminho, { usuario });
+      assert.ok([404, 405].includes(r.status), `GET ${caminho} (${usuario}): veio ${r.status}`);
+    }
+  }
+  assert.equal(foto(a), antes);
+  assert.equal(etapaDe(a, x.id), etapa);
+  assert.deepEqual(comentariosDe(a, x.id), []);
+  // E as três leituras do módulo, feitas por quem pode tudo, com conversa e pedido de verdade na base, não gravam.
+  for (const caminho of [`/api/ia/painel?conversa=${x.c}`, `/api/ia/painel?ia=caroline&estado=aguarda_humano`, `/api/ia/mensagem1?id=${x.id}`, '/api/ia/simulacao']) {
+    assert.equal((await a.get(caminho, { usuario: DIRETOR })).status, 200, caminho);
+    assert.equal(foto(a), antes, caminho);
+  }
+});

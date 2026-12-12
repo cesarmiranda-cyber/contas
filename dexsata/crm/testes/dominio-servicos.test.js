@@ -653,6 +653,16 @@ test('tarefa-espelho: alterações que se cruzam enquanto a tarefa é criada nã
   parte(c.prazo(tres), { advogado_id: '907', data_interna: '2026-12-09', status: 'aberto' });
   c.semAvisos();
 
+  // o prazo ganha a tarefa enquanto o comprovante sobe: quem cumpre fecha a tarefa de agora, não a que leu no começo
+  const cinco = await semTarefa();
+  primeira = S.prazos.cumprir(c.bia, cinco, { arquivo: { nome: 'comprovante.pdf', base64: PDF } });
+  await S.prazos.reagendar(c.coord, cinco, reagendamento);
+  await primeira;
+  parte(c.prazo(cinco), { status: 'cumprido', data_interna: '2026-12-09', protocolo_nome: 'comprovante.pdf' });
+  assert.ok(c.prazo(cinco).tarefa_id, 'a tarefa nasceu no reagendamento');
+  parte(c.f.tarefas.get(c.prazo(cinco).tarefa_id), { deadline: '2026-12-09T18:00:00-03:00', status: '5' });
+  c.semAvisos();
+
   // a tarefa que sobrou e não pôde ser apagada vai para o console.error; o prazo não sente
   const quatro = await semTarefa();
   c.f.falhar('tasks.task.delete');
