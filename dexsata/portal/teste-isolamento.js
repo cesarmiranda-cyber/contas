@@ -268,6 +268,31 @@ test('portal do parceiro', async (t) => {
     assert.equal(r.status, 502); assert.ok(!corpo.includes('segredo interno') && !corpo.includes('INTERNAL'));
     quebrado.servidor.close(); quebrado.db.close();
   });
+  await t.test('publicado, o cookie de sessão leva o prefixo __Host- e um cookie plantado com o nome simples não vale', async () => {
+    // O Portal divide o domínio com outros aplicativos: qualquer um deles consegue gravar no navegador um cookie "dx_sessao" para o domínio inteiro.
+    const seguro = criarApp({ banco: ':memory:', bitrix: Falso.criar().bx, tokenInterno: 'k2', cookieSeguro: true });
+    await new Promise((ok) => seguro.servidor.listen(0, ok));
+    const b3 = `http://127.0.0.1:${seguro.servidor.address().port}`;
+    const post = (c, corpo, h = {}) => fetch(b3 + c, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1', ...h }, body: JSON.stringify(corpo) });
+    const entrar = async (empresaId, email) => {
+      const conv = (await (await post('/interno/parceira', { empresaId, nome: `Admin ${empresaId}`, email }, { Authorization: 'Bearer k2', 'X-Vibe-Caller-Kind': 'external-api' })).json()).convite;
+      assert.equal((await post('/api/convite', { token: conv, senha: 'SenhaForte123' })).status, 200);
+      return (await post('/api/entrar', { email, senha: 'SenhaForte123' })).headers.get('set-cookie');
+    };
+    const eu = async (cookie) => { const r = await fetch(b3 + '/api/eu', { headers: { Cookie: cookie } }); return { status: r.status, email: (await r.json()).email }; };
+    const bruto = await entrar(501, 's@a.test');
+    assert.match(bruto, /^__Host-dx_sessao=[A-Za-z0-9_-]{20,}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/, 'sem Domain, com Secure e Path=/: é o que o prefixo exige');
+    const tokA = bruto.split(';')[0].split('=')[1], tokB = (await entrar(502, 's@b.test')).split(';')[0].split('=')[1];
+    assert.deepEqual(await eu(`__Host-dx_sessao=${tokA}`), { status: 200, email: 's@a.test' });
+    assert.equal((await eu(`dx_sessao=${tokA}`)).status, 401, 'o nome simples não abre sessão nem com um código verdadeiro');
+    // sessão da parceira B plantada com o nome simples, junto com a sessão verdadeira da A, nas duas ordens: vale sempre a verdadeira
+    for (const c of [`dx_sessao=${tokB}; __Host-dx_sessao=${tokA}`, `__Host-dx_sessao=${tokA}; dx_sessao=${tokB}`]) assert.deepEqual(await eu(c), { status: 200, email: 's@a.test' });
+    assert.equal((await eu(`dx_sessao=${tokB}`)).status, 401, 'só o cookie plantado: sem sessão');
+    const sair = await post('/api/sair', {}, { Cookie: `__Host-dx_sessao=${tokA}` });
+    assert.match(sair.headers.get('set-cookie'), /^__Host-dx_sessao=; Path=\/; HttpOnly; SameSite=Strict; Max-Age=0; Secure$/, 'a saída apaga o cookie de mesmo nome');
+    assert.equal((await eu(`__Host-dx_sessao=${tokA}`)).status, 401);
+    seguro.servidor.close(); seguro.db.close();
+  });
   await t.test('parceira suspensa perde o acesso na hora', async () => {
     assert.equal((await chamar('/interno/situacao', { corpo: { empresaId: 502, situacao: 'suspensa' }, interno: true })).status, 200);
     assert.equal((await chamar('/api/casos', { cookie: B })).status, 401);

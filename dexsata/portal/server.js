@@ -8,7 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { soDigitos, docValido } = require('../lib/regras');
 const Bitrix = require('./bitrix');
 
-const VERSAO = '0.2.0';
+const VERSAO = '0.2.1';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -43,6 +43,10 @@ function criarApp(opcoes = {}) {
   const bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK);
   const TOKEN_INTERNO = opcoes.tokenInterno || process.env.DX_INTERNO_TOKEN || '';
   const SEGURO = opcoes.cookieSeguro ?? process.env.DX_DEV !== '1';
+  // O Portal divide o domínio com outros aplicativos (…vibecode.bitrix24.com). Com o prefixo __Host- o navegador só aceita
+  // este cookie se ele vier deste endereço exato: outro endereço do mesmo domínio não consegue plantar uma sessão aqui.
+  const NOME_COOKIE = SEGURO ? '__Host-dx_sessao' : 'dx_sessao';
+  const LER_COOKIE = new RegExp(`(?:^|;\\s*)${NOME_COOKIE}=([A-Za-z0-9_-]{20,})`);
 
   db.exec(`
     PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;
@@ -83,7 +87,7 @@ function criarApp(opcoes = {}) {
 
   // ---------- sessão: a empresa do usuário vem SEMPRE daqui, nunca do navegador ----------
   function sessao(req) {
-    const m = /(?:^|;\s*)dx_sessao=([A-Za-z0-9_-]{20,})/.exec(req.headers.cookie || '');
+    const m = LER_COOKIE.exec(req.headers.cookie || '');
     if (!m) throw new Erro(401, 'Entre com seu e-mail e senha.');
     const s = q(`SELECT s.token, s.expira_em, u.id, u.nome, u.email, u.papel, u.ativo, u.empresa_id AS empresaId, p.nome AS empresa, p.situacao
       FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE s.token = ?`).get(hash(m[1]));
@@ -92,7 +96,7 @@ function criarApp(opcoes = {}) {
     return { id: s.id, nome: s.nome, email: s.email, papel: s.papel, empresaId: s.empresaId, empresa: s.empresa, tokenHash: s.token };
   }
   const exigeAdmin = (u) => { if (u.papel !== 'admin') throw new Erro(403, 'Somente o administrador da sua empresa pode fazer isto.'); };
-  const cookie = (valor, segundos) => `dx_sessao=${valor}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${segundos}${SEGURO ? '; Secure' : ''}`;
+  const cookie = (valor, segundos) => `${NOME_COOKIE}=${valor}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${segundos}${SEGURO ? '; Secure' : ''}`;
 
   // ---------- rotas públicas (sem sessão) ----------
   const publicas = {
