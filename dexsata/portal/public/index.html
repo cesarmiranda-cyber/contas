@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portal do Parceiro · DEXSATA</title>
+<link rel="icon" href="/_gw/icon">
+<style>
+  :root { --marca:#14365c; --azul:#2066b0; --texto:#2b3440; --suave:#6b7685; --borda:#dfe3e8; --fundo:#f4f6f8; --ok:#2e8b3d; --alerta:#b86e14; --erro:#b93a32; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 "Segoe UI","Helvetica Neue",Arial,sans-serif; color:var(--texto); background:var(--fundo); }
+  header { background:var(--marca); color:#fff; padding:14px 20px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:18px; font-weight:600; }
+  header .quem { margin-left:auto; font-size:13px; opacity:.9; text-align:right; }
+  header button { background:none; border:1px solid rgba(255,255,255,.5); color:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; font-size:13px; }
+  nav { background:#fff; border-bottom:1px solid var(--borda); padding:0 12px; display:flex; gap:2px; overflow-x:auto; }
+  nav button { border:0; background:none; padding:12px 14px; font:inherit; color:var(--suave); cursor:pointer; border-bottom:2px solid transparent; white-space:nowrap; }
+  nav button.ativo { color:var(--azul); border-bottom-color:var(--azul); font-weight:600; }
+  main { padding:20px; max-width:1050px; margin:0 auto; }
+  .cartao { background:#fff; border:1px solid var(--borda); border-radius:10px; padding:20px; margin-bottom:16px; }
+  .cartao h2 { margin:0 0 4px; font-size:17px; } .sub { margin:0 0 14px; color:var(--suave); }
+  .entrada { max-width:400px; margin:8vh auto 0; }
+  label { display:block; font-size:13px; font-weight:600; margin:12px 0 4px; }
+  input, select, textarea { width:100%; font:inherit; padding:9px 11px; border:1px solid var(--borda); border-radius:7px; background:#fff; color:var(--texto); }
+  textarea { min-height:110px; resize:vertical; }
+  label.caixa { display:flex; gap:8px; align-items:flex-start; font-weight:400; font-size:14px; } label.caixa input { width:auto; margin-top:4px; }
+  button.acao { font:inherit; padding:9px 16px; border-radius:7px; border:1px solid var(--azul); background:var(--azul); color:#fff; cursor:pointer; }
+  button.acao.sec { background:#fff; color:var(--azul); } button.acao:disabled { opacity:.5; }
+  .linha { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:16px; }
+  .dupla { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 16px; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--borda); vertical-align:top; }
+  th { font-size:12px; color:var(--suave); text-transform:uppercase; letter-spacing:.03em; } tr.clique { cursor:pointer; } tr.clique:hover td { background:#f7fafd; }
+  .rolagem { overflow-x:auto; }
+  .selo { display:inline-block; padding:2px 9px; border-radius:11px; font-size:12px; font-weight:600; background:#e8f1fb; color:var(--azul); }
+  .selo.G { background:#e3f3e5; color:var(--ok); } .selo.P { background:#f1f2f4; color:var(--suave); } .selo.u { background:#fbe9e7; color:var(--erro); }
+  .aviso { padding:10px 12px; border-radius:7px; background:#fbe9e7; color:#8f2a23; margin:12px 0; } .aviso.ok { background:#e3f3e5; color:#1f6a2b; }
+  .vazio { color:var(--suave); } .grade { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; } .dado b { display:block; font-size:12px; color:var(--suave); }
+  .numeros { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; } .numeros div { background:#f7f9fb; border-radius:8px; padding:14px; } .numeros strong { display:block; font-size:26px; }
+  code.link { display:block; padding:10px; background:#f7f9fb; border:1px dashed var(--borda); border-radius:7px; word-break:break-all; margin-top:8px; }
+</style>
+</head>
+<body>
+<header><h1>Portal do Parceiro · DEXSATA</h1><div class="quem" id="quem"></div></header>
+<nav id="menu" hidden></nav>
+<main id="tela"></main>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs, ...filhos) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v); }
+  for (const f of filhos.flat()) if (f != null && f !== false) e.append(f.nodeType ? f : document.createTextNode(String(f)));
+  return e;
+};
+async function api(caminho, corpo) {
+  const r = await fetch(caminho, corpo ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify(corpo) } : {});
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && eu) { eu = null; entrada(); }
+  if (!r.ok) throw new Error(d.erro || 'Não foi possível concluir.');
+  return d;
+}
+const data = (v) => v ? new Date(v).toLocaleDateString('pt-BR') : '—';
+const dinheiro = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const cartao = (titulo, sub, ...f) => el('div', { class: 'cartao' }, el('h2', {}, titulo), sub && el('p', { class: 'sub' }, sub), ...f);
+const campo = (rotulo, entrada) => el('div', {}, el('label', {}, rotulo), entrada);
+const dado = (r, v) => v ? el('div', { class: 'dado' }, el('b', {}, r), v) : null;
+const erro = (e) => el('div', { class: 'aviso' }, e.message || String(e));
+const TERMOS = {
+  cliente_ciente: 'O cliente foi informado e concorda com a indicação à DEXSATA e com o contato pelo WhatsApp informado.',
+  documentos_verdadeiros: 'As informações e os documentos enviados são verdadeiros e foram fornecidos pelo próprio cliente.',
+  lgpd: 'O cliente autorizou o tratamento dos seus dados pessoais para a análise e a condução do caso (LGPD).',
+  honorarios: 'O cliente conhece as condições de contratação e de honorários aplicáveis ao caso.',
+};
+let eu = null;
+
+function entrada() {
+  $('#menu').hidden = true; $('#quem').replaceChildren();
+  const email = el('input', { type: 'email', autocomplete: 'username' }), senha = el('input', { type: 'password', autocomplete: 'current-password' }), msg = el('div', {});
+  const entrar = async (ev) => { ev.preventDefault(); msg.replaceChildren(); try { await api('/api/entrar', { email: email.value, senha: senha.value }); iniciar(); } catch (e) { msg.replaceChildren(erro(e)); } };
+  $('#tela').replaceChildren(el('form', { class: 'cartao entrada', onsubmit: entrar }, el('h2', {}, 'Entrar'), el('p', { class: 'sub' }, 'Acesso exclusivo para empresas parceiras.'),
+    campo('E-mail', email), campo('Senha', senha), msg, el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Entrar')),
+    el('p', { class: 'sub', style: 'margin-top:16px' }, 'Esqueceu a senha? Peça um novo link ao administrador da sua empresa.')));
+}
+
+async function convite(token) {
+  const t = $('#tela'), msg = el('div', {});
+  try {
+    const c = await api('/api/convite', { token });
+    const s1 = el('input', { type: 'password', autocomplete: 'new-password' }), s2 = el('input', { type: 'password', autocomplete: 'new-password' });
+    const salvar = async (ev) => { ev.preventDefault(); msg.replaceChildren();
+      if (s1.value !== s2.value) return msg.replaceChildren(erro(new Error('As senhas não são iguais.')));
+      try { await api('/api/convite', { token, senha: s1.value }); history.replaceState(null, '', '/'); entrada(); $('#tela').prepend(el('div', { class: 'aviso ok entrada', style: 'margin-bottom:-6vh' }, 'Senha criada. Entre com seu e-mail.')); } catch (e) { msg.replaceChildren(erro(e)); } };
+    t.replaceChildren(el('form', { class: 'cartao entrada', onsubmit: salvar }, el('h2', {}, `Olá, ${c.nome}`), el('p', { class: 'sub' }, 'Crie sua senha de acesso: pelo menos 10 caracteres, com letras e números.'),
+      campo('Nova senha', s1), campo('Repita a senha', s2), msg, el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Criar senha'))));
+  } catch (e) { t.replaceChildren(el('div', { class: 'cartao entrada' }, el('h2', {}, 'Link inválido'), erro(e))); }
+}
+
+const telas = {
+  inicio: { nome: 'Início', async abrir(t) {
+    const l = await api('/api/indicacoes');
+    const n = (f) => l.filter(f).length;
+    t.append(cartao(eu.empresa, `Olá, ${eu.nome}.`, el('div', { class: 'numeros' },
+      el('div', {}, el('strong', {}, n((i) => i.etapa === 'Rascunho')), 'Rascunhos a enviar'),
+      el('div', {}, el('strong', {}, n((i) => i.etapaTipo === 'A' && i.etapa !== 'Rascunho')), 'Em andamento'),
+      el('div', {}, el('strong', {}, n((i) => i.etapa === 'Devolvida · complementar documentos' || i.etapa === 'Orçamento para aprovar')), 'Aguardando você'),
+      el('div', {}, el('strong', {}, n((i) => i.etapaTipo === 'G')), 'Encerradas com êxito')),
+      el('div', { class: 'linha' }, el('button', { class: 'acao', onclick: () => abrir('nova') }, 'Nova indicação'))));
+  } },
+
+  indicacoes: { nome: 'Indicações', async abrir(t) {
+    const l = await api('/api/indicacoes');
+    t.append(cartao('Indicações da sua empresa', null, l.length ? el('div', { class: 'rolagem' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Número'), el('th', {}, 'Cliente e tese'), el('th', {}, 'Situação'), el('th', {}, 'Criada em'))),
+      el('tbody', {}, l.map((i) => el('tr', { class: 'clique', onclick: () => abrir('detalhe', i.id) }, el('td', {}, i.numero), el('td', {}, i.titulo, i.urgente ? el('span', { class: 'selo u', style: 'margin-left:8px' }, 'Urgente') : null),
+        el('td', {}, el('span', { class: `selo ${i.etapaTipo}` }, i.etapa)), el('td', {}, data(i.criadoEm))))))) : el('p', { class: 'vazio' }, 'Nenhuma indicação ainda.'),
+      el('div', { class: 'linha' }, el('button', { class: 'acao', onclick: () => abrir('nova') }, 'Nova indicação'))));
+  } },
+
+  detalhe: { oculto: true, async abrir(t, id) {
+    const i = await api(`/api/indicacao?id=${encodeURIComponent(id)}`);
+    const c = cartao(`${i.numero} · ${i.titulo}`, null, el('div', { class: 'grade' }, dado('Situação', el('span', { class: `selo ${i.etapaTipo}` }, i.etapa)), dado('Cliente', i.cliente && i.cliente.nome), dado('CPF', i.cliente && i.cliente.cpf),
+      dado('Tese', i.tese), dado('Procedimento', i.procedimento), dado('Criada em', data(i.criadoEm)), dado('Enviada em', i.enviadoEm && data(i.enviadoEm)), dado('Nº do processo', i.processo), dado('Fase do processo', [i.fase, i.faseDetalhe].filter(Boolean).join(' · '))),
+      i.resumo ? el('div', { style: 'margin-top:14px' }, el('b', {}, 'Resumo do caso'), el('p', { style: 'white-space:pre-wrap;margin:4px 0 0' }, i.resumo)) : null);
+    t.append(c);
+    if (i.etapa === 'Rascunho') {
+      const caixas = Object.entries(TERMOS).map(([k, texto]) => ({ k, e: el('input', { type: 'checkbox' }), texto }));
+      const msg = el('div', {});
+      t.append(cartao('Enviar para a DEXSATA', 'Confirme os quatro termos de conformidade. O aceite fica registrado com data, hora e usuário.',
+        caixas.map((x) => el('label', { class: 'caixa' }, x.e, x.texto)), msg,
+        el('div', { class: 'linha' }, el('button', { class: 'acao', onclick: async () => { try { await api('/api/indicacao/enviar', { id: i.id, aceites: caixas.filter((x) => x.e.checked).map((x) => x.k) }); abrir('detalhe', i.id); } catch (e) { msg.replaceChildren(erro(e)); } } }, 'Enviar indicação'))));
+    }
+    t.append(el('div', {}, el('button', { class: 'acao sec', onclick: () => abrir('indicacoes') }, 'Voltar')));
+  } },
+
+  nova: { nome: 'Nova indicação', async abrir(t) {
+    const op = await api('/api/opcoes');
+    const nome = el('input', { maxlength: 120 }), cpf = el('input', { inputmode: 'numeric', maxlength: 14 }), tel = el('input', { inputmode: 'tel', maxlength: 16, placeholder: '(00) 00000-0000' });
+    const tese = el('select', {}, el('option', { value: '' }, 'Escolha…'), op.teses.map((x) => el('option', {}, x)));
+    const proc = el('select', {}, el('option', { value: '' }, 'Escolha…'), op.procedimentos.map((x) => el('option', {}, x)));
+    const cProc = campo('Procedimento', proc); cProc.hidden = true;
+    tese.addEventListener('change', () => { cProc.hidden = !op.comProcedimento.includes(tese.value); });
+    const resumo = el('textarea', { maxlength: 4000 }), urgente = el('input', { type: 'checkbox' }), msg = el('div', {});
+    const salvar = async (ev) => { ev.preventDefault(); msg.replaceChildren();
+      try { const r = await api('/api/indicacoes', { nome: nome.value, cpf: cpf.value, telefone: tel.value, tese: tese.value, procedimento: proc.value, resumo: resumo.value, urgente: urgente.checked }); abrir('detalhe', r.id); } catch (e) { msg.replaceChildren(erro(e)); } };
+    t.append(el('form', { class: 'cartao', onsubmit: salvar }, el('h2', {}, 'Nova indicação'), el('p', { class: 'sub' }, 'A indicação é salva como rascunho. Depois você confere e envia.'),
+      el('div', { class: 'dupla' }, campo('Nome completo do cliente', nome), campo('CPF do cliente', cpf), campo('WhatsApp do cliente', tel), campo('Tese', tese), cProc),
+      campo('Resumo do caso', resumo), el('label', { class: 'caixa', style: 'margin-top:12px' }, urgente, 'Caso urgente'), msg,
+      el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Salvar rascunho'))));
+  } },
+
+  faturas: { nome: 'Faturas', async abrir(t) {
+    const l = await api('/api/faturas');
+    t.append(cartao('Faturas da sua empresa', null, l.length ? el('div', { class: 'rolagem' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Fatura'), el('th', {}, 'Tipo'), el('th', {}, 'Vencimento'), el('th', {}, 'Valor'), el('th', {}, 'Situação'), el('th', {}, ''))),
+      el('tbody', {}, l.map((f) => el('tr', {}, el('td', {}, f.titulo), el('td', {}, [f.tipoFatura, f.competencia].filter(Boolean).join(' · ')), el('td', {}, data(f.vencimento)), el('td', {}, dinheiro(f.valor)),
+        el('td', {}, el('span', { class: `selo ${f.etapaTipo}` }, f.etapa)), el('td', {}, /^https:\/\//.test(f.boleto) && f.etapaTipo === 'A' ? el('a', { href: f.boleto, target: '_blank', rel: 'noopener noreferrer' }, 'Pagar') : '')))))) : el('p', { class: 'vazio' }, 'Nenhuma fatura.')));
+  } },
+
+  equipe: { nome: 'Equipe', admin: true, async abrir(t) {
+    const l = await api('/api/equipe');
+    const nome = el('input', {}), email = el('input', { type: 'email' }), adm = el('input', { type: 'checkbox' }), msg = el('div', {});
+    const link = (token) => el('div', { class: 'aviso ok' }, 'Envie este link à pessoa para ela criar a senha (vale 72 horas):', el('code', { class: 'link' }, `${location.origin}/#convite=${token}`));
+    const criar = async (ev) => { ev.preventDefault(); try { const r = await api('/api/equipe', { nome: nome.value, email: email.value, admin: adm.checked }); await abrir('equipe'); $('#tela').prepend(link(r.convite)); } catch (e) { msg.replaceChildren(erro(e)); } };
+    const agir = async (id, acao) => { try { const r = await api('/api/equipe/situacao', { id, acao }); await abrir('equipe'); if (r.convite) $('#tela').prepend(link(r.convite)); } catch (e) { alert(e.message); } };
+    t.append(el('form', { class: 'cartao', onsubmit: criar }, el('h2', {}, 'Novo usuário'), el('p', { class: 'sub' }, 'Os usuários criados aqui veem somente os dados da sua empresa.'),
+      el('div', { class: 'dupla' }, campo('Nome completo', nome), campo('E-mail', email)), el('label', { class: 'caixa', style: 'margin-top:12px' }, adm, 'Também é administrador (pode criar e bloquear usuários)'), msg,
+      el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Criar usuário'))));
+    t.append(cartao('Usuários da sua empresa', null, el('div', { class: 'rolagem' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Nome'), el('th', {}, 'E-mail'), el('th', {}, 'Papel'), el('th', {}, 'Situação'), el('th', {}, ''))),
+      el('tbody', {}, l.map((u) => el('tr', {}, el('td', {}, u.nome), el('td', {}, u.email), el('td', {}, u.papel === 'admin' ? 'Administrador' : 'Usuário'),
+        el('td', {}, el('span', { class: `selo ${u.ativo ? (u.comSenha ? 'G' : '') : 'P'}` }, !u.ativo ? 'Bloqueado' : u.comSenha ? 'Ativo' : 'Aguardando senha')),
+        el('td', {}, el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, el('button', { class: 'acao sec', onclick: () => agir(u.id, 'novo-link') }, 'Novo link de senha'),
+          u.email === eu.email ? null : el('button', { class: 'acao sec', onclick: () => agir(u.id, u.ativo ? 'bloquear' : 'reativar') }, u.ativo ? 'Bloquear' : 'Reativar'))))))))));
+  } },
+
+  conta: { nome: 'Minha conta', async abrir(t) {
+    const a = el('input', { type: 'password', autocomplete: 'current-password' }), n = el('input', { type: 'password', autocomplete: 'new-password' }), msg = el('div', {});
+    const trocar = async (ev) => { ev.preventDefault(); try { await api('/api/senha', { atual: a.value, nova: n.value }); a.value = n.value = ''; msg.replaceChildren(el('div', { class: 'aviso ok' }, 'Senha alterada.')); } catch (e) { msg.replaceChildren(erro(e)); } };
+    t.append(el('form', { class: 'cartao', style: 'max-width:460px', onsubmit: trocar }, el('h2', {}, 'Trocar senha'), el('p', { class: 'sub' }, `${eu.nome} · ${eu.email}`), campo('Senha atual', a), campo('Nova senha', n), msg, el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Trocar senha'))));
+  } },
+};
+
+async function abrir(id, arg) {
+  for (const b of $('#menu').children) b.classList.toggle('ativo', b.dataset.id === (id === 'detalhe' ? 'indicacoes' : id));
+  const t = $('#tela'); t.replaceChildren(el('p', { class: 'vazio' }, 'Carregando…'));
+  const novo = document.createDocumentFragment();
+  try { await telas[id].abrir(novo, arg); t.replaceChildren(novo); } catch (e) { if (eu) t.replaceChildren(erro(e)); }
+}
+
+async function iniciar() {
+  const m = /^#convite=([A-Za-z0-9_-]{20,})$/.exec(location.hash);
+  if (m) return convite(m[1]);
+  try { eu = await (await fetch('/api/eu')).json(); if (!eu || eu.erro) throw 0; } catch { eu = null; return entrada(); }
+  $('#quem').replaceChildren(el('div', {}, `${eu.nome} · ${eu.empresa}`), el('button', { style: 'margin-top:4px', onclick: async () => { try { await api('/api/sair', {}); } catch {} eu = null; entrada(); } }, 'Sair'));
+  const menu = $('#menu'); menu.hidden = false; menu.replaceChildren();
+  for (const [id, tela] of Object.entries(telas)) { if (tela.oculto || (tela.admin && !eu.admin)) continue; menu.append(el('button', { 'data-id': id, onclick: () => abrir(id) }, tela.nome)); }
+  abrir('inicio');
+}
+iniciar();
+</script>
+</body>
+</html>
