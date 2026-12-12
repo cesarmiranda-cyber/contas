@@ -614,6 +614,55 @@ test('prazos.cumprir: o prazo que muda durante o envio do comprovante não é cu
   assert.equal(c.prazo(quatro.id).status, 'cancelado');
 });
 
+test('tarefa-espelho: alterações que se cruzam enquanto a tarefa é criada não deixam tarefa sobrando nem desatualizada', async (t) => {
+  const c = await cena(t);
+  const reagendamento = { data: '2026-12-09', motivo: 'Aguardando documento do cliente' };
+  // prazo que nasceu sem tarefa (o Bitrix24 falhou na criação): a próxima alteração cria a tarefa dele
+  const semTarefa = async () => {
+    c.f.falhar('tasks.task.add');
+    const p = await c.novoPrazo();
+    assert.equal(c.prazo(p.id).tarefa_id, null);
+    c.limparAvisos();
+    return p.id;
+  };
+
+  // o prazo é cancelado enquanto o reagendamento cria a tarefa: ela sai do Bitrix24
+  const um = await semTarefa();
+  let primeira = S.prazos.reagendar(c.bia, um, reagendamento);
+  await S.prazos.cancelar(c.coord, um, 'Processo extinto por acordo');
+  await primeira;
+  parte(c.prazo(um), { status: 'cancelado', data_interna: '2026-12-09', tarefa_id: null });
+  assert.equal(c.chamadas('tasks.task.delete'), 1);
+  assert.equal(c.f.tarefas.size, 0, 'não fica tarefa de prazo cancelado');
+  c.semAvisos();
+
+  // duas alterações criam a tarefa ao mesmo tempo: fica uma só, com a data e o advogado de agora
+  const dois = await semTarefa();
+  primeira = S.prazos.reagendar(c.bia, dois, reagendamento);
+  await S.prazos.transferir(c.coord, dois, RENATA);
+  await primeira;
+  assert.equal(c.f.tarefas.size, 1, 'uma tarefa só para o prazo');
+  parte(c.f.tarefas.get(c.prazo(dois).tarefa_id), { responsibleId: '907', deadline: '2026-12-09T18:00:00-03:00', status: '2' });
+  // …na outra ordem também
+  const tres = await semTarefa();
+  primeira = S.prazos.transferir(c.coord, tres, RENATA);
+  await S.prazos.reagendar(c.coord, tres, reagendamento);
+  await primeira;
+  assert.equal(c.f.tarefas.size, 2, 'uma tarefa só para o prazo');
+  parte(c.f.tarefas.get(c.prazo(tres).tarefa_id), { responsibleId: '907', deadline: '2026-12-09T18:00:00-03:00', status: '2' });
+  parte(c.prazo(tres), { advogado_id: '907', data_interna: '2026-12-09', status: 'aberto' });
+  c.semAvisos();
+
+  // a tarefa que sobrou e não pôde ser apagada vai para o console.error; o prazo não sente
+  const quatro = await semTarefa();
+  c.f.falhar('tasks.task.delete');
+  primeira = S.prazos.reagendar(c.bia, quatro, reagendamento);
+  await S.prazos.cancelar(c.coord, quatro, 'Cancelado enquanto a tarefa era criada');
+  await primeira;
+  parte(c.prazo(quatro), { status: 'cancelado', tarefa_id: null });
+  c.avisou(`criada para o prazo ${quatro}, sobrou no Bitrix24`);
+});
+
 test('prazos.transferir passa o prazo a outro advogado: nova ciência, tempo de peça e tarefa seguem o prazo', async (t) => {
   const c = await cena(t);
   const { caso, id } = await c.novoPrazo();

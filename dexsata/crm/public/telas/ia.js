@@ -35,6 +35,9 @@ DX.css(`
 .ia-fone .dx-vazio { border: 0; background: none; }
 .ia-fone .dx-balao { max-width: 90%; }
 .ia-fone .dx-msg.de-ia .dx-balao { width: 90%; }
+/* na página 24 o aviso do CRM dentro do telefone e a regra do cabeçalho cabem numa linha só */
+.ia-fone .dx-msg.de-sistema > span { max-width: 94%; }
+.dx-cab-sub:has(.ia-sim-regra) { max-width: none; }
 .ia-sim-tempo .dx-tempo.linhas > li { grid-template-columns: 76px minmax(0, 1fr); padding: 5px 0; border-bottom: 0; }
 .ia-sim-tempo .dx-tempo-q { padding-top: 10px; color: var(--nv); font-weight: 700; }
 .ia-sim-tempo .dx-tempo-c { padding: 9px 13px 10px; border: 1px solid var(--ln); border-radius: 10px; background: #fff; }
@@ -435,7 +438,7 @@ DX.tela('simulacao', {
     return H`${ui.cabecalho({
       trilha: [{ rotulo: 'IA Caroline', href: temIa ? DX.rota('ia') : null }, { rotulo: 'Simulação' }],
       titulo: 'Simulação: conversa da IA Caroline com o cliente final',
-      sub: H`Regra: nada é protocolado sem a anuência expressa do cliente. Sem anuência, a indicação fica <b class="dx-cor t-laranja">Aguardando anuência do cliente</b>.`,
+      sub: H`<span class="ia-sim-regra">Regra: nada é protocolado sem a anuência expressa do cliente. Sem anuência, a indicação fica <b class="dx-cor t-laranja">Aguardando anuência do cliente</b>.</span>`,
     })}
     ${ui.nota(H`<b>Simulação — nenhuma mensagem é enviada e nada é gravado.</b> Os nomes, os números e os horários são do roteiro de exemplo. Use "Reiniciar" e "Avançar" para ver a conversa passo a passo.`, 'laranja')}
     ${sim.cenarios.map((c) => H`<div class="ia-sim-par" id="ia-sim-${c.id}">${cenario(c)}</div>`)}`;
