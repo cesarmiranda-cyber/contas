@@ -4,197 +4,436 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portal do Parceiro · DEXSATA</title>
-<link rel="icon" href="/_gw/icon">
 <style>
-  :root { --marca:#14365c; --azul:#2066b0; --texto:#2b3440; --suave:#6b7685; --borda:#dfe3e8; --fundo:#f4f6f8; --ok:#2e8b3d; --alerta:#b86e14; --erro:#b93a32; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.5 "Segoe UI","Helvetica Neue",Arial,sans-serif; color:var(--texto); background:var(--fundo); }
-  header { background:var(--marca); color:#fff; padding:14px 20px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
-  header h1 { margin:0; font-size:18px; font-weight:600; }
-  header .quem { margin-left:auto; font-size:13px; opacity:.9; text-align:right; }
-  header button { background:none; border:1px solid rgba(255,255,255,.5); color:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; font-size:13px; }
-  nav { background:#fff; border-bottom:1px solid var(--borda); padding:0 12px; display:flex; gap:2px; overflow-x:auto; }
-  nav button { border:0; background:none; padding:12px 14px; font:inherit; color:var(--suave); cursor:pointer; border-bottom:2px solid transparent; white-space:nowrap; }
-  nav button.ativo { color:var(--azul); border-bottom-color:var(--azul); font-weight:600; }
-  main { padding:20px; max-width:1050px; margin:0 auto; }
-  .cartao { background:#fff; border:1px solid var(--borda); border-radius:10px; padding:20px; margin-bottom:16px; }
-  .cartao h2 { margin:0 0 4px; font-size:17px; } .sub { margin:0 0 14px; color:var(--suave); }
-  .entrada { max-width:400px; margin:8vh auto 0; }
-  label { display:block; font-size:13px; font-weight:600; margin:12px 0 4px; }
-  input, select, textarea { width:100%; font:inherit; padding:9px 11px; border:1px solid var(--borda); border-radius:7px; background:#fff; color:var(--texto); }
-  textarea { min-height:110px; resize:vertical; }
-  label.caixa { display:flex; gap:8px; align-items:flex-start; font-weight:400; font-size:14px; } label.caixa input { width:auto; margin-top:4px; }
-  button.acao { font:inherit; padding:9px 16px; border-radius:7px; border:1px solid var(--azul); background:var(--azul); color:#fff; cursor:pointer; }
-  button.acao.sec { background:#fff; color:var(--azul); } button.acao:disabled { opacity:.5; }
-  .linha { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:16px; }
-  .dupla { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 16px; }
-  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--borda); vertical-align:top; }
-  th { font-size:12px; color:var(--suave); text-transform:uppercase; letter-spacing:.03em; } tr.clique { cursor:pointer; } tr.clique:hover td { background:#f7fafd; }
-  .rolagem { overflow-x:auto; }
-  .selo { display:inline-block; padding:2px 9px; border-radius:11px; font-size:12px; font-weight:600; background:#e8f1fb; color:var(--azul); }
-  .selo.G { background:#e3f3e5; color:var(--ok); } .selo.P { background:#f1f2f4; color:var(--suave); } .selo.u { background:#fbe9e7; color:var(--erro); }
-  .aviso { padding:10px 12px; border-radius:7px; background:#fbe9e7; color:#8f2a23; margin:12px 0; } .aviso.ok { background:#e3f3e5; color:#1f6a2b; }
-  .vazio { color:var(--suave); } .grade { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; } .dado b { display:block; font-size:12px; color:var(--suave); }
-  .numeros { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; } .numeros div { background:#f7f9fb; border-radius:8px; padding:14px; } .numeros strong { display:block; font-size:26px; }
-  code.link { display:block; padding:10px; background:#f7f9fb; border:1px dashed var(--borda); border-radius:7px; word-break:break-all; margin-top:8px; }
+:root{--nv:#0f1d3a;--nv2:#18294d;--az:#2456d6;--az2:#e8eefc;--tx:#1b2333;--mt:#667085;--ln:#e4e7ec;--bg:#f4f6fa;--vd:#0e8a4f;--vd2:#e3f5ec;--vm:#c62f2f;--vm2:#fdeaea;--am:#a86400;--am2:#fff3da;--cz2:#eef0f4}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--tx);background:var(--bg)}
+a{color:var(--az);text-decoration:none}a:hover{text-decoration:underline}h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:0 0 6px}
+button,input,select,textarea{font:inherit;color:inherit}
+.bt{border:1px solid var(--ln);background:#fff;border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap;display:inline-block;color:var(--tx)}.bt:hover{background:var(--cz2);text-decoration:none}
+.bt.p{background:var(--az);border-color:var(--az);color:#fff}.bt.p:hover{background:#1c46b3}.bt.r{color:var(--vm);border-color:#efc2c2}.bt.s{padding:4px 9px;font-size:12.5px}.bt:disabled{opacity:.5;cursor:not-allowed}
+input[type=text],input[type=email],input[type=password],input[type=date],input[type=search],select,textarea{width:100%;border:1px solid #cfd4dc;border-radius:8px;padding:8px 10px;background:#fff}
+textarea{min-height:84px;resize:vertical}label.c{display:block;font-size:12.5px;font-weight:600;color:#344054;margin:0 0 4px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.g6{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+.col{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;align-items:start}
+.cd{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px;margin-bottom:16px;display:block;color:var(--tx)}a.cd:hover{border-color:var(--az);text-decoration:none}.cd.az{background:var(--az2);border-color:#c9d7f8}.cd.am{background:var(--am2);border-color:#f1d9a0}.cd.vm{background:var(--vm2);border-color:#f3c5c5}
+.kp{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:12px 14px}.kp b{display:block;font-size:24px}.kp span{color:var(--mt);font-size:12.5px}
+.ch{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;background:var(--az2);color:#1c46b3;white-space:nowrap}.ch.g{background:var(--vd2);color:var(--vd)}.ch.p{background:var(--vm2);color:var(--vm)}.ch.a{background:var(--am2);color:var(--am)}.ch.z{background:var(--cz2);color:#475467}
+.fl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sp{justify-content:space-between}.mt{color:var(--mt)}.pq{font-size:12.5px}.dr{text-align:right}
+.chips button{border:1px solid var(--ln);background:#fff;border-radius:999px;padding:4px 11px;cursor:pointer;font-size:12.5px}.chips button.on{background:var(--nv);color:#fff;border-color:var(--nv)}
+table{width:100%;border-collapse:collapse}th{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--mt);text-align:left;padding:8px;border-bottom:1px solid var(--ln)}td{padding:9px 8px;border-bottom:1px solid #f0f2f5;vertical-align:top}tr.lk{cursor:pointer}tr.lk:hover td{background:#f8fafc}.tb{overflow-x:auto}
+#app{display:flex;min-height:100vh}
+#menu{width:248px;flex:none;background:var(--nv);color:#cbd5e8;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto}
+#menu .lg{padding:18px 18px 10px;color:#fff;font-weight:800;letter-spacing:.06em;font-size:17px}#menu .lg small{display:block;font-weight:600;font-size:10.5px;letter-spacing:.14em;color:#8fa3cf}
+#menu input{margin:6px 14px 8px;width:calc(100% - 28px);background:var(--nv2);border-color:#2a3d68;color:#fff}#menu input::placeholder{color:#8fa3cf}
+#menu .gr{font-size:10.5px;letter-spacing:.12em;color:#7d90bd;padding:12px 18px 4px}
+#menu a{display:flex;justify-content:space-between;align-items:center;color:#cbd5e8;padding:8px 18px;border-left:3px solid transparent}#menu a:hover{background:var(--nv2);text-decoration:none}#menu a.on{background:var(--nv2);color:#fff;border-left-color:#6f9bff}
+#menu a i{font-style:normal;background:#d6403f;color:#fff;border-radius:999px;font-size:11px;padding:0 7px;font-weight:700}
+#menu .pe{margin-top:auto;border-top:1px solid #23355e;padding:12px 16px;display:flex;gap:10px;align-items:center}#menu .av{width:36px;height:36px;border-radius:50%;background:#2f4a86;color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+#menu .pe div{min-width:0;flex:1}#menu .pe b{display:block;color:#fff;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#menu .pe small{color:#8fa3cf}#menu .pe button{background:none;border:0;color:#cbd5e8;cursor:pointer;font-size:12.5px;text-decoration:underline;padding:0}
+#tela{flex:1;min-width:0;padding:22px 26px 60px;max-width:1280px}
+#hmb{display:none}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--ln);margin-bottom:16px;flex-wrap:wrap}.tabs a{padding:8px 13px;color:var(--mt);border-bottom:2px solid transparent}.tabs a.on{color:var(--az);border-bottom-color:var(--az);font-weight:600}.tabs a:hover{text-decoration:none}
+.ps{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}.ps div{flex:1;min-width:130px;padding:9px 12px;border-radius:10px;background:#fff;border:1px solid var(--ln);color:var(--mt);font-weight:600}.ps div.on{background:var(--az);border-color:var(--az);color:#fff}.ps div.ok{background:var(--vd2);border-color:#bfe6d1;color:var(--vd)}
+.tl{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.tl button{text-align:left;border:1.5px solid var(--ln);background:#fff;border-radius:10px;padding:12px;cursor:pointer}.tl button.on{border-color:var(--az);background:var(--az2)}.tl button b{display:block}
+.dc{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px 10px;padding:9px 0;border-bottom:1px solid #f0f2f5;align-items:start}.dc .n{color:var(--mt);font-weight:600}
+.bar{height:8px;border-radius:99px;background:var(--cz2);overflow:hidden}.bar i{display:block;height:100%;background:var(--vd)}
+.kb{display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:12px;overflow-x:auto}.kb>div{background:var(--cz2);border-radius:12px;padding:10px;min-height:120px}.kb h3{font-size:12.5px;color:#475467}.kb .it{background:#fff;border:1px solid var(--ln);border-radius:10px;padding:10px;margin-top:8px;cursor:pointer}.kb .it:hover{border-color:var(--az)}
+.msg{max-width:78%;padding:8px 11px;border-radius:12px;background:var(--cz2);margin:6px 0}.msg.eu{background:var(--az2);margin-left:auto}.msg small{display:block;color:var(--mt);font-size:11.5px}
+.st{display:flex;gap:6px;flex-wrap:wrap}.st span{flex:1;min-width:120px;text-align:center;padding:6px;border-radius:8px;background:var(--cz2);font-size:12.5px;color:var(--mt)}.st span.ok{background:var(--vd2);color:var(--vd);font-weight:600}.st span.on{background:var(--az);color:#fff;font-weight:600}
+#toast{position:fixed;right:18px;bottom:18px;background:#1b2333;color:#fff;padding:11px 16px;border-radius:10px;max-width:420px;display:none;z-index:9;box-shadow:0 6px 24px rgba(0,0,0,.25)}#toast.e{background:var(--vm)}
+#login{min-height:100vh;display:grid;place-items:center;background:var(--nv);padding:20px}#login .cx{background:#fff;border-radius:14px;padding:28px;width:100%;max-width:400px}
+ol.pa{margin:0;padding-left:18px}ol.pa li{margin-bottom:6px}.vz{padding:22px;text-align:center;color:var(--mt)}
+@media(max-width:980px){.col,.g6,.g4,.g3,.tl{grid-template-columns:1fr 1fr}.col{grid-template-columns:1fr}}
+@media(max-width:760px){#menu{position:fixed;left:-260px;z-index:8;transition:left .2s}#menu.ab{left:0}#hmb{display:inline-block;margin-bottom:10px}#tela{padding:14px}.g2,.g6,.g4,.g3,.tl{grid-template-columns:1fr}}
+@media print{#menu,.np,#toast{display:none!important}#tela{padding:0;max-width:none}body{background:#fff}}
 </style>
 </head>
 <body>
-<header><h1>Portal do Parceiro · DEXSATA</h1><div class="quem" id="quem"></div></header>
-<nav id="menu" hidden></nav>
-<main id="tela"></main>
+<div id="raiz"></div><div id="toast" role="status"></div>
+<input type="file" id="arq" accept="application/pdf,.pdf" hidden>
 <script>
 'use strict';
-const $ = (s) => document.querySelector(s);
-const el = (tag, attrs, ...filhos) => {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v); }
-  for (const f of filhos.flat()) if (f != null && f !== false) e.append(f.nodeType ? f : document.createTextNode(String(f)));
-  return e;
-};
+const S = { eu: null, op: null, cache: {}, f: {}, nv: null };
+const $ = (s, e = document) => e.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dt = (v) => { if (!v) return '—'; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v); return m ? `${m[3]}/${m[2]}/${m[1]}` : '—'; };
+const dth = (v) => { if (!v) return '—'; const d = new Date(v); return isNaN(d) ? dt(v) : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+const rs = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const hoje = () => new Date().toLocaleDateString('sv-SE');
+const dias = (v) => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(v || ''); return m ? Math.round((new Date(m[1] + 'T12:00:00') - new Date(hoje() + 'T12:00:00')) / 86400000) : null; };
+const faltam = (v) => { const d = dias(v); return d === null ? '—' : d < 0 ? `<span class="ch p">vencido há ${-d} d</span>` : d === 0 ? '<span class="ch p">vence hoje</span>' : `<span class="ch ${d <= 3 ? 'a' : 'z'}">${dt(v)} · ${d} d</span>`; };
+const chip = (c) => { const n = c.etapa || '', k = c.etapaTipo === 'G' ? 'g' : c.etapaTipo === 'P' || /^Vencida/.test(n) ? 'p' : /Aguardando|para aprovar|Devolvida|enviar documentos|Captado|Rascunho/.test(n) ? 'a' : ''; return `<span class="ch ${k}">${esc(n)}</span>`; };
+function aviso(t, erro) { const e = $('#toast'); e.textContent = t; e.className = erro ? 'e' : ''; e.style.display = 'block'; clearTimeout(aviso.t); aviso.t = setTimeout(() => { e.style.display = 'none'; }, erro ? 7000 : 3500); }
 async function api(caminho, corpo) {
-  const r = await fetch(caminho, corpo ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify(corpo) } : {});
+  const r = await fetch(caminho, { method: corpo ? 'POST' : 'GET', headers: corpo ? { 'Content-Type': 'application/json', 'X-DX': '1' } : {}, body: corpo ? JSON.stringify(corpo) : undefined, credentials: 'same-origin' });
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && eu) { eu = null; entrada(); }
-  if (!r.ok) throw new Error(d.erro || 'Não foi possível concluir.');
+  if (r.status === 401 && S.eu) { S.eu = null; S.cache = {}; telaEntrar(d.erro); throw new Error(d.erro || 'Sua sessão terminou.'); }
+  if (!r.ok) throw new Error(d.erro || 'Não foi possível concluir. Tente de novo.');
   return d;
 }
-const data = (v) => v ? new Date(v).toLocaleDateString('pt-BR') : '—';
-const dinheiro = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const cartao = (titulo, sub, ...f) => el('div', { class: 'cartao' }, el('h2', {}, titulo), sub && el('p', { class: 'sub' }, sub), ...f);
-const campo = (rotulo, entrada) => el('div', {}, el('label', {}, rotulo), entrada);
-const dado = (r, v) => v ? el('div', { class: 'dado' }, el('b', {}, r), v) : null;
-const erro = (e) => el('div', { class: 'aviso' }, e.message || String(e));
-const TERMOS = {
-  cliente_ciente: 'O cliente foi informado e concorda com a indicação à DEXSATA e com o contato pelo WhatsApp informado.',
-  documentos_verdadeiros: 'As informações e os documentos enviados são verdadeiros e foram fornecidos pelo próprio cliente.',
-  lgpd: 'O cliente autorizou o tratamento dos seus dados pessoais para a análise e a condução do caso (LGPD).',
-  honorarios: 'O cliente conhece as condições de contratação e de honorários aplicáveis ao caso.',
-};
-let eu = null;
-
-function entrada() {
-  $('#menu').hidden = true; $('#quem').replaceChildren();
-  const email = el('input', { type: 'email', autocomplete: 'username' }), senha = el('input', { type: 'password', autocomplete: 'current-password' }), msg = el('div', {});
-  const entrar = async (ev) => { ev.preventDefault(); msg.replaceChildren(); try { await api('/api/entrar', { email: email.value, senha: senha.value }); iniciar(); } catch (e) { msg.replaceChildren(erro(e)); } };
-  $('#tela').replaceChildren(el('form', { class: 'cartao entrada', onsubmit: entrar }, el('h2', {}, 'Entrar'), el('p', { class: 'sub' }, 'Acesso exclusivo para empresas parceiras.'),
-    campo('E-mail', email), campo('Senha', senha), msg, el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Entrar')),
-    el('p', { class: 'sub', style: 'margin-top:16px' }, 'Esqueceu a senha? Peça um novo link ao administrador da sua empresa.')));
+async function dados(nome, novo) { if (novo || !S.cache[nome]) S.cache[nome] = await api('/api/' + nome); return S.cache[nome]; }
+const limpar = (...n) => n.forEach((k) => delete S.cache[k]);
+const ir = (h) => { if (location.hash === '#' + h) rota(); else location.hash = h; };
+const lerPdf = () => new Promise((ok, falha) => {
+  const i = $('#arq'); i.value = '';
+  i.onchange = () => { const f = i.files[0]; if (!f) return; if (!/\.pdf$/i.test(f.name)) return falha(new Error('Envie o documento em PDF.')); if (f.size > 10 * 1024 * 1024) return falha(new Error('O PDF passa de 10 MB.'));
+    const l = new FileReader(); l.onload = () => ok({ nome: f.name, conteudo: String(l.result).split(',')[1] || '' }); l.onerror = () => falha(new Error('Não foi possível ler o arquivo.')); l.readAsDataURL(f); };
+  i.oncancel = () => falha(new Error('Nenhum arquivo escolhido.'));
+  i.click();
+});
+function csv(nome, cab, linhas) {
+  const t = [cab, ...linhas].map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + t], { type: 'text/csv;charset=utf-8' })); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
 }
 
-async function convite(token) {
-  const t = $('#tela'), msg = el('div', {});
-  try {
-    const c = await api('/api/convite', { token });
-    const s1 = el('input', { type: 'password', autocomplete: 'new-password' }), s2 = el('input', { type: 'password', autocomplete: 'new-password' });
-    const salvar = async (ev) => { ev.preventDefault(); msg.replaceChildren();
-      if (s1.value !== s2.value) return msg.replaceChildren(erro(new Error('As senhas não são iguais.')));
-      try { await api('/api/convite', { token, senha: s1.value }); history.replaceState(null, '', '/'); entrada(); $('#tela').prepend(el('div', { class: 'aviso ok entrada', style: 'margin-bottom:-6vh' }, 'Senha criada. Entre com seu e-mail.')); } catch (e) { msg.replaceChildren(erro(e)); } };
-    t.replaceChildren(el('form', { class: 'cartao entrada', onsubmit: salvar }, el('h2', {}, `Olá, ${c.nome}`), el('p', { class: 'sub' }, 'Crie sua senha de acesso: pelo menos 10 caracteres, com letras e números.'),
-      campo('Nova senha', s1), campo('Repita a senha', s2), msg, el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Criar senha'))));
-  } catch (e) { t.replaceChildren(el('div', { class: 'cartao entrada' }, el('h2', {}, 'Link inválido'), erro(e))); }
+/* ---------- entrada ---------- */
+function telaEntrar(msg) {
+  $('#raiz').innerHTML = `<div id="login"><form class="cx" data-f="entrar"><div style="font-weight:800;letter-spacing:.06em;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div>
+  ${msg ? `<div class="cd am pq" style="padding:10px">${esc(msg)}</div>` : ''}
+  <label class="c">E-mail</label><input type="email" name="email" required autocomplete="username"><div style="height:10px"></div>
+  <label class="c">Senha</label><input type="password" name="senha" required autocomplete="current-password"><div style="height:16px"></div>
+  <button class="bt p" style="width:100%">Entrar</button><p class="mt pq" style="margin:14px 0 0">Acesso exclusivo de empresas parceiras. Esqueceu a senha? Peça um novo link ao administrador da sua empresa.</p></form></div>`;
+}
+async function telaConvite(token) {
+  let nome = '';
+  try { nome = (await api('/api/convite', { token })).nome; } catch (e) { history.replaceState(null, '', location.pathname); return telaEntrar(e.message); }
+  $('#raiz').innerHTML = `<div id="login"><form class="cx" data-f="convite"><div style="font-weight:800;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div>
+  <p>Olá, <b>${esc(nome)}</b>. Crie sua senha para entrar.</p><input type="hidden" name="token" value="${esc(token)}">
+  <label class="c">Nova senha</label><input type="password" name="senha" required minlength="10" autocomplete="new-password"><div style="height:10px"></div>
+  <label class="c">Repita a senha</label><input type="password" name="senha2" required minlength="10" autocomplete="new-password"><p class="mt pq">Pelo menos 10 caracteres, com letras e números.</p>
+  <button class="bt p" style="width:100%">Criar senha</button></form></div>`;
 }
 
-const telas = {
-  inicio: { nome: 'Início', async abrir(t) {
-    const l = await api('/api/indicacoes');
-    const n = (f) => l.filter(f).length;
-    t.append(cartao(eu.empresa, `Olá, ${eu.nome}.`, el('div', { class: 'numeros' },
-      el('div', {}, el('strong', {}, n((i) => i.etapa === 'Rascunho')), 'Rascunhos a enviar'),
-      el('div', {}, el('strong', {}, n((i) => i.etapaTipo === 'A' && i.etapa !== 'Rascunho')), 'Em andamento'),
-      el('div', {}, el('strong', {}, n((i) => i.etapa === 'Devolvida · complementar documentos' || i.etapa === 'Orçamento para aprovar')), 'Aguardando você'),
-      el('div', {}, el('strong', {}, n((i) => i.etapaTipo === 'G')), 'Encerradas com êxito')),
-      el('div', { class: 'linha' }, el('button', { class: 'acao', onclick: () => abrir('nova') }, 'Nova indicação'))));
-  } },
+/* ---------- moldura ---------- */
+const MENU = [['', [['painel', 'Painel']]], ['INDICAÇÕES', [['nova', 'Nova indicação'], ['incidental', 'Indicação incidental']]], ['DEFESAS', [['consulta', 'Consulta CPF/CNPJ', 'defesas'], ['defesa', 'Pedido manual de defesa']]],
+  ['ACOMPANHAMENTO', [['carteira', 'Clientes e processos'], ['prazos', 'Prazos e diligências', 'prazos']]], ['CONTA', [['faturas', 'Faturas'], ['suporte', 'Suporte DEXSATA'], ['equipe', 'Equipe', '', 1], ['conta', 'Minha conta']]]];
+function moldura() {
+  const ini = S.eu.empresa.split(/\s+/).filter((p) => p.length > 2).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || 'PR';
+  $('#raiz').innerHTML = `<div id="app"><nav id="menu"><div class="lg">DEXSATA<small>PORTAL DO PARCEIRO</small></div><input type="search" id="bmenu" placeholder="Buscar no menu" aria-label="Buscar no menu">
+  ${MENU.map(([g, itens]) => `${g ? `<div class="gr">${g}</div>` : ''}${itens.filter((i) => !i[3] || S.eu.admin).map(([h, n, b]) => `<a href="#${h}" data-m="${h}"><span>${n}</span>${b ? `<i data-b="${b}" hidden></i>` : ''}</a>`).join('')}`).join('')}
+  <div class="pe"><span class="av">${esc(ini)}</span><div><b title="${esc(S.eu.empresa)}">${esc(S.eu.empresa)}</b><small>Parceira${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}</small><br><button data-a="sair">Sair</button></div></div></nav>
+  <main id="tela"></main></div>`;
+}
+function selos() {
+  const c = S.cache.casos, p = S.cache.prazos;
+  const v = { defesas: c ? c.filter((x) => x.etapa === 'Captado · novo').length : 0, prazos: p ? p.filter((x) => x.coluna === 'novo').length : 0 };
+  for (const [k, n] of Object.entries(v)) { const e = $(`[data-b=${k}]`); if (e) { e.hidden = !n; e.textContent = n; } }
+}
+const topo = (t, sub, extra = '') => `<button class="bt s np" id="hmb" data-a="menu">☰ Menu</button><div class="fl sp" style="margin-bottom:16px"><div><h1>${t}</h1>${sub ? `<div class="mt">${sub}</div>` : ''}</div><div class="fl np">${extra}</div></div>`;
+const vazio = (t) => `<div class="vz">${t}</div>`;
 
-  indicacoes: { nome: 'Indicações', async abrir(t) {
-    const l = await api('/api/indicacoes');
-    t.append(cartao('Indicações da sua empresa', null, l.length ? el('div', { class: 'rolagem' }, el('table', {},
-      el('thead', {}, el('tr', {}, el('th', {}, 'Número'), el('th', {}, 'Cliente e tese'), el('th', {}, 'Situação'), el('th', {}, 'Criada em'))),
-      el('tbody', {}, l.map((i) => el('tr', { class: 'clique', onclick: () => abrir('detalhe', i.id) }, el('td', {}, i.numero), el('td', {}, i.titulo, i.urgente ? el('span', { class: 'selo u', style: 'margin-left:8px' }, 'Urgente') : null),
-        el('td', {}, el('span', { class: `selo ${i.etapaTipo}` }, i.etapa)), el('td', {}, data(i.criadoEm))))))) : el('p', { class: 'vazio' }, 'Nenhuma indicação ainda.'),
-      el('div', { class: 'linha' }, el('button', { class: 'acao', onclick: () => abrir('nova') }, 'Nova indicação'))));
-  } },
+/* ---------- telas ---------- */
+const T = {};
+const emAndamento = (c) => c.etapaTipo === 'A' && !['Rascunho', 'Captado · novo'].includes(c.etapa);
+const ativo = (c) => /processo ativo/.test(c.etapa);
 
-  detalhe: { oculto: true, async abrir(t, id) {
-    const i = await api(`/api/indicacao?id=${encodeURIComponent(id)}`);
-    const c = cartao(`${i.numero} · ${i.titulo}`, null, el('div', { class: 'grade' }, dado('Situação', el('span', { class: `selo ${i.etapaTipo}` }, i.etapa)), dado('Cliente', i.cliente && i.cliente.nome), dado('CPF', i.cliente && i.cliente.cpf),
-      dado('Tese', i.tese), dado('Procedimento', i.procedimento), dado('Criada em', data(i.criadoEm)), dado('Enviada em', i.enviadoEm && data(i.enviadoEm)), dado('Nº do processo', i.processo), dado('Fase do processo', [i.fase, i.faseDetalhe].filter(Boolean).join(' · '))),
-      i.resumo ? el('div', { style: 'margin-top:14px' }, el('b', {}, 'Resumo do caso'), el('p', { style: 'white-space:pre-wrap;margin:4px 0 0' }, i.resumo)) : null);
-    t.append(c);
-    if (i.etapa === 'Rascunho') {
-      const caixas = Object.entries(TERMOS).map(([k, texto]) => ({ k, e: el('input', { type: 'checkbox' }), texto }));
-      const msg = el('div', {});
-      t.append(cartao('Enviar para a DEXSATA', 'Confirme os quatro termos de conformidade. O aceite fica registrado com data, hora e usuário.',
-        caixas.map((x) => el('label', { class: 'caixa' }, x.e, x.texto)), msg,
-        el('div', { class: 'linha' }, el('button', { class: 'acao', onclick: async () => { try { await api('/api/indicacao/enviar', { id: i.id, aceites: caixas.filter((x) => x.e.checked).map((x) => x.k) }); abrir('detalhe', i.id); } catch (e) { msg.replaceChildren(erro(e)); } } }, 'Enviar indicação'))));
-    }
-    t.append(el('div', {}, el('button', { class: 'acao sec', onclick: () => abrir('indicacoes') }, 'Voltar')));
-  } },
-
-  nova: { nome: 'Nova indicação', async abrir(t) {
-    const op = await api('/api/opcoes');
-    const nome = el('input', { maxlength: 120 }), cpf = el('input', { inputmode: 'numeric', maxlength: 14 }), tel = el('input', { inputmode: 'tel', maxlength: 16, placeholder: '(00) 00000-0000' });
-    const tese = el('select', {}, el('option', { value: '' }, 'Escolha…'), op.teses.map((x) => el('option', {}, x)));
-    const proc = el('select', {}, el('option', { value: '' }, 'Escolha…'), op.procedimentos.map((x) => el('option', {}, x)));
-    const cProc = campo('Procedimento', proc); cProc.hidden = true;
-    tese.addEventListener('change', () => { cProc.hidden = !op.comProcedimento.includes(tese.value); });
-    const resumo = el('textarea', { maxlength: 4000 }), urgente = el('input', { type: 'checkbox' }), msg = el('div', {});
-    const salvar = async (ev) => { ev.preventDefault(); msg.replaceChildren();
-      try { const r = await api('/api/indicacoes', { nome: nome.value, cpf: cpf.value, telefone: tel.value, tese: tese.value, procedimento: proc.value, resumo: resumo.value, urgente: urgente.checked }); abrir('detalhe', r.id); } catch (e) { msg.replaceChildren(erro(e)); } };
-    t.append(el('form', { class: 'cartao', onsubmit: salvar }, el('h2', {}, 'Nova indicação'), el('p', { class: 'sub' }, 'A indicação é salva como rascunho. Depois você confere e envia.'),
-      el('div', { class: 'dupla' }, campo('Nome completo do cliente', nome), campo('CPF do cliente', cpf), campo('WhatsApp do cliente', tel), campo('Tese', tese), cProc),
-      campo('Resumo do caso', resumo), el('label', { class: 'caixa', style: 'margin-top:12px' }, urgente, 'Caso urgente'), msg,
-      el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Salvar rascunho'))));
-  } },
-
-  faturas: { nome: 'Faturas', async abrir(t) {
-    const l = await api('/api/faturas');
-    t.append(cartao('Faturas da sua empresa', null, l.length ? el('div', { class: 'rolagem' }, el('table', {},
-      el('thead', {}, el('tr', {}, el('th', {}, 'Fatura'), el('th', {}, 'Tipo'), el('th', {}, 'Vencimento'), el('th', {}, 'Valor'), el('th', {}, 'Situação'), el('th', {}, ''))),
-      el('tbody', {}, l.map((f) => el('tr', {}, el('td', {}, f.titulo), el('td', {}, [f.tipoFatura, f.competencia].filter(Boolean).join(' · ')), el('td', {}, data(f.vencimento)), el('td', {}, dinheiro(f.valor)),
-        el('td', {}, el('span', { class: `selo ${f.etapaTipo}` }, f.etapa)), el('td', {}, /^https:\/\//.test(f.boleto) && f.etapaTipo === 'A' ? el('a', { href: f.boleto, target: '_blank', rel: 'noopener noreferrer' }, 'Pagar') : '')))))) : el('p', { class: 'vazio' }, 'Nenhuma fatura.')));
-  } },
-
-  equipe: { nome: 'Equipe', admin: true, async abrir(t) {
-    const l = await api('/api/equipe');
-    const nome = el('input', {}), email = el('input', { type: 'email' }), adm = el('input', { type: 'checkbox' }), msg = el('div', {});
-    const link = (token) => el('div', { class: 'aviso ok' }, 'Envie este link à pessoa para ela criar a senha (vale 72 horas):', el('code', { class: 'link' }, `${location.origin}/#convite=${token}`));
-    const criar = async (ev) => { ev.preventDefault(); try { const r = await api('/api/equipe', { nome: nome.value, email: email.value, admin: adm.checked }); await abrir('equipe'); $('#tela').prepend(link(r.convite)); } catch (e) { msg.replaceChildren(erro(e)); } };
-    const agir = async (id, acao) => { try { const r = await api('/api/equipe/situacao', { id, acao }); await abrir('equipe'); if (r.convite) $('#tela').prepend(link(r.convite)); } catch (e) { alert(e.message); } };
-    t.append(el('form', { class: 'cartao', onsubmit: criar }, el('h2', {}, 'Novo usuário'), el('p', { class: 'sub' }, 'Os usuários criados aqui veem somente os dados da sua empresa.'),
-      el('div', { class: 'dupla' }, campo('Nome completo', nome), campo('E-mail', email)), el('label', { class: 'caixa', style: 'margin-top:12px' }, adm, 'Também é administrador (pode criar e bloquear usuários)'), msg,
-      el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Criar usuário'))));
-    t.append(cartao('Usuários da sua empresa', null, el('div', { class: 'rolagem' }, el('table', {},
-      el('thead', {}, el('tr', {}, el('th', {}, 'Nome'), el('th', {}, 'E-mail'), el('th', {}, 'Papel'), el('th', {}, 'Situação'), el('th', {}, ''))),
-      el('tbody', {}, l.map((u) => el('tr', {}, el('td', {}, u.nome), el('td', {}, u.email), el('td', {}, u.papel === 'admin' ? 'Administrador' : 'Usuário'),
-        el('td', {}, el('span', { class: `selo ${u.ativo ? (u.comSenha ? 'G' : '') : 'P'}` }, !u.ativo ? 'Bloqueado' : u.comSenha ? 'Ativo' : 'Aguardando senha')),
-        el('td', {}, el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, el('button', { class: 'acao sec', onclick: () => agir(u.id, 'novo-link') }, 'Novo link de senha'),
-          u.email === eu.email ? null : el('button', { class: 'acao sec', onclick: () => agir(u.id, u.ativo ? 'bloquear' : 'reativar') }, u.ativo ? 'Bloquear' : 'Reativar'))))))))));
-  } },
-
-  conta: { nome: 'Minha conta', async abrir(t) {
-    const a = el('input', { type: 'password', autocomplete: 'current-password' }), n = el('input', { type: 'password', autocomplete: 'new-password' }), msg = el('div', {});
-    const trocar = async (ev) => { ev.preventDefault(); try { await api('/api/senha', { atual: a.value, nova: n.value }); a.value = n.value = ''; msg.replaceChildren(el('div', { class: 'aviso ok' }, 'Senha alterada.')); } catch (e) { msg.replaceChildren(erro(e)); } };
-    t.append(el('form', { class: 'cartao', style: 'max-width:460px', onsubmit: trocar }, el('h2', {}, 'Trocar senha'), el('p', { class: 'sub' }, `${eu.nome} · ${eu.email}`), campo('Senha atual', a), campo('Nova senha', n), msg, el('div', { class: 'linha' }, el('button', { class: 'acao' }, 'Trocar senha'))));
-  } },
+T.painel = async () => {
+  const [casos, prazos, faturas] = await Promise.all([dados('casos'), dados('prazos'), dados('faturas')]);
+  const ind = casos.filter((c) => !c.defesa), mes = hoje().slice(0, 7), f = S.f.painel || 'todas';
+  const novos = prazos.filter((p) => p.coluna === 'novo' || p.coluna === 'andamento'), capt = casos.filter((c) => c.etapa === 'Captado · novo'), orc = casos.filter((c) => c.etapa === 'Orçamento para aprovar');
+  const filtros = { todas: () => true, anuencia: (c) => c.etapa === 'Aguardando anuência do cliente', aceitas: (c) => /Aprovada|processo ativo|êxito/.test(c.etapa) && c.etapaTipo !== 'P', reprovadas: (c) => c.etapaTipo === 'P' };
+  const lista = ind.filter(filtros[f]).slice(0, 12), h = new Date().getHours();
+  const k = [['Em andamento', ind.filter(emAndamento).length], ['Pendentes de análise', ind.filter((c) => ['Com o advogado · conferência', 'Aguardando distribuição', 'Aguardando precificação'].includes(c.etapa)).length], ['Reprovadas', ind.filter((c) => c.etapa === 'Reprovada').length],
+    ['Processos ativos', casos.filter(ativo).length], ['Aguardando anuência', ind.filter(filtros.anuencia).length], ['Indicações no mês / total', `${ind.filter((c) => (c.enviadoEm || '').startsWith(mes)).length} / ${ind.filter((c) => c.enviadoEm).length}`]];
+  return topo(`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${esc(S.eu.empresa)}`, new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+    `<form data-f="buscar" class="fl"><input type="search" name="q" placeholder="Buscar cliente, CPF ou nº da solicitação" style="width:300px" aria-label="Buscar"></form><button class="bt" data-a="sino" title="Avisos">🔔 ${novos.filter((p) => p.coluna === 'novo').length + capt.length + orc.length}</button>`) +
+  `<div class="cd az"><b>Conformidade.</b> A parceira indica; quem contrata é o cliente, direto com o escritório e com anuência expressa. É proibido prometer resultados ou obter vantagem sobre honorários.</div>
+  <div id="alertas">${novos.length ? `<div class="cd vm fl sp"><div><b>${novos.length} prazo(s) aguardando ação da sua empresa</b><div class="pq">${novos.filter((p) => p.coluna === 'novo').length} novo(s) para dar ciência · o mais próximo vence em ${dt(novos.map((p) => p.vence).filter(Boolean).sort()[0])}</div></div><a class="bt p" href="#prazos">Resolver agora</a></div>` : ''}
+  ${capt.length ? `<div class="cd am fl sp"><div><b>Consulta CPF/CNPJ: ${capt.length} novo(s) processo(s) contra a empresa ou sócios</b><div class="pq">Autorize a defesa, arquive ou informe que não reconhece.</div></div><a class="bt p" href="#consulta">Ver e autorizar defesa</a></div>` : ''}
+  ${orc.map((c) => `<div class="cd am fl sp"><div><b>Orçamento para aprovar · ${esc(c.numero)}</b><div class="pq">${esc(c.defesa ? c.autor + ' · ' + c.tipoAcao : c.cliente + ' · ' + c.tese)} — <b>${rs(c.orcamentoValor)}</b></div></div><div class="fl"><a class="bt" href="#caso/${c.id}">Ver detalhes</a><button class="bt r" data-a="acao" data-id="${c.id}" data-ac="recusar-orcamento" data-p="Recusar este orçamento?">Recusar</button><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="aprovar-orcamento" data-p="Aprovar o orçamento de ${rs(c.orcamentoValor)}? O valor entra na próxima fatura.">Aprovar orçamento</button></div></div>`).join('')}</div>
+  <div class="g3" style="margin-bottom:16px"><a class="cd" href="#nova" style="margin:0"><h2>Indicar cliente</h2><span class="mt">Revisional de veículos, empréstimos, imóveis, agronegócio e mais.</span></a><a class="cd" href="#consulta" style="margin:0"><h2>Defesas · Consulta CPF/CNPJ</h2><span class="mt">Processos contra a empresa e sócios, e pedido de defesa.</span></a><a class="cd" href="#incidental" style="margin:0"><h2>Indicação incidental</h2><span class="mt">Novo pedido para um cliente que já está na sua carteira.</span></a></div>
+  <div class="g6" style="margin-bottom:16px">${k.map(([n, v]) => `<div class="kp"><b>${v}</b><span>${n}</span></div>`).join('')}</div>
+  <div class="cd"><div class="fl sp"><h2>Minhas indicações</h2><div class="chips fl">${[['todas', 'Todas'], ['anuencia', 'Aguardando anuência'], ['aceitas', 'Aceitas'], ['reprovadas', 'Reprovadas']].map(([v, n]) => `<button class="${f === v ? 'on' : ''}" data-a="filtro" data-t="painel" data-v="${v}">${n}</button>`).join('')}</div></div>
+  ${lista.length ? `<div class="tb"><table><tr><th>Nº</th><th>Cliente</th><th>Serviço</th><th>Enviado</th><th>Status</th><th>Prazo</th></tr>${lista.map((c) => `<tr class="lk" data-a="abrir" data-id="${c.id}" data-r="${c.etapa === 'Rascunho' ? 'nova' : 'caso'}"><td><a href="#${c.etapa === 'Rascunho' ? 'nova' : 'caso'}/${c.id}">${esc(c.numero)}</a></td><td>${esc(c.cliente)}<div class="mt pq">${esc(c.cpf)}</div></td><td>${esc(c.tese)}</td><td>${dt(c.enviadoEm)}</td><td>${chip(c)}</td><td>${c.limiteProtocolo && c.etapaTipo === 'A' && !c.protocoladoEm ? faltam(c.limiteProtocolo) : '—'}</td></tr>`).join('')}</table></div><div class="dr" style="margin-top:8px"><a href="#carteira">Ver todas →</a></div>` : vazio('Nenhuma indicação nesta visão. <a href="#nova">Indicar um cliente</a>')}</div>
+  <div class="g2"><div class="cd"><h2>Fase processual em tempo real</h2>${casos.filter(ativo).slice(0, 6).map((c) => `<div class="fl sp" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><div><a href="#caso/${c.id}">${esc(c.cliente || c.autor)}</a><div class="mt pq">${esc(c.processo || c.numero)}</div></div><div class="dr"><span class="ch">${esc(c.fase || 'Distribuído')}</span><div class="mt pq">${dt(c.faseEm || c.ultimaMovimentacao)}</div></div></div>`).join('') || vazio('Nenhum processo ativo ainda.')}</div>
+  <div class="cd"><div class="fl sp"><h2>Minhas faturas</h2><a href="#faturas">Ver todas →</a></div>${faturas.slice(0, 4).map((x) => `<div class="fl sp" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><div>${esc(x.titulo)}<div class="mt pq">vence ${dt(x.vencimento)}</div></div><div class="dr"><b>${rs(x.valor)}</b><br>${chip(x)}</div></div>`).join('') || vazio('Nenhuma fatura emitida.')}</div></div>`;
 };
 
-async function abrir(id, arg) {
-  for (const b of $('#menu').children) b.classList.toggle('ativo', b.dataset.id === (id === 'detalhe' ? 'indicacoes' : id));
-  const t = $('#tela'); t.replaceChildren(el('p', { class: 'vazio' }, 'Carregando…'));
-  const novo = document.createDocumentFragment();
-  try { await telas[id].abrir(novo, arg); t.replaceChildren(novo); } catch (e) { if (eu) t.replaceChildren(erro(e)); }
+/* ---- nova indicação (4 passos) ---- */
+const ACEITES = [['cliente_ciente', 'O cliente sabe desta indicação e autorizou o contato do escritório.'], ['sem_promessa', 'Estou ciente de que é proibido prometer resultados ao cliente.'], ['sem_vantagem', 'Estou ciente de que é proibido obter lucro ou vantagem sobre os honorários ou o trabalho advocatício.'], ['sem_valores', 'Não recebo valores do cliente em nome do escritório.']];
+const DESC = { 'Revisão de empréstimos': 'Consignado, pessoal, cartão e cheque especial', 'Agronegócio': 'Crédito rural e cédulas', 'Revisão de veículos': 'Financiamento e leasing', 'Revisão de imóveis': 'Financiamento habitacional', 'Exibição de documentos': 'Obter o contrato junto ao banco', 'Busca e apreensão': 'Defesa em busca e apreensão de veículo' };
+const abasInd = (a) => `<div class="tabs">${[['nova', 'Indicar cliente'], ['consulta', 'Defesas'], ['incidental', 'Indicação incidental']].map(([h, n]) => `<a href="#${h}" class="${a === h ? 'on' : ''}">${n}</a>`).join('')}</div>`;
+const passos = (p) => `<div class="ps">${['1 · Serviço', '2 · Dados do cliente', '3 · Documentos', '4 · Revisão e envio'].map((n, i) => `<div class="${i + 1 === p ? 'on' : i + 1 < p ? 'ok' : ''}">${n}</div>`).join('')}</div>`;
+function checklistHtml(c, editavel) {
+  const ck = c.checklist, ok = ck.filter((i) => i.situacao !== 'pendente').length;
+  return `<div class="fl sp"><h2>Documentos${c.defesa ? ' da defesa' : ' do cliente'} <span class="mt pq">somente PDF, até 10 MB cada</span></h2><b>${ok} de ${ck.length} resolvidos</b></div><div class="bar" style="margin-bottom:8px"><i style="width:${Math.round(ok / ck.length * 100)}%"></i></div>
+  ${ck.map((i) => `<div class="dc"><span class="n">${i.n}</span><div><b>${esc(i.nome)}</b>${i.arquivos.map((a, n) => `<div class="pq"><a href="/api/caso/documento?id=${c.id}&item=${encodeURIComponent(i.item)}&n=${n}">${esc(a.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(a.tamanho / 1024))} KB</span></div>`).join('')}${i.situacao === 'nao_aplica' ? `<div class="pq mt">Justificativa: ${esc(i.justificativa)}</div>` : ''}</div>
+  <div class="fl" style="justify-content:flex-end"><span class="ch ${i.situacao === 'enviado' ? 'g' : i.situacao === 'nao_aplica' ? 'z' : 'a'}">${i.situacao === 'enviado' ? 'Enviado' : i.situacao === 'nao_aplica' ? 'Não se aplica' : 'Pendente'}</span>
+  ${editavel ? `<button class="bt s" data-a="anexar" data-id="${c.id}" data-item="${esc(i.item)}">${i.situacao === 'enviado' ? (i.multiplo ? 'Anexar outro' : 'Trocar PDF') : 'Anexar PDF'}</button>${i.situacao === 'pendente' ? `<button class="bt s" data-a="nsa" data-id="${c.id}" data-item="${esc(i.item)}">Não se aplica</button>` : `<button class="bt s" data-a="nsa" data-des="1" data-id="${c.id}" data-item="${esc(i.item)}" ${i.situacao === 'enviado' ? 'data-p="Remover o arquivo anexado deste documento?"' : ''}>${i.situacao === 'enviado' ? 'Remover' : 'Desfazer'}</button>`}` : ''}</div></div>`).join('')}`;
 }
+T.nova = async (id) => {
+  const op = S.op;
+  if (id) { const c = await api('/api/caso?id=' + encodeURIComponent(id)); if (c.etapa !== 'Rascunho') return ir('caso/' + c.id); if (c.defesa) return ir('defesa/' + c.id); if (!S.nv || S.nv.id !== c.id) S.nv = { passo: 3, id: c.id, aceites: [] }; S.nv.caso = c; }
+  else if (!S.nv || S.nv.id) S.nv = { passo: 1, tese: '', aceites: [], d: {} };
+  const n = S.nv, c = n.caso; let corpo;
+  if (n.passo === 1) corpo = `<div class="cd"><h2>Qual serviço você quer indicar?</h2><div class="tl">${op.teses.map((t) => `<button type="button" class="${n.tese === t ? 'on' : ''}" data-a="tese" data-v="${esc(t)}"><b>${esc(t === 'Busca e apreensão' ? 'Defesa em busca e apreensão' : t)}</b><span class="mt pq">${esc(DESC[t] || '')}</span></button>`).join('')}</div>
+    <p class="mt pq">Revisão de imóveis, agronegócio e exibição de documentos passam por <b>orçamento</b>: a DEXSATA precifica e sua empresa aprova antes de começar. Os demais serviços fazem parte do pacote mensal.</p>
+    <div class="dr"><button class="bt p" data-a="passo" data-v="2" ${n.tese ? '' : 'disabled'}>Continuar</button></div></div>`;
+  else if (n.passo === 2) corpo = `<form class="cd" data-f="rascunho"><h2>Dados do cliente <span class="ch">${esc(n.tese)}</span></h2><div class="g3"><div><label class="c">Nome completo</label><input type="text" name="nome" required maxlength="120" value="${esc(n.d.nome || '')}"></div><div><label class="c">CPF</label><input type="text" name="cpf" required inputmode="numeric" maxlength="14" placeholder="000.000.000-00" value="${esc(n.d.cpf || '')}"></div><div><label class="c">Telefone (WhatsApp)</label><input type="text" name="telefone" required inputmode="tel" maxlength="16" placeholder="(51) 99999-0000" value="${esc(n.d.telefone || '')}"></div></div>
+    <div id="jacad"></div>
+    ${op.comProcedimento.includes(n.tese) ? `<div style="margin-top:12px"><label class="c">Procedimento</label><div class="fl">${op.procedimentos.map((p) => `<label><input type="radio" name="procedimento" value="${esc(p)}" required ${n.d.procedimento === p ? 'checked' : ''}> ${esc(p)}</label>`).join('')}</div></div>` : ''}
+    <div style="margin-top:12px"><label class="c">Resumo do caso (banco, contrato, o que o cliente relata)</label><textarea name="resumo" maxlength="4000">${esc(n.d.resumo || '')}</textarea></div>
+    <label style="display:block;margin-top:8px"><input type="checkbox" name="urgente" ${n.d.urgente ? 'checked' : ''}> Caso urgente (há prazo correndo ou risco imediato)</label>
+    <p class="mt pq">O WhatsApp é usado para pedir a anuência expressa do cliente antes de qualquer contato do escritório.</p>
+    <div class="fl sp"><button type="button" class="bt" data-a="passo" data-v="1">Voltar</button><button class="bt p">Salvar rascunho e continuar</button></div></form>`;
+  else if (n.passo === 3) corpo = `<div class="cd"><div class="mt pq" style="margin-bottom:8px">Rascunho <b>${esc(c.numero)}</b> · ${esc(c.cliente)} · ${esc(c.tese)}</div>${checklistHtml(c, true)}
+    <div class="fl sp" style="margin-top:14px"><div class="fl"><a class="bt" href="#painel">Salvar rascunho e sair</a><button class="bt r" data-a="acao" data-id="${c.id}" data-ac="cancelar" data-p="Cancelar este rascunho?" data-ir="painel">Cancelar rascunho</button></div><button class="bt p" data-a="passo" data-v="4">Continuar</button></div></div>`;
+  else corpo = `<div class="cd"><h2>Revisão</h2><div class="g3"><div><span class="mt pq">Cliente</span><br><b>${esc(c.cliente)}</b><br>${esc(c.cpf)}</div><div><span class="mt pq">Serviço</span><br><b>${esc(c.tese)}</b><br>${esc(c.procedimento)}</div><div><span class="mt pq">Documentos</span><br><b>${c.checklist.filter((i) => i.situacao !== 'pendente').length} de ${c.checklist.length} resolvidos</b>${c.urgente ? '<br><span class="ch p">Urgente</span>' : ''}</div></div>${c.resumo ? `<p>${esc(c.resumo)}</p>` : ''}
+    <h2 style="margin-top:14px">Aceites obrigatórios</h2>${ACEITES.map(([k, t]) => `<label style="display:block;margin:6px 0"><input type="checkbox" data-a="aceite" data-v="${k}" ${n.aceites.includes(k) ? 'checked' : ''}> ${t}</label>`).join('')}
+    <p class="mt pq">Os aceites ficam registrados com data, hora, usuário e IP.</p>
+    <div class="fl sp"><button class="bt" data-a="passo" data-v="3">Voltar</button><div class="fl"><a class="bt" href="#painel">Salvar rascunho</a><button class="bt p" data-a="enviar" data-id="${c.id}">Enviar indicação</button></div></div></div>`;
+  const lado = `<div><div class="cd"><h3>Conferência automática</h3><div class="pq">${[['Serviço escolhido', !!(n.tese || c)], ['CPF válido e cliente identificado', !!c], ['Arquivos em PDF, até 10 MB', !!c && c.checklist.some((i) => i.situacao === 'enviado')], ['Checklist completo', !!c && c.checklist.every((i) => i.situacao !== 'pendente')], ['Aceites marcados', n.aceites.length === 4]].map(([t, v]) => `<div>${v ? '✅' : '⬜'} ${t}</div>`).join('')}</div><p class="mt pq" style="margin-bottom:0">A conferência do conteúdo dos documentos é feita pelo advogado da DEXSATA.</p></div>
+    <div class="cd"><h3>O que acontece depois</h3><ol class="pa pq"><li>O cliente recebe o pedido de <b>anuência</b> pelo WhatsApp.</li><li>Com o SIM, a DEXSATA distribui o caso a um advogado.</li><li>O advogado confere os documentos; se faltar algo, a indicação volta para você.</li><li>Aprovada, a ação é elaborada e protocolada. Você acompanha a fase aqui.</li></ol></div></div>`;
+  return topo('Nova indicação', 'Indique um cliente em quatro passos') + abasInd('nova') + passos(n.passo) + `<div class="col"><div>${corpo}</div>${lado}</div>`;
+};
+
+T.incidental = async () => {
+  const casos = (await dados('casos')).filter((c) => !c.defesa && c.cliente && c.etapa !== 'Rascunho'), vistos = new Set(), cli = casos.filter((c) => !vistos.has(c.cpf) && vistos.add(c.cpf));
+  return topo('Indicação incidental', 'Novo pedido para um cliente que já está na sua carteira') + abasInd('incidental') + `<div class="col"><form class="cd" data-f="incidental">
+  ${cli.length ? `<label class="c">Cliente (pasta existente)</label><select name="casoOrigem" required><option value="">Escolha…</option>${cli.map((c) => `<option value="${c.id}">${esc(c.cliente)} · ${esc(c.cpf)} · ${esc(c.numero)}</option>`).join('')}</select>
+  <div class="g2" style="margin-top:12px"><div><label class="c">Novo serviço</label><select name="tese" required><option value="">Escolha…</option>${S.op.teses.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div><div><label class="c">Procedimento (veículos, empréstimos e imóveis)</label><select name="procedimento"><option value="">—</option>${S.op.procedimentos.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div></div>
+  <div style="margin-top:12px"><label class="c">O que é o novo pedido</label><textarea name="resumo" required minlength="20" maxlength="4000"></textarea></div>
+  <label style="display:block;margin:8px 0"><input type="checkbox" name="urgente"> Caso urgente</label><div class="dr"><button class="bt p">Criar rascunho e anexar documentos</button></div>` : vazio('Você ainda não tem clientes na carteira. <a href="#nova">Faça a primeira indicação</a>.')}</form>
+  <div class="cd"><h3>Como funciona</h3><p class="pq">A indicação incidental aproveita a pasta do cliente: os dados pessoais já estão cadastrados, e você anexa só o que for do novo pedido. O cliente dá nova anuência, e o caso segue o mesmo caminho de uma indicação comum.</p></div></div>`;
+};
+
+/* ---- defesas ---- */
+const ACOES_DEF = { 'Captado · novo': [['enviar-defesa', 'Enviar para defesa', 'p', 'Enviar este processo para a DEXSATA precificar a defesa?'], ['nao-reconheco', 'Não reconheço', '', 'Informar que a empresa não reconhece este processo?'], ['arquivar', 'Arquivar', '', 'Arquivar sem pedir defesa?']],
+  'Orçamento para aprovar': [['aprovar-orcamento', 'Aprovar valor', 'p', 'Aprovar o orçamento? O valor entra na próxima fatura.'], ['recusar-orcamento', 'Recusar', 'r', 'Recusar este orçamento?']], 'Arquivado': [['reabrir', 'Reabrir', '', 'Reabrir este processo?']], 'Não reconheço': [['reabrir', 'Reabrir', '', 'Reabrir este processo?']] };
+T.consulta = async () => {
+  const [casos, mon] = await Promise.all([dados('casos'), dados('monitorados')]), defs = casos.filter((c) => c.defesa && c.etapa !== 'Rascunho'), f = S.f.consulta || 'todos';
+  const filtros = { todos: () => true, novos: (c) => c.etapa === 'Captado · novo', orcamento: (c) => c.etapa === 'Orçamento para aprovar', defesa: (c) => c.etapaTipo === 'A' && !['Captado · novo', 'Orçamento para aprovar'].includes(c.etapa), encerrados: (c) => c.etapaTipo !== 'A' };
+  const lista = defs.filter(filtros[f]);
+  return topo('Consulta CPF/CNPJ', 'Processos contra a empresa e os sócios, e pedidos de defesa', '<a class="bt p" href="#defesa">Pedido manual de defesa</a>') + abasInd('consulta') +
+  `<div class="col"><div class="cd"><h2>Documentos monitorados</h2><div class="fl">${mon.cnpj ? `<span class="ch z">CNPJ da empresa · ${esc(mon.cnpj)}</span>` : ''}${mon.itens.map((m) => `<span class="ch z">${esc(m.papel || m.tipo)} · ${esc(m.nome)} · ${esc(m.documento)}</span>`).join('')}${!mon.cnpj && !mon.itens.length ? '<span class="mt">Nenhum documento cadastrado ainda.</span>' : ''}</div>
+  ${S.eu.admin ? `<form data-f="monitorado" class="g4" style="margin-top:12px;align-items:end"><div><label class="c">CPF ou CNPJ</label><input type="text" name="documento" required maxlength="18"></div><div><label class="c">Nome</label><input type="text" name="nome" required maxlength="120"></div><div><label class="c">Vínculo</label><select name="papel"><option>Sócio</option><option>Administrador</option><option>Filial</option><option>Empresa do grupo</option></select></div><button class="bt">Incluir CPF ou CNPJ</button></form>` : '<p class="mt pq">Somente o administrador da sua empresa inclui documentos.</p>'}</div>
+  <div class="cd"><h3>Como funciona</h3><ol class="pa pq"><li>A DEXSATA consulta os tribunais pelos documentos monitorados.</li><li>Cada processo novo aparece aqui como <b>Captado · novo</b>.</li><li>Você decide: enviar para defesa, arquivar ou informar que não reconhece.</li><li>A defesa tem orçamento próprio, que sua empresa aprova antes.</li></ol></div></div>
+  <div class="cd"><div class="fl sp"><h2>Processos encontrados</h2><div class="chips fl">${[['todos', 'Todos'], ['novos', 'Novos'], ['orcamento', 'Orçamento'], ['defesa', 'Em defesa'], ['encerrados', 'Encerrados']].map(([v, n]) => `<button class="${f === v ? 'on' : ''}" data-a="filtro" data-t="consulta" data-v="${v}">${n} (${defs.filter(filtros[v]).length})</button>`).join('')}</div></div>
+  ${lista.length ? `<div class="tb"><table><tr><th>Captado</th><th>Contra</th><th>Processo</th><th>Autor · ação</th><th>Vara</th><th>Prazo estimado</th><th>Situação</th><th>Ações</th></tr>${lista.map((c) => `<tr><td>${dt(c.captadoEm || c.criadoEm)}<div class="mt pq">${esc(c.origem)}</div></td><td>${esc(c.contra)}<div class="mt pq">${esc(c.documentoMonitorado)}</div></td><td><a href="#caso/${c.id}">${esc(c.processo || c.numero)}</a></td><td>${esc(c.autor)}<div class="mt pq">${esc(c.tipoAcao)}</div></td><td>${esc(c.tribunal)}</td><td>${c.prazoDefesa && c.etapaTipo === 'A' ? faltam(c.prazoDefesa) : '—'}</td><td>${chip(c)}${c.etapa === 'Orçamento para aprovar' ? `<div class="pq"><b>${rs(c.orcamentoValor)}</b></div>` : ''}</td>
+  <td><div class="fl">${(ACOES_DEF[c.etapa] || []).map(([ac, n, k, p]) => `<button class="bt s ${k}" data-a="acao" data-id="${c.id}" data-ac="${ac}" data-p="${esc(p)}">${n}</button>`).join('')}${c.etapa === 'Aprovado · enviar documentos' ? `<a class="bt s p" href="#caso/${c.id}/documentos">Enviar documentos</a>` : ''}<a class="bt s" href="#caso/${c.id}">Abrir</a></div></td></tr>`).join('')}</table></div>` : vazio('Nenhum processo nesta visão.')}</div>`;
+};
+T.defesa = async (id) => {
+  if (id) {
+    const c = await api('/api/caso?id=' + encodeURIComponent(id)); if (c.etapa !== 'Rascunho' || !c.defesa) return ir('caso/' + c.id);
+    return topo('Pedido manual de defesa', `Rascunho ${esc(c.numero)} · processo ${esc(c.processo)}`) + (c.prazoDefesa ? `<div class="cd vm"><b>Prazo de defesa correndo:</b> AR recebido em ${dt(c.arEm)}. Contestação em 15 dias úteis — até <b>${dt(c.prazoDefesa)}</b>.</div>` : '') +
+    `<div class="cd">${checklistHtml(c, true)}<div class="fl sp" style="margin-top:14px"><div class="fl"><a class="bt" href="#consulta">Salvar rascunho e sair</a><button class="bt r" data-a="acao" data-id="${c.id}" data-ac="cancelar" data-p="Cancelar este rascunho?" data-ir="consulta">Cancelar rascunho</button></div><button class="bt p" data-a="enviar" data-id="${c.id}" data-def="1">Pedir encaminhamento</button></div></div>`;
+  }
+  return topo('Pedido manual de defesa', 'Sua empresa recebeu uma citação? Peça a defesa por aqui.') + `<div class="col"><form class="cd" data-f="defesa"><div class="g2"><div><label class="c">Nº do processo (CNJ)</label><input type="text" name="processo" required maxlength="25" placeholder="0000000-00.0000.0.00.0000"></div><div><label class="c">Tribunal e vara</label><input type="text" name="tribunal" required maxlength="160" placeholder="TJRS · 3ª Vara Cível de Porto Alegre"></div>
+  <div><label class="c">Autor da ação</label><input type="text" name="autor" required maxlength="160"></div><div><label class="c">Tipo de ação</label><input type="text" name="tipoAcao" required maxlength="160" placeholder="Cobrança, indenizatória, consumidor…"></div>
+  <div><label class="c">Data de recebimento do AR (citação)</label><input type="date" name="ar" max="${hoje()}"></div><div><label class="c">A ação é contra</label><select name="contra"><option>CNPJ da empresa</option><option>Sócio</option></select></div></div>
+  <label style="display:block;margin:10px 0"><input type="checkbox" name="audiencia"> Há audiência designada</label><div id="przdef"></div>
+  <label class="c">Resumo (o que a empresa sabe sobre o caso)</label><textarea name="resumo" maxlength="4000"></textarea>
+  <div class="dr" style="margin-top:12px"><button class="bt p">Salvar rascunho e anexar documentos</button></div></form>
+  <div class="cd"><h3>Como funciona</h3><ol class="pa pq"><li>Preencha os dados do processo e anexe os 5 documentos em PDF.</li><li>A DEXSATA analisa e envia o <b>orçamento</b> da defesa.</li><li>Sua empresa aprova o valor aqui no portal.</li><li>O advogado assume e protocola a contestação dentro do prazo.</li></ol><p class="pq mt">O prazo de contestação é contado em dias úteis a partir do AR e é confirmado pelo advogado.</p></div></div>`;
+};
+
+/* ---- carteira ---- */
+function donut(pares) {
+  const tot = pares.reduce((s, p) => s + p[1], 0), cores = ['#2456d6', '#0e8a4f', '#e0a100', '#c62f2f', '#7a4fd6', '#16a3b8', '#8a94a6', '#d6577a', '#5b6b2f']; let a = 0;
+  if (!tot) return vazio('Sem processos ainda.');
+  const arcos = pares.map(([, v], i) => { const f = v / tot, d = `<circle r="15.915" cx="21" cy="21" fill="none" stroke="${cores[i % 9]}" stroke-width="6" stroke-dasharray="${(f * 100).toFixed(2)} ${(100 - f * 100).toFixed(2)}" stroke-dashoffset="${(25 - a * 100).toFixed(2)}"/>`; a += f; return d; }).join('');
+  return `<div class="fl"><svg viewBox="0 0 42 42" width="150" height="150" role="img" aria-label="Fase dos processos">${arcos}<text x="21" y="23" text-anchor="middle" font-size="7" font-weight="700" fill="#1b2333">${tot}</text></svg><div class="pq">${pares.map(([n, v], i) => `<div><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${cores[i % 9]}"></span> ${esc(n)} · <b>${v}</b></div>`).join('')}</div></div>`;
+}
+const conta = (l, f) => Object.entries(l.reduce((m, x) => { const k = f(x) || 'Não informado'; m[k] = (m[k] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
+function filtraCarteira(casos) { const f = S.f.carteira || {}, q = (f.q || '').toLowerCase(), qd = q.replace(/\D/g, '');
+  return casos.filter((c) => c.etapa !== 'Rascunho' && (!q || [c.cliente, c.numero, c.processo, c.autor, c.parteContraria, c.advogado].some((v) => String(v || '').toLowerCase().includes(q)) || (qd.length >= 3 && String(c.cpf).replace(/\D/g, '').includes(qd))) && (!f.fase || (c.fase || '—') === f.fase) && (!f.sit || (f.sit === 'ativos' ? c.etapaTipo === 'A' : f.sit === 'exito' ? c.etapaTipo === 'G' : c.etapaTipo === 'P')) && (!f.tipo || (f.tipo === 'defesa') === c.defesa)); }
+T.carteira = async () => {
+  const todos = await dados('casos'), casos = todos.filter((c) => c.etapa !== 'Rascunho'), f = S.f.carteira || {}, lista = filtraCarteira(todos), proc = casos.filter((c) => c.processo);
+  const k = [['Casos na carteira', casos.length], ['Processos ativos', casos.filter(ativo).length], ['Encerrados com êxito', casos.filter((c) => c.etapaTipo === 'G').length], ['Encerrados sem êxito ou recusados', casos.filter((c) => c.etapaTipo === 'P').length]];
+  const tipos = conta(casos, (c) => c.defesa ? c.tipoAcao || 'Defesa' : c.tese), mx = Math.max(1, ...tipos.map((t) => t[1])), fases = [...new Set(casos.map((c) => c.fase || '—'))];
+  return topo('Clientes e processos', 'Carteira da sua empresa') + `<div class="g4" style="margin-bottom:16px">${k.map(([n, v]) => `<div class="kp"><b>${v}</b><span>${n}</span></div>`).join('')}</div>
+  <div class="g2"><div class="cd"><h2>Fase dos processos</h2>${donut(conta(proc, (c) => c.fase || 'Distribuído'))}</div><div class="cd"><h2>Processos por tipo de ação</h2>${tipos.map(([n, v]) => `<div class="pq" style="margin-bottom:7px"><div class="fl sp"><span>${esc(n)}</span><b>${v}</b></div><div class="bar"><i style="width:${v / mx * 100}%;background:var(--az)"></i></div></div>`).join('') || vazio('Sem casos ainda.')}</div></div>
+  <div class="cd"><div class="fl sp"><h2>Relatório da carteira</h2><div class="fl np"><button class="bt s" data-a="exportar" data-t="carteira">Exportar para Excel</button><button class="bt s" data-a="imprimir">Imprimir / PDF</button></div></div>
+  <form data-f="fcarteira" class="g4 np" style="margin-bottom:10px"><input type="search" name="q" placeholder="Cliente, CPF, nº ou processo" value="${esc(f.q || '')}" aria-label="Buscar na carteira"><select name="tipo" aria-label="Tipo"><option value="">Indicações e defesas</option><option value="indicacao" ${f.tipo === 'indicacao' ? 'selected' : ''}>Só indicações</option><option value="defesa" ${f.tipo === 'defesa' ? 'selected' : ''}>Só defesas</option></select><select name="fase" aria-label="Fase"><option value="">Todas as fases</option>${fases.map((x) => `<option ${f.fase === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><select name="sit" aria-label="Situação"><option value="">Todas as situações</option><option value="ativos" ${f.sit === 'ativos' ? 'selected' : ''}>Em andamento</option><option value="exito" ${f.sit === 'exito' ? 'selected' : ''}>Com êxito</option><option value="sem" ${f.sit === 'sem' ? 'selected' : ''}>Sem êxito / recusados</option></select></form>
+  ${lista.length ? `<div class="tb"><table><tr><th>Nº do processo</th><th>Autor</th><th>Réu</th><th>Distribuição</th><th>Ação</th><th>Fase</th><th>Advogado</th><th>Situação</th><th>Resultado</th></tr>${lista.map((c) => `<tr class="lk" data-a="abrir" data-id="${c.id}" data-r="caso"><td><a href="#caso/${c.id}">${esc(c.processo || c.numero)}</a>${c.processo ? `<div class="mt pq">${esc(c.numero)}</div>` : ''}</td><td>${esc(c.defesa ? c.autor : c.cliente)}${c.defesa ? '' : `<div class="mt pq">${esc(c.cpf)}</div>`}</td><td>${esc(c.defesa ? S.eu.empresa : c.parteContraria || '—')}</td><td>${dt(c.protocoladoEm || c.distribuidoEm)}</td><td>${esc(c.defesa ? c.tipoAcao : c.tese)}</td><td>${esc(c.fase || '—')}</td><td>${esc(c.advogado || '—')}</td><td>${chip(c)}</td><td>${esc(c.resultado || '—')}</td></tr>`).join('')}</table></div><p class="mt pq">${lista.length} de ${casos.length} casos.</p>` : vazio('Nenhum caso com estes filtros.')}</div>`;
+};
+
+/* ---- pasta do cliente ---- */
+const FASES = ['Distribuído', 'Citação', 'Contestação e réplica', 'Instrução e provas', 'Julgado procedente', 'Em recurso', 'Arquivado'];
+T.caso = async (id, aba = 'resumo') => {
+  const c = await api('/api/caso?id=' + encodeURIComponent(id));
+  const docsEdit = ['Rascunho', 'Devolvida · complementar documentos', 'Aprovado · enviar documentos'].includes(c.etapa), fi = FASES.indexOf(c.fase);
+  const hist = [[c.criadoEm, c.defesa ? 'Caso registrado' : 'Indicação criada'], [c.captadoEm, 'Processo captado na consulta CPF/CNPJ'], [c.enviadoEm, c.defesa ? 'Pedido de defesa enviado à DEXSATA' : 'Indicação enviada · pedido de anuência ao cliente'], [c.anuenciaEm, 'Cliente respondeu à anuência'], [c.orcamentoEm, `Orçamento ${c.orcamentoSituacao ? c.orcamentoSituacao.toLowerCase() : ''} ${c.orcamentoValor ? '· ' + rs(c.orcamentoValor) : ''}`], [c.distribuidoEm, `Distribuído ao advogado ${c.advogado}`], [c.aceiteEm, 'Advogado aceitou o caso'], [c.protocoladoEm, `Ação protocolada ${c.processo ? '· ' + c.processo : ''}`], [c.faseEm, `Fase: ${c.fase}${c.faseDetalhe ? ' — ' + c.faseDetalhe : ''}`], [c.ultimaMovimentacao, 'Última movimentação processual']].filter((h) => h[0]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const abas = { resumo: `<div class="col"><div><div class="cd"><h2>Fase processual</h2>${c.processo ? `<div class="st">${FASES.map((n, i) => `<span class="${i < fi ? 'ok' : i === fi ? 'on' : ''}">${n}</span>`).join('')}</div>${fi < 0 && c.fase ? `<p><span class="ch">${esc(c.fase)}</span></p>` : ''}${c.faseDetalhe ? `<p class="pq">${esc(c.faseDetalhe)}</p>` : ''}<p class="mt pq">Atualizado em ${dt(c.faseEm || c.ultimaMovimentacao)}</p>` : `<p>Ainda sem processo distribuído. Situação atual: ${chip(c)}</p>`}</div>
+      ${c.etapa === 'Orçamento para aprovar' ? `<div class="cd am"><h2>Orçamento para aprovar: ${rs(c.orcamentoValor)}</h2><div class="fl"><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="aprovar-orcamento" data-p="Aprovar o orçamento de ${rs(c.orcamentoValor)}? O valor entra na próxima fatura.">Aprovar orçamento</button><button class="bt r" data-a="acao" data-id="${c.id}" data-ac="recusar-orcamento" data-p="Recusar este orçamento?">Recusar</button></div></div>` : ''}
+      ${c.etapa === 'Devolvida · complementar documentos' || c.etapa === 'Aprovado · enviar documentos' ? `<div class="cd am"><b>${c.etapa === 'Devolvida · complementar documentos' ? 'O advogado devolveu a pasta para complementar documentos.' : 'Orçamento aprovado: envie os documentos da defesa.'}</b> <a href="#caso/${c.id}/documentos">Abrir documentos →</a></div>` : ''}
+      ${c.prazos.filter((p) => p.coluna !== 'baixado').map((p) => `<div class="cd vm fl sp"><div><b>Prazo da parceira: ${esc(p.titulo)}</b><div class="pq">vence ${dt(p.vence)} · ${esc(p.etapa)}</div></div><a class="bt p" href="#prazo/${p.id}">Abrir prazo</a></div>`).join('')}
+      <div class="cd"><h2>Resumo</h2><p>${esc(c.resumo || 'Sem resumo.')}</p>${c.motivoEncerramento ? `<p><b>Motivo do encerramento:</b> ${esc(c.motivoEncerramento)}</p>` : ''}</div></div>
+      <div class="cd"><h3>Dados</h3><div class="pq">${[['Nº', c.numero], ['Origem', c.origem], [c.defesa ? 'Autor' : 'Cliente', c.defesa ? c.autor : `${c.cliente} · ${c.cpf}`], ['Serviço', c.defesa ? c.tipoAcao : c.tese], ['Procedimento', c.procedimento], ['Processo', c.processo], ['Tribunal e vara', c.tribunal], ['Parte contrária', c.parteContraria], ['Advogado', c.advogado], ['Enviado em', c.enviadoEm && dt(c.enviadoEm)], ['Limite de protocolo', c.limiteProtocolo && dt(c.limiteProtocolo)], ['Prazo de defesa', c.prazoDefesa && dt(c.prazoDefesa)], ['Resultado', c.resultado]].filter((x) => x[1]).map(([n, v]) => `<div class="fl sp" style="padding:4px 0;border-bottom:1px solid #f0f2f5"><span class="mt">${n}</span><b style="text-align:right">${esc(v)}</b></div>`).join('')}</div></div></div>`,
+    prazos: `<div class="cd"><h2>Prazos e diligências deste caso</h2>${c.prazos.length ? `<table><tr><th>Prazo</th><th>Pedido</th><th>Vence</th><th>Situação</th><th></th></tr>${c.prazos.map((p) => `<tr><td>${esc(p.titulo)}</td><td>${esc(p.pedido)}</td><td>${p.coluna === 'baixado' ? dt(p.vence) : faltam(p.vence)}</td><td><span class="ch ${p.coluna === 'baixado' ? 'g' : 'a'}">${esc(p.etapa)}</span></td><td><a class="bt s" href="#prazo/${p.id}">Abrir</a></td></tr>`).join('')}</table>` : vazio('Nenhum prazo para a sua empresa neste caso.')}</div>`,
+    documentos: `<div class="cd">${checklistHtml(c, docsEdit)}${docsEdit && c.etapa !== 'Rascunho' ? `<div class="dr" style="margin-top:12px"><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="documentos-enviados" data-p="Confirmar o envio dos documentos ao advogado?">${c.defesa ? 'Enviar documentos' : 'Devolver pasta ao advogado'}</button></div>` : ''}${docsEdit ? '' : '<p class="mt pq">Nesta etapa os documentos estão com o advogado e não podem ser trocados. Para enviar algo novo, use Observações ou aguarde um prazo.</p>'}</div>`,
+    outros: `<div class="cd"><h2>Outros casos deste ${c.defesa ? 'processo' : 'CPF'} na sua carteira</h2>${c.outros.length ? `<table><tr><th>Nº</th><th>Serviço</th><th>Situação</th></tr>${c.outros.map((o) => `<tr><td><a href="#caso/${o.id}">${esc(o.numero)}</a></td><td>${esc(o.tese)}</td><td>${chip(o)}</td></tr>`).join('')}</table>` : vazio('Nenhum outro caso.')}${c.defesa || c.etapa === 'Rascunho' ? '' : `<div class="dr" style="margin-top:10px"><a class="bt" href="#incidental">Nova indicação incidental</a></div>`}</div>`,
+    historico: `<div class="cd"><h2>Histórico do processo</h2>${hist.map(([q, t]) => `<div class="fl" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><span class="mt" style="width:130px">${dth(q)}</span><span>${esc(t)}</span></div>`).join('') || vazio('Sem eventos.')}</div>`,
+    observacoes: `<div class="cd"><h2>Observações com o advogado</h2><div id="conv">${c.observacoes.map((m) => `<div class="msg ${m.de === 'parceira' ? 'eu' : ''}"><small>${esc(m.quem)} · ${dth(m.quando)}</small>${esc(m.texto).replace(/\n/g, '<br>')}</div>`).join('') || vazio('Nenhuma mensagem ainda.')}</div><form data-f="observacao" class="fl" style="margin-top:10px"><input type="hidden" name="id" value="${c.id}"><input type="text" name="texto" required minlength="2" maxlength="2000" placeholder="Escreva ao advogado responsável" style="flex:1" aria-label="Mensagem"><button class="bt p">Enviar</button></form><p class="mt pq">As mensagens ficam registradas na pasta do caso.</p></div>` };
+  if (!abas[aba]) aba = 'resumo';
+  return topo(esc(c.defesa ? `Defesa · ${c.autor}` : c.cliente), `${esc(c.numero)}${c.processo ? ' · ' + esc(c.processo) : ''}`, '<a class="bt" href="#carteira">← Carteira</a>') + `<div class="fl" style="margin-bottom:12px">${chip(c)}<span class="ch z">${esc(c.defesa ? 'Defesa da empresa' : c.tese)}</span>${c.cpf ? `<span class="ch z">CPF ${esc(c.cpf)}</span>` : ''}${c.urgente ? '<span class="ch p">Urgente</span>' : ''}${c.advogado ? `<span class="ch z">Adv. ${esc(c.advogado)}</span>` : ''}${c.etapa === 'Rascunho' ? `<a class="bt s p" href="#${c.defesa ? 'defesa' : 'nova'}/${c.id}">Continuar rascunho</a>` : ''}</div>
+  <div class="tabs">${[['resumo', 'Resumo'], ['prazos', `Prazos (${c.prazos.length})`], ['documentos', `Documentos (${c.docs.resolvidos}/${c.docs.total})`], ['outros', `Outros casos ${c.defesa ? '' : 'do CPF '}(${c.outros.length})`], ['historico', 'Histórico'], ['observacoes', `Observações (${c.observacoes.length})`]].map(([h, n]) => `<a href="#caso/${c.id}/${h}" class="${aba === h ? 'on' : ''}">${n}</a>`).join('')}</div>${abas[aba]}`;
+};
+
+/* ---- prazos ---- */
+const COLS = [['novo', 'Novos · dar ciência'], ['andamento', 'Em andamento'], ['validando', 'Com o advogado · validando'], ['baixado', 'Cumpridos e baixados']];
+T.prazos = async () => {
+  const [pr, av] = await Promise.all([dados('prazos'), dados('avisos')]), ab = pr.filter((p) => p.coluna !== 'baixado');
+  const k = [['Aguardando ciência', pr.filter((p) => p.coluna === 'novo').length], ['Em andamento', pr.filter((p) => p.coluna === 'andamento').length], ['Vencem em até 3 dias', ab.filter((p) => { const d = dias(p.vence); return d !== null && d <= 3; }).length], ['Cumpridos e baixados', pr.filter((p) => p.coluna === 'baixado').length]];
+  return topo('Prazos e diligências', 'O que o advogado pediu para a sua empresa', '<button class="bt" data-a="exportar" data-t="prazos">Exportar para Excel</button>') + `<div class="g4" style="margin-bottom:16px">${k.map(([n, v]) => `<div class="kp"><b>${v}</b><span>${n}</span></div>`).join('')}</div>
+  <div class="kb" style="margin-bottom:16px">${COLS.map(([c, n]) => { const l = pr.filter((p) => p.coluna === c); return `<div><h3>${n} · ${l.length}</h3>${l.slice(0, 30).map((p) => `<div class="it" data-a="abrir" data-id="${p.id}" data-r="prazo"><a href="#prazo/${p.id}"><b>${esc(p.titulo)}</b></a><div class="pq mt">${esc(p.cliente)} ${p.numeroCaso ? '· ' + esc(p.numeroCaso) : ''}</div><div style="margin-top:6px">${c === 'baixado' ? `<span class="ch ${/risco|Cancelado/.test(p.etapa) ? 'a' : 'g'}">${esc(p.etapa)}</span>` : faltam(p.vence)}${p.recusas ? ` <span class="ch p">devolvido ${p.recusas}×</span>` : ''}</div></div>`).join('') || '<div class="pq mt" style="padding:10px 2px">Nada aqui.</div>'}</div>`; }).join('')}</div>
+  <div class="g2"><div class="cd"><h2>Como funciona um prazo compartilhado</h2><ol class="pa pq"><li>O advogado cria o prazo e diz o que precisa (documentos ou informações).</li><li>Sua empresa dá <b>ciência</b>: a partir daí o prazo está em andamento.</li><li>Você entrega os documentos em PDF <b>ou</b> pede a baixa, com pelo menos 3 tentativas de contato e o termo de ciência de risco.</li><li>O advogado valida. Se algo estiver errado, o prazo volta para você com orientação.</li><li>Validado, o prazo é baixado e fica no histórico do caso.</li></ol></div>
+  <form class="cd" data-f="avisos"><h2>Avisos</h2>${[['prazoNovo', 'Novo prazo para a minha empresa'], ['prazoVencendo', 'Prazo vencendo em 3 dias'], ['orcamento', 'Orçamento para aprovar'], ['faseProcessual', 'Mudança de fase processual'], ['fatura', 'Fatura emitida ou vencendo']].map(([c, n]) => `<label style="display:block;margin:5px 0"><input type="checkbox" name="${c}" ${av[c] ? 'checked' : ''}> ${n}</label>`).join('')}<p class="mt pq">Os avisos aparecem no painel. O envio por e-mail e WhatsApp será ligado pela DEXSATA; sua escolha já fica gravada.</p><button class="bt">Salvar preferências</button></form></div>`;
+};
+T.prazo = async (id) => {
+  const pr = await dados('prazos', true), p = pr.find((x) => String(x.id) === String(id));
+  if (!p) throw new Error('Registro não encontrado.');
+  const n = { novo: 1, andamento: 2, validando: 3, baixado: 4 }[p.coluna], and = p.coluna === 'andamento';
+  return topo(esc(p.titulo), `${esc(p.cliente)} ${p.numeroCaso ? '· ' + esc(p.numeroCaso) : ''}`, '<a class="bt" href="#prazos">← Prazos</a>') + `<div class="st" style="margin-bottom:16px">${['1 · Ciência', '2 · Em andamento', '3 · Com o advogado', '4 · Validado e baixado'].map((t, i) => `<span class="${i + 1 < n || n === 4 ? 'ok' : i + 1 === n ? 'on' : ''}">${t}</span>`).join('')}</div>
+  <div class="col"><div>${p.orientacao && p.coluna !== 'baixado' ? `<div class="cd am"><b>Orientação do advogado${p.recusas ? ` (devolvido ${p.recusas}×)` : ''}:</b> ${esc(p.orientacao)}</div>` : ''}
+  <div class="cd"><h2>O que foi pedido</h2><p>${esc(p.pedido || '—')}</p>${p.itens.length ? p.itens.map((i) => `<div class="dc"><span class="n">${i.n}</span><div><b>${esc(i.nome)}</b>${i.arquivo ? `<div class="pq mt">${esc(i.arquivo)}</div>` : ''}</div><div class="fl"><span class="ch ${i.arquivo ? 'g' : 'a'}">${i.arquivo ? 'Anexado' : 'Pendente'}</span>${and ? `<button class="bt s" data-a="anexarprazo" data-id="${p.id}" data-n="${i.n}">${i.arquivo ? 'Trocar PDF' : 'Anexar PDF'}</button>` : ''}</div></div>`).join('') : '<p class="mt pq">Sem lista de documentos: responda pelo andamento.</p>'}
+  ${p.coluna === 'novo' ? `<div class="dr" style="margin-top:12px"><button class="bt p" data-a="ciencia" data-id="${p.id}">Dar ciência do prazo</button></div>` : ''}</div>
+  ${and ? `<div class="cd"><h2>Concluir prazo</h2><div class="g2"><div><h3>A · Entregar os documentos</h3><p class="pq mt">Anexe todos os itens pedidos e envie para o advogado validar.</p><button class="bt p" data-a="entregar" data-id="${p.id}">Entregar ao advogado</button>
+    <form data-f="movimento" style="margin-top:16px"><input type="hidden" name="id" value="${p.id}"><label class="c">Registrar andamento</label><textarea name="texto" required minlength="5" maxlength="2000" placeholder="Ex.: cliente prometeu enviar o extrato até sexta"></textarea><button class="bt" style="margin-top:6px">Registrar</button></form></div>
+    <form data-f="baixa"><input type="hidden" name="id" value="${p.id}"><h3>B · Pedir baixa sem entregar</h3><label class="c">Motivo</label><select name="motivo" required><option value="">Escolha…</option>${S.op.motivosBaixa.map((m) => `<option>${esc(m)}</option>`).join('')}</select>
+    <label class="c" style="margin-top:8px">Tentativas de contato (mínimo 3)</label>${[0, 1, 2, 3].map((i) => `<div class="g3" style="gap:6px;margin-bottom:6px"><input type="date" name="d${i}" max="${hoje()}" aria-label="Data da tentativa ${i + 1}"><select name="m${i}" aria-label="Meio da tentativa ${i + 1}"><option value="">Meio…</option><option>WhatsApp</option><option>Ligação</option><option>E-mail</option><option>Presencial</option></select><input type="text" name="r${i}" maxlength="200" placeholder="Resultado" aria-label="Resultado da tentativa ${i + 1}"></div>`).join('')}
+    <label class="c">Informações para o histórico</label><textarea name="informacoes" required minlength="20" maxlength="4000"></textarea>
+    <label style="display:block;margin:8px 0" class="pq"><input type="checkbox" name="termoRisco"> <b>Termo de ciência de risco:</b> estou ciente de que, sem os documentos pedidos, o processo pode ser prejudicado, e que a decisão de pedir a baixa é da minha empresa.</label><button class="bt r">Pedir baixa ao advogado</button></form></div></div>` : ''}
+  ${p.coluna === 'validando' ? `<div class="cd az"><b>Com o advogado.</b> ${esc(p.conclusao)}${p.motivoBaixa ? ' · ' + esc(p.motivoBaixa) : ''}. Você será avisado quando ele validar.</div>` : ''}
+  ${p.coluna === 'baixado' ? `<div class="cd"><span class="ch g">${esc(p.etapa)}</span> ${p.decisao ? `<span class="mt">Decisão do advogado: ${esc(p.decisao)}</span>` : ''}</div>` : ''}</div>
+  <div><div class="cd"><h3>Datas</h3><div class="pq">${[['Criado em', dth(p.criadoEm)], ['Vence em', dt(p.vence)], ['Prazo fatal judicial', p.fatal && dt(p.fatal)], ['Ciência', p.cienciaEm && `${dth(p.cienciaEm)} · ${p.cienciaPor}`], ['Advogado', p.advogado], ['Pedido de mais prazo', p.maisPrazo]].filter((x) => x[1]).map(([a, b]) => `<div class="fl sp" style="padding:4px 0;border-bottom:1px solid #f0f2f5"><span class="mt">${a}</span><b style="text-align:right">${esc(b)}</b></div>`).join('')}</div>${p.casoId ? `<p style="margin-bottom:0"><a href="#caso/${p.casoId}">Abrir a pasta do cliente →</a></p>` : ''}</div>
+  ${p.coluna === 'novo' || and ? `<form class="cd" data-f="maisprazo"><input type="hidden" name="id" value="${p.id}"><h3>Pedir mais prazo</h3><input type="text" name="texto" required minlength="10" maxlength="180" placeholder="Quantos dias e por quê" aria-label="Pedido de mais prazo"><button class="bt" style="margin-top:8px">Pedir mais prazo</button><p class="mt pq" style="margin-bottom:0">O advogado decide conforme o prazo judicial.</p></form>` : ''}
+  ${p.tentativas.length ? `<div class="cd"><h3>Tentativas registradas</h3>${p.tentativas.map((t) => `<div class="pq">${dt(t.data)} · ${esc(t.meio)} · ${esc(t.resultado)}</div>`).join('')}</div>` : ''}</div></div>`;
+};
+
+/* ---- faturas ---- */
+T.faturas = async () => {
+  const fs = await dados('faturas'), ano = hoje().slice(0, 4), ab = fs.filter((f) => f.etapaTipo === 'A' && !/Recebida/.test(f.etapa)), pg = fs.filter((f) => (f.etapaTipo === 'G' || /Recebida/.test(f.etapa)) && (f.pagoEm || f.vencimento || '').startsWith(ano));
+  const orc = (await dados('casos')).filter((c) => c.orcamentoSituacao === 'Aprovado');
+  return topo('Faturas', 'Pacote mensal e orçamentos aprovados') + `<div class="g3" style="margin-bottom:16px"><div class="kp"><b>${rs(ab.reduce((s, f) => s + f.valor, 0))}</b><span>Em aberto (${ab.length})</span></div><div class="kp"><b>${rs(pg.reduce((s, f) => s + (f.valorPago || f.valor), 0))}</b><span>Pago em ${ano}</span></div><div class="kp"><b>${rs(orc.reduce((s, c) => s + c.orcamentoValor, 0))}</b><span>Orçamentos aprovados (${orc.length})</span></div></div>
+  <div class="cd"><h2>Histórico</h2>${fs.length ? `<div class="tb"><table><tr><th>Competência</th><th>Fatura</th><th>Valor</th><th>Vencimento</th><th>Situação</th><th>Pagamento</th></tr>${fs.map((f) => `<tr><td>${esc(f.competencia || '—')}</td><td>${esc(f.titulo)}<div class="mt pq">${esc(f.tipo)}</div></td><td><b>${rs(f.valor)}</b></td><td>${dt(f.vencimento)}</td><td>${chip(f)}</td><td>${f.etapaTipo === 'A' && !/Recebida/.test(f.etapa) ? `<div class="fl">${f.boleto ? `<a class="bt s p" href="${esc(f.boleto)}" target="_blank" rel="noopener noreferrer">Boleto</a>` : ''}${f.pix ? `<button class="bt s" data-a="pix" data-v="${esc(f.pix)}">Copiar Pix</button>` : ''}${!f.boleto && !f.pix ? '<span class="mt pq">Boleto em emissão</span>' : ''}</div>` : f.pagoEm ? `<span class="mt pq">Pago em ${dt(f.pagoEm)}</span>` : '—'}</td></tr>`).join('')}</table></div>` : vazio('Nenhuma fatura emitida até agora.')}</div>
+  <div class="cd az pq"><b>Sobre os honorários.</b> As faturas cobrem o pacote mensal da sua empresa e os orçamentos que ela aprovou. Os honorários do cliente final são contratados e pagos direto ao escritório: a parceira não recebe nem repassa valores do cliente. Dúvidas? <a href="#suporte">Abra um chamado para o Financeiro</a>.</div>`;
+};
+
+/* ---- suporte ---- */
+const FAQ = [['Como acompanho uma indicação?', 'Em Clientes e processos, abra a pasta do cliente: a situação, a fase processual e o histórico ficam lá.'], ['O que é a anuência?', 'É o SIM do cliente, pelo WhatsApp, autorizando o contato do escritório. Sem anuência, a indicação não segue.'], ['Por que só PDF?', 'Os documentos vão direto para a pasta do processo. PDF garante leitura e protocolo sem conversão.'], ['Um documento não existe para este cliente. E agora?', 'Marque "Não se aplica" e explique o motivo. O advogado avalia a justificativa.'], ['Quem pode criar usuários?', 'O administrador da sua empresa, no menu Equipe.']];
+T.suporte = async (id) => {
+  const [chs, casos, mats] = await Promise.all([dados('chamados', !!id), dados('casos'), dados('materiais').catch(() => [])]);
+  const sel = id ? chs.find((c) => String(c.id) === String(id)) : null;
+  if (id && !sel) throw new Error('Registro não encontrado.');
+  const msgs = sel ? (await api('/api/chamado?id=' + sel.id)).mensagens : [];
+  return topo('Suporte DEXSATA', 'Chamados, perguntas frequentes e materiais') + `<div class="col"><div>
+  ${sel ? `<div class="cd"><div class="fl sp"><h2>${esc(sel.numero)} · ${esc(sel.assunto)}</h2><a class="bt s" href="#suporte">Fechar conversa</a></div><div class="fl" style="margin-bottom:8px">${chip(sel)}<span class="ch z">${esc(sel.destino)}</span></div>${msgs.map((m) => `<div class="msg ${m.de === 'parceira' ? 'eu' : ''}"><small>${esc(m.quem)} · ${dth(m.quando)}</small>${esc(m.texto).replace(/\n/g, '<br>')}</div>`).join('')}
+    ${sel.etapaTipo === 'A' ? `<form data-f="responder" class="fl" style="margin-top:10px"><input type="hidden" name="id" value="${sel.id}"><input type="text" name="texto" required minlength="2" maxlength="4000" placeholder="Escreva sua mensagem" style="flex:1" aria-label="Mensagem"><button class="bt p">Enviar</button></form>` : '<p class="mt pq">Chamado encerrado. Abra um novo se precisar.</p>'}</div>` : ''}
+  <form class="cd" data-f="chamado"><h2>Novo chamado</h2><div class="fl" style="margin-bottom:10px">${S.op.destinos.map((d, i) => `<label><input type="radio" name="destino" value="${esc(d)}" required ${i ? '' : 'checked'}> ${esc(d === 'Dúvida técnica' ? 'Dúvida técnica sobre um cliente' : d)}</label>`).join('')}</div>
+  <div class="g2"><div><label class="c">Cliente (pasta) — opcional</label><select name="casoId"><option value="">Nenhum</option>${casos.filter((c) => c.etapa !== 'Rascunho').map((c) => `<option value="${c.id}">${esc(c.numero)} · ${esc(c.cliente || c.autor)}</option>`).join('')}</select></div><div><label class="c">Assunto</label><input type="text" name="assunto" required minlength="5" maxlength="160"></div></div>
+  <label class="c" style="margin-top:10px">Mensagem</label><textarea name="mensagem" required minlength="10" maxlength="4000"></textarea><div class="dr" style="margin-top:8px"><button class="bt p">Abrir chamado</button></div></form>
+  <div class="cd"><h2>Meus chamados</h2>${chs.length ? `<div class="tb"><table><tr><th>Nº</th><th>Assunto</th><th>Destino</th><th>Aberto</th><th>Responsável</th><th>Espera</th><th>Situação</th></tr>${chs.map((c) => `<tr class="lk" data-a="abrir" data-id="${c.id}" data-r="suporte"><td><a href="#suporte/${c.id}">${esc(c.numero)}</a></td><td>${esc(c.assunto)}</td><td>${esc(c.destino)}</td><td>${dt(c.abertoEm)}</td><td>${esc(c.responsavel || '—')}</td><td>${c.primeiraResposta ? 'respondido' : c.etapaTipo === 'A' ? `${Math.max(0, -dias(c.abertoEm))} d` : '—'}</td><td>${chip(c)}</td></tr>`).join('')}</table></div>` : vazio('Nenhum chamado aberto.')}</div></div>
+  <div><div class="cd"><h3>Perguntas frequentes</h3>${FAQ.map(([p, r]) => `<details style="margin-bottom:6px"><summary><b>${p}</b></summary><div class="pq mt" style="padding:4px 0 4px 14px">${r}</div></details>`).join('')}</div>
+  <div class="cd"><h3>Materiais</h3>${mats.length ? mats.map((m) => `<div class="pq" style="padding:4px 0"><a href="/api/material?id=${m.id}">${esc(m.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(m.tamanho / 1024))} KB</span></div>`).join('') : '<span class="mt pq">Modelos e guias publicados pela DEXSATA aparecem aqui.</span>'}</div>
+  <div class="cd"><h3>Contato direto</h3><p class="pq" style="margin:0">O canal oficial é o chamado: fica registrado, tem responsável e prazo de resposta. Para prazo judicial correndo, marque a indicação como <b>urgente</b> ou use Observações na pasta do cliente.</p></div></div></div>`;
+};
+
+/* ---- equipe e conta ---- */
+T.equipe = async () => {
+  if (!S.eu.admin) throw new Error('Somente o administrador da sua empresa acessa a equipe.');
+  const [eq, at] = await Promise.all([dados('equipe', true), dados('atividade', true)]);
+  return topo('Equipe', 'Usuários da sua empresa no portal') + `<div class="col"><div><div class="cd"><h2>Usuários</h2><div class="tb"><table><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th></th></tr>${eq.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${u.papel === 'admin' ? 'Administrador' : 'Usuário'}</td><td><span class="ch ${!u.ativo ? 'p' : u.comSenha ? 'g' : 'a'}">${!u.ativo ? 'Bloqueado' : u.comSenha ? 'Ativo' : 'Aguardando senha'}</span></td><td><div class="fl">${u.email === S.eu.email ? '<span class="mt pq">você</span>' : `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Novo link</button><button class="bt s ${u.ativo ? 'r' : ''}" data-a="equipe" data-id="${u.id}" data-ac="${u.ativo ? 'bloquear' : 'reativar'}">${u.ativo ? 'Bloquear' : 'Reativar'}</button>`}</div></td></tr>`).join('')}</table></div><div id="link"></div></div>
+  <div class="cd"><h2>Atividade recente</h2><div class="tb" style="max-height:340px;overflow:auto"><table><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Alvo</th></tr>${at.map((a) => `<tr><td>${dth(a.quando)}</td><td>${esc(a.quem)}</td><td>${esc(a.acao)}</td><td>${esc(a.alvo || '')}</td></tr>`).join('')}</table></div></div></div>
+  <form class="cd" data-f="usuario"><h2>Novo usuário</h2><label class="c">Nome completo</label><input type="text" name="nome" required minlength="3" maxlength="120"><label class="c" style="margin-top:8px">E-mail</label><input type="email" name="email" required><label style="display:block;margin:10px 0"><input type="checkbox" name="admin"> Administrador</label><button class="bt p">Criar e gerar link</button><p class="mt pq">O link de criação de senha vale 72 horas e só pode ser usado uma vez. Envie-o à pessoa por um canal seguro.</p></form></div>`;
+};
+T.conta = async () => topo('Minha conta', esc(S.eu.email)) + `<div class="col"><form class="cd" data-f="senha"><h2>Trocar senha</h2><label class="c">Senha atual</label><input type="password" name="atual" required autocomplete="current-password"><label class="c" style="margin-top:8px">Nova senha</label><input type="password" name="nova" required minlength="10" autocomplete="new-password"><label class="c" style="margin-top:8px">Repita a nova senha</label><input type="password" name="nova2" required minlength="10" autocomplete="new-password"><p class="mt pq">Pelo menos 10 caracteres, com letras e números. As outras sessões abertas são encerradas.</p><button class="bt p">Trocar senha</button></form>
+  <div class="cd"><h3>${esc(S.eu.nome)}</h3><div class="pq">${esc(S.eu.empresa)}${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}<br>${S.eu.admin ? 'Administrador' : 'Usuário'}<br><span class="mt">Portal ${esc(S.eu.versao)}</span></div><button class="bt" style="margin-top:10px" data-a="sair">Sair do portal</button></div></div>`;
+
+/* ---------- roteador ---------- */
+let vez = 0;
+async function rota() {
+  if (!S.eu) return;
+  const [nome, ...args] = (location.hash.slice(1) || 'painel').split('/'), tela = T[nome] ? nome : 'painel', minha = ++vez, t = $('#tela');
+  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('on', a.dataset.m === ({ caso: 'carteira', prazo: 'prazos' }[tela] || tela)));
+  $('#menu').classList.remove('ab');
+  if (!t.innerHTML) t.innerHTML = vazio('Carregando…');
+  try { const h = await T[tela](...args.map(decodeURIComponent)); if (minha === vez && typeof h === 'string') { t.innerHTML = h; selos(); } }
+  catch (e) { if (minha === vez && S.eu) t.innerHTML = topo('Não foi possível abrir', '') + `<div class="cd vm">${esc(e.message)}</div><a class="bt" href="#painel">Voltar ao painel</a>`; }
+}
+const redesenhar = (...cache) => { limpar(...cache); return rota(); };
+
+/* ---------- ações ---------- */
+const AC = {
+  menu: () => $('#menu').classList.toggle('ab'),
+  sair: async () => { await api('/api/sair', {}); S.eu = null; S.cache = {}; S.nv = null; history.replaceState(null, '', location.pathname); telaEntrar(); },
+  sino: () => $('#alertas')?.scrollIntoView({ behavior: 'smooth' }),
+  filtro: (d) => { S.f[d.t] = d.v; rota(); },
+  abrir: (d, el, ev) => { if (!ev.target.closest('a,button')) ir(`${d.r}/${d.id}`); },
+  tese: (d) => { S.nv.tese = d.v; rota(); },
+  passo: (d) => { S.nv.passo = Number(d.v); rota(); },
+  aceite: (d, el) => { const a = S.nv.aceites, i = a.indexOf(d.v); if (el.checked && i < 0) a.push(d.v); if (!el.checked && i >= 0) a.splice(i, 1); },
+  anexar: async (d) => { const a = await lerPdf(); aviso('Enviando o PDF…'); await api('/api/caso/anexar', { id: Number(d.id), item: d.item, ...a }); aviso('Documento anexado.'); await redesenhar('casos'); },
+  nsa: async (d) => {
+    let corpo = { id: Number(d.id), item: d.item, desfazer: true };
+    if (d.des && d.p && !confirm(d.p)) return;
+    if (!d.des) { const j = prompt('Por que este documento não se aplica a este cliente? (mínimo 10 caracteres)'); if (j === null) return; corpo = { id: Number(d.id), item: d.item, justificativa: j }; }
+    await api('/api/caso/nao-se-aplica', corpo); await redesenhar('casos');
+  },
+  enviar: async (d) => { await api('/api/indicacao/enviar', { id: Number(d.id), aceites: d.def ? [] : S.nv.aceites }); S.nv = null; limpar('casos'); aviso(d.def ? 'Pedido de defesa enviado à DEXSATA.' : 'Indicação enviada. O cliente receberá o pedido de anuência.'); ir('caso/' + d.id); },
+  acao: async (d) => { if (d.p && !confirm(d.p)) return; await api('/api/caso/acao', { id: Number(d.id), acao: d.ac }); aviso('Feito.'); limpar('casos'); if (d.ir) { S.nv = null; ir(d.ir); } else await rota(); },
+  ciencia: async (d) => { await api('/api/prazo/ciencia', { id: Number(d.id) }); aviso('Ciência registrada.'); await redesenhar('prazos'); },
+  anexarprazo: async (d) => { const a = await lerPdf(); aviso('Enviando o PDF…'); await api('/api/prazo/anexar', { id: Number(d.id), n: Number(d.n), ...a }); aviso('Documento anexado.'); await redesenhar('prazos'); },
+  entregar: async (d) => { if (!confirm('Entregar os documentos ao advogado para validação?')) return; await api('/api/prazo/entregar', { id: Number(d.id) }); aviso('Entregue ao advogado.'); await redesenhar('prazos'); },
+  pix: async (d) => { try { await navigator.clipboard.writeText(d.v); aviso('Código Pix copiado.'); } catch { prompt('Copie o código Pix:', d.v); } },
+  imprimir: () => window.print(),
+  exportar: async (d) => {
+    if (d.t === 'carteira') csv('carteira-dexsata.csv', ['Nº', 'Processo', 'Autor/Cliente', 'CPF', 'Réu/Parte contrária', 'Distribuição', 'Ação', 'Fase', 'Advogado', 'Situação', 'Resultado'], filtraCarteira(await dados('casos')).map((c) => [c.numero, c.processo, c.defesa ? c.autor : c.cliente, c.cpf, c.defesa ? S.eu.empresa : c.parteContraria, dt(c.protocoladoEm || c.distribuidoEm), c.defesa ? c.tipoAcao : c.tese, c.fase, c.advogado, c.etapa, c.resultado]));
+    else csv('prazos-dexsata.csv', ['Prazo', 'Cliente', 'Caso', 'Pedido', 'Vence', 'Situação', 'Ciência', 'Conclusão'], (await dados('prazos')).map((p) => [p.titulo, p.cliente, p.numeroCaso, p.pedido, dt(p.vence), p.etapa, dth(p.cienciaEm), p.conclusao]));
+    aviso('Arquivo gerado (abre no Excel).');
+  },
+  equipe: async (d) => { if (d.ac === 'bloquear' && !confirm('Bloquear o acesso deste usuário?')) return; const r = await api('/api/equipe/situacao', { id: Number(d.id), acao: d.ac }); await rota(); if (r.convite) mostrarLink(r.convite); else aviso('Feito.'); },
+};
+function mostrarLink(token) { const l = `${location.origin}/#convite=${token}`; $('#link').innerHTML = `<div class="cd az" style="margin:12px 0 0"><b>Link de criação de senha</b> (72 horas, uso único):<br><input type="text" readonly value="${esc(l)}" aria-label="Link de convite"></div>`; }
+const campos = (f) => Object.fromEntries([...new FormData(f)].map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
+const FM = {
+  entrar: async (f) => { await api('/api/entrar', campos(f)); await iniciar(); },
+  convite: async (f) => { const c = campos(f); if (c.senha !== c.senha2) throw new Error('As senhas não são iguais.'); await api('/api/convite', { token: c.token, senha: c.senha }); history.replaceState(null, '', location.pathname); telaEntrar('Senha criada. Entre com seu e-mail e a nova senha.'); },
+  buscar: async (f) => { S.f.carteira = { q: campos(f).q }; ir('carteira'); },
+  fcarteira: async (f) => { S.f.carteira = campos(f); await rota(); },
+  rascunho: async (f) => {
+    const c = campos(f); S.nv.d = { ...c, urgente: f.urgente.checked };
+    const r = await api('/api/indicacoes', { tese: S.nv.tese, nome: c.nome, cpf: c.cpf, telefone: c.telefone, procedimento: c.procedimento || '', resumo: c.resumo, urgente: f.urgente.checked });
+    limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id);
+  },
+  incidental: async (f) => { const c = campos(f); const r = await api('/api/indicacoes', { casoOrigem: Number(c.casoOrigem), tese: c.tese, procedimento: c.procedimento, resumo: c.resumo, urgente: f.urgente.checked }); limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id); },
+  defesa: async (f) => { const c = campos(f); const r = await api('/api/defesas', { ...c, audiencia: f.audiencia.checked }); limpar('casos'); aviso(`Rascunho ${r.numero} salvo.`); ir('defesa/' + r.id); },
+  monitorado: async (f) => { await api('/api/monitorados', campos(f)); aviso('Documento incluído no monitoramento.'); await redesenhar('monitorados'); },
+  observacao: async (f) => { const c = campos(f); await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); await rota(); },
+  movimento: async (f) => { const c = campos(f); await api('/api/prazo/movimento', { id: Number(c.id), texto: c.texto }); f.reset(); aviso('Andamento registrado.'); },
+  baixa: async (f) => { const c = campos(f); if (!confirm('Pedir a baixa deste prazo sem entregar os documentos?')) return;
+    await api('/api/prazo/baixa', { id: Number(c.id), motivo: c.motivo, informacoes: c.informacoes, termoRisco: f.termoRisco.checked, tentativas: [0, 1, 2, 3].map((i) => ({ data: c['d' + i], meio: c['m' + i], resultado: c['r' + i] })).filter((t) => t.data || t.meio || t.resultado) }); aviso('Pedido de baixa enviado ao advogado.'); await redesenhar('prazos'); },
+  maisprazo: async (f) => { const c = campos(f); await api('/api/prazo/mais-prazo', { id: Number(c.id), texto: c.texto }); aviso('Pedido enviado ao advogado.'); await redesenhar('prazos'); },
+  avisos: async (f) => { const p = {}; f.querySelectorAll('input[type=checkbox]').forEach((i) => { p[i.name] = i.checked; }); S.cache.avisos = await api('/api/avisos', p); aviso('Preferências salvas.'); },
+  chamado: async (f) => { const c = campos(f); const r = await api('/api/chamados', { ...c, casoId: Number(c.casoId) || 0 }); limpar('chamados'); aviso(`Chamado ${r.numero} aberto.`); ir('suporte/' + r.id); },
+  responder: async (f) => { const c = campos(f); await api('/api/chamado/responder', { id: Number(c.id), texto: c.texto }); await redesenhar('chamados'); },
+  usuario: async (f) => { const c = campos(f); const r = await api('/api/equipe', { nome: c.nome, email: c.email, admin: f.admin.checked }); await rota(); mostrarLink(r.convite); },
+  senha: async (f) => { const c = campos(f); if (c.nova !== c.nova2) throw new Error('As senhas novas não são iguais.'); await api('/api/senha', { atual: c.atual, nova: c.nova }); f.reset(); aviso('Senha trocada.'); },
+};
+let ocupado = false;
+async function executar(fn, ...a) { if (ocupado) return; ocupado = true; try { await fn(...a); } catch (e) { aviso(e.message || 'Não foi possível concluir.', true); } finally { ocupado = false; } }
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-a]'); if (!el || !AC[el.dataset.a]) return;
+  const passivo = el.dataset.a === 'abrir' || el.type === 'checkbox';   // linha clicável e caixa de marcar mantêm o comportamento nativo
+  if (!passivo) ev.preventDefault();
+  executar(AC[el.dataset.a], el.dataset, el, ev);
+});
+document.addEventListener('submit', (ev) => { const f = ev.target.closest('[data-f]'); if (!f) return; ev.preventDefault(); executar(FM[f.dataset.f], f); });
+document.addEventListener('input', (ev) => { if (ev.target.id === 'bmenu') { const q = ev.target.value.toLowerCase(); document.querySelectorAll('#menu a').forEach((a) => { a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none'; }); } });
+document.addEventListener('change', async (ev) => {
+  const el = ev.target;
+  if (el.name === 'cpf' && el.form?.dataset.f === 'rascunho') { const cx = $('#jacad'); cx.innerHTML = ''; const n = el.value.replace(/\D/g, ''); if (n.length !== 11) return;
+    try { const r = await api('/api/cpf?n=' + n); if (r.existe) cx.innerHTML = `<div class="cd am pq" style="margin:12px 0 0"><b>Cliente já cadastrado na sua carteira:</b> ${esc(r.nome)} — ${r.casos.map((c) => `${esc(c.numero)} (${esc(c.tese)}, ${esc(c.etapa)})`).join('; ')}. Para um novo pedido do mesmo cliente, prefira a <a href="#incidental">indicação incidental</a>.</div>`; } catch (e) { cx.innerHTML = `<div class="cd vm pq" style="margin:12px 0 0">${esc(e.message)}</div>`; } }
+  if (el.name === 'ar' && el.form?.dataset.f === 'defesa') $('#przdef').innerHTML = el.value ? `<div class="cd vm pq"><b>Prazo de defesa correndo:</b> AR recebido em ${dt(el.value)}. A contestação vence em 15 dias úteis; a data exata aparece ao salvar e é confirmada pelo advogado.</div>` : '';
+  if (el.closest('[data-f=fcarteira]') && el.tagName === 'SELECT') el.form.requestSubmit();
+});
+window.addEventListener('hashchange', () => { if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9)); rota(); });
 
 async function iniciar() {
-  const m = /^#convite=([A-Za-z0-9_-]{20,})$/.exec(location.hash);
-  if (m) return convite(m[1]);
-  try { eu = await (await fetch('/api/eu')).json(); if (!eu || eu.erro) throw 0; } catch { eu = null; return entrada(); }
-  $('#quem').replaceChildren(el('div', {}, `${eu.nome} · ${eu.empresa}`), el('button', { style: 'margin-top:4px', onclick: async () => { try { await api('/api/sair', {}); } catch {} eu = null; entrada(); } }, 'Sair'));
-  const menu = $('#menu'); menu.hidden = false; menu.replaceChildren();
-  for (const [id, tela] of Object.entries(telas)) { if (tela.oculto || (tela.admin && !eu.admin)) continue; menu.append(el('button', { 'data-id': id, onclick: () => abrir(id) }, tela.nome)); }
-  abrir('inicio');
+  if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9));
+  try { const r = await fetch('/api/eu', { credentials: 'same-origin' }); if (!r.ok) return telaEntrar(r.status === 403 ? (await r.json()).erro : ''); S.eu = await r.json(); S.op = await api('/api/opcoes'); }
+  catch { return telaEntrar('Não foi possível falar com o servidor. Tente de novo em instantes.'); }
+  $('#toast').style.display = 'none'; moldura(); rota();
 }
 iniciar();
 </script>

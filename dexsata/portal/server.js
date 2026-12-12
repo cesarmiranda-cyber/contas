@@ -8,9 +8,10 @@ const { DatabaseSync } = require('node:sqlite');
 const { soDigitos, docValido } = require('../lib/regras');
 const Bitrix = require('./bitrix');
 
-const VERSAO = '0.1.0';
-const TESES_COM_PROCEDIMENTO = ['Revisão de veículos', 'Revisão de empréstimos', 'Revisão de imóveis'];
-const ACEITES = ['cliente_ciente', 'documentos_verdadeiros', 'lgpd', 'honorarios'];
+const VERSAO = '0.2.0';
+const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
+const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
+const MAX_PDF = 10 * 1024 * 1024;
 const SESSAO_HORAS = 12, CONVITE_HORAS = 72, MAX_FALHAS = 5, BLOQUEIO_MIN = 15;
 
 class Erro extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -25,6 +26,14 @@ const senhaConfere = (senha, guardado) => {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 const emailOk = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
+const texto = (v, min, max, msg) => { const t = String(v ?? '').trim().slice(0, max); if (t.length < min) throw new Erro(400, msg || 'Preencha os campos obrigatórios.'); return t; };
+function pdf(corpo) {
+  const nome = String(corpo.nome || '').trim().slice(-100), b64 = String(corpo.conteudo || '');
+  if (!/\.pdf$/i.test(nome)) throw new Erro(400, 'Envie o documento em PDF.');
+  if (!/^[A-Za-z0-9+/]+=*$/.test(b64.slice(0, 2000)) || !Buffer.from(b64.slice(0, 8), 'base64').toString('latin1').startsWith('%PDF-')) throw new Erro(400, 'O arquivo não é um PDF válido.');
+  if (b64.length * 0.75 > MAX_PDF) throw new Erro(413, 'O PDF passa de 10 MB.');
+  return { nome, base64: b64 };
+}
 const senhaForte = (s) => { if (typeof s !== 'string' || s.length < 10 || s.length > 200 || !/[a-zA-Z]/.test(s) || !/\d/.test(s)) throw new Erro(400, 'A senha precisa ter pelo menos 10 caracteres, com letras e números.'); };
 
 function criarApp(opcoes = {}) {
@@ -47,6 +56,7 @@ function criarApp(opcoes = {}) {
     CREATE TABLE IF NOT EXISTS sessoes (token TEXT PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id), expira_em TEXT NOT NULL, criada_em TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS aceites (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, negocio_id INTEGER NOT NULL, termo TEXT NOT NULL, quando TEXT NOT NULL, ip TEXT);
     CREATE TABLE IF NOT EXISTS auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, empresa_id INTEGER, usuario_id INTEGER, quem TEXT NOT NULL, acao TEXT NOT NULL, alvo TEXT, detalhe TEXT, ip TEXT);
+    CREATE TABLE IF NOT EXISTS avisos (usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id), prefs TEXT NOT NULL);
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS aceites_sem_update BEFORE UPDATE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
@@ -122,7 +132,7 @@ function criarApp(opcoes = {}) {
 
   // ---------- rotas da parceira (com sessão) ----------
   const rotas = {
-    'GET /api/eu': async (u) => ({ versao: VERSAO, nome: u.nome, email: u.email, empresa: u.empresa, admin: u.papel === 'admin' }),
+    'GET /api/eu': async (u) => { let e = {}; try { e = await bx.empresa(u.empresaId); } catch { /* o portal abre mesmo se o Bitrix24 estiver fora */ } return { versao: VERSAO, nome: u.nome, email: u.email, empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin' }; },
     'POST /api/sair': async (u, _c, _q, ctx) => { q('DELETE FROM sessoes WHERE token = ?').run(u.tokenHash); ctx.cookie = cookie('', 0); return { ok: true }; },
     'POST /api/senha': async (u, corpo, _q, ctx) => {
       const atual = q('SELECT senha FROM usuarios WHERE id = ?').get(u.id);
@@ -134,37 +144,130 @@ function criarApp(opcoes = {}) {
       return { ok: true };
     },
 
-    'GET /api/opcoes': async () => ({ ...(await bx.teses()), comProcedimento: TESES_COM_PROCEDIMENTO, aceites: ACEITES }),
-    'GET /api/indicacoes': async (u) => bx.listar(u.empresaId, 'indicacoes'),
-    'GET /api/indicacao': async (u, _c, qs) => bx.abrir(u.empresaId, 'indicacoes', qs.get('id')),
+    'GET /api/opcoes': async () => ({ ...(await bx.opcoes()), aceites: ACEITES }),
+    'GET /api/casos': async (u) => bx.casos(u.empresaId),
+    'GET /api/caso': async (u, _c, qs) => bx.caso(u.empresaId, qs.get('id')),
+    'GET /api/cpf': async (u, _c, qs) => {
+      const cpf = soDigitos(qs.get('n') || '');
+      if (cpf.length !== 11 || !docValido(cpf)) throw new Erro(400, 'CPF inválido.');
+      return bx.cpfNaCarteira(u.empresaId, cpf);
+    },
     'POST /api/indicacoes': async (u, corpo, _q, ctx) => {
-      const op = await bx.teses();
-      const d = {
-        nome: String(corpo.nome || '').trim().replace(/\s+/g, ' ').slice(0, 120), cpf: soDigitos(corpo.cpf || ''), telefone: soDigitos(corpo.telefone || '').slice(0, 13),
-        tese: String(corpo.tese || ''), procedimento: String(corpo.procedimento || ''), resumo: String(corpo.resumo || '').trim().slice(0, 4000), urgente: corpo.urgente === true,
-      };
-      if (d.nome.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo do cliente.');
-      if (d.cpf.length !== 11 || !docValido(d.cpf)) throw new Erro(400, 'CPF inválido.');
-      if (d.telefone.length < 10) throw new Erro(400, 'Informe o WhatsApp do cliente com DDD.');
-      if (!op.teses.includes(d.tese)) throw new Erro(400, 'Escolha a tese.');
-      if (TESES_COM_PROCEDIMENTO.includes(d.tese)) { if (!op.procedimentos.includes(d.procedimento)) throw new Erro(400, 'Escolha o procedimento.'); } else d.procedimento = '';
-      if (d.resumo.length < 20) throw new Erro(400, 'Descreva o caso em pelo menos 20 caracteres.');
+      const op = await bx.opcoes();
+      const d = { tese: String(corpo.tese || ''), procedimento: String(corpo.procedimento || ''), resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true, casoOrigem: 0 };
+      if (!op.teses.includes(d.tese)) throw new Erro(400, 'Escolha o serviço.');
+      if (op.comProcedimento.includes(d.tese)) { if (!op.procedimentos.includes(d.procedimento)) throw new Erro(400, 'Escolha o procedimento.'); } else d.procedimento = '';
+      if (corpo.casoOrigem) {   // indicação incidental: o cliente vem de um caso da própria parceira
+        const origem = await bx.caso(u.empresaId, corpo.casoOrigem);
+        if (origem.defesa || !origem.cliente) throw new Erro(400, 'Escolha um cliente da sua carteira.');
+        d.casoOrigem = origem.id; d.nome = origem.cliente;
+        if (d.resumo.length < 20) throw new Erro(400, 'Descreva o novo pedido em pelo menos 20 caracteres.');
+      } else {
+        d.nome = texto(corpo.nome, 0, 120).replace(/\s+/g, ' '); d.cpf = soDigitos(corpo.cpf || ''); d.telefone = soDigitos(corpo.telefone || '').slice(0, 13);
+        if (d.nome.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo do cliente.');
+        if (d.cpf.length !== 11 || !docValido(d.cpf)) throw new Erro(400, 'CPF inválido.');
+        if (d.telefone.length < 10) throw new Erro(400, 'Informe o WhatsApp do cliente com DDD.');
+      }
       const r = await bx.criarIndicacao(u.empresaId, `${u.nome} <${u.email}>`, d);
-      auditar(u, 'indicacao.criada', `negocio:${r.id}`, { numero: r.numero, tese: d.tese }, ctx.ip);
+      auditar(u, d.casoOrigem ? 'indicacao.incidental.criada' : 'indicacao.criada', `negocio:${r.id}`, { numero: r.numero, tese: d.tese }, ctx.ip);
       return r;
     },
+    'POST /api/caso/rascunho': async (u, corpo) => { await bx.editarRascunho(u.empresaId, corpo.id, { resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true }); return { ok: true }; },
+    'POST /api/caso/anexar': async (u, corpo, _q, ctx) => {
+      const a = pdf(corpo);
+      const checklist = await bx.anexar(u.empresaId, corpo.id, String(corpo.item || ''), a.nome, a.base64);
+      auditar(u, 'documento.anexado', `negocio:${Number(corpo.id)}`, { item: String(corpo.item), arquivo: a.nome }, ctx.ip);
+      return { checklist };
+    },
+    'POST /api/caso/nao-se-aplica': async (u, corpo, _q, ctx) => {
+      const desfazer = corpo.desfazer === true, j = desfazer ? null : texto(corpo.justificativa, 10, 500, 'Explique em pelo menos 10 caracteres por que o documento não se aplica.');
+      const checklist = await bx.naoSeAplica(u.empresaId, corpo.id, String(corpo.item || ''), j);
+      auditar(u, desfazer ? 'documento.reaberto' : 'documento.nao-se-aplica', `negocio:${Number(corpo.id)}`, { item: String(corpo.item) }, ctx.ip);
+      return { checklist };
+    },
+    'GET /api/caso/documento': async (u, _c, qs) => ({ arquivo: await bx.baixarDocumento(u.empresaId, qs.get('id'), String(qs.get('item') || ''), qs.get('n')) }),
     'POST /api/indicacao/enviar': async (u, corpo, _q, ctx) => {
+      const item = await bx.caso(u.empresaId, corpo.id);
       const marcados = Array.isArray(corpo.aceites) ? corpo.aceites : [];
-      if (!ACEITES.every((a) => marcados.includes(a))) throw new Erro(400, 'Marque os quatro termos de conformidade para enviar.');
-      const item = await bx.abrir(u.empresaId, 'indicacoes', corpo.id);
+      if (!item.defesa && !ACEITES.every((a) => marcados.includes(a))) throw new Erro(400, 'Marque os quatro aceites obrigatórios para enviar.');
       const quando = agora();
       await bx.enviarIndicacao(u.empresaId, item.id, quando);
-      for (const a of ACEITES) q('INSERT INTO aceites (empresa_id, usuario_id, negocio_id, termo, quando, ip) VALUES (?,?,?,?,?,?)').run(u.empresaId, u.id, item.id, a, quando, ctx.ip);
-      auditar(u, 'indicacao.enviada', `negocio:${item.id}`, { numero: item.numero }, ctx.ip);
+      if (!item.defesa) for (const a of ACEITES) q('INSERT INTO aceites (empresa_id, usuario_id, negocio_id, termo, quando, ip) VALUES (?,?,?,?,?,?)').run(u.empresaId, u.id, item.id, a, quando, ctx.ip);
+      auditar(u, item.defesa ? 'defesa.enviada' : 'indicacao.enviada', `negocio:${item.id}`, { numero: item.numero }, ctx.ip);
       return { ok: true };
     },
-    'GET /api/faturas': async (u) => bx.listar(u.empresaId, 'faturas'),
-    'GET /api/fatura': async (u, _c, qs) => bx.abrir(u.empresaId, 'faturas', qs.get('id')),
+    'POST /api/defesas': async (u, corpo, _q, ctx) => {
+      const d = { processo: texto(corpo.processo, 0, 40), tribunal: texto(corpo.tribunal, 3, 160, 'Informe o tribunal e a vara.'), autor: texto(corpo.autor, 3, 160, 'Informe o autor da ação.'), tipoAcao: texto(corpo.tipoAcao, 3, 160, 'Informe o tipo de ação.'),
+        ar: String(corpo.ar || ''), audiencia: corpo.audiencia === true, resumo: texto(corpo.resumo, 0, 4000), contra: corpo.contra === 'Sócio' ? 'Sócio' : 'CNPJ da empresa' };
+      if (soDigitos(d.processo).length !== 20) throw new Erro(400, 'O número do processo (CNJ) tem 20 dígitos.');
+      if (d.ar && (!/^\d{4}-\d{2}-\d{2}$/.test(d.ar) || Number.isNaN(Date.parse(d.ar)) || d.ar > agora().slice(0, 10))) throw new Erro(400, 'Data de recebimento do AR inválida.');
+      const r = await bx.criarDefesa(u.empresaId, `${u.nome} <${u.email}>`, d);
+      auditar(u, 'defesa.criada', `negocio:${r.id}`, { numero: r.numero, processo: d.processo }, ctx.ip);
+      return r;
+    },
+    'POST /api/caso/acao': async (u, corpo, _q, ctx) => {
+      const r = await bx.acaoCaso(u.empresaId, corpo.id, String(corpo.acao || ''), agora());
+      auditar(u, `caso.${corpo.acao}`, `negocio:${Number(corpo.id)}`, { numero: r.numero, etapa: r.etapa }, ctx.ip);
+      return { ok: true, etapa: r.etapa };
+    },
+    'POST /api/caso/observacao': async (u, corpo, _q, ctx) => {
+      const observacoes = await bx.observar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 2000, 'Escreva a mensagem.'));
+      auditar(u, 'caso.observacao', `negocio:${Number(corpo.id)}`, null, ctx.ip);
+      return { observacoes };
+    },
+
+    'GET /api/monitorados': async (u) => { const e = await bx.empresa(u.empresaId); return { cnpj: e.cnpj, itens: e.monitorados }; },
+    'POST /api/monitorados': async (u, corpo, _q, ctx) => {
+      exigeAdmin(u);
+      const documento = soDigitos(corpo.documento || ''), nome = texto(corpo.nome, 3, 120, 'Informe o nome.').replace(/\|/g, ' '), papel = texto(corpo.papel, 0, 40).replace(/\|/g, ' ') || 'Sócio';
+      if (![11, 14].includes(documento.length) || !docValido(documento)) throw new Erro(400, 'CPF ou CNPJ inválido.');
+      await bx.incluirMonitorado(u.empresaId, { tipo: documento.length === 11 ? 'CPF' : 'CNPJ', documento, nome, papel });
+      auditar(u, 'monitorado.incluido', null, { documento: `…${documento.slice(-4)}` }, ctx.ip);
+      return { ok: true };
+    },
+
+    'GET /api/prazos': async (u) => bx.prazos(u.empresaId),
+    'POST /api/prazo/ciencia': async (u, corpo, _q, ctx) => { await bx.ciencia(u.empresaId, corpo.id, u.nome, agora()); auditar(u, 'prazo.ciencia', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
+    'POST /api/prazo/movimento': async (u, corpo, _q, ctx) => { await bx.movimentar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 5, 2000, 'Descreva o que foi feito.')); auditar(u, 'prazo.movimento', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
+    'POST /api/prazo/anexar': async (u, corpo, _q, ctx) => { const a = pdf(corpo); await bx.anexarPrazo(u.empresaId, corpo.id, Number(corpo.n) || 0, a.nome, a.base64); auditar(u, 'prazo.anexo', `negocio:${Number(corpo.id)}`, { arquivo: a.nome }, ctx.ip); return { ok: true }; },
+    'POST /api/prazo/entregar': async (u, corpo, _q, ctx) => { await bx.entregar(u.empresaId, corpo.id); auditar(u, 'prazo.entregue', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
+    'POST /api/prazo/baixa': async (u, corpo, _q, ctx) => {
+      const op = await bx.opcoes();
+      if (!op.motivosBaixa.includes(corpo.motivo)) throw new Erro(400, 'Escolha o motivo da baixa.');
+      const tentativas = (Array.isArray(corpo.tentativas) ? corpo.tentativas : []).slice(0, 20).map((t) => ({ data: String(t.data || ''), meio: texto(t.meio, 0, 40), resultado: texto(t.resultado, 0, 200) }))
+        .filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t.data) && !Number.isNaN(Date.parse(t.data)) && t.meio.length >= 2 && t.resultado.length >= 3);
+      if (tentativas.length < 3) throw new Erro(400, 'Registre pelo menos 3 tentativas de contato completas (data, meio e resultado).');
+      if (corpo.termoRisco !== true) throw new Erro(400, 'O termo de ciência de risco é obrigatório para pedir a baixa.');
+      const quando = agora();
+      await bx.pedirBaixa(u.empresaId, corpo.id, `${u.nome} <${u.email}>`, quando, { motivo: corpo.motivo, tentativas, informacoes: texto(corpo.informacoes, 20, 4000, 'Descreva a situação em pelo menos 20 caracteres.') });
+      q('INSERT INTO aceites (empresa_id, usuario_id, negocio_id, termo, quando, ip) VALUES (?,?,?,?,?,?)').run(u.empresaId, u.id, Number(corpo.id), 'termo_risco_baixa', quando, ctx.ip);
+      auditar(u, 'prazo.baixa-pedida', `negocio:${Number(corpo.id)}`, { motivo: corpo.motivo }, ctx.ip);
+      return { ok: true };
+    },
+    'POST /api/prazo/mais-prazo': async (u, corpo, _q, ctx) => { await bx.maisPrazo(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 10, 180, 'Explique o pedido em pelo menos 10 caracteres.')); auditar(u, 'prazo.mais-prazo', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
+
+    'GET /api/faturas': async (u) => bx.faturas(u.empresaId),
+
+    'GET /api/chamados': async (u) => bx.chamados(u.empresaId),
+    'POST /api/chamados': async (u, corpo, _q, ctx) => {
+      const op = await bx.opcoes();
+      if (!op.destinos.includes(corpo.destino)) throw new Erro(400, 'Escolha o tipo de chamado.');
+      const r = await bx.abrirChamado(u.empresaId, u.nome, { destino: corpo.destino, casoId: Number(corpo.casoId) || 0, assunto: texto(corpo.assunto, 5, 160, 'Informe o assunto.'), mensagem: texto(corpo.mensagem, 10, 4000, 'Descreva o chamado em pelo menos 10 caracteres.') });
+      auditar(u, 'chamado.aberto', `negocio:${r.id}`, { numero: r.numero }, ctx.ip);
+      return r;
+    },
+    'GET /api/chamado': async (u, _c, qs) => ({ mensagens: await bx.conversaChamado(u.empresaId, qs.get('id')) }),
+    'POST /api/chamado/responder': async (u, corpo, _q, ctx) => { const mensagens = await bx.responderChamado(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 4000, 'Escreva a mensagem.')); auditar(u, 'chamado.mensagem', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { mensagens }; },
+
+    'GET /api/materiais': async () => bx.materiais(),
+    'GET /api/material': async (_u, _c, qs) => ({ arquivo: await bx.baixarMaterial(qs.get('id')) }),
+
+    'GET /api/avisos': async (u) => ({ ...AVISOS_PADRAO, ...JSON.parse(q('SELECT prefs FROM avisos WHERE usuario_id = ?').get(u.id)?.prefs || '{}') }),
+    'POST /api/avisos': async (u, corpo) => {
+      const p = {}; for (const k of Object.keys(AVISOS_PADRAO)) p[k] = corpo[k] === true;
+      q('INSERT INTO avisos (usuario_id, prefs) VALUES (?,?) ON CONFLICT(usuario_id) DO UPDATE SET prefs = excluded.prefs').run(u.id, JSON.stringify(p));
+      return p;
+    },
 
     // equipe: o administrador só enxerga e altera usuários da PRÓPRIA empresa
     'GET /api/equipe': async (u) => { exigeAdmin(u); return q('SELECT id, nome, email, papel, ativo, senha IS NOT NULL AS comSenha, criado_em AS criadoEm FROM usuarios WHERE empresa_id = ? ORDER BY nome').all(u.empresaId); },
@@ -219,9 +322,9 @@ function criarApp(opcoes = {}) {
 
   const PAGINA = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
   const json = (res, status, corpo, extra = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra }); res.end(JSON.stringify(corpo)); };
-  const lerCorpo = (req) => new Promise((ok, falha) => {
+  const lerCorpo = (req, limite) => new Promise((ok, falha) => {
     let t = 0; const partes = [];
-    req.on('data', (c) => { t += c.length; if (t > 65536) { falha(new Erro(413, 'Requisição grande demais.')); req.destroy(); } else partes.push(c); });
+    req.on('data', (c) => { t += c.length; if (t > limite) { falha(new Erro(413, 'Requisição grande demais.')); req.destroy(); } else partes.push(c); });
     req.on('end', () => { try { ok(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {}); } catch { falha(new Erro(400, 'JSON inválido.')); } });
     req.on('error', falha);
   });
@@ -240,7 +343,7 @@ function criarApp(opcoes = {}) {
       let corpo = {};
       if (req.method === 'POST') {
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new Erro(415, 'Formato não aceito.');
-        corpo = await lerCorpo(req);
+        corpo = await lerCorpo(req, /\/anexar$/.test(url.pathname) ? MAX_PDF * 1.4 + 4096 : 65536);
       }
       let resultado;
       if (internas[chave]) {
@@ -255,6 +358,11 @@ function criarApp(opcoes = {}) {
         if (req.method === 'POST' && req.headers['x-dx'] !== '1') throw new Erro(400, 'Requisição inválida.');
         resultado = await rotas[chave](sessao(req), corpo, url.searchParams, ctx);
       } else throw new Erro(404, 'Endereço não encontrado.');
+      if (resultado && resultado.arquivo) {
+        const a = resultado.arquivo, nome = String(a.nome || 'arquivo').replace(/[^\w .()-]/g, '_');
+        res.writeHead(200, { 'Content-Type': /\.pdf$/i.test(nome) ? 'application/pdf' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="${nome}"`, 'Content-Length': a.bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(a.bytes);
+      }
       return json(res, 200, resultado, ctx.cookie ? { 'Set-Cookie': ctx.cookie } : {});
     } catch (e) {
       const status = e.status || 500;
