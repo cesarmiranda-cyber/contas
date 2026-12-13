@@ -147,6 +147,9 @@ test('advogado vê só os casos dele no funil e só a própria agenda; o caso de
     assert.equal((await transicao(a, { id, acao: 'desqualificar', dados: { motivo: 'Outro', detalhe: 'Teste de acesso' } }, RENATA)).status, 404);
   }
   assert.equal((await transicao(a, { id: desq, acao: 'reabrir-lead' }, RENATA)).status, 404);
+  // o follow-up de um lead alheio não revela a que lead pertence: o lead é conferido antes
+  const fDeOutro = a.db.get('SELECT id FROM followups WHERE caso_id = ?', outro).id;
+  for (const id of [outro, semDono]) assert.equal((await transicao(a, { id, acao: 'qualificar', followupId: fDeOutro }, RENATA)).status, 404);
   assert.equal((await a.post('/api/funil/followup-novo', { casoId: outro, quando: '2026-12-15', oque: 'Olhar a pasta', canal: 'CRM' }, { usuario: RENATA })).status, 404);
   const deOutro = a.db.get('SELECT id FROM followups WHERE responsavel_id = ?', String(BEATRIZ)).id;
   assert.equal((await a.post('/api/funil/followup-concluir', { id: deOutro }, { usuario: RENATA })).status, 404);

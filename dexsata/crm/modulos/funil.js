@@ -376,11 +376,12 @@ module.exports = (app) => {
       if (dados.motivo === 'Outro' && dados.detalhe.replace(INVISIVEL, '').length < 5) throw new Erro(400, 'Detalhe: com o motivo "Outro", conte o motivo em poucas palavras.');
     }
     const followupId = opcional(b.followupId) ? 0 : idDe(b.followupId, 'Follow-up');
+    await D.casoPorId(ctx, id, { modulo: MODULO, funil: FUNIL });
+    // só depois de conferir o lead: quem não o vê não descobre a que lead cada follow-up pertence
     if (followupId) {
-      const f = ctx.db.get('SELECT caso_id, status FROM followups WHERE id = ?', followupId);
+      const f = ctx.db.get('SELECT caso_id FROM followups WHERE id = ?', followupId);
       if (!f || Number(f.caso_id) !== id) throw new Erro(400, 'Follow-up: não é deste lead.');
     }
-    await D.casoPorId(ctx, id, { modulo: MODULO, funil: FUNIL });
     const r = await D.transicao(ctx, id, acao, dados);
     const avisos = [...(r.avisos || [])];
     if (followupId) {
