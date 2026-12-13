@@ -58,6 +58,8 @@ async function advogada() {
   try {
     const p = n.pagina, m = n.exemplo;
     await p.context().route(/^https:\/\/wa\.me\//, (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<title>WhatsApp</title>' }));
+    // A primeira imagem é a da página como chega (para comparar com o layout); a do fim mostra o que as ações mudaram.
+    await imagem(n, 'prazos-905-1500-inicio.png');
     const d = await api(n, '/api/prazos/painel');
     const hoje = d.hoje;
 
@@ -368,14 +370,15 @@ async function advogada() {
     await fechar(n);
 
     // ----- larguras -----
-    await imagem(n, 'prazos-905-1500.png');
+    await imagem(n, 'prazos-905-1500-fim.png');
     c.ok(await semTransbordo(n), 'nada transborda na largura de 1500');
     await n.largura(1070);
     c.ok(await semTransbordo(n), 'nada transborda na largura de 1070');
     c.ok(await p.locator('#prazos-tabela th', { hasText: 'Ações' }).isVisible(), 'a coluna "Ações" aparece em 1070');
-    await imagem(n, 'prazos-905-1070.png');
+    await imagem(n, 'prazos-905-1070-fim.png');
     await n.largura(820);
     c.ok(await semTransbordo(n), 'nada transborda na largura de 820');
+    await imagem(n, 'prazos-905-820-fim.png');
     c.igual(await n.problemas(), [], 'advogada: sem erro de JavaScript nem violação de CSP');
   } finally { await n.fechar(); }
 }
@@ -430,11 +433,13 @@ async function comercial() {
   const n = await comExemplo({ persona: 906, rota: '#prazos' });
   try {
     const p = n.pagina, m = n.exemplo;
+    await imagem(n, 'prazos-906.png');
     const antes = JSON.stringify([conta(m, 'SELECT COUNT(*) AS n FROM agenda'), conta(m, 'SELECT COUNT(*) AS n FROM eventos'), conta(m, 'SELECT COUNT(*) AS n FROM auditoria')]);
     c.ok(await desligado(n, '[data-a="prazos.compromisso"]'), 'comercial: "+ Compromisso" desligado');
     c.igual(await atributo(n, '[data-a="prazos.compromisso"]', 'title'), 'Seu perfil só consulta os prazos.', 'comercial: o botão desligado diz o motivo');
     c.ok(await desligado(n, '[data-a="prazos.diligencia.nova"]'), 'comercial: "Novo prazo para parceira" desligado');
     c.ok((await texto(n, '#prazos-retornos')).includes('que o seu perfil não acompanha'), 'comercial: retornos das parceiras explicam por que não aparecem');
+    c.ok((await texto(n, '.prazos-alertas .dx-cartao.t-azul')).includes('Fora do seu perfil'), 'comercial: o alerta de retornos não diz "nenhum retorno" a quem não os vê');
     c.ok((await texto(n, '#prazos-consultas')).includes('sem participar delas'), 'comercial: consultas ao supervisor explicam por que não aparecem');
     c.igual(await quantos(n, '#prazos-ferramentas .prazos-sem'), 3, 'comercial: modelos, banco de teses e delegar aparecem sem ação');
     c.ok((await texto(n, '#prazos-ferramentas')).includes('Seu perfil não acessa o acervo.'), 'comercial: ferramenta do acervo diz o motivo');
@@ -463,6 +468,7 @@ async function realVazio() {
     for (const trecho of ['Nenhum cliente aguardando', 'Nenhum retorno para validar', 'Nada novo da coordenação', 'Quando a coordenação distribuir uma pasta', 'Nenhum prazo para hoje', 'Nada marcado nesta semana', 'Nenhuma consulta ainda']) {
       c.ok(tela.includes(trecho), `real vazio: estado vazio "${trecho}"`);
     }
+    await imagem(n, 'prazos-real-905.png');
     await p.click('[data-a="prazos.exportar"]');
     c.ok(await avisou(n, 'Não há prazo na lista para exportar'), 'real vazio: exportar sem prazo explica');
     await p.click('#prazos-ferramentas [data-a="prazos.anotacoes"]');
@@ -471,7 +477,6 @@ async function realVazio() {
     c.ok(await avisou(n, 'Nenhum caso ativo para falar com o cliente'), 'real vazio: falar com o cliente sem caso explica');
     await p.click('[data-a="prazos.diligencia.nova"]');
     c.ok(await avisou(n, 'Nenhum caso ativo com empresa parceira'), 'real vazio: prazo para parceira sem caso explica');
-    await imagem(n, 'prazos-real-905.png');
     c.igual(await n.problemas(), [], 'real vazio: sem erro de JavaScript nem violação de CSP');
   } finally { await n.fechar(); }
 }

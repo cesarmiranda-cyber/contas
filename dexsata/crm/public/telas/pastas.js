@@ -90,7 +90,7 @@ function filtrosDaLista(l) {
   const filtrado = !!(f.busca || f.etapa || f.tese || f.advogado || f.parceira);
   const sel = (rotulo, nome, opcoes, valor, vazio) => ui.campo({ rotulo, nome, tipo: 'selecao', opcoes, valor, vazio, atributos: { 'data-a': 'pastas.filtro' } });
   return H`<form data-f="pastas.filtrar" class="pastas-filtros" role="search">
-    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: f.busca, min: 2, max: 80, dica: 'Nome, CPF completo ou número do caso ou do processo' })}
+    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: f.busca, min: 2, max: 80, dica: 'Nome, CPF completo ou número', atributos: { title: 'Nome do cliente, CPF completo, número do caso ou número do processo' } })}
     ${sel('Etapa', 'etapa', o.etapas || [], f.etapa, 'Todas')}
     ${sel('Tese', 'tese', o.teses || [], f.tese, 'Todas')}
     ${o.advogados ? sel('Advogado', 'advogado', o.advogados.map((a) => ({ valor: a.id, rotulo: a.nome })), f.advogado, 'Todos') : ''}
@@ -110,12 +110,12 @@ function tabelaDaLista(l) {
     { titulo: 'Nenhuma pasta ainda', icone: 'pasta' });
   }
   const colunas = [
-    { rotulo: 'Cliente', forte: true, celula: (c) => H`<span class="pastas-cliente">${c.cliente || c.titulo || 'Sem cliente'}${c.urgente ? ui.chip('Urgente', 'vermelho') : ''}</span>`, sub: 'numero' },
+    // a tese vai na linha de baixo do cliente: a 1070 px, uma coluna a menos deixa o nome respirar
+    { rotulo: 'Cliente', forte: true, celula: (c) => H`<span class="pastas-cliente">${c.cliente || c.titulo || 'Sem cliente'}${c.urgente ? ui.chip('Urgente', 'vermelho') : ''}</span>`, sub: (c) => DX.juntar([c.numero, c.tese], ' · ') },
     { rotulo: 'CPF', celula: (c) => (c.cpf ? H`<span class="pastas-nw">${c.cpf}</span>` : '') },
-    { rotulo: 'Tese', chave: 'tese' },
     { rotulo: 'Etapa', celula: (c) => ui.chip(c.etapa, tomEtapa(c.etapa, c.etapaTipo)) },
     { rotulo: 'Parceira', celula: (c) => c.parceira || 'Cadastro manual' },
-    comAdvogado ? { rotulo: 'Advogado', celula: (c) => c.advogado || H`<span class="dx-mt">a distribuir</span>` } : null,
+    comAdvogado ? { rotulo: 'Advogado', celula: (c) => c.advogado || H`<span class="dx-mt pastas-nw">a distribuir</span>` } : null,
     { rotulo: 'Entrada', celula: (c) => fmt.data(c.entrada) },
     { rotulo: 'Documentos', alinhar: 'direita', celula: (c) => (c.docs && c.docs.total ? `${c.docs.resolvidos}/${c.docs.total}` : '') },
   ].filter(Boolean);

@@ -26,6 +26,7 @@ const texto = (n, seletor) => n.pagina.evaluate((s) => { const e = document.quer
 const quantos = (n, seletor) => n.pagina.locator(seletor).count();
 const atributo = (n, seletor, nome) => n.pagina.evaluate(([s, a]) => { const e = document.querySelector(s); return e ? e.getAttribute(a) : null; }, [seletor, nome]);
 const desabilitado = (n, seletor) => n.pagina.locator(seletor).first().isDisabled();
+const endereco = (n) => n.pagina.evaluate(() => location.hash);
 // O bloco de uma categoria da pasta do Drive, pelo nome no título.
 const categoria = (n, nome) => n.pagina.locator('main#tela .pastas-drive', { has: n.pagina.locator('h3', { hasText: nome }) });
 const semTransbordo = (n) => n.pagina.evaluate(() => { const t = document.getElementById('tela'); return t.scrollWidth <= t.clientWidth + 1; });
@@ -326,6 +327,7 @@ async function advogada() {
     c.ok(naEtapa(m, 1003, 'Aprovada · em elaboração'), 'Aceitar a pasta: a etapa muda no Bitrix24');
     c.igual(m.db.get('SELECT tipo, data_fatal FROM prazos WHERE caso_id = 1003 ORDER BY id DESC'), { tipo: 'Petição inicial', data_fatal: conf.apoio.limitePrevisto }, 'Aceitar a pasta: nasce o prazo da peça no limite mostrado');
     await n.ir('#pasta/1004/conferir');
+    c.ok((await texto(n, 'main#tela .dx-cab-chips')).includes('Urgente'), 'Pasta urgente: chip vermelho "Urgente" no topo');
     await p.click(acao('reprovar'));
     c.ok(await comTexto(n, MODAL, 'Motivo da reprovação'), 'Reprovar: abre o formulário');
     await preencher(n, 'motivo', 'curto');
@@ -398,7 +400,9 @@ async function coordenacaoTecnica() {
     const ordem = lista.itens.map((i) => (i.etapaTipo === 'A' || i.etapa === 'Cliente respondeu NÃO' ? 0 : 1));
     c.ok(ordem.every((x, i) => !i || x >= ordem[i - 1]) && ordem.includes(1), '#pastas: as em andamento vêm antes das encerradas');
     const cabecalho = await p.locator('main#tela thead th').allInnerTexts();
-    c.igual(cabecalho, ['Cliente', 'CPF', 'Tese', 'Etapa', 'Parceira', 'Advogado', 'Entrada', 'Documentos'], '#pastas: colunas da lista (com advogado para a coordenação)');
+    c.igual(cabecalho, ['Cliente', 'CPF', 'Etapa', 'Parceira', 'Advogado', 'Entrada', 'Documentos'], '#pastas: colunas da lista (com advogado para a coordenação)');
+    const primeira = lista.itens[0];
+    c.ok((await texto(n, `${LINHA} td:first-child`)).includes(`${primeira.numero} · ${primeira.tese}`), '#pastas: número do caso e tese sob o nome do cliente');
     c.ok(semLixo(await texto(n, 'main#tela')), '#pastas: sem undefined/null na lista');
     await imagem(n, 'pastas-902-1500.png');
 
@@ -418,6 +422,11 @@ async function coordenacaoTecnica() {
     await p.fill('main#tela input[name="busca"]', 'C');
     await p.click('main#tela form[data-f="pastas.filtrar"] button[type=submit]');
     c.ok(await comTexto(n, 'main#tela form[data-f="pastas.filtrar"]', 'pelo menos 2'), 'Busca de uma letra: a tela recusa antes de perguntar ao servidor');
+    await limparAvisos(n);
+    const aqui = await endereco(n);
+    await p.selectOption('main#tela select[name="etapa"]', 'Rascunho');
+    c.ok(await avisou(n, 'Buscar: escreva pelo menos 2 caracteres.'), 'Trocar um filtro com a busca de uma letra: a tela avisa');
+    c.igual(await endereco(n), aqui, 'Trocar um filtro com a busca de uma letra: a tela não sai do lugar');
     await p.fill('main#tela input[name="busca"]', 'Ninguém com este nome');
     c.ok(await navegar(n, () => p.click('main#tela form[data-f="pastas.filtrar"] button[type=submit]'), 'busca=Ningu'), 'Busca sem resultado');
     c.ok((await texto(n, 'main#tela .dx-vazio')).includes('Nada encontrado'), 'Busca sem resultado: diz que nada foi encontrado');
@@ -428,19 +437,19 @@ async function coordenacaoTecnica() {
     const coluna = (i) => p.$$eval(`${LINHA} td:nth-child(${i})`, (l) => l.map((x) => x.innerText.trim()));
     const filtrar = (nome, valor, trecho) => navegar(n, () => p.selectOption(`main#tela select[name="${nome}"]`, valor), trecho);
     c.ok(await filtrar('etapa', 'Aguardando distribuição', 'etapa=Aguardando distribuição'), 'Filtro de etapa');
-    let col = await coluna(4);
+    let col = await coluna(3);
     c.ok(col.length > 1 && col.every((x) => x === 'Aguardando distribuição'), `Filtro de etapa: só "Aguardando distribuição" (${col.length})`);
     c.ok(await filtrar('tese', 'Revisão de empréstimos', 'tese=Revisão de empréstimos'), 'Filtro de tese somado ao de etapa');
-    const etapas = await coluna(4), teses = await coluna(3);
-    c.ok(teses.length > 0 && teses.length < col.length && teses.every((x) => x === 'Revisão de empréstimos') && etapas.every((x) => x === 'Aguardando distribuição'), 'Filtros de etapa e tese se somam');
+    const etapas = await coluna(3), clientes = await coluna(1);
+    c.ok(clientes.length > 0 && clientes.length < col.length && clientes.every((x) => x.endsWith('· Revisão de empréstimos')) && etapas.every((x) => x === 'Aguardando distribuição'), 'Filtros de etapa e tese se somam');
     c.ok(await navegar(n, () => p.click('main#tela a.dx-bt[href="#pastas"]'), '#pastas'), '"Limpar" tira os filtros');
     c.ok(await filtrar('advogado', '905', 'advogado=905'), 'Filtro de advogado');
-    col = await coluna(6);
+    col = await coluna(5);
     c.ok(col.length > 1 && col.every((x) => x === 'Dra. Beatriz Lopes'), `Filtro de advogado: só as da Dra. Beatriz (${col.length})`);
     await n.ir('#pastas');
     const ponte = lista.opcoes.parceiras.find((x) => x.nome === 'Ponte Revisional');
     c.ok(await filtrar('parceira', String(ponte.id), `parceira=${ponte.id}`), 'Filtro de parceira');
-    col = await coluna(5);
+    col = await coluna(4);
     c.ok(col.length > 1 && col.every((x) => x === 'Ponte Revisional'), `Filtro de parceira: só as da Ponte Revisional (${col.length})`);
     c.ok(await navegar(n, () => p.click(`${LINHA}`), '#pasta/'), 'Clicar numa linha abre a pasta');
 
