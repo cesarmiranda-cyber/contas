@@ -115,8 +115,9 @@ async function coordenador() {
     for (const [acao, rotulo] of [['precificar', 'Acusar recebimento e precificar'], ['validar', 'Validar ou pedir correção'], ['parados', 'Ver lista'], ['esperando', 'Responder ou cobrar']]) {
       c.igual(await texto(n, `[data-a="publicacoes.${acao}"]`), rotulo, `botão "${rotulo}"`);
     }
-    // Com o menu recolhido (1070) cada cartão fica mais estreito que o rótulo mais longo.
-    for (const largura of [1070, 820]) { await n.largura(largura); c.igual(await foraDoCartao(n), [], `${largura} px: os botões dos quatro cartões cabem no cartão`); }
+    // Com o menu recolhido (1070) cada cartão fica mais estreito que o rótulo mais longo. O 820 vem antes: o menu já está
+    // recolhido quando a janela volta para 1070, sem a animação dele no meio da medida.
+    for (const largura of [820, 1070]) { await n.largura(largura); c.igual(await foraDoCartao(n), [], `${largura} px: os botões dos quatro cartões cabem no cartão`); }
     await n.largura(1500);
 
     // ----- caixa de publicações -----

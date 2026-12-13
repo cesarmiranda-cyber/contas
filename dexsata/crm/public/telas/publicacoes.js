@@ -12,7 +12,8 @@ DX.css(`
 .publicacoes-cartoes .dx-cartao > .dx-corpo { display: flex; flex: 1; flex-direction: column; gap: 3px; margin-top: 8px; }
 .publicacoes-cartoes .dx-corpo > p { margin: 0; color: #475467; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .publicacoes-cartoes .dx-corpo > p:last-of-type { margin-bottom: 12px; }
-.publicacoes-cartoes .dx-corpo > .dx-bt { align-self: flex-start; margin-top: auto; }
+/* com o menu recolhido (1070) o cartão fica mais estreito que "Acusar recebimento e precificar": o rótulo quebra em vez de vazar */
+.publicacoes-cartoes .dx-corpo > .dx-bt { align-self: flex-start; max-width: 100%; margin-top: auto; white-space: normal; }
 .publicacoes-itens { margin-top: 6px; }
 .publicacoes-item { padding: 16px 0; border-top: 1px solid var(--ln2); }
 .publicacoes-itens > .publicacoes-item:first-child { border-top: 0; }
