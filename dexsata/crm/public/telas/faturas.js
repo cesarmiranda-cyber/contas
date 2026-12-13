@@ -278,7 +278,9 @@ function cobrancaDaFatura(f) {
     </div>`;
   }
   if (!aberta) return '';
-  return ui.naoConectado('asaas', 'Esta fatura não tem boleto nem PIX: está registrada no CRM e aparece no Portal da parceira sem boleto. Combine o pagamento por transferência ou PIX do escritório e registre o recebimento aqui.');
+  // Fatura sem parceira (cliente direto) não entra no Portal do Parceiro: o Portal lista só as faturas da empresa.
+  const onde = f.empresaId ? 'está registrada no CRM e aparece no Portal da parceira sem boleto' : 'está registrada no CRM (cliente direto: não aparece no Portal do Parceiro)';
+  return ui.naoConectado('asaas', `Esta fatura não tem boleto nem PIX: ${onde}. Combine o pagamento por transferência ou PIX do escritório e registre o recebimento aqui.`);
 }
 function detalhe(f, pode) {
   const aberta = f.grupo === 'vencidas' || f.grupo === 'a_vencer';
@@ -370,7 +372,9 @@ DX.acao('faturas.cancelar', async ({ id }) => {
 /* ---------- régua: texto pronto, contatos e "Marquei como enviado" ---------- */
 const NOTAS_DO_PASSO = {
   'D+3': 'Alerta à coordenação: a coordenadora administrativa já vê esta fatura vencida na agenda de Anuências e documentos, para a cobrança.',
-  'D+10': 'Sugestão de suspensão: suspender o acesso da parceira ao Portal é decisão manual da diretoria (no Bitrix24, campo "Situação no portal" da empresa). Este lembrete não suspende nada.',
+  // O Portal guarda a situação da parceira com ele (rota interna /interno/situacao): o campo "Situação no portal" do Bitrix24
+  // não bloqueia o acesso, e nenhuma tela do CRM chama essa rota ainda.
+  'D+10': 'Sugestão de suspensão: suspender o acesso da parceira ao Portal é decisão manual da diretoria e ainda não pode ser feita pelo CRM. Este lembrete não suspende nada.',
 };
 DX.acao('faturas.lembrete', ({ id }) => {
   const f = linhaDe(id);
@@ -473,7 +477,7 @@ DX.acao('faturas.nova', async () => {
       ajuda: 'Só faz diferença no pacote mensal (uma fatura por parceira e mês).' },
   ], {
     botao: 'Lançar fatura', largura: 'media',
-    texto: 'Sem o Asaas a fatura é registrada no CRM e aparece no Portal da parceira sem boleto; o recebimento é registrado aqui à mão.',
+    texto: 'Sem o Asaas a fatura é registrada no CRM sem boleto e, se for de uma parceira, aparece no Portal dela; o recebimento é registrado aqui à mão.',
     enviar: (v) => DX.api('/api/faturas/nova', v),
   });
   if (!r) return;

@@ -169,6 +169,8 @@ test('painel: faturas do escritório com situação, atraso, régua e contatos; 
   assert.match(v.mensagem.texto, /Alfa Revisões[\s\S]*R\$ 2\.500,00[\s\S]*01\/12\/2026[\s\S]*13 dias[\s\S]*Portal do Parceiro pode ser suspenso[\s\S]*Equipe financeira DEXSATA$/);
   const b = c.faturas[1];
   assert.deepEqual([b.situacao, b.grupo, b.regua.devido, b.regua.proximo], ['vence_em_breve', 'a_vencer', 'D-3', { passo: 'D0', dia: '2026-12-16' }]);
+  // o nome do menu do Portal do Parceiro onde a parceira acha a fatura
+  assert.match(b.mensagem.texto, /R\$ 1\.200,00, vence em 16\/12\/2026\. Ela está no Portal do Parceiro, em Faturas\./);
   assert.equal(c.faturas[2].regua.devido, '', 'a vencer em 14 dias: nenhum lembrete ainda');
   assert.deepEqual(c.faturas[2].regua.proximo, { passo: 'D-3', dia: '2026-12-25' });
   assert.equal(c.faturas[3].tipo, 'outras');

@@ -524,6 +524,45 @@ async function semExemplo() {
     c.igual(n.f.negocios.get(Number(criada.ID)).STAGE_ID, n.f.etapa('Faturas', 'Paga'), 'recebimento (modo real): "Paga" no Bitrix24');
     c.ok(await comTexto(n, 'main#tela .dx-kpis', 'Pagas'), 'os indicadores acompanham');
     c.igual((await p.locator('main#tela .dx-kpis .dx-kpi-v').allInnerTexts()).slice(0, 2), ['1', '1'], 'uma emitida, uma paga');
+
+    // fatura de cliente direto (outras receitas, sem parceira): não vai para o Portal do Parceiro, e a tela não promete que vai
+    await p.click('.faturas-topo [data-a="faturas.nova"]');
+    await comModal(n, 'Nova fatura');
+    await p.check('.dx-modal input[name="tipo"][value="outras"]');
+    await p.fill('.dx-modal input[name="titulo"]', 'Consulta avulsa · cliente direto');
+    await p.fill('.dx-modal input[name="valor"]', '480,00');
+    await p.fill('.dx-modal input[name="vence"]', somaDias(d.hoje, 5));
+    await p.click('.dx-modal form.dx-pergunta button[type=submit]');
+    c.ok(await avisou(n, 'Fatura lançada'), 'cliente direto: fatura lançada');
+    const direta = [...n.f.negocios.values()].find((x) => x.TITLE === 'Consulta avulsa · cliente direto');
+    c.ok(!!direta && !Number(direta.COMPANY_ID) && Number(direta.OPPORTUNITY) === 480, 'cliente direto: gravada sem empresa (o Portal do Parceiro lista só as faturas da empresa)');
+    c.ok(!!direta && await comQuantos(n, linha(direta.ID), 1) && (await texto(n, linha(direta.ID))).includes('Cliente direto'), 'cliente direto: na tabela, "Cliente direto" no lugar da empresa');
+    if (direta) {
+      await p.click(linha(direta.ID));
+      await comModal(n, 'Consulta avulsa · cliente direto');
+      const detDireta = await modalTexto(n);
+      c.ok(detDireta.includes('cliente direto: não aparece no Portal do Parceiro') && !detDireta.includes('Portal da parceira'), 'cliente direto: o detalhe não promete o Portal da parceira');
+      c.ok(detDireta.includes('Financeiro do cliente') && detDireta.includes('sem e-mail no cadastro'), 'cliente direto: sem caso, não há contato a mostrar, e a tela diz isso');
+      await p.keyboard.press('Escape');
+      await semModal(n);
+    }
+
+    // D+10: vencida há 12 dias, com D-3, D0 e D+3 já enviados. O texto avisa da suspensão; a tela diz que ela não sai do CRM.
+    await p.context().route(/^https:\/\/wa\.me\//, (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<title>externo</title>' }));
+    const d10 = n.f.novo('Faturas', 'Vencida', {
+      TITLE: 'Consultoria · excedente do roteiro', COMPANY_ID: id, OPPORTUNITY: 900, CURRENCY_ID: 'BRL',
+      COMPET: d.hoje.slice(0, 7), VENCE: somaDias(d.hoje, -12), REGUA: ['D-3', 'D0', 'D+3'],
+    });
+    await n.ir('#faturas');
+    await p.click(`${linha(d10)} [data-a="faturas.lembrete"]`);
+    c.ok(await comModal(n, 'Lembrete D+10 · Parceira do Roteiro'), 'D+10: "Enviar" abre o lembrete da vez');
+    const msg10 = await modalTexto(n);
+    c.ok(msg10.includes('ainda não pode ser feita pelo CRM') && msg10.includes('Este lembrete não suspende nada'), 'D+10: a suspensão sugerida é manual, e a tela diz que o CRM não a faz');
+    c.ok((await p.inputValue('#faturas-msg-texto')).includes('o acesso ao Portal do Parceiro pode ser suspenso'), 'D+10: o texto pronto avisa a parceira');
+    await p.click('.dx-modal [data-a="faturas.msg.whats"]');
+    c.ok(String(await p.locator('.dx-modal [data-a="faturas.msg.whats"]').getAttribute('href')).startsWith('https://wa.me/5551999990002?text='), 'D+10 (modo real): o WhatsApp abre com o número do financeiro e o texto');
+    await p.keyboard.press('Escape');
+    await semModal(n);
     await n.largura(1070);
     c.ok(await semTransbordo(n), 'modo real a 1070 px: nada transborda');
     await n.largura(1500);

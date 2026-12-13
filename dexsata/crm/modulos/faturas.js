@@ -154,7 +154,7 @@ function lembrete(passo, f, hoje, encargos) {
   const parceira = !!f.empresaId, nome = parceira ? f.empresa : primeiroNome(f.cliente);
   const ola = parceira ? `Olá, equipe financeira da ${f.empresa}!` : nome ? `Olá, ${nome}!` : 'Olá!';
   const fatura = `a fatura "${f.titulo}" da DEXSATA, no valor de ${reais(f.valor)}`;
-  const onde = parceira ? ' Ela está no Portal do Parceiro, em Financeiro.' : '';
+  const onde = parceira ? ' Ela está no Portal do Parceiro, em Faturas.' : '';
   const pagar = [f.boleto ? `Boleto: ${f.boleto}` : '', f.pix ? `PIX copia e cola: ${f.pix}` : ''].filter(Boolean).join('\n');
   const dias = diasEntre(f.vence, hoje);
   const atualizado = encargos ? ` Com a multa de ${reais(encargos.multa)} e os juros de ${reais(encargos.jurosDia)} por dia de atraso, o valor atualizado hoje é ${reais(encargos.total)}.` : '';
