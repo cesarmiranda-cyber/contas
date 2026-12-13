@@ -412,6 +412,10 @@ async function financeiro() {
     await imagem(n, 'faturas-904-1070.png');
     await n.largura(820 + 64);
     c.ok(await semTransbordo(n), 'com a área da tela estreita (cerca de 820 px), nada transborda');
+    await n.largura(820);
+    c.ok(await semTransbordo(n), 'com a janela de 820 px, nada transborda');
+    await n.largura(1600);
+    c.ok(await semTransbordo(n), 'com a janela de 1600 px, nada transborda');
     await n.largura(1500);
     await p.click('.faturas-topo a.dx-bt[href="#dre"]');
     c.ok(await esperar(n, () => location.hash === '#dre'), '"Receitas e despesas" abre a tela #dre');
