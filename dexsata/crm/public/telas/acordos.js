@@ -192,7 +192,7 @@ function cartaoRemuneracao() {
   const titulo = `Remuneração sobre os honorários · ${mes}`;
   const sub = 'Base: honorários das parcelas recebidas no mês. Definir se o “lucro” desconta impostos e custos.';
   if (!r.linhas.length) {
-    const regra = `${pctTxt(P.remAdvogadaPct)} dos honorários para a advogada do caso e ${pctTxt(P.remComercialPct)} para o comercial`;
+    const regra = `${param(pctTxt(P.remAdvogadaPct), P.remAdvogadaDefinido)} dos honorários para a advogada do caso e ${param(pctTxt(P.remComercialPct), P.remComercialDefinido)} para o comercial`;
     const texto = d.proprios
       ? `Nenhuma parcela de acordo de caso seu foi recebida em ${mes}. A sua remuneração aparece aqui quando uma parcela é recebida: ${regra}.`
       : `Nenhuma parcela de acordo foi recebida em ${mes}. A remuneração aparece aqui quando uma parcela é recebida: ${regra}.`;
@@ -201,7 +201,7 @@ function cartaoRemuneracao() {
   const validar = r.linhas.some((l) => l.validar);
   const colunas = [
     { rotulo: 'Quem', celula: (l) => H`<span class="acordos-quem"><b>${l.nome}</b> · ${l.rotulo}</span>` },
-    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${pctTxt(l.pct)} dos honorários`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
+    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${param(pctTxt(l.pct), l.definido)} dos honorários`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
     { rotulo: 'Base', alinhar: 'direita', celula: (l) => valor(l.base) },
     { rotulo: 'Valor', alinhar: 'direita', celula: (l) => H`<b>${valor(l.valor)}</b>${despesaDaLinha(l)}` },
   ];
@@ -321,11 +321,11 @@ DX.acao('acordos.atrasadas', () => {
   if (d.foco || d.mes !== d.mesAtual || !document.querySelector('#acordos-calendario')) { DX.ir(DX.rota('acordos', { filtro: 'atrasadas' })); return; }
   filtro = 'atrasadas';
   DX.montar('#acordos-calendario', cartaoCalendario());
-  document.querySelector('#acordos-calendario').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.querySelector('#acordos-calendario').scrollIntoView({ block: 'start' });
 });
 DX.acao('acordos.verLista', () => {
   const lista = document.querySelector('#acordos-lista');
-  if (lista) lista.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (lista) lista.scrollIntoView({ block: 'start' });
 });
 
 DX.acao('acordos.parcela', ({ id }) => {
@@ -357,7 +357,8 @@ DX.acao('acordos.parcela', ({ id }) => {
     ]),
     ui.fila([chipDaParcela(p)]),
     linhas.length ? H`<ul class="acordos-regras">${linhas.map((t) => H`<li>${t}</li>`)}</ul>` : null,
-    botoes.length ? ui.fila(botoes) : H`<p class="dx-mt dx-pq acordos-texto">Só a diretoria e o financeiro registram recebimentos e repasses.</p>`,
+    !d.pode.receber && (aberta || p.situacao === 'aguardando_repasse') ? H`<p class="dx-mt dx-pq acordos-texto">Só a diretoria e o financeiro registram recebimentos e repasses.</p>` : null,
+    botoes.length ? ui.fila(botoes) : null,
   ]), { largura: 'media' });
 });
 

@@ -128,6 +128,8 @@ async function diretoria() {
     c.ok(provisao.includes('Saldo projetado') && provisao.includes(await dinheiro(pv.saldo)), '#executiva: saldo projetado');
     const folha = pv.grupos.find((g) => g.id === 'folha');
     c.ok(folha.valor > 0 && provisao.includes(`Folha e pró-labore · ${await dinheiro(folha.valor)}`), '#executiva: as saídas abertas por grupo, como na página');
+    const [trafego, aluguel] = ['trafego', 'aluguel'].map((id) => pv.grupos.find((g) => g.id === id).valor);
+    c.ok(aluguel > 0 && provisao.includes(`Tráfego pago · ${await dinheiro(trafego)} · aluguel · ${await dinheiro(aluguel)}`), '#executiva: tráfego pago e aluguel dividem a mesma linha, como na página (aluguel do mês que vem, da extensão do exemplo)');
     c.igual(await p.locator(`${P} .executiva-elo a`).evaluateAll((l) => l.map((a) => a.getAttribute('href'))), ['#faturas', '#dre'], '#executiva: a provisão leva a Faturas e a Receitas e despesas');
     const alturas = await p.evaluate(() => ['executiva-faturamento', 'executiva-provisao'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().height)));
     c.ok(Math.abs(alturas[0] - alturas[1]) <= 1, `#executiva: o gráfico e a provisão terminam na mesma altura (${alturas.join(' e ')})`);

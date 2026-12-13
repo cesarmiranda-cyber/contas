@@ -1,0 +1,623 @@
+'use strict';
+// Roteiro de navegador do módulo "perfis": #perfis/<aba> (Perfis e permissões, página 25 do layout).
+// Modo de exemplo como a diretoria (901): cada aba, link, botão, formulário, filtro, chave, paginação, download e consulta é
+// exercitado, e o que a tela grava é conferido no banco e no Bitrix24 de mentira do exemplo. Depois, o CRM sem dados de
+// exemplo (cada aba vazia com a explicação), o Bitrix24 fora do ar, e um advogado e um coordenador técnico, que não têm a tela.
+//   node crm/testes/perfis.navegador.js            PERFIS_IMAGENS=/pasta guarda imagens das telas pelo caminho
+const path = require('node:path');
+const { abrir, conferidor } = require('./navegador');
+const Demo = require('../demo');
+const D = require('../dominio');
+const R = require('../../lib/regras');
+const IDS = require('../../bitrix/ids.json');
+const Estrutura = require('../estrutura');
+const Perfis = require('../modulos/perfis');
+
+const MODULOS = ['perfis'];
+const IMAGENS = process.env.PERFIS_IMAGENS || '';
+const c = conferidor();
+
+const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
+const avisou = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => a.textContent.includes(t)), trecho);
+const avisouErro = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso.erro')).some((a) => a.textContent.includes(t)), trecho);
+const comTexto = (n, seletor, trecho) => esperar(n, ([s, t]) => { const e = document.querySelector(s); return !!e && e.innerText.includes(t); }, [seletor, trecho]);
+const semModal = (n) => esperar(n, () => !document.querySelector('.dx-modal'));
+const texto = (n, seletor) => n.pagina.locator(seletor).first().innerText().catch(() => '');
+const quantos = (n, seletor) => n.pagina.locator(seletor).count();
+const endereco = (n) => n.pagina.evaluate(() => decodeURIComponent(location.hash));
+const semTransbordo = (n) => n.pagina.evaluate(() => { const t = document.getElementById('tela'); return t.scrollWidth <= t.clientWidth + 1; });
+const imagem = async (n, nome) => { if (IMAGENS) await n.imagem(path.join(IMAGENS, nome)); };
+const titulo = (n) => texto(n, 'main#tela h1');
+// Texto que a tela nunca pode mostrar (valor faltando que vazou para o HTML).
+const vazou = (n) => n.pagina.evaluate(() => /\b(undefined|NaN|null)\b|\[object /.test(document.getElementById('tela').innerText));
+
+// Ação que refaz a tela (DX.recarregar ou mudança de endereço): marca a tela como "carregando" antes e espera ela terminar.
+async function eRefaz(n, fazer) {
+  await n.pagina.evaluate(() => { document.body.dataset.pronto = '0'; });
+  await fazer();
+  await n.pronto();
+}
+const sim = (n) => n.pagina.locator('.dx-modal [data-dx-sim]').last().click();
+const nao = (n) => n.pagina.locator('.dx-modal [data-dx-nao]').last().click();
+const enviar = (n) => n.pagina.locator('.dx-modal button[type=submit]').last().click();
+const noModal = (n) => texto(n, '.dx-modal');
+const erroNoModal = (n, trecho) => esperar(n, (t) => { const e = document.querySelector('.dx-modal .dx-pergunta-e'); return !!e && !e.hidden && e.textContent.includes(t); }, trecho);
+
+// Indicadores da tela: { rótulo: valor }.
+const kpis = (n) => n.pagina.$$eval('main#tela .dx-kpi', (l) => Object.fromEntries(l.map((k) => [k.querySelector('.dx-kpi-r').textContent.trim(), k.querySelector('.dx-kpi-v').textContent.trim()])));
+// Linhas da tabela do cartão de título `t` (ou do cartão com a classe `.t`): células em texto e as ações de cada linha.
+const linhas = (n, t) => n.pagina.evaluate((alvo) => {
+  const s = alvo.startsWith('.') ? document.querySelector(`main#tela section${alvo}`)
+    : Array.from(document.querySelectorAll('main#tela section.dx-cartao')).find((x) => { const h = x.querySelector('h2'); return h && h.textContent.trim() === alvo; });
+  if (!s) return null;
+  return Array.from(s.querySelectorAll('tbody tr')).map((tr) => ({
+    celulas: Array.from(tr.cells).map((td) => td.innerText.trim()),
+    acoes: Array.from(tr.querySelectorAll('[data-a]')).map((b) => `${b.dataset.a}:${b.dataset.id || b.dataset.chave || ''}`),
+  }));
+}, t);
+const cartao = (n, t) => n.pagina.evaluate((alvo) => {
+  const s = Array.from(document.querySelectorAll('main#tela section.dx-cartao')).find((x) => { const h = x.querySelector('h2'); return h && h.textContent.trim() === alvo; });
+  return s ? s.innerText : '';
+}, t);
+const primeira = (s) => String(s || '').split('\n')[0].trim();
+
+const ABAS = [
+  ['permissoes', 'Permissões', 'Mapa de perfis e permissões'], ['colaboradores', 'Colaboradores', 'Colaboradores'], ['termos', 'Termos', 'Termos de conformidade'],
+  ['parametros', 'Parâmetros', 'Parâmetros do escritório'], ['auditoria', 'Auditoria', 'Auditoria'], ['estrutura', 'Estrutura', 'Estrutura no Bitrix24'],
+  ['consultas', 'CNPJ e CEP', 'Consulta de CNPJ e CEP'], ['conexoes', 'Conexões', 'Conexões'],
+];
+const ROTULO_NIVEL = { total: 'Total', editar: 'Editar', ver: 'Ver', proprios: 'Próprios', '': '—' };
+const hojeBR = () => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+const escritas = (f) => f.chamadas.filter((x) => /\.(add|update|delete|complete)$/.test(x.metodo)).length;
+const retrato = (m) => JSON.stringify({ bitrix: escritas(m.f), auditoria: m.db.get('SELECT COUNT(*) AS n FROM auditoria').n, colaboradores: m.db.all('SELECT * FROM colaboradores ORDER BY bitrix_id'), config: m.db.all('SELECT * FROM config ORDER BY k') });
+const ultimaAuditoria = (m) => { const l = m.db.get('SELECT quem_id, acao, alvo, detalhe FROM auditoria ORDER BY id DESC LIMIT 1'); return { ...l, detalhe: D.ler(l.detalhe, null) }; };
+
+// O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
+function comExemplo(opcoes) {
+  const guardado = {};
+  return abrir({ modulos: MODULOS, ...opcoes, montar: { demo: { criar: async (o) => Object.assign(guardado, await Demo.criar({ ...o, extensoes: MODULOS })) } } })
+    .then((n) => Object.assign(n, { exemplo: guardado }));
+}
+
+// ───────────── Permissões (página 25), abas e larguras ─────────────
+async function permissoes(n) {
+  const p = n.pagina, m = n.exemplo;
+  c.igual(await titulo(n), 'Mapa de perfis e permissões', '#perfis: título da página 25');
+  c.ok((await texto(n, 'main#tela')).includes('Configurações · controle de acesso por perfil'), '#perfis: a linha de cima da página 25');
+  c.igual(await p.$$eval('main#tela .dx-abas a', (l) => l.map((a) => a.textContent.trim())), ABAS.map((a) => a[1]), '#perfis: as oito abas, na ordem');
+  c.igual(await p.$$eval('main#tela .dx-abas a[aria-current="page"]', (l) => l.map((a) => a.textContent.trim())), ['Permissões'], '#perfis: a aba Permissões fica marcada');
+  c.igual((await texto(n, '.perfis-legenda')).replace(/\s+/g, ' '), 'Total cria, edita e exclui Editar altera sem excluir Ver somente leitura Próprios só o que é seu ou da sua empresa', '#perfis: legenda dos níveis, como na página 25');
+  c.igual(await p.$$eval('.perfis-mapa thead th', (l) => l.map((th) => th.textContent.trim())), ['Módulo', 'Diretor', 'Coord. técnico', 'Coord. adm.', 'Financeiro', 'Advogado(a)', 'Comercial', 'Parceira'], '#perfis: colunas da matriz, como na página 25');
+  const mapa = await linhas(n, '.perfis-mapa');
+  c.igual(mapa.map((l) => l.celulas[0]), Object.values(R.MODULOS), '#perfis: os nove módulos, na ordem da página 25');
+  const esperado = Object.keys(R.MODULOS).map((mod) => [R.MODULOS[mod], ...R.ORDEM.map((perfil) => ROTULO_NIVEL[R.nivel(perfil, mod)])]);
+  c.igual(mapa.map((l) => l.celulas), esperado, '#perfis: cada célula é o nível que o servidor aplica (regras.MAPA)');
+  c.igual([mapa[0].celulas[5], mapa[3].celulas[2], mapa[4].celulas[7], mapa[8].celulas[1]], ['Próprios', 'Editar', 'Próprios', 'Total'], '#perfis: células conferidas com a página 25');
+  const termos = await cartao(n, 'Termos de conformidade'), auditoria = await cartao(n, 'Auditoria');
+  c.ok(termos.includes('Aceite das parceiras no primeiro acesso e a cada indicação: anuência do cliente, proibição de prometer resultado e de obter vantagem sobre honorários.')
+    && termos.includes('Registro com usuário, data, hora e IP. Termo vencido bloqueia novas indicações.'), '#perfis: cartão "Termos de conformidade" com o texto da página 25');
+  c.ok(auditoria.includes('Toda ação de pessoas e IAs fica no log: quem, quando, o que mudou. Nenhum registro pode ser apagado.')
+    && auditoria.includes('Assistentes e estagiários atuam com aprovação do advogado.'), '#perfis: cartão "Auditoria" com o texto da página 25');
+  const parceiras = [...m.f.empresas.values()].filter((e) => e.COMPANY_TYPE === IDS.tipoEmpresaParceira).length;
+  c.ok(termos.includes(`${parceiras} parceiras ·`) && /\d+ em dia/.test(termos), `#perfis: o cartão dos termos resume as ${parceiras} parceiras do exemplo`);
+  const total = m.db.get('SELECT COUNT(*) AS n FROM auditoria').n;
+  c.ok(auditoria.includes(`${total.toLocaleString('pt-BR')} ações registradas · a última há`), `#perfis: o cartão da auditoria conta os ${total} registros do exemplo`);
+  c.ok(await semTransbordo(n), '#perfis: nada transborda na largura 1500');
+  await imagem(n, 'perfis-permissoes-1500.png');
+
+  // os dois links dos cartões
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Ver termos' }).click());
+  c.ok((await endereco(n)) === '#perfis/termos' && (await titulo(n)) === 'Termos de conformidade', '#perfis: "Ver termos" abre a aba Termos');
+  await n.ir('#perfis');
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Ver auditoria' }).click());
+  c.ok((await endereco(n)) === '#perfis/auditoria' && (await titulo(n)) === 'Auditoria', '#perfis: "Ver auditoria" abre a aba Auditoria');
+
+  // cada aba pelo clique, na largura de 820 px de área (janela de 1070) e na de 1500
+  for (const largura of [1070, 1500]) {
+    await n.largura(largura);
+    for (const [id, rotulo, h1] of ABAS) {
+      await eRefaz(n, () => p.locator('main#tela .dx-abas a', { hasText: rotulo }).click());
+      const destino = id === 'permissoes' ? '#perfis' : `#perfis/${id}`;
+      c.ok((await endereco(n)) === destino && (await titulo(n)) === h1, `#perfis (${largura}): a aba "${rotulo}" abre ${destino} — "${h1}"`);
+      c.igual(await p.$$eval('main#tela .dx-abas a[aria-current="page"]', (l) => l.map((a) => a.textContent.trim())), [rotulo], `#perfis (${largura}): a aba "${rotulo}" fica marcada`);
+      c.ok(await semTransbordo(n), `#perfis/${id} (${largura}): nada transborda`);
+      c.ok(!(await vazou(n)), `#perfis/${id} (${largura}): nenhum "undefined", "NaN" ou "null" na tela`);
+      if (largura === 1070) await imagem(n, `perfis-${id}-1070.png`);
+    }
+  }
+}
+
+// ───────────── Colaboradores ─────────────
+async function colaboradores(n) {
+  const p = n.pagina, m = n.exemplo;
+  await n.ir('#perfis/colaboradores');
+  const comAcesso = m.db.get("SELECT COUNT(*) AS n FROM colaboradores WHERE ativo = 1").n;
+  c.igual(await kpis(n), { 'Com acesso ao CRM': String(comAcesso), 'Na diretoria': '1', Bloqueados: '0', 'Sem perfil': '2' }, '#perfis/colaboradores: indicadores do exemplo');
+  let com = await linhas(n, 'Quem tem acesso'), sem = await linhas(n, 'Usuários do Bitrix24 sem perfil');
+  c.igual(com.length, comAcesso, '#perfis/colaboradores: "Quem tem acesso" lista quem tem perfil');
+  const eu = com.find((l) => l.celulas[0].startsWith('Diretoria'));
+  c.ok(eu && eu.celulas[0].includes('você') && !eu.acoes.length && eu.celulas[4].includes('Outra pessoa da diretoria é quem muda o seu acesso.'), '#perfis/colaboradores: a própria linha diz "você" e não tem botão (ninguém muda o próprio acesso)');
+  c.ok(com.filter((l) => l !== eu).every((l) => l.acoes.some((a) => a.startsWith('perfis.trocar:')) && l.acoes.some((a) => a.startsWith('perfis.bloquear:'))), '#perfis/colaboradores: os demais têm "Trocar perfil" e "Bloquear"');
+  c.igual(sem.map((l) => primeira(l.celulas[0])), ['Marina Duarte', 'Paulo Teixeira'], '#perfis/colaboradores: os usuários do Bitrix24 sem perfil, com "Dar perfil"');
+  await imagem(n, 'perfis-colaboradores-1500.png');
+
+  // dar perfil: cancelar não grava; dar grava, audita e a pessoa sobe para "Quem tem acesso"
+  let antes = retrato(m);
+  await p.click('[data-a="perfis.dar"][data-id="921"]');
+  c.ok((await noModal(n)).includes('Dar perfil · Marina Duarte'), '#perfis/colaboradores: "Dar perfil" abre a pergunta com o nome da pessoa');
+  c.igual(await p.$$eval('.dx-modal select[name="perfil"] option', (l) => l.map((o) => o.value).filter(Boolean)), R.INTERNOS, '#perfis/colaboradores: os seis perfis internos para escolher');
+  await nao(n);
+  c.ok(await semModal(n) && retrato(m) === antes, '#perfis/colaboradores: cancelar "Dar perfil" não grava nada');
+  await p.click('[data-a="perfis.dar"][data-id="921"]');
+  await p.locator('.dx-modal select[name="perfil"]').selectOption('advogado');
+  await eRefaz(n, () => enviar(n));
+  c.ok(await avisou(n, 'Marina Duarte agora entra no CRM como Advogado(a).'), '#perfis/colaboradores: aviso de perfil dado');
+  let linha = m.db.get("SELECT nome, perfil, ativo FROM colaboradores WHERE bitrix_id = '921'");
+  c.igual(linha, { nome: 'Marina Duarte', perfil: 'advogado', ativo: 1 }, '#perfis/colaboradores: a linha gravada no banco do exemplo, com o nome do Bitrix24');
+  let a = ultimaAuditoria(m);
+  c.ok(a.acao === 'perfis.conceder' && a.alvo === 'colaborador:921' && a.quem_id === '901' && a.detalhe.para === 'advogado', '#perfis/colaboradores: "perfis.conceder" na auditoria, em nome da diretoria');
+  com = await linhas(n, 'Quem tem acesso');
+  c.ok(com.some((l) => l.celulas[0].startsWith('Marina Duarte') && l.celulas[1] === 'Advogado(a)'), '#perfis/colaboradores: Marina passa a "Quem tem acesso", como Advogado(a)');
+  c.igual((await kpis(n))['Sem perfil'], '1', '#perfis/colaboradores: "Sem perfil" cai para 1');
+
+  // trocar perfil: vem com o perfil atual escolhido
+  await p.click('[data-a="perfis.trocar"][data-id="921"]');
+  c.igual(await p.locator('.dx-modal select[name="perfil"]').inputValue(), 'advogado', '#perfis/colaboradores: "Trocar perfil" vem com o perfil atual');
+  await p.locator('.dx-modal select[name="perfil"]').selectOption('comercial');
+  await eRefaz(n, () => enviar(n));
+  c.ok(await avisou(n, 'Marina Duarte: perfil Comercial pós-venda.'), '#perfis/colaboradores: aviso de perfil trocado');
+  a = ultimaAuditoria(m);
+  c.ok(m.db.get("SELECT perfil FROM colaboradores WHERE bitrix_id = '921'").perfil === 'comercial' && a.acao === 'perfis.trocar' && a.detalhe.de === 'advogado' && a.detalhe.para === 'comercial', '#perfis/colaboradores: troca gravada e auditada de/para');
+
+  // bloquear: cancelar não grava; confirmar bloqueia; desbloquear devolve
+  antes = retrato(m);
+  await p.click('[data-a="perfis.bloquear"][data-id="921"]');
+  c.ok((await noModal(n)).includes('Bloquear o acesso de Marina Duarte?'), '#perfis/colaboradores: "Bloquear" pergunta antes');
+  await nao(n);
+  c.ok(await semModal(n) && retrato(m) === antes, '#perfis/colaboradores: cancelar o bloqueio não grava nada');
+  await p.click('[data-a="perfis.bloquear"][data-id="921"]');
+  await eRefaz(n, () => sim(n));
+  c.ok(await avisou(n, 'Marina Duarte não entra mais no CRM.'), '#perfis/colaboradores: aviso de bloqueio');
+  c.ok(m.db.get("SELECT ativo FROM colaboradores WHERE bitrix_id = '921'").ativo === 0 && ultimaAuditoria(m).acao === 'perfis.bloquear', '#perfis/colaboradores: bloqueio gravado e auditado');
+  c.igual((await kpis(n)).Bloqueados, '1', '#perfis/colaboradores: indicador de bloqueados');
+  linha = (await linhas(n, 'Quem tem acesso')).find((l) => l.celulas[0].startsWith('Marina Duarte'));
+  c.ok(linha && linha.celulas[2].includes('Bloqueado') && linha.acoes.includes('perfis.desbloquear:921'), '#perfis/colaboradores: a linha diz "Bloqueado" e oferece "Desbloquear"');
+  await p.click('[data-a="perfis.desbloquear"][data-id="921"]');
+  c.ok((await noModal(n)).includes('volta a entrar no CRM com o perfil Comercial pós-venda'), '#perfis/colaboradores: "Desbloquear" diz com que perfil a pessoa volta');
+  await eRefaz(n, () => sim(n));
+  c.ok(await avisou(n, 'Marina Duarte voltou a entrar no CRM.'), '#perfis/colaboradores: aviso de desbloqueio');
+  c.ok(m.db.get("SELECT ativo FROM colaboradores WHERE bitrix_id = '921'").ativo === 1 && ultimaAuditoria(m).acao === 'perfis.desbloquear', '#perfis/colaboradores: desbloqueio gravado e auditado');
+
+  // sempre resta um diretor ativo: Paulo vira diretoria; outra pessoa bloqueia a Diretoria enquanto a tela está aberta;
+  // bloquear ou rebaixar o Paulo agora é recusado, e nada é gravado
+  await p.click('[data-a="perfis.dar"][data-id="922"]');
+  await p.locator('.dx-modal select[name="perfil"]').selectOption('diretor');
+  await eRefaz(n, () => enviar(n));
+  c.igual((await kpis(n))['Na diretoria'], '2', '#perfis/colaboradores: Paulo entra para a diretoria');
+  m.db.run("UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = '901'");
+  antes = retrato(m);
+  await p.click('[data-a="perfis.bloquear"][data-id="922"]');
+  await sim(n);
+  c.ok(await avisouErro(n, 'Tem de restar ao menos uma pessoa ativa na diretoria'), '#perfis/colaboradores: bloquear o último diretor ativo é recusado, com o motivo');
+  await p.click('[data-a="perfis.trocar"][data-id="922"]');
+  await p.locator('.dx-modal select[name="perfil"]').selectOption('advogado');
+  await enviar(n);
+  c.ok(await erroNoModal(n, 'Tem de restar ao menos uma pessoa ativa na diretoria'), '#perfis/colaboradores: rebaixar o último diretor ativo é recusado dentro da pergunta');
+  await nao(n);
+  c.ok(await semModal(n) && retrato(m) === antes, '#perfis/colaboradores: as duas recusas não gravaram nada');
+  m.db.run("UPDATE colaboradores SET ativo = 1 WHERE bitrix_id = '901'");
+}
+
+// ───────────── Termos de conformidade ─────────────
+async function termos(n) {
+  const p = n.pagina, m = n.exemplo, hoje = hojeBR();
+  await n.ir('#perfis/termos');
+  const k = await kpis(n), parceiras = [...m.f.empresas.values()].filter((e) => e.COMPANY_TYPE === IDS.tipoEmpresaParceira).length;
+  c.igual(Object.keys(k), ['Em dia', 'Vencendo em 30 dias', 'Vencidos', 'Nunca aceitaram'], '#perfis/termos: indicadores por situação');
+  c.igual(Object.values(k).reduce((s, v) => s + Number(v), 0), parceiras, '#perfis/termos: os indicadores somam as parceiras do exemplo');
+  c.ok((await texto(n, 'main#tela')).includes('O aceite é feito pela parceira, no Portal do Parceiro.'), '#perfis/termos: a tela diz que o aceite é da parceira, no Portal');
+  let l = await linhas(n, 'Parceiras');
+  c.igual(l.length, parceiras, '#perfis/termos: uma linha por parceira');
+  const ordem = { Vencido: 0, Vencendo: 1, 'Nunca aceito': 2, 'Em dia': 3 };
+  const situacoes = l.map((x) => x.celulas[3]);
+  c.ok(situacoes.every((s, i) => s in ordem && (!i || ordem[situacoes[i - 1]] <= ordem[s])), `#perfis/termos: do que pede providência para o que está em dia (veio ${situacoes.join(', ')})`);
+  c.ok(l.every((x) => x.acoes.length === 1 && x.acoes[0].startsWith('perfis.vencimento:')), '#perfis/termos: cada parceira tem "Definir vencimento"');
+  await imagem(n, 'perfis-termos-1500.png');
+
+  // a que nunca aceitou: a data fica no campo da empresa e a situação continua "nunca aceito"
+  const nunca = l.find((x) => x.celulas[3] === 'Nunca aceito'), idNunca = nunca.acoes[0].split(':')[1], nomeNunca = primeira(nunca.celulas[0]);
+  const ate = R.somaDias(hoje, 365), antes = retrato(m);
+  await p.click(`[data-a="perfis.vencimento"][data-id="${idNunca}"]`);
+  c.ok((await noModal(n)).includes(`Vencimento dos termos · ${nomeNunca}`) && (await noModal(n)).includes('ainda não tem aceite registrado'), '#perfis/termos: a pergunta diz que essa parceira ainda não aceitou');
+  await nao(n);
+  c.ok(await semModal(n) && retrato(m) === antes, '#perfis/termos: cancelar não grava nada');
+  await p.click(`[data-a="perfis.vencimento"][data-id="${idNunca}"]`);
+  await p.locator('.dx-modal input[name="vencimento"]').fill(ate);
+  await eRefaz(n, () => enviar(n));
+  c.ok(await avisou(n, `${nomeNunca}: termos vencem em`), '#perfis/termos: aviso do vencimento definido');
+  c.igual((await m.bx.empresa(Number(idNunca))).termosVenc, ate, '#perfis/termos: "Termos vencem em" gravado na empresa, no Bitrix24 do exemplo');
+  let a = ultimaAuditoria(m);
+  c.ok(a.acao === 'termos.vencimento' && a.alvo === `empresa:${idNunca}` && a.detalhe.para === ate, '#perfis/termos: "termos.vencimento" na auditoria, com a data');
+  l = await linhas(n, 'Parceiras');
+  const depois = l.find((x) => x.acoes[0] === `perfis.vencimento:${idNunca}`);
+  c.ok(depois.celulas[3] === 'Nunca aceito' && depois.celulas[2].includes('vence em 365 dias'), '#perfis/termos: com a data definida e sem aceite, a parceira continua "Nunca aceito"');
+
+  // a vencida: data antes do aceite é recusada dentro da pergunta; uma data válida põe o termo em dia
+  const vencida = l.find((x) => x.celulas[3] === 'Vencido'), idVencida = vencida.acoes[0].split(':')[1];
+  const antesDoAceite = retrato(m), vencidos = Number((await kpis(n)).Vencidos);
+  await p.click(`[data-a="perfis.vencimento"][data-id="${idVencida}"]`);
+  c.ok((await noModal(n)).includes('Aceite registrado em'), '#perfis/termos: a pergunta mostra quando a parceira aceitou');
+  await p.locator('.dx-modal input[name="vencimento"]').fill('2020-01-31');
+  await enviar(n);
+  c.ok(await erroNoModal(n, 'não pode ser antes do aceite'), '#perfis/termos: vencimento antes do aceite é recusado, com o motivo');
+  await nao(n);
+  c.ok(await semModal(n) && retrato(m) === antesDoAceite, '#perfis/termos: a recusa não gravou nada');
+  await p.click(`[data-a="perfis.vencimento"][data-id="${idVencida}"]`);
+  await p.locator('.dx-modal input[name="vencimento"]').fill(R.somaDias(hoje, 400));
+  await eRefaz(n, () => enviar(n));
+  c.ok(await avisou(n, 'termos vencem em'), '#perfis/termos: aviso do novo vencimento');
+  l = await linhas(n, 'Parceiras');
+  c.igual(l.find((x) => x.acoes[0] === `perfis.vencimento:${idVencida}`).celulas[3], 'Em dia', '#perfis/termos: com o novo vencimento, o termo fica em dia');
+  c.igual(Number((await kpis(n)).Vencidos), vencidos - 1, '#perfis/termos: o indicador de vencidos cai');
+}
+
+// ───────────── Parâmetros e automações ─────────────
+async function parametros(n) {
+  const p = n.pagina, m = n.exemplo, ctx = { db: m.db };
+  await n.ir('#perfis/parametros');
+  const pagina = await texto(n, 'main#tela');
+  c.igual(await p.$$eval('main#tela section.dx-cartao h2', (l) => l.map((h) => h.textContent.trim())), ['Prazos e andamento', 'Faturas e cobrança', 'Honorários, impostos e repasses', 'Automações'], '#perfis/parametros: os grupos de parâmetros e as automações');
+  const numericos = Object.entries(D.PARAMS).filter(([, d]) => d.tipo !== 'sim_nao');
+  c.ok(numericos.every(([, d]) => pagina.includes(d.rotulo)), '#perfis/parametros: cada parâmetro do escritório aparece com o rótulo dele');
+  const semValor = numericos.filter(([k]) => D.param(ctx, k) === null).length;
+  c.igual(await quantos(n, 'main#tela tbody .dx-chip:text-is("não definido")'), semValor, '#perfis/parametros: os parâmetros sem valor aparecem como "não definido"');
+  c.igual(await quantos(n, '[data-a="perfis.parametro"]'), numericos.length, '#perfis/parametros: cada parâmetro tem "Alterar"');
+  await imagem(n, 'perfis-parametros-1500.png');
+
+  const linhaDe = async (rotulo) => (await n.pagina.$$eval('main#tela tbody tr', (trs, r) => trs.map((tr) => Array.from(tr.cells).map((td) => td.innerText.trim())).find((cs) => cs[0].startsWith(r)), rotulo)) || [];
+  const multa = D.PARAMS.multa_pct.rotulo;
+  // definir, conferir no banco e na auditoria; em branco volta a "não definido"
+  await p.click('[data-a="perfis.parametro"][data-chave="multa_pct"]');
+  c.ok((await noModal(n)).includes(multa), '#perfis/parametros: "Alterar" abre a pergunta do parâmetro');
+  await p.locator('.dx-modal input[name="valor"]').fill('2');
+  await eRefaz(n, () => enviar(n));
+  c.ok(await avisou(n, 'Parâmetro salvo.'), '#perfis/parametros: aviso de parâmetro salvo');
+  c.igual(D.param(ctx, 'multa_pct'), 2, '#perfis/parametros: a multa gravada no banco do exemplo');
+  let a = ultimaAuditoria(m);
+  c.ok(a.acao === 'parametros.definir' && a.alvo === 'parametro:multa_pct' && a.detalhe.para === 2, '#perfis/parametros: "parametros.definir" na auditoria');
+  let l = await linhaDe(multa);
+  c.ok(l[1] && l[1].includes('2%') && l[1].includes('definido pelo escritório'), `#perfis/parametros: a linha mostra 2% definido pelo escritório (veio ${l[1]})`);
+  await p.click('[data-a="perfis.parametro"][data-chave="multa_pct"]');
+  await p.locator('.dx-modal input[name="valor"]').fill('');
+  await eRefaz(n, () => enviar(n));
+  c.ok(await avisou(n, 'O parâmetro ficou não definido.'), '#perfis/parametros: em branco, o parâmetro fica não definido');
+  l = await linhaDe(multa);
+  c.ok(D.param(ctx, 'multa_pct') === null && l[1] === 'não definido', '#perfis/parametros: de volta a "não definido", no banco e na tela');
+
+  // valor que não serve (dias com fração; percentual acima de 100) não é gravado
+  let antes = retrato(m);
+  await p.click('[data-a="perfis.parametro"][data-chave="parado_dias"]');
+  await p.locator('.dx-modal input[name="valor"]').fill('1.5');
+  await enviar(n);
+  c.ok(await esperar(n, () => { const e = Array.from(document.querySelectorAll('.dx-modal .dx-erro')); return e.some((x) => !x.hidden && x.textContent.trim()); }), '#perfis/parametros: dias com fração são recusados, com o motivo na pergunta');
+  await nao(n);
+  await p.click('[data-a="perfis.parametro"][data-chave="aliquota_pct"]');
+  await p.locator('.dx-modal input[name="valor"]').fill('150');
+  await enviar(n);
+  c.ok(await esperar(n, () => { const e = Array.from(document.querySelectorAll('.dx-modal .dx-erro')); return e.some((x) => !x.hidden && x.textContent.trim()); }), '#perfis/parametros: percentual acima de 100 é recusado, com o motivo na pergunta');
+  await nao(n);
+  c.ok(await semModal(n) && retrato(m) === antes, '#perfis/parametros: os valores recusados não gravaram nada');
+  await p.click('[data-a="perfis.parametro"][data-chave="parado_dias"]');
+  await p.locator('.dx-modal input[name="valor"]').fill('45');
+  await eRefaz(n, () => enviar(n));
+  l = await linhaDe(D.PARAMS.parado_dias.rotulo);
+  c.ok(D.param(ctx, 'parado_dias') === 45 && l[1].includes('45 dias'), '#perfis/parametros: um inteiro válido é gravado e aparece na linha');
+
+  // automações: no exemplo vêm ligadas; cada uma diz o que grava no Bitrix24 e no CRM
+  const autos = await p.$$eval('.perfis-auto', (l) => l.map((x) => ({ chave: x.querySelector('input').dataset.chave, ligada: x.querySelector('input').checked, texto: x.innerText })));
+  c.igual(autos.map((x) => [x.chave, x.ligada]), [['auto_distribuir', true], ['auto_andamento', true], ['auto_faturas_etapa', true]], '#perfis/parametros: as três automações, ligadas no exemplo');
+  c.ok(autos.every((x) => x.texto.includes('O que grava sozinha no Bitrix24:') && x.texto.includes('No CRM:')), '#perfis/parametros: cada automação diz o que grava no Bitrix24 e no CRM');
+  c.ok(autos[0].texto.includes('"Com o advogado · conferência"') && autos[1].texto.includes('O que grava sozinha no Bitrix24: nada.') && autos[1].texto.includes('ainda não é criado sozinho')
+    && autos[2].texto.includes('Nenhum outro campo é alterado'), '#perfis/parametros: o que cada automação grava, dito com todas as letras');
+  c.ok(autos[1].texto.includes('Última gravação registrada na auditoria:'), '#perfis/parametros: a última gravação da automação, lida da auditoria');
+  const chave = '.perfis-auto input[data-chave="auto_faturas_etapa"]';
+  antes = retrato(m);
+  await p.click(chave);
+  c.ok((await noModal(n)).includes('Desligar esta automação?'), '#perfis/parametros: desligar pergunta antes');
+  await nao(n);
+  c.ok(await semModal(n) && await p.locator(chave).isChecked() && retrato(m) === antes, '#perfis/parametros: cancelar deixa a chave ligada e não grava nada');
+  await p.click(chave);
+  await eRefaz(n, () => sim(n));
+  c.ok(await avisou(n, 'Automação desligada.'), '#perfis/parametros: aviso de automação desligada');
+  c.ok(D.param(ctx, 'auto_faturas_etapa') === false && !(await p.locator(chave).isChecked()) && (await texto(n, '.perfis-auto:nth-child(3) h3')).includes('desligada'), '#perfis/parametros: desligada no banco e na tela');
+  await p.click(chave);
+  const pergunta = await noModal(n);
+  c.ok(pergunta.includes('Ligar esta automação? No Bitrix24: Em cada fatura aberta do funil Faturas muda só a etapa'), '#perfis/parametros: ligar repete o que a automação vai gravar');
+  await eRefaz(n, () => sim(n));
+  c.ok(await avisou(n, 'Automação ligada.') && D.param(ctx, 'auto_faturas_etapa') === true, '#perfis/parametros: ligada de novo, no banco');
+  a = ultimaAuditoria(m);
+  c.ok(a.acao === 'parametros.definir' && a.alvo === 'parametro:auto_faturas_etapa' && a.detalhe.de === false && a.detalhe.para === true, '#perfis/parametros: ligar e desligar ficam na auditoria');
+}
+
+// ───────────── Auditoria ─────────────
+async function auditoria(n) {
+  const p = n.pagina, m = n.exemplo, hoje = hojeBR();
+  await n.ir('#perfis/auditoria');
+  const total = m.db.get('SELECT COUNT(*) AS n FROM auditoria').n, paginas = Math.ceil(total / 50);
+  let l = await linhas(n, 'Registros');
+  c.igual(l.length, 50, '#perfis/auditoria: 50 registros por página');
+  let pe = await texto(n, 'main#tela .dx-cartao-pe');
+  c.ok(pe.includes(`1 a 50 de ${total.toLocaleString('pt-BR')} registros · página 1 de ${paginas}`), `#perfis/auditoria: rodapé com a contagem (veio ${pe})`);
+  c.ok(l[0].celulas[1].startsWith('Diretoria') && l[0].celulas[2].startsWith('Parâmetros · definir'), '#perfis/auditoria: o mais recente primeiro (o que a diretoria acabou de fazer)');
+  c.ok(l[0].celulas[1].includes('vendo como Diretoria'), '#perfis/auditoria: o registro feito no exemplo diz como quem a diretoria estava vendo');
+  await imagem(n, 'perfis-auditoria-1500.png');
+
+  // detalhe do registro
+  await p.locator('main#tela tbody tr[data-a="perfis.registro"]').first().click();
+  const detalhe = await noModal(n), id = m.db.get('SELECT MAX(id) AS id FROM auditoria').id;
+  c.ok(detalhe.includes(`Registro nº ${id}`) && detalhe.includes('Quando') && detalhe.includes('Ação') && detalhe.includes('parametros.definir') && /\bde\b/.test(detalhe) && detalhe.includes('para'), '#perfis/auditoria: clicar na linha abre o registro inteiro, com o de/para');
+  await p.locator('.dx-modal .dx-modal-x').click();
+  c.ok(await semModal(n), '#perfis/auditoria: o detalhe fecha');
+
+  // páginas
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Mais antigos' }).click());
+  pe = await texto(n, 'main#tela .dx-cartao-pe');
+  c.ok((await endereco(n)).includes('pagina=2') && pe.includes(`51 a 100 de ${total.toLocaleString('pt-BR')}`), '#perfis/auditoria: "Mais antigos" vai para a página 2');
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Mais recentes' }).click());
+  c.ok(!(await endereco(n)).includes('pagina=') && (await texto(n, 'main#tela .dx-cartao-pe')).includes('página 1 de'), '#perfis/auditoria: "Mais recentes" volta à página 1');
+  c.ok(await p.locator('main#tela button', { hasText: 'Mais recentes' }).isDisabled(), '#perfis/auditoria: na página 1, "Mais recentes" fica desligado');
+
+  // filtro por pessoa (a Automação), por ação e por período
+  const form = 'form[data-f="perfis.filtrar"]';
+  await p.locator(`${form} select[name="quem"]`).selectOption('0');
+  await eRefaz(n, () => p.locator(`${form} button[type=submit]`).click());
+  const daAutomacao = m.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE quem_id = '0'").n;
+  l = await linhas(n, 'Registros');
+  c.ok((await endereco(n)).includes('quem=0') && l.length === Math.min(50, daAutomacao) && l.every((x) => x.celulas[1].startsWith('Automação')), `#perfis/auditoria: filtro "Pessoa: Automação" deixa só os ${daAutomacao} registros dela`);
+  c.ok((await texto(n, 'main#tela .dx-cartao-pe')).includes(`no filtro (${total.toLocaleString('pt-BR')} ao todo)`), '#perfis/auditoria: o rodapé diz quantos há no filtro e ao todo');
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Limpar filtros' }).first().click());
+  c.ok((await endereco(n)) === '#perfis/auditoria' && (await linhas(n, 'Registros')).length === 50, '#perfis/auditoria: "Limpar filtros" volta a tudo');
+
+  await p.locator(`${form} select[name="acao"]`).selectOption('perfis.conceder');
+  await eRefaz(n, () => p.locator(`${form} button[type=submit]`).click());
+  const concedidos = m.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao = 'perfis.conceder'").n;
+  l = await linhas(n, 'Registros');
+  c.ok(l.length === concedidos && l.every((x) => x.celulas[2].startsWith('Perfis · conceder')), `#perfis/auditoria: filtro "Ação: perfis.conceder" deixa os ${concedidos} registros dela`);
+  // planilha do filtro
+  const arq = await n.baixar(() => p.click('[data-a="perfis.exportar"]'));
+  const csv = arq.bytes.toString('utf8'), filas = csv.replace(/^﻿/, '').trim().split('\r\n');
+  c.ok(arq.nome === `auditoria-${hoje}.csv` && csv.charCodeAt(0) === 0xFEFF, `#perfis/auditoria: "Exportar planilha" baixa auditoria-${hoje}.csv, com BOM para o Excel (veio ${arq.nome})`);
+  c.ok(filas[0] === '"Quando (Brasília)";"Quem";"Id de quem";"Ação";"Alvo";"Detalhe"' && filas.length === concedidos + 1 && filas.slice(1).every((f) => f.includes('"perfis.conceder"')), '#perfis/auditoria: a planilha tem o cabeçalho e só as linhas do filtro');
+
+  // período: só hoje
+  await n.ir('#perfis/auditoria');
+  await p.locator(`${form} input[name="de"]`).fill(hoje);
+  await p.locator(`${form} input[name="ate"]`).fill(hoje);
+  await eRefaz(n, () => p.locator(`${form} button[type=submit]`).click());
+  const deHoje = m.db.get('SELECT COUNT(*) AS n FROM auditoria WHERE quando >= ? AND quando < ?', `${hoje}T03:00:00.000Z`, `${R.somaDias(hoje, 1)}T03:00:00.000Z`).n;
+  l = await linhas(n, 'Registros');
+  c.ok((await endereco(n)).includes(`de=${hoje}`) && l.length === Math.min(50, deHoje), `#perfis/auditoria: período "hoje" deixa os ${deHoje} registros do dia de Brasília`);
+  // período ao contrário: o erro aparece no campo e o endereço não muda
+  const antesDoErro = await endereco(n);
+  await p.locator(`${form} input[name="de"]`).fill(R.somaDias(hoje, 1));
+  await p.locator(`${form} button[type=submit]`).click();
+  c.ok(await comTexto(n, `${form} [data-campo="ate"]`, 'A data final é antes da inicial.'), '#perfis/auditoria: período ao contrário mostra o erro no campo "Até"');
+  c.igual(await endereco(n), antesDoErro, '#perfis/auditoria: com o erro, o filtro não é aplicado');
+  // filtro sem resultado
+  await n.ir('#perfis/auditoria?de=2001-01-01&ate=2001-01-31');
+  c.ok((await texto(n, 'main#tela')).includes('Nenhum registro com este filtro.'), '#perfis/auditoria: filtro sem resultado explica');
+  c.ok(await p.locator('[data-a="perfis.exportar"]').isDisabled(), '#perfis/auditoria: sem registro no filtro, "Exportar planilha" fica desligado');
+  await eRefaz(n, () => p.locator('main#tela .dx-vazio a', { hasText: 'Limpar filtros' }).click());
+  c.igual(await endereco(n), '#perfis/auditoria', '#perfis/auditoria: "Limpar filtros" do aviso volta a tudo');
+  // filtro inválido escrito no endereço: a aba continua de pé
+  await n.ir('#perfis/auditoria?de=2026-02-31');
+  c.ok((await texto(n, 'main#tela')).includes('Filtro inválido') && (await texto(n, 'main#tela')).includes('De: data inválida.'), '#perfis/auditoria: data impossível no endereço vira "Filtro inválido", com o motivo');
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Limpar filtros' }).click());
+  c.igual((await linhas(n, 'Registros')).length, 50, '#perfis/auditoria: "Limpar filtros" sai do filtro inválido');
+  // planilha de tudo
+  const tudo = await n.baixar(() => p.click('[data-a="perfis.exportar"]'));
+  c.igual(tudo.bytes.toString('utf8').trim().split('\r\n').length, total + 1, '#perfis/auditoria: sem filtro, a planilha leva todos os registros');
+}
+
+// ───────────── Estrutura no Bitrix24 ─────────────
+async function estrutura(n) {
+  const m = n.exemplo;
+  await n.ir('#perfis/estrutura');
+  let k = await kpis(n);
+  c.ok(k['Itens esperados'] === k.Conferem && k['Pendências'] === '0', `#perfis/estrutura: no exemplo, tudo confere (veio ${JSON.stringify(k)})`);
+  const funis = await linhas(n, 'Funis e etapas'), campos = await linhas(n, 'Campos personalizados'), pastas = await linhas(n, 'Pastas do Drive');
+  c.igual(funis.map((l) => primeira(l.celulas[0])), Estrutura.FUNIS.map((f) => f.nome), '#perfis/estrutura: os sete funis esperados');
+  c.ok(funis.every((l, i) => l.celulas[1] === `${Estrutura.FUNIS[i].etapas.length} de ${Estrutura.FUNIS[i].etapas.length}` && l.celulas[2] === 'confere'), '#perfis/estrutura: cada funil com todas as etapas conferindo');
+  c.igual(campos.map((l) => [l.celulas[0], l.celulas[2]]), [['Negócio', 'confere'], ['Empresa', 'confere'], ['Contato', 'confere']], '#perfis/estrutura: campos de negócio, empresa e contato');
+  c.igual(pastas.map((l) => primeira(l.celulas[0])), Estrutura.PASTAS, '#perfis/estrutura: as pastas do Drive que o CRM usa');
+  c.ok((await texto(n, 'main#tela')).includes('Conferência só de leitura: nada é criado nem alterado no Bitrix24 por aqui.'), '#perfis/estrutura: a tela diz que só confere');
+  await imagem(n, 'perfis-estrutura-1500.png');
+  // pasta apagada e pasta fora do lugar aparecem como pendência
+  const modelos = m.f.pastas.get(IDS.drive['Modelos de peça']), juris = m.f.pastas.get(IDS.drive['Jurisprudências']), pai = juris.PARENT_ID;
+  m.f.pastas.delete(IDS.drive['Modelos de peça']);
+  juris.PARENT_ID = String(IDS.drive.Clientes);
+  await n.ir('#perfis/estrutura');
+  k = await kpis(n);
+  const outras = await linhas(n, 'Pastas do Drive'), de = (nome) => outras.find((l) => primeira(l.celulas[0]) === nome);
+  c.igual(k['Pendências'], '2', '#perfis/estrutura: duas pendências');
+  c.ok(de('Modelos de peça').celulas[1] === 'não encontrada' && de('Modelos de peça').celulas[2].includes('não existe (ou está na lixeira)'), '#perfis/estrutura: pasta apagada aparece como "não encontrada"');
+  c.ok(de('Jurisprudências').celulas[1] === 'fora do lugar' && de('Jurisprudências').celulas[2].includes('deveria estar dentro de "Acervo"'), '#perfis/estrutura: pasta movida aparece como "fora do lugar", dizendo onde deveria estar');
+  m.f.pastas.set(IDS.drive['Modelos de peça'], modelos);
+  juris.PARENT_ID = pai;
+}
+
+// ───────────── CNPJ e CEP (BrasilAPI simulada) ─────────────
+const RECEITA = {
+  cnpj: '11222333000181', razao_social: 'EMPRESA DE TESTE LTDA', nome_fantasia: 'TESTE', descricao_situacao_cadastral: 'ATIVA', data_inicio_atividade: '2015-03-02',
+  cnae_fiscal_descricao: 'Serviços advocatícios', porte: 'DEMAIS', natureza_juridica: 'Sociedade Empresária Limitada', email: 'contato@teste.invalid', ddd_telefone_1: '5133334444',
+  cep: '90010000', descricao_tipo_de_logradouro: 'RUA', logradouro: 'DOS ANDRADAS', numero: '100', complemento: 'SALA 2', bairro: 'CENTRO HISTÓRICO', municipio: 'PORTO ALEGRE', uf: 'RS',
+  qsa: [{ nome_socio: 'SÓCIA DE TESTE', qualificacao_socio: 'Sócio-Administrador' }],
+};
+async function consultas(n) {
+  const p = n.pagina, saidas = [], original = Perfis.rede.buscar;
+  const resposta = (status, corpo) => ({ ok: status >= 200 && status < 300, status, json: async () => corpo });
+  Perfis.rede.buscar = async (url) => {
+    saidas.push(url);
+    if (url.endsWith('/api/cnpj/v1/11222333000181')) return resposta(200, RECEITA);
+    if (url.endsWith('/api/cep/v1/90010000')) return resposta(200, { cep: '90010000', street: 'Rua dos Andradas', neighborhood: 'Centro Histórico', city: 'Porto Alegre', state: 'RS' });
+    if (url.endsWith('/api/cep/v1/99999999')) return resposta(404, { message: 'não encontrado' });
+    throw new TypeError('fetch failed');
+  };
+  try {
+    await n.ir('#perfis/consultas');
+    c.ok((await texto(n, 'main#tela')).includes('A consulta não grava nada no CRM nem no Bitrix24.'), '#perfis/consultas: a tela diz de onde vêm os dados e que nada é gravado');
+    c.ok((await texto(n, '#perfis-cnpj')).includes('Digite um CNPJ') && (await texto(n, '#perfis-cep')).includes('Digite um CEP'), '#perfis/consultas: antes da consulta, cada quadro diz o que vai aparecer');
+    const cnpj = 'form[data-f="perfis.cnpj"]', cep = 'form[data-f="perfis.cep"]';
+    await p.locator(`${cnpj} input[name="n"]`).fill('11.222.333/0001-8');
+    await p.locator(`${cnpj} button[type=submit]`).click();
+    c.ok(await comTexto(n, `${cnpj} [data-campo="n"]`, 'Informe os 14 dígitos.') && saidas.length === 0, '#perfis/consultas: CNPJ incompleto é barrado no campo, sem sair para a rede');
+    await p.locator(`${cnpj} input[name="n"]`).fill('11.222.333/0001-80');
+    await p.locator(`${cnpj} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cnpj', 'os dígitos verificadores não conferem') && (await texto(n, '#perfis-cnpj')).includes('Consulta não concluída') && saidas.length === 0, '#perfis/consultas: CNPJ com dígito errado é recusado pelo servidor, sem sair para a rede');
+    await p.locator(`${cnpj} input[name="n"]`).fill('11.222.333/0001-81');
+    await p.locator(`${cnpj} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cnpj', 'EMPRESA DE TESTE LTDA'), '#perfis/consultas: CNPJ consultado mostra a razão social');
+    const r = await texto(n, '#perfis-cnpj');
+    c.ok(['11.222.333/0001-81', 'situação: ativa', 'Serviços advocatícios', 'RUA DOS ANDRADAS, 100', 'PORTO ALEGRE/RS', 'CEP 90010-000', 'SÓCIA DE TESTE', 'Sócio-Administrador'].every((t) => r.includes(t)), '#perfis/consultas: situação, atividade, endereço e sócios do CNPJ');
+    c.igual(saidas, ['https://brasilapi.com.br/api/cnpj/v1/11222333000181'], '#perfis/consultas: o servidor consulta o endereço fixo da BrasilAPI, só com os dígitos');
+    await p.locator(`${cep} input[name="n"]`).fill('90010-000');
+    await p.locator(`${cep} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cep', 'Rua dos Andradas') && (await texto(n, '#perfis-cep')).includes('Porto Alegre/RS'), '#perfis/consultas: CEP consultado mostra rua, bairro, cidade e estado');
+    await p.locator(`${cep} input[name="n"]`).fill('99999-999');
+    await p.locator(`${cep} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cep', 'Não encontrado na base consultada.'), '#perfis/consultas: CEP que não existe diz que não foi encontrado');
+    await p.locator(`${cep} input[name="n"]`).fill('01001-000');
+    await p.locator(`${cep} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cep', 'O serviço de consulta não respondeu.'), '#perfis/consultas: BrasilAPI fora do ar vira mensagem própria, sem derrubar a tela');
+    await imagem(n, 'perfis-consultas-1500.png');
+  } finally {
+    Perfis.rede.buscar = original;
+  }
+}
+
+// ───────────── Conexões ─────────────
+async function conexoes(n) {
+  const p = n.pagina;
+  await n.ir('#perfis/conexoes');
+  const bitrix = await texto(n, '.perfis-ok');
+  c.ok(bitrix.includes('Bitrix24') && bitrix.includes('conectado') && /\d+ de 7 funis lidos e \d+ usuários ativos/.test(bitrix), `#perfis/conexoes: o Bitrix24 respondeu agora (veio ${bitrix})`);
+  const nc = await p.$$eval('main#tela .dx-nc', (l) => l.map((x) => x.innerText));
+  c.igual(nc.length, 5, '#perfis/conexoes: as cinco integrações que faltam');
+  c.ok(nc.every((t) => t.includes('não conectado') && t.includes('O que falta:') && t.includes('À mão, hoje:')), '#perfis/conexoes: cada uma diz "não conectado", o que falta e o que se faz à mão');
+  c.ok(['WhatsApp', 'Asaas', 'Diários', 'Google/Outlook', 'minutas'].every((t, i) => nc[i].includes(t)), '#perfis/conexoes: WhatsApp e IAs, Asaas, diários, agenda e IA de minutas');
+  await imagem(n, 'perfis-conexoes-1500.png');
+  await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Conferir funis, campos e pastas' }).click());
+  c.igual(await endereco(n), '#perfis/estrutura', '#perfis/conexoes: o link leva à conferência da estrutura');
+}
+
+async function diretoria() {
+  const n = await comExemplo({ persona: 901, rota: '#perfis' });
+  try {
+    c.ok((n.exemplo.falhas || []).length === 0, 'exemplo: a extensão crm/demo/perfis.js rodou sem falha');
+    await permissoes(n);
+    await colaboradores(n);
+    await termos(n);
+    await parametros(n);
+    await auditoria(n);
+    await estrutura(n);
+    await consultas(n);
+    await conexoes(n);
+    const problemas = await n.problemas([/GET \/api\/perfis\/painel\?aba=auditoria&de=2026-02-31/]);
+    c.ok(!problemas.length, `exemplo: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+// ───────────── CRM sem dados de exemplo: cada aba vazia com dignidade ─────────────
+async function vazio() {
+  const n = await abrir({ real: true, usuario: 901, rota: '#perfis', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.ok((await cartao(n, 'Auditoria')).includes('Nenhuma ação registrada ainda.'), 'real: o cartão da auditoria diz que ainda não há registro');
+    c.ok(/2 parceiras · 0 em dia · 2 sem aceite/.test(await cartao(n, 'Termos de conformidade')), 'real: o cartão dos termos resume as parceiras do Bitrix24');
+    for (const [id, , h1] of ABAS) {
+      await n.ir(id === 'permissoes' ? '#perfis' : `#perfis/${id}`);
+      c.igual(await titulo(n), h1, `real #perfis/${id}: abre`);
+      c.ok(!(await vazou(n)), `real #perfis/${id}: nenhum "undefined", "NaN" ou "null" na tela`);
+      await imagem(n, `perfis-real-${id}-1500.png`);
+    }
+    await n.ir('#perfis/auditoria');
+    c.ok((await texto(n, 'main#tela')).includes('Nenhuma ação registrada ainda. Tudo o que alguém (ou uma automação) fizer no CRM aparece aqui'), 'real #perfis/auditoria: vazia, explica o que vai aparecer');
+    c.ok(await p.locator('[data-a="perfis.exportar"]').isDisabled(), 'real #perfis/auditoria: sem registro, "Exportar planilha" fica desligado');
+    await n.ir('#perfis/parametros');
+    c.igual(await p.$$eval('.perfis-auto input', (l) => l.map((x) => x.checked)), [false, false, false], 'real #perfis/parametros: toda automação nasce desligada');
+    c.igual(await quantos(n, '.perfis-auto .dx-chip:text-is("desligada")'), 3, 'real #perfis/parametros: e diz "desligada"');
+    c.ok((await texto(n, 'main#tela')).includes('Nenhuma gravação desta automação na auditoria até agora.'), 'real #perfis/parametros: sem gravação, a automação diz que nunca gravou');
+    await n.ir('#perfis/termos');
+    const l = await linhas(n, 'Parceiras');
+    c.ok(l.length === 2 && l.every((x) => x.celulas[3] === 'Nunca aceito' && x.celulas[2].includes('sem vencimento definido')), 'real #perfis/termos: as parceiras sem aceite, sem vencimento');
+    await n.ir('#perfis/colaboradores');
+    c.ok((await linhas(n, 'Usuários do Bitrix24 sem perfil')).some((x) => x.celulas[0].startsWith('Usuário sem perfil')), 'real #perfis/colaboradores: o usuário do Bitrix24 sem perfil aparece para receber um');
+    await n.largura(1070);
+    for (const id of ['colaboradores', 'auditoria', 'parametros']) {
+      await n.ir(`#perfis/${id}`);
+      c.ok(await semTransbordo(n), `real #perfis/${id} (1070): nada transborda`);
+      await imagem(n, `perfis-real-${id}-1070.png`);
+    }
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `real: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+// ───────────── Bitrix24 fora do ar ─────────────
+async function semBitrix() {
+  const original = console.error;
+  console.error = () => {};                       // o servidor registra cada falha do Bitrix24; aqui elas são esperadas
+  const n = await abrir({ real: true, usuario: 901, rota: '#perfis', modulos: MODULOS, antes: async (pagina, t) => t.f.falhar(/./, 5000) });
+  try {
+    const p = n.pagina;
+    c.igual((await linhas(n, '.perfis-mapa')).length, 9, 'sem Bitrix24 #perfis: o mapa aparece igual (é a regra do servidor)');
+    c.ok((await cartao(n, 'Termos de conformidade')).includes('O Bitrix24 não respondeu: a situação dos termos não pôde ser lida agora.'), 'sem Bitrix24 #perfis: o cartão dos termos diz o que faltou');
+    await n.ir('#perfis/colaboradores');
+    c.ok((await texto(n, 'main#tela')).includes('O Bitrix24 não respondeu: a lista mostra só quem já tem perfil no CRM.'), 'sem Bitrix24 #perfis/colaboradores: aviso, e a lista do banco do CRM continua');
+    c.ok((await linhas(n, 'Quem tem acesso')).length === 10 && (await linhas(n, 'Usuários do Bitrix24 sem perfil')) === null, 'sem Bitrix24 #perfis/colaboradores: quem tem perfil aparece; a lista de quem não tem fica de fora');
+    for (const id of ['termos', 'estrutura']) {
+      await n.ir(`#perfis/${id}`);
+      c.ok((await texto(n, 'main#tela .dx-erro-cx')).includes('O Bitrix24 não respondeu'), `sem Bitrix24 #perfis/${id}: cartão de erro em vez de tela quebrada`);
+      await eRefaz(n, () => p.locator('main#tela .dx-erro-cx [data-a="dx.recarregar"]').click());
+      c.ok((await texto(n, 'main#tela .dx-erro-cx')).includes('O Bitrix24 não respondeu'), `sem Bitrix24 #perfis/${id}: "Tentar de novo" tenta e continua explicando`);
+    }
+    await n.ir('#perfis/conexoes');
+    const nc = await texto(n, 'main#tela .dx-nc');
+    c.ok(nc.includes('Bitrix24') && nc.includes('não conectado') && nc.includes('O que aconteceu:') && nc.includes('Enquanto isso:'), 'sem Bitrix24 #perfis/conexoes: o Bitrix24 aparece "não conectado", com o que aconteceu e o que continua funcionando');
+    await eRefaz(n, () => p.locator('main#tela .dx-nc [data-a="dx.recarregar"]').click());
+    c.ok((await texto(n, 'main#tela .dx-nc')).includes('não conectado'), 'sem Bitrix24 #perfis/conexoes: "Testar de novo" sonda de novo');
+    await imagem(n, 'perfis-sem-bitrix-conexoes.png');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `sem Bitrix24: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); console.error = original; }
+}
+
+// ───────────── quem não é da diretoria não tem a tela ─────────────
+async function semAcesso(usuario, perfil) {
+  const n = await abrir({ real: true, usuario, rota: '#perfis', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.ok((await texto(n, 'main#tela')).includes('Esta tela não está disponível') && (await texto(n, 'main#tela')).includes('O seu perfil não tem acesso a #perfis'), `${perfil} (${usuario}): #perfis diz que o perfil não tem acesso`);
+    c.ok(!(await texto(n, 'nav#menu')).includes('Perfis e permissões'), `${perfil} (${usuario}): o menu não mostra "Perfis e permissões"`);
+    const status = await p.evaluate(() => Promise.all(['/api/perfis/painel', '/api/perfis/painel?aba=auditoria', '/api/perfis/auditoria-exportar'].map((u) => fetch(u).then((r) => r.status))));
+    c.igual(status, [403, 403, 403], `${perfil} (${usuario}): a API do módulo responde 403`);
+    const post = await p.evaluate(() => fetch('/api/perfis/bloquear', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify({ id: '901' }) }).then((r) => r.status));
+    c.igual(post, 403, `${perfil} (${usuario}): bloquear pela API também é 403`);
+    c.igual(n.db.get("SELECT ativo FROM colaboradores WHERE bitrix_id = '901'").ativo, 1, `${perfil} (${usuario}): nada foi gravado`);
+    const problemas = await n.problemas([/pedido falhou|403/]);
+    c.ok(!problemas.length, `${perfil} (${usuario}): sem erro de JavaScript nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+(async () => {
+  try {
+    await diretoria();
+    await vazio();
+    await semBitrix();
+    await semAcesso(905, 'advogado');
+    await semAcesso(902, 'coord_tecnico');
+  } catch (e) {
+    c.ok(false, `o roteiro parou: ${e.stack || e.message}`);
+  }
+  c.fim();
+})();

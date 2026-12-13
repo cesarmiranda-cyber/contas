@@ -56,7 +56,8 @@ async function baixou(n, clicar, descricao) {
   try { return await n.baixar(clicar); } catch (e) { c.ok(false, `${descricao}: o download não aconteceu — ${String(e.message).split('\n')[0]}`); return null; }
 }
 const etapa = (m, id) => (m.f.negocios.get(Number(id)) || m.f.negocios.get(String(id)) || {}).STAGE_ID;
-const sem = async (n, descricao) => { const p = await n.problemas(); c.ok(!p.length, `${descricao}: sem erro de JavaScript, pedido falho nem violação de CSP${p.length ? ` — ${p.join(' | ')}` : ''}`); };
+// tolerados: a recusa que o roteiro provoca de propósito (o navegador anota no console o 409 da resposta).
+const sem = async (n, descricao, tolerados = []) => { const p = await n.problemas(tolerados); c.ok(!p.length, `${descricao}: sem erro de JavaScript, pedido falho nem violação de CSP${p.length ? ` — ${p.join(' | ')}` : ''}`); };
 
 // ---------- financeiro: a tela inteira e todas as ações ----------
 async function financeiro() {
@@ -100,7 +101,8 @@ async function financeiro() {
     if (csv) {
       const t = csv.bytes.toString('utf8');
       c.ok(/^acordos-\d{4}-\d{2}\.csv$/.test(csv.nome), `904: exportar baixa acordos-AAAA-MM.csv (veio ${csv.nome})`);
-      c.ok(t.includes('Cliente;Caso;Reclamada') && t.includes('Priscila R. Dias') && t.split('\n').filter((l) => l.trim()).length === total + 1, '904: o arquivo tem o cabeçalho e uma linha por parcela do calendário');
+      const linhas = t.split('\n').filter((l) => l.trim());
+      c.ok(t.includes('"Cliente";"Caso";"Reclamada"') && t.includes('"Priscila R. Dias"') && linhas.length === total + 1, `904: o arquivo tem o cabeçalho e uma linha por parcela do calendário (${linhas.length} linhas para ${total} parcelas)`);
     }
 
     // ----- parcela atrasada: avisar a advogada -----
@@ -231,7 +233,7 @@ async function financeiro() {
     await n.largura(1070);
     c.ok(await semTransbordo(n), '904: a 1070 px a tela não transborda para os lados');
     await imagem(n, 'acordos-904-1070.png');
-    await sem(n, '904');
+    await sem(n, '904', [/status of 409 \(Conflict\)/]);
   } finally { await n.fechar(); }
 }
 

@@ -489,6 +489,8 @@ test('modo de exemplo: a Diretoria (901) vê o painel cheio; as personas 902 e 9
   assert.ok(p.indicadores.faturado.valor > 0 && p.indicadores.resultado.margem !== null && p.indicadores.inadimplencia.parceiras === 2);
   assert.ok(p.faturamento.totais.every((v) => v > 0), 'seis meses com caixa');
   assert.ok(p.provisao.entradas > 0 && p.provisao.saidas > 0);
+  // a extensão crm/demo/executiva.js lança o aluguel do mês que vem: a provisão tem os seis grupos da página 21
+  assert.ok(p.provisao.grupos.every((g) => g.valor > 0), JSON.stringify(p.provisao.grupos));
   assert.ok(Math.abs(p.concentracao.partes.reduce((s, x) => s + x.pct, 0) - 100) < 0.5);
   for (const x of p.parceiras) assert.equal(x.total, x.indicacoes + x.comAnuencia + x.defesas, x.nome);
   assert.ok(alertaDe(p, 'Crédito Justo Assessoria').fatos.mora.valor > 0);
