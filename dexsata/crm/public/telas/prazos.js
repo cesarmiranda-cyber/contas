@@ -50,7 +50,7 @@ DX.css(`
 a.prazos-item, button.prazos-item { cursor: pointer; }
 a.prazos-item:hover, button.prazos-item:hover { box-shadow: 0 1px 6px rgba(15, 29, 58, .14); }
 .prazos-item .prazos-apagar { position: absolute; top: 3px; right: 3px; }
-.prazos-item.com-apagar { padding-right: 30px; }
+.prazos-item.com-apagar > b { padding-right: 24px; }
 .prazos-livre { margin: 0; color: #98a2b3; font-size: 12.5px; }
 .prazos-mais { margin: 0; color: var(--mt); font-size: 12px; }
 .prazos-consultas { display: grid; gap: 12px; }
@@ -185,6 +185,9 @@ function alertaClientes(d) {
 
 function alertaRetornos(d) {
   const r = d.alertas.retornos, primeiro = d.retornos[0];
+  if (!d.pode.diligencias) {
+    return ui.cartao({ etiqueta: 'Retornos das parceiras', tom: 'azul', titulo: 'Fora do seu perfil', sub: 'Os prazos para as parceiras são dos casos das indicações, que o seu perfil não acompanha.' });
+  }
   if (!r.total) {
     return ui.cartao({
       etiqueta: 'Retornos das parceiras', tom: 'azul', titulo: 'Nenhum retorno para validar',
@@ -414,7 +417,7 @@ const SITUACAO_DA_CONSULTA = { aguardando: ['Com o supervisor', 'laranja'], resp
 function consulta(d, k) {
   const [rotulo, tom] = SITUACAO_DA_CONSULTA[k.status] || ['', 'cinza'];
   const podeResponder = d.pode.editar && k.status !== 'validada' && (k.minha || d.pode.supervisor);
-  const msgs = k.mensagens.map((m, i) => H`<div class="prazos-msg">${m.meu ? '' : H`<b>${m.autor}:</b> `}${m.texto}<small>${DX.juntar([m.meu ? 'Você' : m.autor, hojeOu(m.quando), i === k.mensagens.length - 1 && k.status === 'validada' ? 'validado e devolvido' : ''], ' · ')}</small></div>`);
+  const msgs = k.mensagens.map((m, i) => H`<div class="prazos-msg">${m.meu ? '' : H`<b>${m.autor}:</b> `}${m.texto}<small>${DX.juntar([m.meu ? 'Você' : '', hojeOu(m.quando), i === k.mensagens.length - 1 && k.status === 'validada' ? 'validado e devolvido' : ''], ' · ')}</small></div>`);
   return H`<article class="${`prazos-consulta ${k.status}`}" data-consulta="${k.id}">
     <div class="prazos-consulta-cab"><b>${k.prazoId ? H`<a href="${DX.rota('prazo', k.prazoId)}">${k.assunto}</a>` : k.assunto}</b>${ui.chip(rotulo, tom)}</div>
     ${d.pode.supervisor && !k.minha ? H`<span class="dx-mt dx-pq">De ${k.autor}</span>` : ''}

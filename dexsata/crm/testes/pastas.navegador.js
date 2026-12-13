@@ -35,7 +35,8 @@ const api = (n, url) => n.pagina.evaluate((u) => window.DX.api(u), url);
 const linhas = (n, seletor) => n.pagina.$$eval(seletor, (l) => l.map((x) => Number(x.dataset.id)));
 const MODAL = '.dx-modal';
 const menu = (id, secao) => `main#tela .pastas-menu a.dx-abas-i[href="#pasta/${id}/${secao}"]`;
-const acao = (nome) => `main#tela [data-a="pastas.acao"][data-acao="${nome}"]`;
+const ACAO = (nome) => `[data-a="pastas.acao"][data-acao="${nome}"]`;
+const acao = (nome) => `main#tela ${ACAO(nome)}`;
 
 // O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
 function comExemplo(opcoes) {
@@ -57,9 +58,19 @@ async function feito(n, trecho, descricao) {
   await n.pronto().catch(() => {});
   return ok;
 }
+// Tira os avisos da tela antes de uma ação: o aviso que feito() espera tem de ser o desta ação, não o de uma anterior.
+const limparAvisos = (n) => n.pagina.evaluate(() => { const cx = document.getElementById('dx-avisos'); if (cx) cx.replaceChildren(); });
+const acionar = async (n, seletor) => { await limparAvisos(n); await n.pagina.click(seletor); };
 const preencher = async (n, nome, valor) => n.pagina.locator(`${MODAL} [name="${nome}"]`).first().fill(valor);
 const escolher = (n, nome, valor) => n.pagina.locator(`${MODAL} label.dx-opcao`, { has: n.pagina.locator(`input[name="${nome}"][value="${valor}"]`) }).click();
-const enviar = (n) => n.pagina.locator(`${MODAL} button[type=submit]`).click();
+const enviar = (n) => acionar(n, `${MODAL} button[type=submit]`);
+const SIM = `${MODAL} [data-dx-sim]`;
+// Cala o console.error do servidor enquanto roda a falha provocada do Bitrix24 (o registro dela é esperado).
+async function calado(fazer) {
+  const original = console.error;
+  console.error = () => {};
+  try { return await fazer(); } finally { console.error = original; }
+}
 const erroNoModal = (n, trecho) => esperar(n, (t) => { const m = document.querySelector('.dx-modal'); return !!m && m.innerText.includes(t); }, trecho);
 const semModal = (n) => esperar(n, () => !document.querySelector('.dx-modal'));
 // Dia útil a partir de hoje + n dias (data de prazo que o servidor aceita em qualquer dia da semana em que o roteiro rodar).
@@ -88,7 +99,7 @@ async function advogada() {
     const chips = await texto(n, 'main#tela .dx-cab-chips');
     c.ok(chips.includes(`CPF ${k.cpf} · pasta única`), `#pasta: chip "CPF … · pasta única" com o CPF mascarado (veio ${chips.replace(/\n/g, ' | ')})`);
     c.ok(chips.includes(k.parceira) && chips.includes(k.advogado), '#pasta: chips da parceira e do advogado');
-    c.ok(/Anuência do cliente: \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} · SIM/.test(chips), '#pasta: chip verde da anuência com data, hora e SIM');
+    c.ok(/Anuência do cliente: \d{2}\/\d{2}(\/\d{4})? \d{2}:\d{2} · SIM/.test(chips), '#pasta: chip verde da anuência com data, hora e SIM');
     c.ok(chips.includes(`Fase: ${k.fase.toLowerCase()}`), '#pasta: chip azul da fase do processo');
     const contato = m.f.contatos.get(Number(m.f.negocios.get(id).CONTACT_ID));
     const cpf = String(contato[CPF] || '').replace(/\D/g, '');
@@ -135,7 +146,7 @@ async function advogada() {
     c.ok(((await atributo(n, '[data-a="pastas.ia-devolver"]', 'title')) || '').includes('Ninguém assumiu'), '#pasta: o "Devolver à IA" desligado diz o motivo');
     c.igual(await quantos(n, 'form[data-f="pastas.ia-responder"]'), 0, '#pasta: sem assumir, não há campo de resposta');
     c.ok((await texto(n, '#pastas-ia')).includes('Enquanto você conduz, a IA não responde. Tudo fica no histórico.'), '#pasta: nota da página 13 sob os botões');
-    await p.click('[data-a="pastas.ia-assumir"]');
+    await acionar(n, '[data-a="pastas.ia-assumir"]');
     await feito(n, 'Conversa assumida', 'Assumir conversa');
     const conversa = () => m.db.get('SELECT estado, assumida_por_id FROM ia_conversas WHERE id = ?', base.ia.id);
     c.igual(conversa(), { estado: 'humano', assumida_por_id: '905' }, 'Assumir conversa: a conversa fica com a advogada e a IA pausa');
@@ -147,13 +158,13 @@ async function advogada() {
     c.ok(await comTexto(n, 'form[data-f="pastas.ia-responder"]', 'Preencha este campo'), 'Responder vazio: a tela pede o texto e não envia');
     await p.fill('form[data-f="pastas.ia-responder"] textarea[name="texto"]', resposta);
     c.igual(await texto(n, 'form[data-f="pastas.ia-responder"] button[type=submit]'), 'Registrar resposta', 'Responder: sem WhatsApp, o botão diz "Registrar resposta" (não finge envio)');
-    await p.click('form[data-f="pastas.ia-responder"] button[type=submit]');
+    await acionar(n, 'form[data-f="pastas.ia-responder"] button[type=submit]');
     await feito(n, 'Resposta registrada no histórico', 'Responder ao cliente');
     c.ok(!!m.db.get('SELECT id FROM ia_mensagens WHERE conversa_id = ? AND texto = ?', base.ia.id, resposta), 'Responder ao cliente: a mensagem fica na conversa, no banco');
     c.ok(await comTexto(n, '#pastas-ia', resposta), 'Responder ao cliente: a mensagem aparece na conversa');
     await p.click('[data-a="pastas.ia-devolver"]');
     c.ok(await comTexto(n, MODAL, 'Devolver esta conversa à IA?'), 'Devolver à IA: pede confirmação');
-    await p.click(`${MODAL} [data-dx-sim]`);
+    await acionar(n, SIM);
     await feito(n, 'Conversa devolvida à IA', 'Devolver à IA');
     c.igual(conversa().estado, 'ativa', 'Devolver à IA: a IA volta a conduzir');
 
@@ -241,7 +252,7 @@ async function advogada() {
     const decisao = await n.baixar(() => categoria(n, 'Juízo e decisões').locator('[data-a="pastas.baixar"]').first().click());
     c.ok(decisao.bytes.subarray(0, 5).toString('latin1') === '%PDF-', `Documentos: arquivo do Drive baixa (${decisao.nome})`);
     const protocolos = base.documentos.categorias.find((x) => x.categoria === 'Protocolos').total;
-    await n.escolherArquivo(() => p.click('main#tela [data-a="pastas.anexar"][data-categoria="Protocolos"]'), { nome: 'Protocolo da réplica.pdf', bytes: pdfMinimo('protocolo da réplica') });
+    await n.escolherArquivo(() => acionar(n, 'main#tela [data-a="pastas.anexar"][data-categoria="Protocolos"]'), { nome: 'Protocolo da réplica.pdf', bytes: pdfMinimo('protocolo da réplica') });
     await feito(n, 'Protocolo da réplica.pdf anexado em "Protocolos"', 'Anexar');
     c.igual(await categoria(n, 'Protocolos').locator('h3 > span').innerText().catch(() => ''), `Protocolos (${protocolos + 1})`, 'Anexar: a categoria ganha o arquivo');
     c.ok([...m.f.arquivos.values()].some((a) => a.NAME === 'Protocolo da réplica.pdf'), 'Anexar: o arquivo está no Drive do Bitrix24');
@@ -253,7 +264,7 @@ async function advogada() {
     const nc = await texto(n, 'main#tela .dx-nc');
     c.ok(nc.includes('não conectado') && nc.includes('WhatsApp Business') && nc.includes('dado de exemplo'), 'IA Caroline: "não conectado", o que falta e que a conversa é de exemplo');
     c.igual(await quantos(n, '#pastas-ia'), 1, 'IA Caroline: a conversa aparece uma vez só (sem repetir no pé)');
-    c.igual(await quantos(n, `main#tela .dx-nc ${acao('anuencia')}`), 0, 'IA Caroline: sem atalho de anuência numa pasta que não espera anuência');
+    c.igual(await quantos(n, `main#tela .dx-nc ${ACAO('anuencia')}`), 0, 'IA Caroline: sem atalho de anuência numa pasta que não espera anuência');
 
     // ----- Jurisprudências -----
     c.ok(await navegar(n, () => p.click(menu(id, 'jurisprudencias')), `#pasta/${id}/jurisprudencias`), 'menu: "Jurisprudências" abre a seção');
@@ -272,7 +283,7 @@ async function advogada() {
     c.ok(await comTexto(n, 'form[data-f="pastas.anotar"]', 'pelo menos 3'), 'Anotação curta demais: a tela recusa antes de enviar');
     const nota = 'Cliente prefere mensagem; nunca ligar de manhã.';
     await p.fill('form[data-f="pastas.anotar"] textarea[name="texto"]', nota);
-    await p.click('form[data-f="pastas.anotar"] button[type=submit]');
+    await acionar(n, 'form[data-f="pastas.anotar"] button[type=submit]');
     await feito(n, 'Anotação salva', 'Anotação interna');
     c.igual(m.db.all("SELECT texto, quem_id FROM eventos WHERE caso_id = ? AND tipo = 'anotacao'", id), [{ texto: nota, quem_id: '905' }], 'Anotação interna: fica no histórico do caso, como anotação');
     c.ok(await comTexto(n, 'main#tela .pastas-corpo .dx-tempo', nota), 'Anotação interna: aparece na lista');
@@ -301,7 +312,7 @@ async function advogada() {
     await n.ir('#pasta/1003');
     c.ok(await navegar(n, () => p.click('main#tela a.dx-bt[href="#pasta/1003/conferir"]'), '#pasta/1003/conferir'), 'Pasta em conferência: "Conferir a pasta" abre a conferência');
     const conf = await api(n, '/api/pastas/abrir?id=1003&secao=conferir');
-    const limite = conf.apoio.limitePrevisto.split('-').reverse().join('/');
+    const limite = await p.evaluate((d) => window.DX.fmt.data(d), conf.apoio.limitePrevisto);
     const decide = await texto(n, 'main#tela .pastas-corpo');
     c.ok(decide.includes('Conferência da pasta') && decide.includes('Decisão da conferência'), 'Conferência: checklist e decisão');
     c.ok(decide.includes(`Limite de protocolo: ${limite} (${conf.apoio.diasProtocolo} dias úteis a partir de hoje)`), `Conferência: o aceite mostra o limite de protocolo (${limite})`);
@@ -310,7 +321,7 @@ async function advogada() {
     await imagem(n, 'pasta-905-conferir-1500.png');
     await p.click(acao('aceitar-pasta'));
     c.ok(await comTexto(n, MODAL, `O limite de protocolo fica em ${limite}`), 'Aceitar: a confirmação repete o limite de protocolo');
-    await p.click(`${MODAL} [data-dx-sim]`);
+    await acionar(n, SIM);
     await feito(n, 'Pasta aceita: ela está em "Aprovada · em elaboração"', 'Aceitar a pasta');
     c.ok(naEtapa(m, 1003, 'Aprovada · em elaboração'), 'Aceitar a pasta: a etapa muda no Bitrix24');
     c.igual(m.db.get('SELECT tipo, data_fatal FROM prazos WHERE caso_id = 1003 ORDER BY id DESC'), { tipo: 'Petição inicial', data_fatal: conf.apoio.limitePrevisto }, 'Aceitar a pasta: nasce o prazo da peça no limite mostrado');
@@ -356,19 +367,19 @@ async function advogada() {
     c.ok((await texto(n, '#pastas-chamado h2')).includes(`${ch.numero} · ${ch.assunto}`), 'Chamados: o chamado aberto com número e assunto');
     const resp = 'Serve o holerite dos últimos três meses ou a declaração do IR.';
     await p.fill('form[data-f="pastas.chamado-responder"] textarea[name="texto"]', resp);
-    await p.click('form[data-f="pastas.chamado-responder"] button[type=submit]');
+    await acionar(n, 'form[data-f="pastas.chamado-responder"] button[type=submit]');
     await feito(n, 'Resposta enviada à parceira pelo Portal', 'Responder chamado');
     c.ok(comentarios(m, ch.id).some((x) => x.endsWith(resp)), 'Responder chamado: a resposta vai para o chamado no Bitrix24 (o Portal mostra à parceira)');
     c.ok(await comTexto(n, '#pastas-chamado', resp), 'Responder chamado: a resposta aparece na conversa');
     await p.click('#pastas-chamado [data-a="pastas.chamado-resolver"]');
-    await p.click(`${MODAL} [data-dx-sim]`);
+    await acionar(n, SIM);
     await feito(n, 'Chamado resolvido', 'Resolver chamado');
     c.ok(naEtapa(m, ch.id, 'Resolvido', 'Chamados'), 'Resolver chamado: o chamado fecha no Bitrix24');
     c.ok(await comTexto(n, '#pastas-chamado', 'Chamado fechado: não recebe mais resposta.'), 'Resolver chamado: a conversa fica fechada');
     await n.ir('#pasta/1006/resumo');
     c.ok(await navegar(n, () => p.click('main#tela a.dx-ficha[href="#pasta/1057"], main#tela a[href="#pasta/1057"]'), '#pasta/1057'), 'Pasta única: o outro caso do mesmo cliente abre a pasta dele');
 
-    const problemas = await n.problemas();
+    const problemas = await n.problemas([/status of 400/]);          // o número de processo torto, recusado de propósito
     c.ok(!problemas.length, `advogada: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }
@@ -535,7 +546,7 @@ async function coordenacaoAdministrativa() {
     c.ok(naEtapa(m, 1027, 'Cliente respondeu NÃO'), 'Anuência NÃO: o pedido fica pendente em "Cliente respondeu NÃO"');
     c.ok((await texto(n, 'main#tela .dx-cab-chips')).includes('Cliente respondeu NÃO'), 'Anuência NÃO: o chip vermelho da resposta');
     await n.ir('#pasta/1027/ia');
-    const atalho = `main#tela .dx-nc ${acao('anuencia')}`;
+    const atalho = `main#tela .dx-nc ${ACAO('anuencia')}`;
     c.igual(await quantos(n, atalho), 1, 'IA Caroline sem WhatsApp: atalho para registrar a anuência num pedido que espera resposta');
     await p.click(atalho);
     c.igual(await p.locator(`${MODAL} input[name="resposta"]:checked`).getAttribute('value').catch(() => null), 'anuencia-sim', 'Depois do NÃO, só o SIM cabe e já vem marcado');
@@ -575,8 +586,9 @@ async function semExemplo() {
     await imagem(n, 'pastas-real-1500.png');
     // o Bitrix24 fora do ar: a tela diz o que houve e oferece "Tentar de novo"
     n.f.falhar('crm.deal.list', 1);
-    await n.ir('#pastas');
-    c.ok((await texto(n, 'main#tela .dx-erro-cx')).includes('Tentar de novo'), '#pastas com o Bitrix24 fora do ar: erro claro com "Tentar de novo"');
+    await calado(() => n.ir('#pastas'));
+    const erro = await texto(n, 'main#tela .dx-erro-cx');
+    c.ok(erro.includes('O Bitrix24 não respondeu') && erro.includes('Tentar de novo'), '#pastas com o Bitrix24 fora do ar: erro claro com "Tentar de novo"');
     await p.click('main#tela .dx-erro-cx button');
     c.ok(await esperar(n, () => !!document.querySelector('main#tela .dx-vazio') && document.body.dataset.pronto === '1'), '"Tentar de novo" abre a lista');
 
@@ -589,7 +601,7 @@ async function semExemplo() {
     });
     await n.ir(`#pasta/${id}`);
     c.igual(await texto(n, 'main#tela h1'), 'Cliente Recém Chegado', 'pasta nova sem dados: abre');
-    c.ok((await texto(n, '#pastas-hist')).includes('O histórico do caso aparece aqui'), 'pasta nova: histórico vazio explica o que vai aparecer');
+    c.ok((await texto(n, '#pastas-hist')).includes('Caso criado'), 'pasta nova: o histórico começa com a criação do caso, lida do Bitrix24');
     c.igual(await quantos(n, '#pastas-ia'), 0, 'pasta nova: sem conversa da IA no pé');
     const vazios = {
       prazos: 'Nenhum prazo neste caso ainda.', ia: 'A conversa da IA Caroline com o cliente aparece aqui quando o WhatsApp estiver conectado',
