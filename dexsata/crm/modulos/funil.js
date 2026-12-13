@@ -19,7 +19,7 @@ const COM_PASTA_PRONTA = ['Assinado · reunião', 'Documentos pendentes'];
 const ACOES = ['qualificar', 'enviar-contrato', 'contrato-assinado', 'pedir-documentos', 'enviar-pasta', 'desqualificar', 'reabrir-lead'];
 const MOTIVOS = CAMPOS.negocio.MOTDESQ.lista;
 const FASES = Object.values(R.FASES_TRAB);
-const CANAIS = ['WhatsApp', 'Ligação', 'Ligação + WhatsApp', 'Videochamada', 'E-mail', 'Presencial', 'CRM'];
+const CANAIS = ['WhatsApp', 'Telefone', 'Ligação + WhatsApp', 'Videochamada', 'E-mail', 'Presencial', 'CRM'];
 const PERIODOS = ['hoje', 'semana'], ESCOPOS = ['meus', 'todos'];
 const QUEM_AGENDA = ['comercial', 'advogado', 'coord_tecnico', 'diretor'];
 const MAX_CARTOES = 60, MAX_DESQ = 100, MAX_LINHAS = 300;
@@ -370,7 +370,11 @@ module.exports = (app) => {
       dados.reuniaoEm = r;
     }
     if (acao === 'enviar-pasta') dados.advogadoId = String(idDe(d.advogadoId, 'Advogada'));
-    if (acao === 'desqualificar') Object.assign(dados, { motivo: umDe(d.motivo, MOTIVOS, 'Motivo'), detalhe: textoDe(d.detalhe, 'Detalhe', { max: 500 }) });
+    if (acao === 'desqualificar') {
+      Object.assign(dados, { motivo: umDe(d.motivo, MOTIVOS, 'Motivo'), detalhe: textoDe(d.detalhe, 'Detalhe', { max: 500 }) });
+      // "Outro" sem explicação não serve a quem revisa a desqualificação
+      if (dados.motivo === 'Outro' && dados.detalhe.replace(INVISIVEL, '').length < 5) throw new Erro(400, 'Detalhe: com o motivo "Outro", conte o motivo em poucas palavras.');
+    }
     const followupId = opcional(b.followupId) ? 0 : idDe(b.followupId, 'Follow-up');
     if (followupId) {
       const f = ctx.db.get('SELECT caso_id, status FROM followups WHERE id = ?', followupId);

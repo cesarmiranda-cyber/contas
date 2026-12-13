@@ -12,13 +12,18 @@
 // - revisao.enviar guarda a peça direto no Drive (não por D.arquivos.enviar): o histórico e a auditoria ficam só com o envio
 //   para revisão, sem um "Documento anexado" a mais. Caso que saiu do Bitrix24 → 409.
 // - chamados.responder escreve a resposta antes de mudar a etapa. Se a etapa não muda, a parceira já tem a resposta: a
-//   auditoria registra com semEtapa: true e a operação devolve o erro.
+//   auditoria registra com semEtapa: true e o erro (mesmo status) diz que a resposta já foi e que tentar de novo não a repete.
+// - A mesma mensagem como última da conversa não sai de novo. chamados.responder: chamado já em "Respondido" → 409; senão só
+//   a etapa muda, e a auditoria leva jaEnviada (o id do comentário) no lugar de comentario. diligencias.comentar → 409.
 // - Consultas, follow-ups e conversas das IAs são só banco (e síncronos): o evento entra em `eventos` na mesma transação, sem
 //   a cópia na linha do tempo do negócio que D.historico.registrar faz.
 // - IA, para advogado e comercial: a conversa é "dele" se ele a assumiu, se o caso tem prazo dele ou, só na IA Fernanda, se o
 //   caso tem follow-up dele. followups.criar com `proprios` (advogado) só liga o follow-up a caso que o banco já liga a quem
 //   pede (prazo, follow-up ou conversa assumida): fora disso, 404. Sem caso, nada muda.
 // - faturas.encargos devolve também dias e jurosDia; sem `hoje`, vale o dia do relógio.
+// - diligencias.cancelar e chamados.cancelar: o motivo fica no histórico do caso e na auditoria; para a parceira vai só
+//   "Diligência cancelada pela DEXSATA." / "Chamado cancelado pela DEXSATA.". O que ela deve saber vai antes, por
+//   diligencias.comentar ou chamados.responder.
 const R = require('../../lib/regras');
 const IDS = require('../../bitrix/ids.json');
 const CAMPOS = require('../../bitrix/campos.json');
@@ -187,6 +192,12 @@ const resumoDoCaso = (c, caso) => { if (!caso) return null; const m = D().caso(c
 async function paraParceira(ctx, negocioId, mensagem) {
   if (typeof mensagem !== 'string' || !oQueSeLe(mensagem)) throw new Erro(400, 'Escreva a mensagem.');
   return ctx.bx.comentar(negocioId, `${B.MARCA_DEXSATA} ${mensagem}`);
+}
+// A última mensagem da conversa, quando é esta mesma, da DEXSATA: a parceira já a tem (clique dobrado, ou nova tentativa
+// depois de uma falha no meio). Só as mensagens com marca contam; anotação interna no meio não a torna nova.
+async function jaEnviada(ctx, negocioId, mensagem) {
+  const ultima = (await ctx.bx.comentarios(negocioId)).filter((c) => c.texto.startsWith(B.MARCA_DEXSATA) || c.texto.startsWith(B.MARCA_PARCEIRA)).pop();
+  return ultima && ultima.texto.startsWith(B.MARCA_DEXSATA) && ultima.texto.slice(B.MARCA_DEXSATA.length).trim() === mensagem ? ultima : null;
 }
 // O comentário entra no Bitrix24 pelo webhook, e lá o autor é sempre o dono do webhook. Quem respondeu pelo CRM está na
 // auditoria, onde a operação deixou o id do comentário.
@@ -374,7 +385,8 @@ const diligencias = {
       const bx = ctx.bx, { d, casoId } = await diligenciaDe(ctx, id);
       if ((await bx.nomeEtapa(F.dilig, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Esta diligência já foi encerrada.');
       await bx.moverNegocio(d.ID, F.dilig, DILIG.cancelado);
-      const aviso = await avisar(ctx, d.ID, `Diligência cancelada pela DEXSATA. Motivo: ${motivo}`);
+      // O motivo é interno (histórico do caso e auditoria): o contrato não o manda à parceira, e ele pode falar dela.
+      const aviso = await avisar(ctx, d.ID, 'Diligência cancelada pela DEXSATA.');
       await depois(ctx, 'diligencias.cancelar', alvoDilig(Number(d.ID)), { motivo, ...aviso },
         { casoId, tipo: 'parceira', titulo: 'Diligência cancelada', texto: `${d.TITLE} — ${motivo}` });
       return DILIG.cancelado;
@@ -384,10 +396,13 @@ const diligencias = {
   async comentar(ctx, id, mensagem) {
     ctx.exige('indicacoes', 'editar');
     const escrito = texto(mensagem, 'Mensagem', { min: 2, max: 2000 });
-    const { d, casoId } = await diligenciaDe(ctx, id);
-    const comentario = await paraParceira(ctx, d.ID, escrito);
-    await depois(ctx, 'diligencias.comentar', alvoDilig(Number(d.ID)), { comentario },
-      { casoId, tipo: 'parceira', titulo: 'Mensagem para a parceira na diligência', texto: `${d.TITLE} — ${escrito}` });
+    return umPorVez(alvoDilig(idDe(id)), async () => {
+      const { d, casoId } = await diligenciaDe(ctx, id);
+      if (await jaEnviada(ctx, d.ID, escrito)) throw new Erro(409, 'Esta mensagem já foi enviada à parceira.');
+      const comentario = await paraParceira(ctx, d.ID, escrito);
+      await depois(ctx, 'diligencias.comentar', alvoDilig(Number(d.ID)), { comentario },
+        { casoId, tipo: 'parceira', titulo: 'Mensagem para a parceira na diligência', texto: `${d.TITLE} — ${escrito}` });
+    });
   },
 
   async arquivo(ctx, id, n) {
@@ -425,7 +440,7 @@ async function encerrarChamado(ctx, id, etapa, motivo) {
     const { d, casoId, numero } = await chamadoDe(ctx, id, alcance);
     if ((await bx.nomeEtapa(F.chamados, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado.');
     await bx.moverNegocio(d.ID, F.chamados, etapa);
-    const aviso = motivo ? await avisar(ctx, d.ID, `Chamado cancelado pela DEXSATA. Motivo: ${motivo}`) : {};
+    const aviso = motivo ? await avisar(ctx, d.ID, 'Chamado cancelado pela DEXSATA.') : {};   // o motivo, como na diligência, é interno
     await depois(ctx, motivo ? 'chamados.cancelar' : 'chamados.resolver', alvoChamado(Number(d.ID)), { etapa, ...(motivo ? { motivo } : {}), ...aviso },
       { casoId, tipo: 'parceira', titulo: `Chamado ${numero} ${motivo ? 'cancelado' : 'resolvido'}`, texto: motivo ? `${d.TITLE} — ${motivo}` : String(d.TITLE || '') });
     return etapa;
@@ -461,21 +476,27 @@ const chamados = {
 
   // A resposta vai primeiro: é ela que a parceira espera. Se a mudança de etapa falhar depois, o chamado continua em aberto
   // (com a resposta à vista) em vez de aparecer como respondido sem resposta nenhuma — e a auditoria guarda quem escreveu o
-  // que a parceira já está lendo, com a marca de que a etapa não mudou.
+  // que a parceira já está lendo, com a marca de que a etapa não mudou. O erro diz que a resposta já foi; a nova tentativa,
+  // com o mesmo texto, não a repete: só muda a etapa. Com o chamado já em "Respondido", o mesmo texto de novo é clique dobrado.
   async responder(ctx, id, mensagem) {
     const alcance = alcanceChamados(ctx), bx = ctx.bx;
     const resposta = texto(mensagem, 'Resposta', { min: 2, max: 4000 });
     return umPorVez(alvoChamado(idDe(id)), async () => {
       const { d, casoId, numero } = await chamadoDe(ctx, id, alcance);
-      if ((await bx.nomeEtapa(F.chamados, d.STAGE_ID)).tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado: não aceita resposta.');
+      const etapa = await bx.nomeEtapa(F.chamados, d.STAGE_ID);
+      if (etapa.tipo !== 'A') throw new Erro(409, 'Este chamado já foi encerrado: não aceita resposta.');
+      const enviada = await jaEnviada(ctx, d.ID, resposta);
+      if (enviada && etapa.nome === 'Respondido') throw new Erro(409, 'Esta resposta já foi enviada à parceira.');
       const primeira = !d[dx('RESP1EM')], alvo = alvoChamado(Number(d.ID));
       const campos = await bx.campos({ ...(primeira ? { RESP1EM: ctx.agora() } : {}), ...(inteiro(ctx.u.id) ? { RESPPOR: String(ctx.u.id) } : {}) });
-      const comentario = await paraParceira(ctx, d.ID, resposta);
+      // A resposta reaproveitada continua de quem a escreveu: o id do comentário só entra na auditoria de quem o gravou.
+      const quem = enviada ? { jaEnviada: enviada.id } : { comentario: await paraParceira(ctx, d.ID, resposta) };
       try { await bx.moverNegocio(d.ID, F.chamados, 'Respondido', campos); } catch (e) {
-        ctx.auditar('chamados.responder', alvo, { comentario, primeira, semEtapa: true });
-        throw e;
+        ctx.auditar('chamados.responder', alvo, { ...quem, primeira, semEtapa: true });
+        if (!e || !Number.isInteger(e.status)) throw e;
+        throw new Erro(e.status, 'A resposta já está com a parceira, mas o chamado não passou para "Respondido". Tente de novo: a mesma resposta não sai em dobro.');
       }
-      await depois(ctx, 'chamados.responder', alvo, { comentario, primeira },
+      await depois(ctx, 'chamados.responder', alvo, { ...quem, primeira },
         { casoId, tipo: 'parceira', titulo: `Resposta ao chamado ${numero}`, texto: `${d.TITLE} — ${resposta}` });
       return 'Respondido';
     });

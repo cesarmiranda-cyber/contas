@@ -450,7 +450,8 @@ test('diligência: cancelar encerra em "Cancelado" e avisa a parceira; encerrada
   await c.recusa(404, RENATA, 'diligencias.cancelar', id, { motivo: 'O cliente desistiu da ação.' });
   assert.equal(await c.ok(BEATRIZ, 'diligencias.cancelar', id, { motivo: 'O cliente desistiu da ação.' }), 'Cancelado');
   c.naEtapa(id, F.dilig, 'Cancelado');
-  assert.deepEqual(c.comentariosDe(id), [`${Portal.MARCA_DEXSATA} Diligência cancelada pela DEXSATA. Motivo: O cliente desistiu da ação.`]);
+  // o motivo é interno: a parceira recebe só o aviso
+  assert.deepEqual(c.comentariosDe(id), [`${Portal.MARCA_DEXSATA} Diligência cancelada pela DEXSATA.`]);
   assert.equal((await c.portal.prazos(c.RM))[0].etapa, 'Cancelado');
   assert.equal(c.auditoria('diligencias.cancelar')[0].detalhe.motivo, 'O cliente desistiu da ação.');
   assert.match(c.linhas('eventos', "titulo = 'Diligência cancelada'")[0].texto, /O cliente desistiu da ação\./);
@@ -649,7 +650,7 @@ test('chamado: resolver e cancelar encerram; encerrado não aceita resposta nem 
   assert.equal(await c.ok(DIRETOR, 'chamados.cancelar', b, { motivo: 'Aberto em duplicidade com o anterior.' }), 'Cancelado');
   c.naEtapa(b, F.chamados, 'Cancelado');
   const conversa = await c.portal.conversaChamado(c.RM, b);
-  assert.deepEqual(conversa.map((m) => [m.de, m.texto])[1], ['dexsata', 'Chamado cancelado pela DEXSATA. Motivo: Aberto em duplicidade com o anterior.']);
+  assert.deepEqual(conversa.map((m) => [m.de, m.texto])[1], ['dexsata', 'Chamado cancelado pela DEXSATA.'], 'o motivo é interno: a parceira recebe só o aviso');
   assert.deepEqual(c.linhas('eventos', 'caso_id = ?', caso.id).map((e) => e.titulo.replace(/CH-\d+/, 'CH')), ['Resposta ao chamado CH', 'Chamado CH resolvido', 'Chamado CH cancelado']);
   assert.equal(c.auditoria('chamados.resolver').length, 1);
   assert.equal(c.auditoria('chamados.cancelar')[0].detalhe.motivo, 'Aberto em duplicidade com o anterior.');
@@ -1580,6 +1581,51 @@ test('dois pedidos quase juntos para o mesmo registro: o segundo espera, relê e
   assert.deepEqual((await Promise.all([c.chamar(FINANCEIRO, 'despesas.pagar', a, {}), c.chamar(FINANCEIRO, 'despesas.pagar', b, {})])).map((r) => r.status), [200, 200]);
 });
 
+test('mensagem para a parceira não sai em dobro: clique dobrado é 409, e a nova tentativa depois da falha da etapa só muda a etapa', async (t) => {
+  const c = await cena(t), caso = c.novoCaso(), umSoPassou = [200, 409];
+  const pergunta = 'O cliente pergunta quando sai a decisão da liminar.', resposta = 'O ofício ao banco sai até sexta-feira.';
+  const textos = async (id) => (await c.portal.conversaChamado(c.RM, id)).map((m) => m.texto);
+  const doChamado = (id, acao = 'chamados.responder') => c.auditoria(acao).filter((l) => l.alvo === `chamado:${id}`);
+
+  // chamado: os dois pedidos chegam juntos; o segundo espera, relê, acha a mesma resposta como última mensagem e é recusado
+  const chamado = (await chamadoDoPortal(c, caso)).id;
+  assert.deepEqual(await c.juntos(COORD_ADM, 'chamados.responder', 'moverNegocio', chamado, resposta), umSoPassou);
+  assert.deepEqual(await textos(chamado), [pergunta, resposta]);
+  assert.deepEqual([doChamado(chamado).length, c.linhas('eventos', "titulo LIKE 'Resposta ao chamado%'").length], [1, 1]);
+  // mais tarde, sem a parceira ter escrito nada, o mesmo texto continua sendo repetição
+  assert.match(await c.recusa(409, BEATRIZ, 'chamados.responder', chamado, resposta), /já foi enviada/);
+  // a parceira escreve: a mesma frase agora é resposta nova; anotação interna no meio não conta
+  await c.portal.responderChamado(c.RM, chamado, 'Ana da Revisa', 'Sexta mesmo?');
+  assert.equal(await c.ok(COORD_ADM, 'chamados.responder', chamado, resposta), 'Respondido');
+  c.f.comentario(chamado, 'Anotação interna: confirmar com o banco.', { autorId: COORD_TEC });
+  await c.recusa(409, COORD_ADM, 'chamados.responder', chamado, resposta);
+  assert.deepEqual(await textos(chamado), [pergunta, resposta, 'Sexta mesmo?', resposta]);
+
+  // a etapa não muda: o erro diz que a resposta já está com a parceira, e a nova tentativa não a repete
+  const outro = (await chamadoDoPortal(c, caso)).id;
+  c.f.falhar('crm.deal.update');
+  const r = await c.chamar(COORD_ADM, 'chamados.responder', outro, resposta);
+  assert.equal(r.status, 502);
+  assert.match(r.corpo.erro, /já está com a parceira.*não sai em dobro/);
+  c.naEtapa(outro, F.chamados, 'Aberto');
+  assert.equal(await c.ok(BEATRIZ, 'chamados.responder', outro, resposta), 'Respondido');
+  c.naEtapa(outro, F.chamados, 'Respondido');
+  assert.deepEqual(await textos(outro), [pergunta, resposta]);
+  assert.deepEqual(doChamado(outro).map((l) => [l.quem_id, l.detalhe.semEtapa === true, 'comentario' in l.detalhe, 'jaEnviada' in l.detalhe]),
+    [[String(COORD_ADM), true, true, false], [String(BEATRIZ), false, false, true]]);
+  assert.equal((await c.ok(DIRETOR, 'chamados.obter', outro)).conversa[1].quem, 'Patrícia Rocha', 'a resposta continua de quem a escreveu');
+  assert.equal(c.linhas('eventos', "titulo LIKE 'Resposta ao chamado%'").length, 3, 'o histórico ganha a resposta uma vez só');
+
+  // diligência: a mesma mensagem duas vezes de uma vez sai uma vez
+  const diligencia = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, ...DILIGENCIA });
+  assert.deepEqual(await c.juntos(BEATRIZ, 'diligencias.comentar', 'comentar', diligencia, 'Precisamos do CRLV até sexta.'), umSoPassou);
+  assert.deepEqual([c.comentariosDe(diligencia).length, c.auditoria('diligencias.comentar').length], [1, 1]);
+  await c.portal.ciencia(c.RM, diligencia, 'Ana da Revisa', AGORA);
+  await c.portal.movimentar(c.RM, diligencia, 'Ana da Revisa', 'Vamos tentar.');
+  await c.ok(BEATRIZ, 'diligencias.comentar', diligencia, 'Precisamos do CRLV até sexta.');
+  assert.equal(c.comentariosDe(diligencia).length, 3);
+});
+
 test('revisão: o prazo muda de mãos, é encerrado ou perde o caso durante o envio — 409, a peça vai para a lixeira e nada entra no histórico', async (t) => {
   const c = await cena(t), caso = c.novoCaso(), envio = { arquivo: { nome: 'peca.pdf', base64: PDF }, nota: 'Atenção ao pedido de tutela.' };
   const semRastro = () => [c.f.arquivos.size, c.linhas('eventos').length, c.linhas('auditoria').length];
@@ -1742,6 +1788,28 @@ test('nota interna do CRM nunca aparece em conversa nenhuma do Portal — nem qu
   for (const texto of c.comentariosDe(caso.id)) assert.ok(!texto.startsWith(Portal.MARCA_DEXSATA) && !texto.startsWith(Portal.MARCA_PARCEIRA), texto);
   for (const id of [fatura, avulsa]) for (const texto of c.comentariosDe(id)) assert.ok(!texto.startsWith(Portal.MARCA_DEXSATA), texto);
   assert.ok(c.comentariosDe(caso.id).length >= 5, 'as cópias do histórico estão no caso, como notas internas');
+});
+
+test('motivo de cancelamento é interno: diligência e chamado cancelados avisam a parceira sem o motivo, que fica no histórico e na auditoria', async (t) => {
+  const c = await cena(t), caso = c.novoCaso();
+  const diligencia = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, ...DILIGENCIA });
+  const chamado = (await chamadoDoPortal(c, caso)).id;
+  const motivo = 'A parceira demora demais; o escritório vai buscar sozinho.';
+  await c.ok(BEATRIZ, 'diligencias.cancelar', diligencia, { motivo });
+  await c.ok(COORD_ADM, 'chamados.cancelar', chamado, { motivo });
+
+  // nada do que a parceira pode ler traz o motivo: a linha do tempo dos dois negócios, a conversa do chamado e a do caso
+  for (const id of [diligencia, chamado]) for (const texto of c.comentariosDe(id)) assert.ok(!texto.includes('demora demais'), texto);
+  assert.deepEqual((await c.portal.conversaChamado(c.RM, chamado)).map((m) => [m.de, m.texto]),
+    [['parceira', 'O cliente pergunta quando sai a decisão da liminar.'], ['dexsata', 'Chamado cancelado pela DEXSATA.']]);
+  assert.deepEqual(c.comentariosDe(diligencia), [`${Portal.MARCA_DEXSATA} Diligência cancelada pela DEXSATA.`]);
+  assert.deepEqual((await c.portal.caso(c.RM, caso.id)).observacoes, []);
+  const [noPortal] = await c.portal.prazos(c.RM);
+  assert.equal(noPortal.etapa, 'Cancelado');
+  assert.ok(!JSON.stringify(noPortal).includes('demora demais'), 'a diligência, como o Portal a lê, não traz o motivo');
+  // e quem é do escritório continua sabendo por quê
+  assert.deepEqual(c.linhas('eventos', 'caso_id = ?', caso.id).filter((e) => /cancelad/.test(e.titulo)).map((e) => e.texto.includes(motivo)), [true, true]);
+  assert.deepEqual([...c.auditoria('diligencias.cancelar'), ...c.auditoria('chamados.cancelar')].map((l) => l.detalhe.motivo), [motivo, motivo]);
 });
 
 // ================= Dados de exemplo =================
