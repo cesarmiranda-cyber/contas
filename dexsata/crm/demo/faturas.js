@@ -12,15 +12,17 @@ const ABERTAS = ['A vencer', 'Vence em breve', 'Vencida'];
 
 module.exports = async (s) => {
   const { f, bx, hoje } = s, agora = s.relogio().getTime();
-  // 8h de Brasília daquele dia; nunca depois de agora (o exemplo pode ser criado antes das 8h)
-  const asOito = (dia) => new Date(Math.min(Date.parse(`${dia}T11:00:00.000Z`), agora - 60000)).toISOString();
+  // 8h de Brasília daquele dia. Lembrete de hoje marcado na base antes das 8h (o exemplo pode ser criado de madrugada)
+  // ainda não aconteceu: fica para enviar.
+  const asOito = (dia) => `${dia}T11:00:00.000Z`;
   const marca = (passo, vence) => `${passo} · ${asOito(R.somaDias(vence, PASSOS[passo]))} · Setor financeiro`;
+  const jaFoi = (passo, vence) => Date.parse(asOito(R.somaDias(vence, PASSOS[passo]))) <= agora;
 
   const etapas = new Map(await Promise.all(ABERTAS.map(async (nome) => [await bx.etapa('Faturas', nome), nome])));
   for (const d of await bx.negocios('Faturas', { STAGE_ID: [...etapas.keys()] })) {
     const regua = [].concat(d[bx.dx('REGUA')] || []).map(String).filter(Boolean), vence = String(d[bx.dx('VENCE')] || '').slice(0, 10);
     if (!regua.length || !/^\d{4}-\d{2}-\d{2}$/.test(vence) || !regua.every((t) => Object.hasOwn(PASSOS, t))) continue;
-    await bx.mudarNegocio(d.ID, await bx.campos({ REGUA: regua.map((p) => marca(p, vence)) }));
+    await bx.mudarNegocio(d.ID, await bx.campos({ REGUA: regua.filter((p) => jaFoi(p, vence)).map((p) => marca(p, vence)) }));
   }
 
   const ponte = s.empresas['Ponte Revisional'], nova = s.empresas['Nova Revisão Ltda.'];

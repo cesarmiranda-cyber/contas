@@ -47,7 +47,7 @@ const DESP = { paga: 'Paga', agendada: 'Agendada', cancelada: 'Cancelada', abert
 const CAT = { remuneracao: 'Remuneração sobre honorários', impostos: 'Impostos e taxas', trafego: 'Tráfego pago', folha: 'Folha e encargos', prolabore: 'Pró-labore', aluguel: 'Aluguel e condomínio' };
 const PERIODOS = ['mes', 'trimestre', 'ano'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-const RECEITAS = [['pacotes', 'Pacotes mensais das parceiras'], ['orcamentos', 'Orçamentos aprovados (defesas, imóveis, agro)'], ['honorarios', 'Honorários trabalhistas recebidos'], ['multas', 'Multas e juros recebidos'], ['outras', 'Outras receitas (lançamentos avulsos)']];
+const RECEITAS = [['pacotes', 'Pacotes mensais das parceiras'], ['orcamentos', 'Orçamentos aprovados (defesas, imóveis, agro)'], ['honorarios', 'Honorários trabalhistas recebidos'], ['multas', 'Multas e juros recebidos'], ['outrasReceitas', 'Outras receitas (lançamentos avulsos)']];
 const LINHA_DO_TIPO = { 'Pacote mensal': 'pacotes', 'Orçamento': 'orcamentos' };
 // As despesas operacionais da página 22, na ordem: linha, rótulo, categoria (DESPCAT).
 const OPERACIONAIS = [
@@ -169,7 +169,7 @@ const temCobranca = (f) => !!(f.cobrancaAsaas || f.boleto);
 
 function apurar(dados, de, ate, p) {
   const dentro = (dia) => !!dia && dia >= de && dia <= ate;
-  const receitas = { pacotes: 0, orcamentos: 0, honorarios: 0, multas: 0, outras: 0 };
+  const receitas = { pacotes: 0, orcamentos: 0, honorarios: 0, multas: 0, outrasReceitas: 0 };
   const despesas = Object.fromEntries(OPERACIONAIS.map(([id]) => [id, 0]));
   const terceiros = { recebido: 0, honorarios: 0, repassado: 0, parcelas: 0 };
   let boletos = 0, asaas = 0, guias = 0, remuneracoesPagas = 0;
@@ -185,7 +185,7 @@ function apurar(dados, de, ate, p) {
     }
     const multa = Math.min(Math.max(f.multa, 0), pago);
     receitas.multas += multa;
-    receitas[LINHA_DO_TIPO[f.tipo] || 'outras'] += pago - multa;
+    receitas[LINHA_DO_TIPO[f.tipo] || 'outrasReceitas'] += pago - multa;
     if (temCobranca(f)) boletos += 1;
   }
   for (const d of dados.despesas) {
@@ -222,7 +222,7 @@ function linhasDaDre(a, p, tipo) {
   const conta = (id, rotulo, valor, extra = {}) => L.push({ id, conta: rotulo, valor, pct: pct(valor === null ? null : Math.abs(valor), a.receitaBruta), ...extra });
   const taxa = (v, definido) => `${v === null ? '[%]' : `${String(v).replace('.', ',')}%`} do lucro dos honorários${definido ? '' : ' [validar]'}`;
   L.push({ secao: 'Receitas (entradas)' });
-  for (const [id, rotulo] of RECEITAS) if (id !== 'outras' || a.receitas.outras) conta(id, rotulo, a.receitas[id]);
+  for (const [id, rotulo] of RECEITAS) if (id !== 'outrasReceitas' || a.receitas.outrasReceitas) conta(id, rotulo, a.receitas[id]);
   conta('receitaBruta', 'Receita bruta', a.receitaBruta, { forte: true });
   L.push({ secao: '(−) Remuneração sobre honorários trabalhistas', saida: true });
   conta('remAdvogada', `Advogada trabalhista · ${taxa(p.remAdvogada, p.remAdvogadaDefinido)}`, negativo(a.remAdvogada), { saida: true });
