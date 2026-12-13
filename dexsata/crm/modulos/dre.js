@@ -59,6 +59,7 @@ const OPERACIONAIS = [
 const LINHA_DA_CATEGORIA = new Map(OPERACIONAIS.map(([id, , cat]) => [cat, id]));
 // Categorias cujo valor muda todo mês: a prévia das recorrentes avisa para conferir antes de pagar.
 const VARIAVEIS = [CAT.impostos, CAT.remuneracao];
+const CATEGORIAS = CAMPOS.negocio.DESPCAT.lista;
 const MAX_IDS = 200;
 
 // ---------- contas ----------
@@ -132,15 +133,15 @@ function umPorVez(chave, fazer) {
 function periodoDe(tipo, ref, desloca = 0) {
   if (tipo === 'mes') {
     const m = somaMes(ref, desloca), ano = m.slice(0, 4);
-    return { de: `${m}-01`, ate: ultimoDia(m), fimMes: m, rotulo: `${nomeDoMes(m)}/${ano}`, curto: maiuscula(nomeDoMes(m)), ano };
+    return { de: `${m}-01`, ate: ultimoDia(m), fimMes: m, rotulo: `${nomeDoMes(m)}/${ano}`, curto: maiuscula(nomeDoMes(m)), ano, arquivo: m };
   }
   if (tipo === 'trimestre') {
     const t = Number(ref.slice(0, 4)) * 4 + Math.floor((Number(ref.slice(5, 7)) - 1) / 3) + desloca;
     const ano = String(Math.floor(t / 4)), n = (t % 4) + 1, ini = `${ano}-${String((n - 1) * 3 + 1).padStart(2, '0')}`;
-    return { de: `${ini}-01`, ate: ultimoDia(somaMes(ini, 2)), fimMes: somaMes(ini, 2), rotulo: `${n}º trimestre/${ano}`, curto: `${n}º trimestre`, ano };
+    return { de: `${ini}-01`, ate: ultimoDia(somaMes(ini, 2)), fimMes: somaMes(ini, 2), rotulo: `${n}º trimestre/${ano}`, curto: `${n}º trimestre`, ano, arquivo: `${ano}-T${n}` };
   }
   const ano = String(Number(ref.slice(0, 4)) + desloca);
-  return { de: `${ano}-01-01`, ate: `${ano}-12-31`, fimMes: `${ano}-12`, rotulo: ano, curto: ano, ano };
+  return { de: `${ano}-01-01`, ate: `${ano}-12-31`, fimMes: `${ano}-12`, rotulo: ano, curto: ano, ano, arquivo: ano };
 }
 const NOME_DO_PERIODO = { mes: 'mês', trimestre: 'trimestre', ano: 'ano' };
 
@@ -394,7 +395,7 @@ async function montarPainel(ctx, f) {
     comparativo: [...anteriores.reverse(), { ...P, a, atual: true }].map((x) => ({ rotulo: f.tipo === 'mes' && x.ano !== P.ano ? `${x.curto}/${x.ano}` : x.curto, receita: x.a.receitaBruta, resultado: x.a.resultado, atual: !!x.atual })),
     lancamentos: {
       mes: f.mes, corrente: f.mes === atual, meses: Array.from({ length: 14 }, (_, i) => somaMes(atual, 1 - i)), itens,
-      categorias: CAMPOS.negocio.DESPCAT.lista,
+      categorias: CATEGORIAS,
     },
     recorrentes: { pode: podeRecorrentes, mes: f.mes },
   };
@@ -418,7 +419,8 @@ function propostaDeRecorrentes(despesas, alvo) {
   const anterior = somaMes(alvo, -1), vivas = despesas.filter((d) => d.etapa !== DESP.cancelada);
   const existentes = new Map();
   for (const d of vivas) if (mesDaDespesa(d) === alvo) { const k = chaveDaDespesa(d); existentes.set(k, (existentes.get(k) || 0) + 1); }
-  const fontes = vivas.filter((d) => mesDaDespesa(d) === anterior && d.recorrencia === 'Mensal')
+  // Sem valor ou sem título que o domínio aceite, a despesa não tem como ser repetida: fica de fora da prévia.
+  const fontes = vivas.filter((d) => mesDaDespesa(d) === anterior && d.recorrencia === 'Mensal' && d.valor > 0 && String(d.titulo || '').trim().length >= 3)
     .sort((x, y) => (x.vencimento < y.vencimento ? -1 : x.vencimento > y.vencimento ? 1 : x.id - y.id));
   const fimAlvo = ultimoDia(alvo);
   return fontes.map((d) => {
@@ -426,7 +428,7 @@ function propostaDeRecorrentes(despesas, alvo) {
     if (ja) existentes.set(k, existentes.get(k) - 1);
     const dia = (d.vencimento || `${anterior}-01`).slice(8, 10), vence = `${alvo}-${dia}` > fimAlvo ? fimAlvo : `${alvo}-${dia}`;
     return {
-      id: d.id, titulo: avancarMes(d.titulo).slice(0, 200), valor: d.valor, vence, categoria: d.categoria, favorecido: d.favorecido,
+      id: d.id, titulo: avancarMes(d.titulo).slice(0, 200), valor: d.valor, vence, categoria: CATEGORIAS.includes(d.categoria) ? d.categoria : 'Outras', favorecido: d.favorecido,
       origem: avancarMes(d.origem).slice(0, 120), conferir: VARIAVEIS.includes(d.categoria), jaLancada: ja,
     };
   });
@@ -515,8 +517,7 @@ module.exports = (app) => {
   app.get('/api/dre/pdf', { modulo: 'dre' }, async (ctx) => {
     const f = filtrosDe(ctx, ctx.q), painel = await montarPainel(ctx, f);
     const agora = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ctx.agora())).replace(',', ' às');
-    const nome = `DRE ${f.tipo === 'mes' ? f.ref : painel.rotulo.replace(/[^\dA-Za-zº]+/g, '-')}.pdf`;
-    return { arquivo: { nome, tipo: 'application/pdf', bytes: pdfDaDre(painel, ctx.u.nome || 'CRM', agora) } };
+    return { arquivo: { nome: `DRE ${periodoDe(f.tipo, f.ref).arquivo}.pdf`, tipo: 'application/pdf', bytes: pdfDaDre(painel, ctx.u.nome || 'CRM', agora) } };
   });
 
   // Comprovante de pagamento de uma despesa (guardado no Drive por D.despesas.pagar).
