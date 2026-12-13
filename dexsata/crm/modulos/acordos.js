@@ -232,7 +232,9 @@ async function montarPainel(ctx, mes, casoPedido) {
   let linhas = [...pessoas.values()].map((l) => {
     const definido = l.papel === 'comercial' ? P.remComercialDefinido : P.remAdvogadaDefinido, taxa = l.papel === 'comercial' ? P.remComercialPct : P.remAdvogadaPct;
     const base = centavos(l.base);
-    return { ...l, ...papelDe(l.papel, l.nome), base, pct: taxa, definido, valor: taxa === null ? 0 : centavos(base * taxa / 100), despesa: null };
+    // "validar": percentual que a diretoria ainda não gravou em Parâmetros; o do comercial fica marcado sempre, como na página 20,
+    // porque pagar a quem não é advogado parte dos honorários depende da validação do jurídico (cartão "Atenção · OAB").
+    return { ...l, ...papelDe(l.papel, l.nome), base, pct: taxa, definido, validar: !definido || l.papel === 'comercial', valor: taxa === null ? 0 : centavos(base * taxa / 100), despesa: null };
   }).sort((a, b) => (a.papel === b.papel ? a.nome.localeCompare(b.nome, 'pt-BR') : a.papel === 'advogado' ? -1 : 1));
   if (proprios) linhas = linhas.filter((l) => l.pessoaId === String(ctx.u.id));
   for (const l of linhas) l.despesa = despesaDe(l);
