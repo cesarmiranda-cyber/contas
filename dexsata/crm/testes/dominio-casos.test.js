@@ -233,7 +233,7 @@ test('crm/dominio.js junta os arquivos do domínio sem um nome atropelar o outro
 });
 
 // ================= mapeadores =================
-const CHAVES_DO_CASO = ['id', 'funil', 'numero', 'titulo', 'tese', 'defesa', 'trabalhista', 'origem', 'etapa', 'etapaTipo', 'urgente', 'resumo',
+const CHAVES_DO_CASO = ['id', 'funil', 'numero', 'titulo', 'tese', 'defesa', 'trabalhista', 'origem', 'etapa', 'etapaTipo', 'movidoEm', 'urgente', 'resumo',
   'empresaId', 'empresa', 'contatoId', 'cliente', 'cpf', 'cpfMascarado', 'telefone', 'email', 'advogadoId', 'advogado', 'comercialId', 'comercial',
   'criadoEm', 'enviadoEm', 'enviadoPor', 'anuencia', 'distribuidoEm', 'aceiteEm', 'limiteProtocolo', 'protocoladoEm',
   'processo', 'tribunal', 'parteContraria', 'fase', 'faseDetalhe', 'faseEm', 'ultimaMovimentacao', 'valorCausa', 'resultado', 'motivoEncerramento',
@@ -254,11 +254,11 @@ test('caso: negócio completo do funil Indicações sai exatamente no formato da
     DISTEM: '2026-12-03T12:00:00Z', ACEITEEM: '2026-12-03T18:30:00Z', LIMPROT: '2026-12-10', PROTEM: '2026-12-09T20:00:00Z',
     PROCESSO: CNJ, TRIBUNAL: 'TJRS — 3ª Vara Cível de Porto Alegre', PARTECONT: 'Banco Exemplo S.A.', FASE: 'Citação', FASEDET: 'Aguardando o retorno do AR',
     FASEEM: '2026-12-11T15:00:00Z', ULTMOVEM: '2026-12-11', VLCAUSA: 48250.9, RESULTADO: 'Em curso', ORCVALOR: 2500, ORCSIT: 'Aprovado', ORCEM: '2026-12-02T15:00:00Z',
-    PASTA: pasta, CHECKLIST: JSON.stringify(guardado),
+    PASTA: pasta, CHECKLIST: JSON.stringify(guardado), MOVED_TIME: '2026-12-09T20:01:00Z',
   });
   const esperado = {
     id, funil: 'Indicações', numero: 'SOL-2026-0007', titulo: 'Marcos Vieira Teles — revisão de veículo', tese: 'Revisão de veículos', defesa: false, trabalhista: false,
-    origem: 'Indicação', etapa: 'Protocolada · processo ativo', etapaTipo: 'A', urgente: true, resumo: 'Financiamento com juros acima da média do mercado.',
+    origem: 'Indicação', etapa: 'Protocolada · processo ativo', etapaTipo: 'A', movidoEm: '2026-12-09T20:01:00.000Z', urgente: true, resumo: 'Financiamento com juros acima da média do mercado.',
     empresaId: c.RM, empresa: 'Revisa Mais Consultoria', contatoId: contato, cliente: 'Marcos Vieira Teles', cpf: '52998224725', cpfMascarado: '***.982.247-**',
     telefone: '51999990001', email: 'marcos@exemplo.test', advogadoId: '905', advogado: 'Dra. Beatriz Lopes', comercialId: '906', comercial: 'Lúcia Andrade',
     criadoEm: '2026-12-01T13:00:00.000Z', enviadoEm: '2026-12-01T13:05:00.000Z', enviadoPor: 'Ana da Revisa',
@@ -339,7 +339,7 @@ test('mapeadores: negócio quase vazio de cada funil não quebra nada e não dev
   };
   const criadoEm = AGORA;
   const casoVazio = (id, funil, etapa, total) => ({
-    id, funil, numero: `#${id}`, titulo: '', tese: '', defesa: false, trabalhista: funil === 'Trabalhista', origem: '', etapa, etapaTipo: 'A', urgente: false, resumo: '',
+    id, funil, numero: `#${id}`, titulo: '', tese: '', defesa: false, trabalhista: funil === 'Trabalhista', origem: '', etapa, etapaTipo: 'A', movidoEm: criadoEm, urgente: false, resumo: '',
     empresaId: 0, empresa: '', contatoId: 0, cliente: '', cpf: '', cpfMascarado: '', telefone: '', email: '', advogadoId: '', advogado: '', comercialId: '', comercial: '',
     criadoEm, enviadoEm: '', enviadoPor: '', anuencia: { resposta: '', em: '', msg1Em: '', lembretes: 0 }, distribuidoEm: '', aceiteEm: '', limiteProtocolo: '', protocoladoEm: '',
     processo: '', tribunal: '', parteContraria: '', fase: '', faseDetalhe: '', faseEm: '', ultimaMovimentacao: '', valorCausa: 0, resultado: '', motivoEncerramento: '',
@@ -537,6 +537,69 @@ test('contexto: uma leitura por tipo, nunca uma por negócio; quem saiu do escri
   f.chamadas.length = 0;
   assert.deepEqual(await c.ok(DIRETOR, 'casos', { funil: 'Trabalhista', modulo: 'leads' }), []);
   assert.deepEqual(f.chamadas.map((x) => x.metodo), ['crm.deal.list']);
+});
+
+test('caso: movidoEm é o MOVED_TIME do negócio (quando entrou na etapa de agora); sem valor, texto vazio', async (t) => {
+  const c = await cena(t);
+  const id = c.novoCaso({ funil: 'Trabalhista', etapa: 'Novo lead', comercial: COMERCIAL, DATE_CREATE: '2026-12-01T13:00:00Z' });
+  const movido = async () => (await c.ok(COMERCIAL, 'casoPorId', id, { modulo: 'leads' })).caso.movidoEm;
+  const listado = async () => (await c.ok(COMERCIAL, 'casos', { funil: 'Trabalhista', modulo: 'leads' })).find((x) => x.id === id).movidoEm;
+  assert.equal(await movido(), '2026-12-01T13:00:00.000Z', 'nasceu na etapa: o instante da criação');
+  assert.equal(await listado(), '2026-12-01T13:00:00.000Z');
+  await c.transita(COMERCIAL, id, 'desqualificar', { motivo: CAMPOS.negocio.MOTDESQ.lista[0] }, 'Desqualificado', { funil: 'Trabalhista' });
+  assert.equal(await movido(), AGORA, 'mudou de etapa: o instante da mudança');
+  assert.equal(await listado(), AGORA);
+  c.bruto(id).MOVED_TIME = '2026-12-10T12:00:00+03:00';
+  assert.equal(await movido(), '2026-12-10T09:00:00.000Z', 'o instante sai em ISO (UTC), como criadoEm');
+  for (const semValor of ['', null, 'ontem', '2026-12-10']) {
+    c.bruto(id).MOVED_TIME = semValor;
+    assert.equal(await movido(), '', JSON.stringify(semValor));
+    assert.equal(await listado(), '', JSON.stringify(semValor));
+  }
+  delete c.bruto(id).MOVED_TIME;
+  assert.equal(await movido(), '');
+});
+
+test('casos com checklist: true: cada caso leva o checklist (o mesmo de D.checklist), sem leitura a mais e sem mudar o resto', async (t) => {
+  const c = await cena(t), f = c.f;
+  const comDocs = c.novoCaso({ funil: 'Trabalhista', etapa: 'Documentos pendentes', comercial: COMERCIAL, advogado: BEATRIZ, CHECKLIST: checklistDe('trabalhista', ['holerites', 'provas']) });
+  const novo = c.novoCaso({ funil: 'Trabalhista', comercial: COMERCIAL });
+  const pedido = { funil: 'Trabalhista', modulo: 'leads' };
+
+  const sem = await c.ok(COMERCIAL, 'casos', pedido);
+  f.chamadas.length = 0;
+  assert.deepEqual(await c.ok(COMERCIAL, 'casos', pedido), sem);
+  const leiturasSem = f.chamadas.map((x) => x.metodo).sort();
+  f.chamadas.length = 0;
+  const com = await c.ok(COMERCIAL, 'casos', { ...pedido, checklist: true });
+  assert.deepEqual(f.chamadas.map((x) => x.metodo).sort(), leiturasSem, 'o checklist sai do negócio já lido: nenhuma chamada a mais');
+  assert.deepEqual(com.map((x) => x.id), sem.map((x) => x.id), 'a mesma lista, na mesma ordem');
+  for (const k of com) {
+    assert.deepEqual(Object.keys(k), [...CHAVES_DO_CASO, 'checklist'], 'as chaves do caso, e o checklist no fim');
+    const { checklist, ...caso } = k;
+    assert.deepEqual(caso, sem.find((x) => x.id === k.id), 'o resto do caso não muda');
+    const [doMapeador] = await c.ok(COMERCIAL, 'mapear', { funil: 'Trabalhista', mapeador: 'checklist', um: k.id });
+    assert.deepEqual(checklist, doMapeador, 'o mesmo checklist de D.checklist(c, d)');
+    assert.equal(checklist.filter((i) => i.situacao !== 'pendente').length, caso.docs.resolvidos, 'e bate com docs');
+  }
+  const porId = new Map(com.map((x) => [x.id, x]));
+  assert.deepEqual(porId.get(comDocs).checklist.filter((i) => i.situacao === 'pendente').map((i) => i.item), ['holerites', 'provas']);
+  assert.equal(porId.get(novo).checklist.length, 9);
+  assert.ok(porId.get(novo).checklist.every((i) => i.situacao === 'pendente'));
+  assert.deepEqual(await c.ok(COMERCIAL, 'casos', { ...pedido, checklist: false }), sem, 'checklist: false é o mesmo que sem a opção');
+
+  // o filtro do dono vale igual: a advogada só recebe o caso dela, com o checklist dele
+  assert.deepEqual((await c.ok(BEATRIZ, 'casos', { ...pedido, checklist: true })).map((x) => [x.id, x.checklist.length]), [[comDocs, 9]]);
+  assert.deepEqual(await c.ok(RENATA, 'casos', { ...pedido, checklist: true }), []);
+  await c.recusa(403, FINANCEIRO, 'casos', { ...pedido, checklist: true });
+
+  // opção de outro tipo é engano de quem programa, sem ir ao Bitrix24
+  f.chamadas.length = 0;
+  const { linhas } = await calado(async () => {
+    for (const ruim of ['sim', 1, null, {}]) assert.equal((await c.chamar(COMERCIAL, 'casos', { ...pedido, checklist: ruim })).status, 500, JSON.stringify(ruim));
+  });
+  assert.ok(linhas.length >= 4);
+  assert.equal(c.chamadasDe('crm.deal.list').length, 0);
 });
 
 // ================= lista com permissão =================
@@ -871,6 +934,26 @@ test('transição: dado inválido é 400 e nada é gravado', async (t) => {
   const fila = c.novoCaso();
   assert.equal(await c.recusa(400, DIRETOR, 'transicao', fila, 'distribuir', { advogadoId: COMERCIAL }), 'Advogado: escolha um advogado ativo.');
   assert.equal(await c.recusa(400, DIRETOR, 'transicao', fila, 'reprovar', { motivo: 'curto' }), 'Motivo: escreva pelo menos 10 caracteres.');
+});
+
+test('transição: o texto digitado sai sem marcas de direção, e só com caracteres invisíveis é texto vazio (o leitor do domínio)', async (t) => {
+  const c = await cena(t);
+  const id = c.novoCaso({ etapa: 'Com o advogado · conferência', advogado: BEATRIZ });
+  const INVISIVEIS = '​⁦⁩‮‬ㅤ⠀­';
+  assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: INVISIVEIS.repeat(3) }), 'Motivo: preencha.');
+  assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: ` ${INVISIVEIS}\n\t ` }), 'Motivo: preencha.');
+  assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: '‮ab‬​'.repeat(4) }), 'Motivo: escreva pelo menos 10 caracteres.', 'o mínimo conta só o que se lê');
+  // a marca que inverte a direção do texto (U+202E e companhia) sai antes de gravar: no Bitrix24, no histórico e para a parceira
+  const r = await c.transita(BEATRIZ, id, 'reprovar', { motivo: 'Documentos ‮ilegíveis‬ e contrato ⁦sem⁩ assinatura.' }, 'Reprovada');
+  const limpo = 'Documentos ilegíveis e contrato sem assinatura.';
+  assert.equal(r.campos[dx('MOTENC')], limpo);
+  assert.equal(r.auditada.detalhe.motivo, limpo);
+  assert.equal(c.evento(id, 'Indicação reprovada').texto, limpo);
+  assert.equal(c.paraParceira(id).pop(), `${B.MARCA_DEXSATA} A indicação foi reprovada pelo escritório. Motivo: ${limpo}`);
+  // opcional só com invisíveis vale como "não escreveu"
+  const lead = c.novoCaso({ funil: 'Trabalhista', etapa: 'Novo lead', comercial: COMERCIAL });
+  await c.transita(COMERCIAL, lead, 'desqualificar', { motivo: 'Outro', detalhe: INVISIVEIS }, 'Desqualificado', { funil: 'Trabalhista' });
+  assert.equal(c.evento(lead, 'Lead desqualificado').texto, 'Outro');
 });
 
 // ================= transições: funil Indicações =================

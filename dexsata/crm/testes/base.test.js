@@ -200,3 +200,97 @@ test('cnjValido: recusa dígito errado, tamanho errado e o que não é número',
     assert.equal(B.cnjValido(n), false, JSON.stringify(n));
   }
 });
+
+/* ───────────── Base do navegador (crm/public/base.js), sem navegador ───────────── */
+
+// Carrega a base num contexto com window e document de mentira. A casca só parte no DOMContentLoaded, que aqui não vem: sobra a
+// biblioteca DX, que monta o HTML como texto e não precisa de página.
+function baseDoNavegador() {
+  const nada = () => {};
+  const janela = { addEventListener: nada, matchMedia: () => ({ matches: false, addEventListener: nada }) };
+  const contexto = vm.createContext({ window: janela, document: { readyState: 'loading', addEventListener: nada }, setInterval: nada, console });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/base.js'), 'utf8'), contexto, { filename: 'crm/public/base.js' });
+  return janela.DX;
+}
+const DX = baseDoNavegador();
+const html = (h) => String(h);
+// as notas sob os rótulos do gráfico de colunas: [classe, texto]
+const notasDe = (h) => [...html(h).matchAll(/<text class="(dx-g-rn[^"]*)"[^>]*>([^<]*)<\/text>/g)].map((m) => [m[1], m[2]]);
+
+test('DX.juntar devolve DX.H: sempre "verdadeiro", então "|| alternativa" nunca vale', () => {
+  const vazio = DX.juntar([null, undefined, false, '']);
+  assert.equal(html(vazio), '');
+  assert.ok(vazio, 'DX.H vazio continua sendo objeto');
+  assert.equal(vazio || 'alternativa', vazio);
+  assert.equal(html(DX.juntar(['Réplica', null, 'Ana <C.> Prado', '', false], ' · ')), 'Réplica · Ana &lt;C.&gt; Prado');
+});
+
+test('DX.juntarTexto: texto puro, pulando null, undefined, false e "" — e "" quando nada sobra', () => {
+  assert.equal(DX.juntarTexto(['Réplica', null, 'Ana C. Prado', undefined, '', false], ' · '), 'Réplica · Ana C. Prado');
+  for (const nada of [[], null, undefined, [null, undefined, false, '']]) {
+    assert.equal(DX.juntarTexto(nada, ' · '), '', JSON.stringify(nada));
+    assert.equal(DX.juntarTexto(nada, ' · ') || 'Sem título', 'Sem título', 'a alternativa vale quando nada sobra');
+  }
+  assert.equal(typeof DX.juntarTexto(['a']), 'string');
+  assert.equal(DX.juntarTexto(['a', 'b']), 'ab', 'sem separador, como em DX.juntar');
+  assert.equal(DX.juntarTexto([0, 'prazos'], ' '), '0 prazos', 'zero é valor: não some');
+  assert.equal(DX.juntarTexto(['<b>Ana</b>', '"x" & \'y\''], ' · '), '<b>Ana</b> · "x" & \'y\'', 'é texto: nada é escapado');
+});
+
+test('DX.juntarTexto: DX.H na lista (ou no separador) entra como o texto dele; DX.H vazio some', () => {
+  assert.equal(DX.juntarTexto([DX.H`<b>${'Ana & Cia'}</b>`, DX.H``, 'fatal 10/12'], DX.H` · `), 'Ana & Cia · fatal 10/12');
+  assert.equal(DX.juntarTexto([DX.juntar(['Réplica', 'Ana'], ' · '), 'hoje'], ' — '), 'Réplica · Ana — hoje');
+  // com texto simples, é o que DX.juntar mostraria
+  const lista = ['Emenda à inicial', null, 'Maria A. Souza', '', 'fatal 10/12'];
+  assert.equal(DX.juntarTexto(lista, ' · '), html(DX.juntar(lista, ' · ')));
+});
+
+test('DX.ui.colunas: cada nota é texto ou { texto, tom }; com tom a nota sai pintada (lucro e prejuízo no mesmo gráfico)', () => {
+  const g = DX.ui.colunas({ rotulos: ['Set', 'Out', 'Nov', 'Dez'], formato: 'dinheiro', series: [{ nome: 'Resultado', valores: [41900, -6400, 0, 100] }],
+    notas: [{ texto: '+ R$ 41.900', tom: 'verde' }, { texto: '− R$ 6.400', tom: 'vermelho' }, { texto: '', tom: 'verde' }, '+ R$ 100'] });
+  assert.deepEqual(notasDe(g), [['dx-g-rn tom t-verde', '+ R$ 41.900'], ['dx-g-rn tom t-vermelho', '− R$ 6.400'], ['dx-g-rn', '+ R$ 100']]);
+  // as notas em texto continuam como eram
+  assert.deepEqual(notasDe(DX.ui.colunas({ rotulos: ['Jun', 'Jul'], series: [{ valores: [1, 2] }], notas: ['+22 mil', '+24 mil'] })), [['dx-g-rn', '+22 mil'], ['dx-g-rn', '+24 mil']]);
+});
+
+test('DX.ui.colunas: nota de tom fora da base sai sem cor; o texto é escapado; zero aparece; vazio some', () => {
+  const g = DX.ui.colunas({ rotulos: ['A', 'B', 'C', 'D'], series: [{ nome: 'x', valores: [1, 2, 3, 4] }],
+    notas: [{ texto: '<img src=x>', tom: 'marinho' }, { texto: 'a', tom: '" onload="x' }, { texto: 0, tom: 'laranja' }, null] });
+  assert.deepEqual(notasDe(g), [['dx-g-rn', '&lt;img src=x&gt;'], ['dx-g-rn', 'a'], ['dx-g-rn tom t-laranja', '0']]);
+  assert.doesNotMatch(html(g), /onload|<img/);
+});
+
+test('DX.ui.conversa abre no fim; com { comeco: true }, no começo (a classe troca o column-reverse)', () => {
+  const msgs = [{ de: 'cliente', texto: 'Oi' }, { de: 'ia', texto: 'Olá!' }];
+  assert.match(html(DX.ui.conversa(msgs)), /^<div class="dx-conversa" role="log"/);
+  assert.match(html(DX.ui.conversa(msgs, { comeco: false })), /^<div class="dx-conversa" role="log"/);
+  assert.match(html(DX.ui.conversa(msgs, { comeco: true, altura: 340 })), /^<div class="dx-conversa comeco" role="log" aria-label="Conversa" style="max-height:340px">/);
+  const css = fs.readFileSync(path.join(__dirname, '../public/base.css'), 'utf8');
+  assert.match(css, /\.dx-conversa\.comeco \{ flex-direction: column; \}/);
+});
+
+test('DX.fecharModais está no objeto DX, ao lado de DX.fecharModal (o funcionamento é conferido em base.navegador.js)', () => {
+  assert.equal(typeof DX.fecharModais, 'function');
+  assert.equal(typeof DX.fecharModal, 'function');
+});
+
+/* ───────────── Linha de comando da imagem avulsa (crm/testes/navegador.js) ───────────── */
+
+const { lerOpcoes } = require('./navegador');
+
+test('navegador.js: --tolerar (pode repetir) vira expressão regular; --real e --janela não levam valor', () => {
+  const o = lerOpcoes(['--real', '--usuario', '905', '--rota', '#pasta/1001', '--saida', '/tmp/x.png', '--tolerar', 'status of 404', '--tolerar', '^console: .*favicon', '--janela', '--clicar', '[data-a="x"]', '--clicar', '#y']);
+  assert.deepEqual(o, { real: true, usuario: '905', rota: '#pasta/1001', saida: '/tmp/x.png', tolerar: [/status of 404/, /^console: .*favicon/], janela: true, clicar: ['[data-a="x"]', '#y'] });
+  assert.ok(o.tolerar[0].test('console: Failed to load resource: the server responded with a status of 404 (Not Found)'));
+  assert.deepEqual(lerOpcoes(['--saida', '/x.png']), { clicar: [], tolerar: [], saida: '/x.png' });
+});
+
+test('navegador.js: --tolerar sem expressão (toleraria tudo) ou com expressão inválida é erro', () => {
+  assert.throws(() => lerOpcoes(['--saida', '/x.png', '--tolerar']), /--tolerar precisa de uma expressão regular/);
+  assert.throws(() => lerOpcoes(['--tolerar', '', '--saida', '/x.png']), /--tolerar precisa de uma expressão regular/);
+  assert.throws(() => lerOpcoes(['--tolerar', 'status of (404']), /--tolerar: "status of \(404" não é uma expressão regular válida/);
+});
+
+test('navegador.js carrega sem subir o servidor do CRM (base.navegador.js só usa a imagem)', () => {
+  assert.ok(!Object.keys(require.cache).some((k) => k.endsWith(path.join('crm', 'server.js'))), 'crm/server.js não foi carregado');
+});

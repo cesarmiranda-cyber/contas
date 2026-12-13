@@ -20,6 +20,12 @@
 // - IA, para advogado e comercial: a conversa é "dele" se ele a assumiu, se o caso tem prazo dele ou, só na IA Fernanda, se o
 //   caso tem follow-up dele. followups.criar com `proprios` (advogado) só liga o follow-up a caso que o banco já liga a quem
 //   pede (prazo, follow-up ou conversa assumida): fora disso, 404. Sem caso, nada muda.
+// - Caso conferido pelo módulo: followups.criar(ctx, dados, { caso: d }) e as operações de D.ia (a opção vem por último) aceitam
+//   o negócio bruto que o módulo leu com await D.casoPorId. Se d é um caso e quem pede é o dono dele no Bitrix24, o caso conta
+//   como dele (sem prazo nem follow-up no banco). Caso de outro dono ou outro caso: vale a regra de sempre.
+// - consultas.listar filtra também por prazoId, casoId e autorId (com `proprios`, o autor é sempre quem pede).
+// - anexos.baixar(ctx, tipo, negocioId, { modulo: 'acordos' }): o comprovante de repasse pela conferência dos acordos.
+// - D.avisos: criar, listar e encerrar os avisos de prioridade (tabela avisos), com a auditoria avisos.criar/avisos.encerrar.
 // - faturas.encargos devolve também dias e jurosDia; sem `hoje`, vale o dia do relógio.
 // - diligencias.cancelar e chamados.cancelar: o motivo fica no histórico do caso e na auditoria; para a parceira vai só
 //   "Diligência cancelada pela DEXSATA." / "Chamado cancelado pela DEXSATA.". O que ela deve saber vai antes, por
@@ -45,7 +51,6 @@ const FAT_ABERTAS = [FAT.aVencer, FAT.emBreve, FAT.vencida];
 const DESP = { aPagar: 'A pagar', agendada: 'Agendada', atrasada: 'Atrasada', paga: 'Paga', cancelada: 'Cancelada' };
 const DESP_ABERTAS = [DESP.aPagar, DESP.agendada, DESP.atrasada];
 const ACORDO = 'Parcela de acordo';
-const TETO = 1e9;                               // acima disto é erro de digitação, não fatura nem despesa
 
 // ---------- entrada ----------
 const objeto = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -73,29 +78,11 @@ function ref(v, nome, opcional = false) {
   if (!n) throw new Erro(400, `${nome}: identificador inválido.`);
   return n;
 }
-// O que se lê de um texto: letras, números, pontuação e símbolos, com os espaços entre eles. Caractere invisível (largura zero,
-// marca de direção, controle, espaço exótico, acento solto) sai da conta, e também as letras e símbolos que não desenham nada.
-const EM_BRANCO = /[\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{1D159}]/gu;
-const NAO_SE_LE = /[^\p{L}\p{N}\p{P}\p{S} \n\t]/gu;
-const oQueSeLe = (t) => String(t ?? '').normalize('NFC').replace(EM_BRANCO, '').replace(NAO_SE_LE, '').trim();
-// Texto digitado: sem caracteres de controle (quebra de linha e tabulação ficam). Passou do máximo é recusa, não corte calado.
-// O mínimo conta o que se lê: texto só com caracteres invisíveis é texto vazio — obrigatório, é recusado; opcional, vale como
-// "não escreveu" e volta ''. É o que impede mensagem em branco de sair para a parceira, para o cliente ou para o histórico.
-function texto(v, nome, { min = 0, max = 2000, linha = false } = {}) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${nome}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  const lido = oQueSeLe(t).length;
-  if (!lido) {
-    if (min > 0) throw new Erro(400, `${nome}: preencha.`);
-    return '';
-  }
-  if (lido < min) throw new Erro(400, `${nome}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${nome}: no máximo ${max} caracteres.`);
-  return t;
-}
+// Texto digitado e o que se lê dele: os leitores do domínio (base.js). O texto sai sem caracteres de controle (quebra de linha
+// e tabulação ficam) e sem as marcas de direção; passou do máximo é recusa, não corte calado. O mínimo conta o que se lê: texto
+// só com caracteres invisíveis é texto vazio — obrigatório, é recusado; opcional, vale como "não escreveu" e volta ''. É o que
+// impede mensagem em branco de sair para a parceira, para o cliente ou para o histórico.
+const { texto, oQueSeLe } = B;
 function data(v, nome, opcional = false) {
   if (vazio(v)) {
     if (opcional) return '';
@@ -180,6 +167,19 @@ function ehDono(ctx, caso) {
   return inteiro(caso[dx(CAMPO_DO_DONO[ctx.u.perfil])]) === eu;
 }
 const resumoDoCaso = (c, caso) => { if (!caso) return null; const m = D().caso(c, caso); return { id: m.id, numero: m.numero, cliente: m.cliente }; };
+// Caso já conferido pelo módulo: a opção { caso: d } de followups.criar e de D.ia. d é o negócio bruto que o módulo acabou de
+// ler com await D.casoPorId — nunca dado vindo do navegador. A operação continua síncrona e confere d ela mesma: é um caso
+// (Indicações ou Trabalhista) e quem pede é o dono dele no Bitrix24 (ehDono). Passou, devolve o id do caso, que a operação
+// compara com o caso de que trata; não passou (caso de outro dono, de outro funil, sem id), devolve 0 e vale a regra de sempre.
+// Opção com outro formato é engano de quem programa.
+const CATEGORIAS_DE_CASO = F.casos.map((funil) => Number(IDS.funis[funil]));
+function casoConferido(ctx, op, quem) {
+  if (op === undefined || op === null) return 0;
+  if (!objeto(op) || Object.keys(op).some((k) => k !== 'caso')) throw new Error(`${quem}: a opção é { caso: d }, com o negócio lido por D.casoPorId.`);
+  const d = op.caso;
+  if (!objeto(d) || !CATEGORIAS_DE_CASO.includes(Number(d.CATEGORY_ID)) || !ehDono(ctx, d)) return 0;
+  return inteiro(d.ID);
+}
 
 // ---------- conversa com a parceira (as marcas são as do Portal) ----------
 // Mensagem sem nada para ler não sai. Cada operação já valida o que a pessoa escreveu (texto); esta é a última conferência,
@@ -507,6 +507,7 @@ const chamados = {
 
 // ================= Consultas ao supervisor (só banco) =================
 const SITUACOES_CONSULTA = ['aguardando', 'respondida', 'validada'];
+const FILTROS_CONSULTA = ['status', 'prazoId', 'casoId', 'autorId'];
 // Abre e conversa quem tem "prazos" em próprios ou total; supervisor é quem tem total (diretoria e coordenação técnica).
 function nivelDasConsultas(ctx) {
   const n = ctx.nivel('prazos');
@@ -545,15 +546,25 @@ const consultas = {
     });
   },
 
+  // listar(ctx, { status, prazoId, casoId, autorId }): os filtros vão no SQL. Com `proprios`, o autor é sempre quem pede,
+  // qualquer que seja o filtro (autorId de outra pessoa → lista vazia). Filtro de nome desconhecido é engano de quem programa
+  // (calado, devolveria as consultas sem o filtro pedido).
   listar(ctx, f) {
-    const nivel = nivelDasConsultas(ctx), onde = [], args = [];
-    const situacoes = varios(corpo(f).status, SITUACOES_CONSULTA, 'Situação');
-    if (situacoes) {
-      if (!situacoes.length) return [];
-      onde.push(`c.status IN (${situacoes.map(() => '?').join(', ')})`);
-      args.push(...situacoes);
-    }
-    if (nivel === 'proprios') { onde.push('c.autor_id = ?'); args.push(String(ctx.u.id)); }
+    const nivel = nivelDasConsultas(ctx);
+    const filtros = f === undefined || f === null ? {} : f;
+    if (!objeto(filtros)) throw new Erro(400, 'Filtro inválido.');
+    const estranho = Object.keys(filtros).find((k) => !FILTROS_CONSULTA.includes(k));
+    if (estranho) throw new Error(`consultas.listar: filtro desconhecido "${String(estranho).slice(0, 40)}" (use ${FILTROS_CONSULTA.join(', ')}).`);
+    const situacoes = varios(filtros.status, SITUACOES_CONSULTA, 'Situação');
+    const prazoId = ref(filtros.prazoId, 'Prazo', true), casoId = ref(filtros.casoId, 'Caso', true), autorId = ref(filtros.autorId, 'Autor', true);
+    if (situacoes && !situacoes.length) return [];
+    const onde = [], args = [];
+    const se = (condicao, ...v) => { onde.push(condicao); args.push(...v); };
+    if (situacoes) se(`c.status IN (${situacoes.map(() => '?').join(', ')})`, ...situacoes);
+    if (prazoId) se('c.prazo_id = ?', prazoId);
+    if (casoId) se('c.caso_id = ?', casoId);
+    if (autorId) se('c.autor_id = ?', String(autorId));
+    if (nivel === 'proprios') se('c.autor_id = ?', String(ctx.u.id));
     const filtro = onde.length ? ` WHERE ${onde.join(' AND ')}` : '';
     const linhas = ctx.db.all(`SELECT c.* FROM consultas c${filtro} ORDER BY c.id DESC LIMIT 1000`, ...args);
     const porConsulta = new Map(linhas.map((l) => [l.id, []]));
@@ -708,8 +719,10 @@ function mudarFollowup(ctx, id, mudanca) {
 const maisDetalhe = (atual, linha) => [String(atual || '').trim(), linha].filter(Boolean).join('\n').slice(0, 4000);
 
 const followups = {
-  criar(ctx, p) {
-    const nivel = nivelDosLeads(ctx, 'editar'), db = ctx.db;
+  // criar(ctx, dados, { caso: d }): com a opção, o caso que o módulo já conferiu no Bitrix24 (casoConferido) vale como caso de
+  // quem pede, mesmo sem nada no banco que o ligue a ele.
+  criar(ctx, p, op) {
+    const nivel = nivelDosLeads(ctx, 'editar'), db = ctx.db, conferido = casoConferido(ctx, op, 'followups.criar');
     p = corpo(p);
     const quando = quandoDe(p.quando, 'Quando');
     if (diaDe(quando) < ctx.hoje()) throw new Erro(400, 'Quando: a data já passou.');
@@ -722,8 +735,9 @@ const followups = {
     if (nivel === 'proprios' && responsavel.id !== String(ctx.u.id)) throw new Erro(403, 'Você só agenda follow-up para você.');
     return db.tx(() => {
       // O follow-up abre ao responsável a conversa da IA do caso (IA_DELE) e põe um evento no histórico dele. Sem ler o Bitrix24,
-      // a operação não confere o dono do negócio: com `proprios`, só vale caso que o banco já liga a quem pede.
-      if (casoId && nivel === 'proprios' && !casoLigado(db, casoId, String(ctx.u.id))) throw new Erro(404, 'Caso não encontrado entre os seus.');
+      // a operação não confere o dono do negócio: com `proprios`, só vale caso que o banco já liga a quem pede ou o caso que o
+      // módulo conferiu ({ caso: d }, dele no Bitrix24).
+      if (casoId && nivel === 'proprios' && conferido !== casoId && !casoLigado(db, casoId, String(ctx.u.id))) throw new Erro(404, 'Caso não encontrado entre os seus.');
       const id = db.ins('followups', {
         caso_id: casoId || null, cliente: nome || (casoId ? clienteDoCaso(db, casoId) : ''), quando, oque, detalhe, responsavel_id: responsavel.id, responsavel_nome: responsavel.nome,
         canal, auto: ctx.u.sistema ? 1 : 0, status: 'aberto', criado_em: ctx.agora(),
@@ -816,10 +830,33 @@ async function guardarComprovante(ctx, prefixo, dia, pdf) {
 const descartar = (ctx, arquivo) => ctx.bx.apagarArquivo(arquivo.id).catch((e) => anotar(`o comprovante ${arquivo.id} ficou sem lançamento no Drive`, e));
 const anexar = (ctx, tipo, negocioId, arquivo) => ctx.db.ins('anexos', { tipo, negocio_id: negocioId, arquivo_id: arquivo.id, nome: arquivo.nome, tamanho: arquivo.tamanho, criado_em: ctx.agora(), criado_por: ctx.u.nome });
 
+// Outro módulo que mostra o comprovante, com a conferência dele no lugar da do módulo do comprovante.
+const OUTRO_MODULO_DO_ANEXO = { acordos: ['comprovante_repasse'] };
+function moduloDoAnexo(tipo, op) {
+  if (op === undefined || op === null) return MODULO_DO_ANEXO[tipo];
+  if (!objeto(op) || Object.keys(op).some((k) => k !== 'modulo')) throw new Error('anexos.baixar: a opção é { modulo }.');
+  if (op.modulo === undefined || op.modulo === MODULO_DO_ANEXO[tipo]) return MODULO_DO_ANEXO[tipo];
+  if (typeof op.modulo === 'string' && Object.hasOwn(OUTRO_MODULO_DO_ANEXO, op.modulo) && OUTRO_MODULO_DO_ANEXO[op.modulo].includes(tipo)) return op.modulo;
+  throw new Error(`anexos.baixar: o módulo "${String(op.modulo).slice(0, 40)}" não mostra ${tipo}.`);
+}
+// O comprovante de repasse visto pelos acordos: a fatura é parcela de acordo, e o caso dela é um que o módulo de acordos mostra a
+// quem pede (com `proprios`, só o dono). Fora disso, "não encontrado" — sem dizer se a fatura existe.
+async function parcelaDeAcordo(ctx, id) {
+  let d;
+  try { d = await ctx.bx.negocio(id, F.faturas); } catch (e) { if (e && e.status === 404) throw new Erro(404, T.sumiu); throw e; }
+  if ((await tipoDaFatura(ctx.bx, d)) !== ACORDO || !casoDe(d)) throw new Erro(404, T.sumiu);
+  try { await D().casoPorId(ctx, casoDe(d), { modulo: 'acordos' }); } catch (e) { if (e && e.status === 404) throw new Erro(404, T.sumiu); throw e; }
+}
+
 const anexos = {
-  async baixar(ctx, tipo, negocioId) {
-    ctx.exige(MODULO_DO_ANEXO[umDe(tipo, Object.keys(MODULO_DO_ANEXO), 'Tipo')], 'ver');
-    const a = ctx.db.get('SELECT arquivo_id FROM anexos WHERE tipo = ? AND negocio_id = ? ORDER BY id DESC LIMIT 1', tipo, idDe(negocioId));
+  // baixar(ctx, tipo, negocioId, { modulo }): quem baixa precisa de "ver" no módulo do comprovante (faturas ou dre). Com
+  // { modulo: 'acordos' } e comprovante_repasse, a conferência é a dos acordos (acordos:ver e parcelaDeAcordo).
+  async baixar(ctx, tipo, negocioId, op) {
+    const modulo = moduloDoAnexo(umDe(tipo, Object.keys(MODULO_DO_ANEXO), 'Tipo'), op);
+    ctx.exige(modulo, 'ver');
+    const id = idDe(negocioId);
+    if (modulo !== MODULO_DO_ANEXO[tipo]) await parcelaDeAcordo(ctx, id);
+    const a = ctx.db.get('SELECT arquivo_id FROM anexos WHERE tipo = ? AND negocio_id = ? ORDER BY id DESC LIMIT 1', tipo, id);
     const arquivoId = a ? inteiro(a.arquivo_id) : 0, pasta = arquivoId ? await pastaDosComprovantes(ctx.bx, false) : 0;
     if (!pasta || !(await ctx.bx.dentroDe(arquivoId, pasta))) throw new Erro(404, T.sumiu);
     return ctx.bx.baixar(arquivoId);
@@ -1110,6 +1147,8 @@ const IAS = ['caroline', 'fernanda'], ESTADOS_IA = ['ativa', 'aguarda_humano', '
 // Só banco: para advogado e comercial, a conversa é "dele" quando ele a assumiu, quando o caso tem prazo dele ou, na IA
 // Fernanda (a dos leads trabalhistas), quando o caso tem follow-up dele. O follow-up é a agenda do comercial e se liga a
 // qualquer caso sem passar pelo dono do negócio no Bitrix24: não abre a conversa da IA Caroline com o cliente da parceira.
+// Com a opção { caso: d } (casoConferido), as conversas do caso que o módulo conferiu no Bitrix24 também são dele: é o caso
+// em que ele é o dono, ainda sem prazo nem follow-up (a advogada que acabou de receber a pasta).
 const IA_DELE = "(c.assumida_por_id = ? OR c.caso_id IN (SELECT caso_id FROM prazos WHERE advogado_id = ? AND caso_id IS NOT NULL) OR (c.ia = 'fernanda' AND c.caso_id IN (SELECT caso_id FROM followups WHERE responsavel_id = ? AND caso_id IS NOT NULL)))";
 function alcanceDaIa(ctx) {
   const p = ctx.u.perfil;
@@ -1117,18 +1156,25 @@ function alcanceDaIa(ctx) {
   if (p === 'advogado' || p === 'comercial') return 'dele';
   throw new Erro(403, T.semAcesso);
 }
-function conversaDaIa(ctx, id) {
-  const dele = alcanceDaIa(ctx) === 'dele', eu = String(ctx.u.id);
-  const c = ctx.db.get(`SELECT c.* FROM ia_conversas c WHERE c.id = ?${dele ? ` AND ${IA_DELE}` : ''}`, idDe(id), ...(dele ? [eu, eu, eu] : []));
+// A condição "é dele" (null para quem vê todas) e os valores dela.
+function soAsDele(ctx, op, quem) {
+  const dele = alcanceDaIa(ctx) === 'dele', conferido = casoConferido(ctx, op, quem), eu = String(ctx.u.id);
+  if (!dele) return null;
+  return conferido ? { sql: `(${IA_DELE} OR c.caso_id = ?)`, args: [eu, eu, eu, conferido] } : { sql: IA_DELE, args: [eu, eu, eu] };
+}
+function conversaDaIa(ctx, id, op, quem) {
+  const dele = soAsDele(ctx, op, quem);
+  const c = ctx.db.get(`SELECT c.* FROM ia_conversas c WHERE c.id = ?${dele ? ` AND ${dele.sql}` : ''}`, idDe(id), ...(dele ? dele.args : []));
   if (!c) throw new Erro(404, T.sumiu);
   return c;
 }
 const alvoIa = (id) => `ia:${id}`;
 const nomeDaIa = (c) => (c.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline');
 
+// Todas aceitam, por último, a opção { caso: d } (casoConferido). Sem ela, nada muda.
 const ia = {
-  listar(ctx, f) {
-    const dele = alcanceDaIa(ctx) === 'dele', eu = String(ctx.u.id), onde = [], args = [];
+  listar(ctx, f, op) {
+    const dele = soAsDele(ctx, op, 'ia.listar'), onde = [], args = [];
     f = corpo(f);
     if (!vazio(f.ia)) { onde.push('c.ia = ?'); args.push(umDe(f.ia, IAS, 'IA')); }
     const estados = varios(f.estado, ESTADOS_IA, 'Estado');
@@ -1139,22 +1185,22 @@ const ia = {
     }
     const casoId = ref(f.casoId, 'Caso', true);
     if (casoId) { onde.push('c.caso_id = ?'); args.push(casoId); }
-    if (dele) { onde.push(IA_DELE); args.push(eu, eu, eu); }
+    if (dele) { onde.push(dele.sql); args.push(...dele.args); }
     return ctx.db.all(`SELECT c.*, m.de AS ultima_de, m.texto AS ultima_texto, m.quando AS ultima_quando
       FROM ia_conversas c LEFT JOIN ia_mensagens m ON m.id = (SELECT MAX(id) FROM ia_mensagens WHERE conversa_id = c.id)
       ${onde.length ? `WHERE ${onde.join(' AND ')}` : ''} ORDER BY COALESCE(c.atualizado_em, '') DESC, c.id DESC LIMIT 1000`, ...args)
       .map(({ ultima_de: de, ultima_texto: escrito, ultima_quando: quando, ...c }) => ({ ...c, ultima: de === null ? null : { de, texto: escrito, quando } }));
   },
 
-  conversa(ctx, id) {
-    const c = conversaDaIa(ctx, id);
+  conversa(ctx, id, op) {
+    const c = conversaDaIa(ctx, id, op, 'ia.conversa');
     return { ...c, mensagens: ctx.db.all('SELECT id, de, texto, quando FROM ia_mensagens WHERE conversa_id = ? ORDER BY id', c.id) };
   },
 
-  assumir(ctx, id) {
+  assumir(ctx, id, op) {
     const db = ctx.db, eu = String(ctx.u.id);
     return db.tx(() => {
-      const c = conversaDaIa(ctx, id);
+      const c = conversaDaIa(ctx, id, op, 'ia.assumir');
       if (c.estado === 'encerrada') throw new Erro(409, 'Esta conversa já foi encerrada.');
       if (c.estado === 'humano' && c.assumida_por_id === eu) return 'humano';
       if (c.estado === 'humano') throw new Erro(409, `Esta conversa já está com ${c.assumida_por_nome || 'outra pessoa'}.`);
@@ -1166,10 +1212,10 @@ const ia = {
   },
 
   // Devolve quem assumiu; diretoria e coordenação também, para a conversa não ficar presa com quem saiu.
-  devolver(ctx, id) {
+  devolver(ctx, id, op) {
     const db = ctx.db, todas = alcanceDaIa(ctx) === 'todas';
     return db.tx(() => {
-      const c = conversaDaIa(ctx, id);
+      const c = conversaDaIa(ctx, id, op, 'ia.devolver');
       if (c.estado !== 'humano') throw new Erro(409, 'Esta conversa não está com uma pessoa.');
       if (!todas && c.assumida_por_id !== String(ctx.u.id)) throw new Erro(409, `Esta conversa está com ${c.assumida_por_nome || 'outra pessoa'}.`);
       db.upd('ia_conversas', c.id, { estado: 'ativa', assumida_por_id: null, assumida_por_nome: null, assumida_em: null, atualizado_em: ctx.agora() });
@@ -1178,11 +1224,11 @@ const ia = {
     });
   },
 
-  responder(ctx, id, mensagem) {
+  responder(ctx, id, mensagem, op) {
     alcanceDaIa(ctx);                               // perfil antes da entrada, como nas outras operações: 403, não 400
     const db = ctx.db, escrito = texto(mensagem, 'Mensagem', { min: 1, max: 4000 });
     return db.tx(() => {
-      const c = conversaDaIa(ctx, id);
+      const c = conversaDaIa(ctx, id, op, 'ia.responder');
       if (c.estado !== 'humano') throw new Erro(409, 'Assuma a conversa antes de responder.');
       if (c.assumida_por_id !== String(ctx.u.id)) throw new Erro(409, `Esta conversa está com ${c.assumida_por_nome || 'outra pessoa'}.`);
       const agora = ctx.agora(), mensagemId = db.ins('ia_mensagens', { conversa_id: c.id, de: 'humano', texto: escrito, quando: agora });
@@ -1193,4 +1239,58 @@ const ia = {
   },
 };
 
-module.exports = { diligencias, chamados, consultas, revisao, followups, faturas, despesas, ia, anexos };
+// ================= Avisos de prioridade (só banco) =================
+// Para a equipe ('equipe') ou para um colaborador (o id dele no Bitrix24). Quem pode avisar e quem vê a lista de quem decide a
+// rota do módulo; o "para mim" vem da sessão (String(ctx.u.id)), nunca do navegador. Síncronos: cabem no ctx.db.tx de quem
+// chama (tx dentro de tx vira SAVEPOINT). O módulo pode auditar também o motivo do aviso (acordos.avisarAdvogada, por exemplo).
+const alvoAviso = (id) => `aviso:${id}`;
+const FILTROS_AVISO = ['alvo', 'max'];
+// 'equipe' ou o id de um colaborador, como o banco guarda (texto).
+function paraQuem(v) {
+  if (v === 'equipe') return 'equipe';
+  const n = vazio(v) ? 0 : inteiro(v);
+  if (!n) throw new Erro(400, 'Para: escolha a equipe ou um colaborador ativo.');
+  return String(n);
+}
+const avisos = {
+  criar(ctx, p) {
+    const db = ctx.db;
+    p = corpo(p);
+    const alvo = paraQuem(p.alvo), escrito = texto(p.texto, 'Aviso', { min: 1, max: 500 });
+    return db.tx(() => {
+      if (alvo !== 'equipe' && !db.get('SELECT 1 AS ok FROM colaboradores WHERE bitrix_id = ? AND ativo = 1', alvo)) throw new Erro(400, 'Para: escolha a equipe ou um colaborador ativo.');
+      const id = db.ins('avisos', { autor_id: String(ctx.u.id), autor_nome: ctx.u.nome, alvo, texto: escrito, ativo: 1, criado_em: ctx.agora() });
+      ctx.auditar('avisos.criar', alvoAviso(id), { alvo, texto: escrito });
+      return id;
+    });
+  },
+
+  // listar(ctx, { alvo, max }) → os avisos ativos, do mais novo para o mais antigo: com alvo, os da equipe e os dele; sem alvo,
+  // todos. Cada linha leva alvo_nome (o nome do colaborador; '' para a equipe). max: até 1000 (padrão 200).
+  listar(ctx, f) {
+    const filtros = f === undefined || f === null ? {} : f;
+    if (!objeto(filtros)) throw new Erro(400, 'Filtro inválido.');
+    const estranho = Object.keys(filtros).find((k) => !FILTROS_AVISO.includes(k));
+    if (estranho) throw new Error(`avisos.listar: filtro desconhecido "${String(estranho).slice(0, 40)}" (use ${FILTROS_AVISO.join(', ')}).`);
+    const alvo = vazio(filtros.alvo) ? '' : paraQuem(filtros.alvo);
+    const max = vazio(filtros.max) ? 200 : inteiro(filtros.max);
+    if (!max || max > 1000) throw new Error('avisos.listar: max é um inteiro de 1 a 1000.');
+    return ctx.db.all(`SELECT a.*, COALESCE(k.nome, '') AS alvo_nome FROM avisos a LEFT JOIN colaboradores k ON a.alvo <> 'equipe' AND k.bitrix_id = a.alvo
+      WHERE a.ativo = 1${alvo ? " AND (a.alvo = 'equipe' OR a.alvo = ?)" : ''} ORDER BY a.id DESC LIMIT ${max}`, ...(alvo ? [alvo] : []));
+  },
+
+  encerrar(ctx, id) {
+    const db = ctx.db, n = inteiro(id);
+    if (!n) throw new Erro(404, 'Aviso não encontrado.');
+    return db.tx(() => {
+      const a = db.get('SELECT id, ativo FROM avisos WHERE id = ?', n);
+      if (!a) throw new Erro(404, 'Aviso não encontrado.');
+      if (!a.ativo) throw new Erro(409, 'Este aviso já foi encerrado.');
+      db.upd('avisos', n, { ativo: 0 });
+      ctx.auditar('avisos.encerrar', alvoAviso(n), null);
+      return 'encerrado';
+    });
+  },
+};
+
+module.exports = { diligencias, chamados, consultas, revisao, followups, faturas, despesas, ia, anexos, avisos };

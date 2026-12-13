@@ -1119,6 +1119,61 @@ test('historico.doCaso: quem vê o histórico; caso que não existe é 404; Bitr
   await ok(c.coord, dela);
 });
 
+test('historico.doCaso com o negócio já lido (o d de D.casoPorId): não relê o caso, e quem vê o histórico continua conferido', async (t) => {
+  const c = await cena(t);
+  const caso = c.novoCaso(), daRenata = c.novoCaso({ advogado: RENATA }), trab = c.novoCaso({ funil: 'Trabalhista', empresa: null });
+  await S.historico.registrar(c.coord, { casoId: caso, tipo: 'anotacao', titulo: 'Contato com o cliente', texto: 'Cliente confirmou os dados.' });
+  const d = await c.bruto(caso), outro = await c.bruto(daRenata), dTrab = await c.bruto(trab);
+  const relido = await S.historico.doCaso(c.bia, caso);
+  assert.ok(relido.some((e) => e.titulo === 'Contato com o cliente'));
+  c.f.chamadas.length = 0;
+  assert.deepEqual(await S.historico.doCaso(c.bia, caso, { negocio: d }), relido, 'o mesmo histórico');
+  assert.deepEqual(await S.historico.doCaso(c.bia, caso, { funil: 'Indicações', negocio: d }), relido);
+  assert.deepEqual(await S.historico.doCaso(c.coord, trab, { funil: 'Trabalhista', negocio: dTrab }), await S.historico.doCaso(c.coord, trab));
+  c.f.chamadas.length = 0;
+  await S.historico.doCaso(c.bia, caso, { negocio: d });
+  assert.equal(c.chamadas('crm.deal.get'), 0, 'com o negócio, o caso não é lido de novo');
+
+  // o negócio tem de ser o deste caso: outro é engano de quem programa
+  for (const ruim of [outro, { ...d, ID: String(daRenata) }, { ...d, ID: undefined }, 5, 'abc', [d]]) {
+    await c.recusa(() => S.historico.doCaso(c.coord, caso, { negocio: ruim }), undefined, 'historico.doCaso: o negócio passado não é o deste caso.');
+  }
+  // de outro funil, ou que não é caso: o mesmo 404 da leitura
+  await c.recusa(() => S.historico.doCaso(c.coord, caso, { funil: 'Trabalhista', negocio: d }), 404, 'Caso não encontrado.');
+  await c.recusa(() => S.historico.doCaso(c.coord, trab, { funil: 'Indicações', negocio: dTrab }), 404, 'Caso não encontrado.');
+  const chamado = c.f.novo('Chamados', 'Aberto', { TITLE: 'Chamado', COMPANY_ID: c.RM });
+  const dChamado = await c.f.bx.negocio(chamado, 'Chamados');
+  await c.recusa(() => S.historico.doCaso(c.coord, chamado, { negocio: dChamado }), 404, 'Caso não encontrado.');
+  // quem vê: o mesmo de sem o negócio
+  c.f.chamadas.length = 0;
+  await c.recusa(() => S.historico.doCaso(c.renata, caso, { negocio: d }), 404, 'Caso não encontrado.');
+  await c.recusa(() => S.historico.doCaso(c.bia, daRenata, { negocio: outro }), 404, 'Caso não encontrado.');
+  await c.recusa(() => S.historico.doCaso(c.fin, caso, { negocio: d }), 403, SEM_ACESSO);
+  assert.equal(c.chamadas('crm.deal.get'), 0);
+  assert.ok(Array.isArray(await S.historico.doCaso(c.renata, daRenata, { negocio: outro })));
+});
+
+test('historico.registrar: texto só com caracteres invisíveis é texto vazio, e nada sem algo para ler sai para a parceira', async (t) => {
+  const c = await cena(t);
+  const caso = c.novoCaso();
+  const INVISIVEIS = '​⁦⁩‮ㅤ⠀­ᅟ';
+  for (const paraParceira of [false, true]) {
+    await c.recusa(() => S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: INVISIVEIS, texto: 'Mensagem com conteúdo.', paraParceira }), 400, 'Título: preencha.');
+    await c.recusa(() => S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: ` ${INVISIVEIS}\n `, paraParceira }), 400, 'Título: preencha.');
+  }
+  assert.deepEqual(c.comentariosDe(caso), []);
+  // texto só invisível vale como "sem texto": para a parceira vai o título, nunca o invisível
+  await S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: 'Documentos recebidos', texto: INVISIVEIS, paraParceira: true });
+  assert.deepEqual(c.comentariosDe(caso), [`${B.MARCA_DEXSATA} Documentos recebidos`]);
+  assert.equal(c.eventos(caso).at(-1).titulo, 'Documentos recebidos');
+  assert.ok(!c.eventos(caso).at(-1).texto, 'o texto invisível não é gravado');
+  // as marcas que mudam a direção do texto saem do que se grava e do que a parceira lê
+  await S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: 'Recado ‮invertido‬', texto: 'Pagamento ⁦confirmado⁩ hoje.', paraParceira: true });
+  assert.equal(c.comentariosDe(caso).at(-1), `${B.MARCA_DEXSATA} Pagamento confirmado hoje.`);
+  parte(c.eventos(caso).at(-1), { titulo: 'Recado invertido', texto: 'Pagamento confirmado hoje.' });
+  assert.deepEqual((await c.observacoes(caso)).at(-1), { de: 'dexsata', texto: 'Pagamento confirmado hoje.' });
+});
+
 // ================= Tempo de trabalho =================
 test('tempo.registrar: o tempo indireto é de quem lança; o tempo de peça é do prazo e soma nele', async (t) => {
   const c = await cena(t);
@@ -1623,7 +1678,7 @@ test('acervo recusa perfil, classe desconhecida, arquivo de fora e formato errad
 test('PARAMS, param e definirParam: padrão, valor gravado em JSON na tabela config, auditoria e volta ao padrão', async (t) => {
   const c = await cena(t);
   assert.deepEqual(Object.keys(S.PARAMS), ['dias_protocolo', 'dias_protocolo_trab', 'dias_andamento', 'parado_dias', 'anuencia_aviso_h', 'fatura_aviso_dias', 'multa_pct', 'juros_dia_pct', 'aliquota_pct',
-    'honorarios_pct', 'rem_advogada_pct', 'rem_comercial_pct', 'repasse_dias', 'auto_distribuir', 'auto_andamento', 'auto_faturas_etapa']);
+    'honorarios_pct', 'rem_advogada_pct', 'rem_comercial_pct', 'repasse_dias', 'auto_distribuir', 'auto_andamento', 'auto_faturas_etapa', 'auto_followups']);
   assert.ok(Object.isFrozen(S.PARAMS));
   for (const [chave, def] of Object.entries(S.PARAMS)) {
     assert.deepEqual(Object.keys(def), ['rotulo', 'tipo', 'padrao'], chave);
@@ -1632,7 +1687,10 @@ test('PARAMS, param e definirParam: padrão, valor gravado em JSON na tabela con
   }
   const padroes = Object.fromEntries(Object.entries(S.PARAMS).map(([k, def]) => [k, def.padrao]));
   assert.deepEqual(padroes, { dias_protocolo: 5, dias_protocolo_trab: null, dias_andamento: null, parado_dias: 60, anuencia_aviso_h: 72, fatura_aviso_dias: 3, multa_pct: null, juros_dia_pct: null, aliquota_pct: null,
-    honorarios_pct: 30, rem_advogada_pct: 20, rem_comercial_pct: 10, repasse_dias: 5, auto_distribuir: false, auto_andamento: false, auto_faturas_etapa: false });
+    honorarios_pct: 30, rem_advogada_pct: 20, rem_comercial_pct: 10, repasse_dias: 5, auto_distribuir: false, auto_andamento: false, auto_faturas_etapa: false, auto_followups: false });
+  // a agenda dos follow-ups do funil trabalhista tem chave própria: auto_andamento é só o prazo "Dar andamento"
+  assert.deepEqual({ ...S.PARAMS.auto_followups }, { rotulo: 'Automação: agendar sozinho os follow-ups do funil trabalhista', tipo: 'sim_nao', padrao: false });
+  assert.ok(!/follow-up/i.test(S.PARAMS.auto_andamento.rotulo), S.PARAMS.auto_andamento.rotulo);
   // toda automação nasce desligada
   for (const chave of Object.keys(S.PARAMS).filter((k) => k.startsWith('auto_'))) assert.equal(S.param(c.sistema, chave), false);
 
@@ -1657,14 +1715,16 @@ test('PARAMS, param e definirParam: padrão, valor gravado em JSON na tabela con
   assert.equal(S.definirParam(c.diretor, 'auto_andamento', '1'), true);
   assert.equal(S.definirParam(c.diretor, 'auto_faturas_etapa', 1), true);
   assert.equal(S.definirParam(c.diretor, 'auto_faturas_etapa', '0'), false);
+  assert.equal(S.definirParam(c.diretor, 'auto_followups', true), true);
   const guardados = Object.fromEntries(c.db.all('SELECT k, v FROM config ORDER BY k').map((x) => [x.k, x.v]));
-  assert.deepEqual(guardados, { aliquota_pct: '100', auto_andamento: 'true', auto_distribuir: 'true', auto_faturas_etapa: 'false', dias_andamento: '0', dias_protocolo: '10', honorarios_pct: '0', juros_dia_pct: '0.033',
+  assert.deepEqual(guardados, { aliquota_pct: '100', auto_andamento: 'true', auto_distribuir: 'true', auto_faturas_etapa: 'false', auto_followups: 'true', dias_andamento: '0', dias_protocolo: '10', honorarios_pct: '0', juros_dia_pct: '0.033',
     multa_pct: '2.5', parado_dias: '100000' });
   assert.equal(S.param(c.bia, 'multa_pct'), 2.5);
   assert.equal(S.param(c.bia, 'honorarios_pct'), 0, 'zero gravado é zero, não o padrão');
   assert.equal(S.param(c.bia, 'auto_distribuir'), true);
   assert.equal(S.param(c.bia, 'auto_faturas_etapa'), false);
-  assert.deepEqual(c.auditoria('parametros.').at(-1).detalhe, { de: true, para: false });
+  assert.equal(S.param(c.bia, 'auto_followups'), true);
+  assert.deepEqual(c.auditoria('parametros.').at(-1).detalhe, { de: false, para: true });
 
   // vazio tira o valor gravado: volta a valer o padrão (e some a linha)
   assert.equal(S.definirParam(c.diretor, 'dias_protocolo', null), 5);
@@ -1713,4 +1773,35 @@ test('definirParam recusa quem não é da diretoria e valor inválido, sem grava
   // chave que não é parâmetro, gravada por outra parte do sistema, não é tocada nem lida como parâmetro
   gravar('outra_coisa', '"x"');
   assert.equal(c.db.get("SELECT v FROM config WHERE k = 'outra_coisa'").v, '"x"');
+});
+
+test('paramDefinido: verdadeiro só com um valor que vale gravado; sem valor, ou gravado fora do formato, é o padrão que vale', async (t) => {
+  const c = await cena(t);
+  for (const chave of Object.keys(S.PARAMS)) assert.equal(S.paramDefinido(c.bia, chave), false, `${chave}: nada gravado`);
+  assert.equal(S.definirParam(c.diretor, 'dias_protocolo', 5), 5);
+  assert.equal(S.paramDefinido(c.bia, 'dias_protocolo'), true, 'a diretoria definiu, mesmo que igual ao padrão');
+  assert.equal(S.definirParam(c.diretor, 'honorarios_pct', 0), 0);
+  assert.equal(S.paramDefinido(c.sistema, 'honorarios_pct'), true, 'zero gravado é valor');
+  assert.equal(S.definirParam(c.diretor, 'auto_followups', false), false);
+  assert.equal(S.paramDefinido(c.bia, 'auto_followups'), true, '"não" gravado é valor');
+  assert.equal(S.paramDefinido(c.bia, 'multa_pct'), false, 'sem padrão e sem valor: não definido');
+  assert.equal(S.definirParam(c.diretor, 'dias_protocolo', null), 5);
+  assert.equal(S.paramDefinido(c.bia, 'dias_protocolo'), false, 'tirado o valor, volta a não definido');
+
+  // o mesmo critério de param: o que está gravado fora do formato vale como não definido
+  const gravar = (k, v) => c.db.run('INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v);
+  for (const [chave, v] of [['dias_protocolo', 'abc'], ['dias_protocolo', '-1'], ['dias_protocolo', '7.5'], ['dias_protocolo', 'null'], ['dias_protocolo', ''], ['dias_protocolo', null],
+    ['honorarios_pct', '150'], ['honorarios_pct', '"30"'], ['auto_distribuir', '1'], ['auto_distribuir', '"true"']]) {
+    gravar(chave, v);
+    assert.equal(S.paramDefinido(c.bia, chave), false, `${chave} = ${v}`);
+    assert.equal(S.param(c.bia, chave), S.PARAMS[chave].padrao, `${chave} = ${v}`);
+  }
+  gravar('dias_protocolo', '9');
+  assert.equal(S.paramDefinido(c.bia, 'dias_protocolo'), true);
+  assert.equal(S.param(c.bia, 'dias_protocolo'), 9);
+
+  // síncrona; chave que não é parâmetro é engano de quem programa, como em param
+  assert.equal(typeof S.paramDefinido(c.bia, 'dias_protocolo'), 'boolean');
+  for (const chave of ['dias', undefined, null, 'toString', '__proto__', 7, ['dias_protocolo']]) await c.recusa(() => S.paramDefinido(c.bia, chave), undefined, 'paramDefinido: parâmetro desconhecido');
+  assert.equal(require('../dominio').paramDefinido, S.paramDefinido, 'D.paramDefinido');
 });

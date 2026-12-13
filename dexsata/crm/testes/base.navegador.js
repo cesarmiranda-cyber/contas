@@ -28,6 +28,7 @@ const SO = argumento('so');
 const TABELA_7 = [
   ['OPERAÇÃO', 'prazos', 'Meus prazos', { modulos: ['prazos'] }],
   ['OPERAÇÃO', 'pastas', 'Pastas dos clientes', { modulos: ['indicacoes'] }],
+  ['OPERAÇÃO', 'acervo', 'Jurisprudências e modelos', { modulos: ['acervo'] }],
   ['OPERAÇÃO', 'publicacoes', 'Publicações e distribuição', { perfis: ['diretor', 'coord_tecnico'] }],
   ['OPERAÇÃO', 'anuencias', 'Anuências e documentos', { perfis: ['diretor', 'coord_adm'] }],
   ['OPERAÇÃO', 'cadastro', 'Cadastro manual', { perfis: ['diretor', 'coord_tecnico', 'coord_adm', 'comercial'] }],
@@ -44,11 +45,11 @@ const TABELA_7 = [
 ];
 // O que cada perfil tem de ver, escrito à mão a partir da tabela (o teste também confere esta lista contra as regras).
 const MENU_ESPERADO = {
-  diretor: [['OPERAÇÃO', ['prazos', 'pastas', 'publicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['executiva', 'dre', 'faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['CONFIGURAÇÕES', ['perfis']]],
-  coord_tecnico: [['OPERAÇÃO', ['prazos', 'pastas', 'publicacoes', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
+  diretor: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo', 'publicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['executiva', 'dre', 'faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['CONFIGURAÇÕES', ['perfis']]],
+  coord_tecnico: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo', 'publicacoes', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
   coord_adm: [['OPERAÇÃO', ['prazos', 'pastas', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
   financeiro: [['TESE TRABALHISTA', ['acordos']], ['GESTÃO', ['dre', 'faturas']], ['AUTOMAÇÃO', ['simulacao']]],
-  advogado: [['OPERAÇÃO', ['prazos', 'pastas']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
+  advogado: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
   comercial: [['OPERAÇÃO', ['prazos', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['simulacao']]],
 };
 const ROTULO = Object.fromEntries(TABELA_7.map((l) => [l[1], l[2]]));
@@ -434,6 +435,10 @@ function telasDoRoteiro() {
           { de: 'cliente', texto: 'Obrigada, doutora!', quando: '2026-12-03T15:44:00Z' },
         ], { altura: 380 }) }),
         ui.cartao({ titulo: 'Conversa vazia', corpo: ui.conversa([]) }),
+        ui.cartao({ titulo: 'Mensagem longa para ler de cima (abre no começo)', id: 'gal-comeco', corpo: ui.conversa([
+          { de: 'ia', quem: 'IA Caroline', texto: 'Olá, Ana! Aqui é a Caroline, assistente virtual da DEXSATA Advocacia. A Revisa Mais Consultoria indicou o seu caso de revisão do contrato de financiamento do veículo para o nosso escritório. Para seguirmos, precisamos da sua anuência: responda *SIM* se concorda que a DEXSATA cuide do seu processo, ou *NÃO* se preferir não seguir. Os honorários e as condições estão no contrato que a parceira apresentou. Depois do seu SIM, a Dra. Beatriz Lopes recebe a pasta e confere os documentos em até 2 dias úteis. Se tiver qualquer dúvida, é só perguntar por aqui.' },
+          { de: 'cliente', texto: 'SIM' },
+        ], { altura: 150, comeco: true, rotulo: 'Mensagem 1 completa' }) }),
       ], { colunas: 2 }),
     ])}
 
@@ -449,7 +454,7 @@ function telasDoRoteiro() {
     ${secao('graficos', 'Gráficos', [
       ui.grade([
         ui.cartao({ titulo: 'Colunas empilhadas', corpo: ui.colunas({ rotulos: ['Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'], empilhado: true, formato: 'dinheiro', destaque: 'ultimo', series: [{ nome: 'Pacote mensal', valores: mil([68, 74, 79, 83, 95, 105.5]) }, { nome: 'Honorários trabalhistas', valores: mil([18, 20, 24, 26, 31, 36.5]) }, { nome: 'Orçamentos e defesas', valores: mil([10, 11, 13, 14, 17, 22.2]) }] }) }),
-        ui.cartao({ titulo: 'Colunas agrupadas', corpo: ui.colunas({ rotulos: ['Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov'], formato: 'dinheiro', destaque: 5, notas: ['+22 mil', '+22 mil', '+24 mil', '+28 mil', '+42 mil', '+50 mil'], series: [{ nome: 'Entradas', tom: 'azul', valores: mil([133, 136, 144, 150, 185, 208]) }, { nome: 'Saídas', tom: 'laranja', valores: mil([111, 114, 120, 122, 143, 158]) }] }) }),
+        ui.cartao({ titulo: 'Colunas agrupadas', corpo: ui.colunas({ rotulos: ['Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov'], formato: 'dinheiro', destaque: 5, notas: [22, -6, 24, 28, 42, 50].map((v) => ({ texto: (v < 0 ? '−' : '+') + Math.abs(v) + ' mil', tom: v < 0 ? 'vermelho' : 'verde' })), series: [{ nome: 'Entradas', tom: 'azul', valores: mil([133, 136, 144, 150, 185, 208]) }, { nome: 'Saídas', tom: 'laranja', valores: mil([111, 142, 120, 122, 143, 158]) }] }) }),
         ui.cartao({ titulo: 'Colunas simples', corpo: ui.colunas({ rotulos: ['Sem 45', 'Sem 46', 'Sem 47', 'Sem 48', 'Sem 49'], series: [{ nome: 'Prazos cumpridos', tom: 'verde', valores: [38, 44, 41, 52, 48] }] }) }),
         ui.cartao({ titulo: 'Colunas com valores negativos', corpo: ui.colunas({ rotulos: ['Ago', 'Set', 'Out', 'Nov'], formato: 'dinheiro', series: [{ nome: 'Resultado', tom: 'marinho', valores: [28300, -6400, 41900, 62946.56] }] }) }),
         ui.cartao({ titulo: 'Barras', corpo: ui.pilha([ui.barras([{ rotulo: 'Indicações recebidas', valor: 142 }, { rotulo: 'Com anuência e contrato', valor: 128 }, { rotulo: 'Aceitos pelos advogados', valor: 119 }, { rotulo: 'Ações protocoladas', valor: 104 }], { degrade: true }), ui.barras([{ rotulo: 'Meta', valor: 78, tom: 'azul' }, { rotulo: 'Google', valor: 46, tom: 'verde' }, { rotulo: 'Indicação de cliente', valor: 12, tom: 'roxo', texto: '12 leads' }, { rotulo: 'Sem origem', valor: 0, tom: 'cinza' }], { total: 142 })]) }),
@@ -471,6 +476,9 @@ function telasDoRoteiro() {
   for (const [rota, titulo] of [['pastas', 'Pastas dos clientes'], ['anuencias', 'Anuências e documentos'], ['cadastro', 'Cadastro manual'], ['followup', 'Agenda de follow-up'], ['trabalhista', 'Pasta trabalhista'], ['acordos', 'Acordos e repasses'], ['faturas', 'Faturas e cobrança'], ['ia', 'IA Caroline · WhatsApp'], ['simulacao', 'Simulação de conversa'], ['perfis', 'Perfis e permissões']]) {
     DX.tela(rota, { titulo, abrir: async () => H`${ui.cabecalho({ titulo })}${ui.cartao({ corpo: ui.vazio('Tela de apoio do roteiro: ' + titulo + '.') })}<p id="t-rota">${rota}</p>` });
   }
+  // como a tela de verdade (telas/acervo.js), que nasceu acesa em "Meus prazos": agora que é item do menu, acende o próprio item
+  // e quem não vê o item não abre a tela, mesmo vendo "Meus prazos"
+  DX.tela('acervo', { titulo: 'Jurisprudências e modelos', menu: 'prazos', abrir: async () => H`${ui.cabecalho({ titulo: 'Jurisprudências e modelos' })}${ui.cartao({ corpo: ui.vazio('Tela de apoio do roteiro: Jurisprudências e modelos.') })}<p id="t-rota">acervo</p>` });
 
   /* ----- telas de apoio do roteiro ----- */
   DX.tela('t-args', { titulo: 'Argumentos', menu: 'pastas', abrir: async ({ args, q }) => H`<pre id="t-args">${JSON.stringify({ args, q })}</pre>` });
@@ -490,6 +498,15 @@ function telasDoRoteiro() {
     ${ui.conversa([{ de: 'cliente', texto: 'Como está meu processo?' }, { de: 'ia', texto: 'Olá, Ana! Seu processo está na fase de réplica.' }, { de: 'humano', quem: 'Dra. Beatriz Lopes', texto: 'Bom dia! Qualquer novidade eu aviso.' }])}
     <div style="height:420px">depois</div>
     ${ui.cartao({ titulo: 'Tabela comprida', id: 't-comprida', corpo: ui.tabela({ altura: 160, colunas: ['Empresa', 'Variação'], linhas: Array.from({ length: 60 }, (x, i) => ['Empresa ' + (i + 1), ui.variacao(i % 2 ? 13 : -39)]) }) })}` });
+
+  // página comprida com uma tabela de 70vh (o limite padrão de DX.ui.tabela) no meio: a foto da tela inteira tem de sair inteira
+  // (com a tabela crescendo junto com a janela esticada, as 5 voltas da foto não alcançavam o fim da página)
+  DX.tela('t-longa', { titulo: 'Página comprida', abrir: async () => H`
+    ${ui.cabecalho({ titulo: 'Página comprida', sub: 'Tabela alta no meio e mais conteúdo depois dela.' })}
+    <div style="height:500px">antes</div>
+    ${ui.cartao({ titulo: 'Tabela alta', id: 't-longa-tabela', corpo: ui.tabela({ colunas: ['Cliente', 'Prazo'], linhas: Array.from({ length: 200 }, (x, i) => ['Cliente ' + (i + 1), 'Prazo ' + (i + 1)]) }) })}
+    <div style="height:700px">depois</div>
+    <p id="t-fim">fim da página</p>` });
 
   DX.acao('t.simples', (dados, el, ev) => { T.chamadas.push({ a: 'simples', dados, tag: el.tagName, tipo: ev.type }); });
   DX.acao('t.lenta', async (dados) => { T.chamadas.push({ a: 'lenta', dados }); await new Promise((r) => { T.soltarAcao = r; }); });
@@ -581,7 +598,7 @@ function telasDoRoteiro() {
     ${ui.linhaTempo([{ quando: m, titulo: m, texto: m, quem: m, tom: m }])}${ui.linhaTempo([{ quando: m, titulo: m }], { modo: 'pontos' })}${ui.linhaTempo([{ quando: m, texto: m, tom: m }], { modo: 'regua' })}
     ${ui.conversa([{ de: 'cliente', texto: m, quando: m, quem: m }, { de: 'ia', texto: '*' + m + '*' }, { de: 'sistema', texto: m }, { de: m, texto: m }], { rotulo: m })}
     ${ui.quadro([{ titulo: m, selo: m, tom: m, cartoes: [ui.ficha({ titulo: m })] }, { titulo: m, cartoes: [], vazio: m }])}
-    ${ui.colunas({ rotulos: [m, 'B'], series: [{ nome: m, tom: m, valores: [1, 2] }, { nome: 'S2', valores: [2, 1] }], notas: [m, m], formato: () => m, descricao: m })}
+    ${ui.colunas({ rotulos: [m, 'B'], series: [{ nome: m, tom: m, valores: [1, 2] }, { nome: 'S2', valores: [2, 1] }], notas: [m, { texto: m, tom: m }], formato: () => m, descricao: m })}
     ${ui.colunas({ rotulos: [m], series: [{ nome: m, valores: [3] }], empilhado: true })}
     ${ui.barras([{ rotulo: m, valor: 3, texto: m, tom: m }])}${ui.rosca([{ rotulo: m, valor: 3, texto: m }], { centro: m, sub: m })}${ui.barra([{ rotulo: m, valor: 3, texto: m }])}
     ${ui.progresso(1, 2, m, { rotulo: m })}${ui.mini([1, 2], m)}
@@ -917,18 +934,26 @@ async function rodar() {
         igual(d.selos, selosEsperados, 'selos de /api/selos nos itens que o perfil vê');
         const pe = pedidosDe(s, '/api/eu')[0];
         confere(pe && pe.metodo === 'GET' && !('x-dx' in pe.cab) && !('x-dx-demo' in pe.cab) && !('content-type' in pe.cab), 'GET /api/eu sem X-DX, sem Content-Type e sem cabeçalho de modo');
-        // todo item do menu abre a própria tela
+        // todo item do menu abre a própria tela e acende a si mesmo (só ele)
+        const acesos = [];
         for (const [, rotas] of MENU_ESPERADO[perfil]) for (const r of rotas) {
           await page.click(`#menu .dx-mi[data-m="${r}"]`);
           await page.waitForFunction((x) => DX.atual().nome === x && document.body.dataset.pronto === '1', r);
+          const aceso = await page.evaluate(() => Array.from(document.querySelectorAll('#menu .dx-mi.on')).map((a) => a.dataset.m).join(' + '));
+          if (aceso !== r) acesos.push(r + ' acendeu ' + (aceso || 'nada'));
         }
-        igual(await page.evaluate(() => document.querySelectorAll('#menu .dx-mi.on').length), 1, 'clicar em cada item abre a tela e deixa um só item aceso');
+        igual(acesos, [], 'clicar em cada item abre a tela e deixa aceso só o item clicado');
         // rota de outro perfil não abre
         const proibida = TABELA_7.map((l) => l[1]).find((r) => !MENU_ESPERADO[perfil].some(([, rotas]) => rotas.includes(r)));
         if (proibida) {
           await ir(page, '#' + proibida);
           const t = await page.textContent('#tela');
           confere(/Esta tela não está disponível/.test(t) && /não tem acesso/.test(t), `rota fora do perfil (#${proibida}) mostra "não disponível"`, t);
+        }
+        // #acervo é do item "Jurisprudências e modelos": quem não vê o item não abre a tela, mesmo vendo "Meus prazos" (o "menu" dela)
+        if (!MENU_ESPERADO[perfil].some(([, rotas]) => rotas.includes('acervo'))) {
+          await ir(page, '#acervo');
+          igual([/Esta tela não está disponível/.test(await page.textContent('#tela')), await page.evaluate(() => !!document.getElementById('t-rota'))], [true, false], '#acervo fica fechada para quem não vê "Jurisprudências e modelos"');
         }
       }, { perfil });
     }
@@ -1003,6 +1028,10 @@ async function rodar() {
       igual(await page.evaluate(() => [document.title, Array.from(document.querySelectorAll('#menu .dx-mi.on')).map((a) => a.dataset.m)]), ['Argumentos', ['pastas']], 'título da tela e item do menu indicado em "menu"');
       await ir(page, '#t-sem-menu');
       igual(await page.evaluate(() => Array.from(document.querySelectorAll('#menu .dx-mi.on')).map((a) => a.dataset.m)), ['publicacoes'], 'tela de detalhe acende o item do módulo');
+      await ir(page, '#acervo');
+      igual(await page.evaluate(() => [Array.from(document.querySelectorAll('#menu .dx-mi.on')).map((a) => a.dataset.m), document.getElementById('t-rota').textContent]), [['acervo'], 'acervo'], 'rota que é item do menu acende o próprio item, mesmo com outro "menu" na tela (#acervo, menu: prazos)');
+      await ir(page, '#galeria');
+      igual(await page.evaluate(() => Array.from(document.querySelectorAll('#menu .dx-mi.on')).map((a) => a.dataset.m)), ['prazos'], 'rota fora do menu continua acendendo o "menu" da tela');
       await ir(page, DX_ROTA_ARGS);
       igual(JSON.parse(await page.textContent('#t-args')), { args: ['x', 'y'], q: { a: '1' } }, 'DX.ir com endereço montado por DX.rota');
 
@@ -1410,6 +1439,13 @@ async function rodar() {
       igual([await aberto(), await page.evaluate(() => window.__c)], [1, false], 'Esc fecha só o de cima');
       await page.evaluate(() => DX.fecharModal());
       igual(await aberto(), 0, 'DX.fecharModal fecha');
+      // DX.fecharModais: todos de uma vez (ex.: salvou no modal de cima e o de baixo também tem de sair)
+      await page.click('#b-modal');
+      await page.evaluate(() => { window.__c = DX.confirmar('Registrar o protocolo?'); });
+      igual(await aberto(), 2, 'dois modais abertos, um sobre o outro');
+      await page.evaluate(() => DX.fecharModais());
+      igual([await aberto(), await page.evaluate(async () => [await window.__c, window.__t.modalFechou, document.getElementById('dx-raiz').inert, document.activeElement.id])], [0, [false, 1, false, 'b-modal']], 'DX.fecharModais fecha os dois com uma chamada: o confirmar responde false, o de baixo chama aoFechar e o foco volta a quem abriu');
+      igual(await page.evaluate(() => { DX.fecharModais(); return document.querySelectorAll('.dx-modal').length; }), 0, 'DX.fecharModais sem modal aberto não faz nada');
       // navegar fecha o modal
       await page.click('#b-modal');
       await ir(page, '#t-rapida');
@@ -1459,8 +1495,14 @@ async function rodar() {
       await page.keyboard.press('Escape');
       igual(await page.evaluate(() => window.__c), null, 'perguntar: Esc → null');
       await pergunta();
+      igual(await page.evaluate(() => [document.querySelector('.dx-modal').style.maxWidth, document.querySelector('.dx-pergunta [data-dx-nao]').textContent, document.querySelector('.dx-pergunta button[type=submit]').className]), ['560px', 'Cancelar', 'dx-bt p'], 'perguntar sem opções: largura média, "Cancelar" e botão principal azul');
       await page.click('.dx-pergunta [data-dx-nao]');
       igual(await page.evaluate(() => window.__c), null, 'perguntar: "Cancelar" → null');
+      // as opções da documentação: cancelar (rótulo do não), perigo (envio vermelho), largura (como em DX.modal) e texto
+      await page.evaluate(() => { window.__c = DX.perguntar('Excluir modelo do acervo', [{ nome: 'motivo', rotulo: 'Motivo', obrigatorio: true }], { botao: 'Excluir', cancelar: 'Manter', perigo: true, largura: 'grande', texto: 'O arquivo sai do acervo para todos.' }); });
+      igual(await page.evaluate(() => { const m = document.querySelector('.dx-modal'), e = m.querySelector('button[type=submit]'); return [m.style.maxWidth, m.querySelector('[data-dx-nao]').textContent, e.textContent, e.className, m.querySelector('.dx-pergunta > .dx-confirma').textContent]; }), ['760px', 'Manter', 'Excluir', 'dx-bt perigo cheio', 'O arquivo sai do acervo para todos.'], 'perguntar aceita cancelar, perigo, largura e texto');
+      await page.click('.dx-pergunta [data-dx-nao]');
+      igual(await page.evaluate(() => window.__c), null, 'perguntar: o "não" com outro rótulo também devolve null');
       // só pelo teclado
       await page.evaluate(() => { window.__c = DX.perguntar('Devolver à parceira', [{ nome: 'quem', rotulo: 'Para quem', obrigatorio: true }, { nome: 'texto', rotulo: 'Orientação', tipo: 'area', obrigatorio: true, min: 10 }], { botao: 'Devolver' }); });
       await page.keyboard.press('Enter');
@@ -1581,8 +1623,9 @@ async function rodar() {
       igual(await page.evaluate(() => ({ chave: document.querySelector('.dx-chave input').checked, chaveTexto: document.querySelector('.dx-chave').textContent.trim(), selects: Array.from(document.querySelectorAll('.dx-msel')).map((x) => x.options[0].textContent), como: Array.from(document.querySelectorAll('[data-a="dx.modo.como"] option')).map((o) => o.value) })),
         { chave: false, chaveTexto: 'Dados de exemplo', selects: ['Ver como…'], como: ['', 'coord_tecnico', 'coord_adm', 'financeiro', 'advogado', 'comercial'] }, 'diretoria: chave "Dados de exemplo" desligada e "Ver como…" com os outros perfis');
       igual([await faixa(), await chaves()], [null, [null, null, null]], 'sem modo ligado: sem faixa e sem chaves');
-      // liga o exemplo
-      await page.click('.dx-chave');
+      // liga o exemplo clicando direto na caixa da chave: o desenho fica por cima dela e deixa o clique passar
+      igual(await page.evaluate(() => { const c = document.querySelector('.dx-chave input'), r = c.getBoundingClientRect(); return [document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === c, getComputedStyle(document.querySelector('.dx-chave-t')).pointerEvents]; }), [true, 'none'], 'no meio da chave quem pega o clique é a caixa de marcar, não o desenho');
+      await page.click('.dx-chave input', { timeout: 5000 });
       await page.waitForSelector('#dx-faixa:not([hidden])');
       await pronto(page);
       igual(await faixa(), { texto: TEXTO_FAIXA, classe: 'demo', botoes: ['Restaurar exemplo', 'Sair do exemplo'] }, 'faixa fixa do modo de exemplo, com "Restaurar exemplo" e "Sair do exemplo"');
@@ -1591,7 +1634,7 @@ async function rodar() {
       await page.evaluate(() => DX.api('/api/eco', { a: 1 }));
       let p = ultimo(pedidosDe(s, '/api/eco'));
       igual([modo(p), p.cab['x-dx'], p.cab['content-type']], [['1', null, null], '1', 'application/json'], 'os pedidos seguintes levam X-DX-Demo: 1');
-      igual(await page.evaluate(() => Array.from(document.querySelectorAll('[data-a="dx.modo.persona"] option')).map((o) => o.value + ':' + o.textContent)), ['', '901', '902', '903', '904', '905', '906', '907'].map((id, i) => (i ? id + ':' : ':Como você (diretoria)')).map((x, i) => (i ? x + [null, 'Diretoria · Diretoria', 'Carlos Mendes · Coordenador técnico', 'Patrícia Rocha · Coordenação administrativa', 'Setor financeiro · Financeiro', 'Dra. Beatriz Lopes · Advogado(a)', 'Lúcia Andrade · Comercial pós-venda', 'Dra. Renata Moura · Advogado(a)'][i] : x)), 'com o exemplo ligado aparece o seletor de persona (DX.eu.personas)');
+      igual(await page.evaluate(() => Array.from(document.querySelectorAll('[data-a="dx.modo.persona"] option')).map((o) => o.value + ':' + o.textContent)), ['', '901', '902', '903', '904', '905', '906', '907'].map((id, i) => (i ? id + ':' : ':Como você (diretoria)')).map((x, i) => (i ? x + [null, 'Diretoria', 'Carlos Mendes · Coordenador técnico', 'Patrícia Rocha · Coordenação administrativa', 'Setor financeiro · Financeiro', 'Dra. Beatriz Lopes · Advogado(a)', 'Lúcia Andrade · Comercial pós-venda', 'Dra. Renata Moura · Advogado(a)'][i] : x)), 'com o exemplo ligado aparece o seletor de persona (DX.eu.personas); a persona que se chama como o perfil ("Diretoria") não repete o nome');
       await foto(page, 'faixa-exemplo', { inteira: false });
       // persona
       await page.selectOption('[data-a="dx.modo.persona"]', '905');
@@ -1607,6 +1650,10 @@ async function rodar() {
       p = ultimo(pedidosDe(s, '/api/demo/restaurar'));
       igual([estado.restauracoes, p.metodo, modo(p), p.cab['x-dx'], p.cab['content-type'], pedidosDe(s, '/api/eu').length > eus], [1, 'POST', ['1', '905', null], '1', 'application/json', true], '"Restaurar exemplo" faz POST /api/demo/restaurar e recarrega tudo');
       await limparAvisos(page);
+      igual(await page.evaluate(() => document.querySelector('#dx-faixa .dx-faixa-t > span').textContent), ' · vendo como Dra. Beatriz Lopes · Advogado(a)', 'faixa da persona: nome e perfil');
+      await page.selectOption('[data-a="dx.modo.persona"]', '901');
+      await page.waitForFunction(() => DX.eu.persona === '901' && document.body.dataset.pronto === '1');
+      igual(await page.evaluate(() => [document.querySelector('#dx-faixa .dx-faixa-t > span').textContent, document.querySelector('[data-a="dx.modo.persona"] option:checked').textContent, document.querySelector('.dx-eu-t b').textContent]), [' · vendo como Diretoria', 'Diretoria', 'Diretoria'], 'persona "Diretoria" (perfil Diretoria): faixa e seletor dizem só "Diretoria", sem " · Diretoria"');
       // "ver como" desliga a persona
       await page.selectOption('[data-a="dx.modo.como"]', 'coord_adm');
       await page.waitForFunction(() => DX.eu.como === true && document.body.dataset.pronto === '1');
@@ -1855,6 +1902,21 @@ async function rodar() {
       await page.evaluate(() => { document.querySelector('#gal-tabela .dx-tabela-rol').scrollTop = 0; });
       // quadro: a coluna rola sozinha
       igual(await page.evaluate(() => { const c = document.querySelector('#gal-quadro .dx-qcartoes'); return [c.scrollHeight > c.clientHeight, getComputedStyle(c).overflowY]; }), [true, 'auto'], 'quadro: coluna cheia rola por conta própria');
+      // conversa com { comeco: true }: abre no começo (a primeira mensagem à vista, a última embaixo, fora da caixa)
+      igual(await page.evaluate(() => { const c = document.querySelector('#gal-comeco .dx-conversa'), r = c.getBoundingClientRect(), p = c.querySelector('.dx-msg').getBoundingClientRect(), u = c.querySelector('.dx-msg:last-child').getBoundingClientRect(); return [c.className, getComputedStyle(c).flexDirection, c.scrollHeight > c.clientHeight, c.scrollTop, p.top >= r.top - 1 && p.top < r.bottom, u.top >= r.bottom - 1]; }), ['dx-conversa comeco', 'column', true, 0, true, true], 'conversa com { comeco: true }: abre no começo, com a primeira mensagem à vista');
+      igual(await page.evaluate(() => [document.querySelector('#gal-conversa .dx-conversa').className, getComputedStyle(document.querySelector('#gal-conversa .dx-conversa')).flexDirection]), ['dx-conversa', 'column-reverse'], 'conversa sem a opção continua abrindo no fim');
+      // gráfico: nota { texto, tom } sai pintada; nota de texto, na cor apagada de sempre
+      igual(await page.evaluate(() => {
+        const cor = (e) => [e.textContent, e.getAttribute('class'), getComputedStyle(e).fill, getComputedStyle(e).fontWeight];
+        const pintadas = Array.from(document.querySelectorAll('#gal-graficos .dx-grafico')[1].querySelectorAll('.dx-g-rn')).slice(0, 2).map(cor);
+        const d = document.createElement('div');
+        document.getElementById('tela').appendChild(d);
+        DX.montar(d, DX.ui.colunas({ rotulos: ['Jun'], series: [{ nome: 'Resultado', valores: [1] }], notas: ['+1 mil'] }));
+        const simples = cor(d.querySelector('.dx-g-rn'));
+        d.remove();
+        return pintadas.concat([simples]);
+      }), [['+22 mil', 'dx-g-rn tom t-verde', 'rgb(10, 107, 60)', '600'], ['−6 mil', 'dx-g-rn tom t-vermelho', 'rgb(179, 36, 36)', '600'], ['+1 mil', 'dx-g-rn', 'rgb(102, 112, 133)', '400']], 'gráfico: nota { texto, tom } sai pintada (verde no mês de lucro, vermelho no de prejuízo); nota de texto, na cor apagada');
+      igual(await page.evaluate(() => ['juntar', 'juntarTexto', 'fecharModais'].filter((k) => typeof DX[k] !== 'function')), [], 'DX.juntar, DX.juntarTexto e DX.fecharModais estão no DX');
       // conversa: abre no fim
       igual(await page.evaluate(() => { const c = document.querySelector('#gal-conversa .dx-conversa'); const u = c.querySelector('.dx-msg:last-child').getBoundingClientRect(), r = c.getBoundingClientRect(); return [c.scrollHeight > c.clientHeight, u.bottom <= r.bottom + 1 && u.top >= r.top, c.querySelectorAll('.de-data').length, c.querySelector('.de-ia .dx-msg-t b').textContent]; }), [true, true, 2, '5001234-12.2026.8.21.0001'], 'conversa: abre na última mensagem, separa os dias e aceita *negrito*');
       // formulário da galeria: o e-mail está errado de propósito
@@ -1981,6 +2043,37 @@ async function rodar() {
         }
       }, { perfil: 'diretor', largura, altura: 900, hash: '#galeria' });
     }
+
+    // A foto dos roteiros (navegador.js: n.imagem, --saida) estica a janela até caber a tela inteira. A tabela tem altura máxima
+    // de 70vh: se crescesse junto com a janela, a página nunca caberia e a imagem sairia cortada.
+    await secao('foto da tela inteira (navegador.js)', async (s) => {
+      const { page } = s;
+      const { fotografar } = require('./navegador');
+      const ALTURA = 600, LARGURA = 1200;
+      const png = (arquivo) => { const b = fs.readFileSync(arquivo); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+      await page.evaluate(() => {
+        window.__medidas = [];
+        window.addEventListener('resize', () => requestAnimationFrame(() => {
+          const m = document.getElementById('tela'), rol = document.querySelector('#t-longa-tabela .dx-tabela-rol');
+          window.__medidas.push({ altura: innerHeight, sobra: m.scrollHeight - m.clientHeight, tabela: rol.clientHeight, fim: document.getElementById('t-fim').getBoundingClientRect().bottom });
+        }));
+      });
+      const antes = await page.evaluate(() => { const m = document.getElementById('tela'), rol = document.querySelector('#t-longa-tabela .dx-tabela-rol'); return { sobra: m.scrollHeight - m.clientHeight, tabela: rol.clientHeight, rola: rol.scrollHeight > rol.clientHeight, limite: getComputedStyle(rol).maxHeight }; });
+      igual([antes.limite, antes.rola, antes.sobra > 1000], [ALTURA * 0.7 + 'px', true, true], 'a tela de apoio tem tabela de 70vh com rolagem própria e passa muito da janela');
+      const arquivo = await fotografar(page, path.join(SAIDA, 'foto-pagina-comprida.png'));
+      imagens.push(arquivo);
+      const medidas = await page.evaluate(() => window.__medidas);
+      const maior = medidas.reduce((a, m) => (m.altura > a.altura ? m : a), { altura: 0 });
+      igual([maior.sobra < 2, maior.fim <= maior.altura, Math.abs(maior.tabela - antes.tabela) <= 1], [true, true, true], 'na janela esticada cabe a página inteira: a tabela fica presa na altura de antes e o fim da página aparece');
+      const [largura, altura] = png(arquivo);
+      confere(largura === LARGURA && altura === maior.altura && altura >= ALTURA + antes.sobra && altura <= ALTURA + antes.sobra + 12, 'a imagem tem a largura da janela e a altura da página inteira', { largura, altura, sobra: antes.sobra, medidas });
+      igual(await page.evaluate(() => { const rol = document.querySelector('#t-longa-tabela .dx-tabela-rol'); return [innerWidth, innerHeight, rol.getAttribute('style'), getComputedStyle(rol).maxHeight, '__dxFoto' in window]; }), [LARGURA, ALTURA, null, ALTURA * 0.7 + 'px', false], 'depois da foto a janela e o estilo da tabela voltam ao que eram');
+      // { janela: true }: só o que está na janela, no tamanho de agora
+      const vezes = medidas.length;
+      const soJanela = await fotografar(page, path.join(SAIDA, 'foto-pagina-comprida-janela.png'), { janela: true });
+      imagens.push(soJanela);
+      igual([png(soJanela), (await page.evaluate(() => window.__medidas)).length], [[LARGURA, ALTURA], vezes], '{ janela: true }: a imagem é só a janela, sem esticar');
+    }, { perfil: 'diretor', largura: 1200, altura: 600, hash: '#t-longa' });
 
     // ───── imagens para conferência ─────
     await secao('imagens', async (s) => {

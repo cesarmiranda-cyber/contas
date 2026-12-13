@@ -23,7 +23,7 @@ const PDF = PDF_BYTES.toString('base64');
 const DOCX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('peça em Word')]).toString('base64');
 const DIRETOR = 901, COORD_TEC = 902, COORD_ADM = 903, FINANCEIRO = 904, BEATRIZ = 905, COMERCIAL = 906, RENATA = 907;
 const F = { dilig: 'Diligências da parceira', chamados: 'Chamados', faturas: 'Faturas', despesas: 'Despesas' };
-const TABELAS = ['auditoria', 'eventos', 'consultas', 'consulta_msgs', 'followups', 'anexos', 'ia_conversas', 'ia_mensagens', 'prazos'];
+const TABELAS = ['auditoria', 'eventos', 'consultas', 'consulta_msgs', 'followups', 'anexos', 'ia_conversas', 'ia_mensagens', 'prazos', 'avisos'];
 const dataUf = (dia) => `${dia}T03:00:00+03:00`;   // como o Bitrix24 devolve um campo de data
 
 const voltas = async (n) => { for (let i = 0; i < n; i++) await new Promise((ok) => setImmediate(ok)); };
@@ -59,7 +59,12 @@ async function cena(t) {
         app.post('/api/ops/chamar', { livre: true, corpoMax: 2000000 }, async (ctx) => {
           const { grupo, operacao, args } = ctx.corpo;
           pedidos.n++;
-          const r = await O[grupo][operacao](ganchos.length ? comGanchos(ctx) : ctx, ...args);
+          // A opção { caso: d } de followups.criar e de D.ia, como o módulo a monta: { $conferido: { id, modulo } } vira o negócio
+          // lido aqui com D.casoPorId; { $negocio: id, funil } vira o negócio lido direto, sem conferir nada — é como o teste prova que
+          // a operação confere o dono ela mesma.
+          const lidos = await Promise.all(args.map(async (x) => (x && x.$conferido ? { caso: (await Casos.casoPorId(ctx, x.$conferido.id, { modulo: x.$conferido.modulo })).d }
+            : x && x.$negocio ? { caso: await ctx.bx.negocio(x.$negocio, x.funil || ['Indicações', 'Trabalhista']) } : x)));
+          const r = await O[grupo][operacao](ganchos.length ? comGanchos(ctx) : ctx, ...lidos);
           if (r && Buffer.isBuffer(r.bytes)) return { r: { nome: r.nome, base64: r.bytes.toString('base64') } };
           return { r: r === undefined ? null : r };
         });
@@ -143,8 +148,8 @@ async function comoOPortalLe(c, negocioId) {
     : t.startsWith(Portal.MARCA_PARCEIRA) ? [['parceira', t.slice(Portal.MARCA_PARCEIRA.length).split('\n').slice(1).join('\n').trim()]] : []));
 }
 
-test('o módulo exporta os nove grupos do contrato', () => {
-  assert.deepEqual(Object.keys(O).sort(), ['anexos', 'chamados', 'consultas', 'despesas', 'diligencias', 'faturas', 'followups', 'ia', 'revisao']);
+test('o módulo exporta os dez grupos do contrato', () => {
+  assert.deepEqual(Object.keys(O).sort(), ['anexos', 'avisos', 'chamados', 'consultas', 'despesas', 'diligencias', 'faturas', 'followups', 'ia', 'revisao']);
   const funcoes = (grupo) => Object.keys(O[grupo]).sort();
   assert.deepEqual(funcoes('diligencias'), ['arquivo', 'cancelar', 'comentar', 'criar', 'decidir', 'listar', 'obter', 'prorrogar']);
   assert.deepEqual(funcoes('chamados'), ['cancelar', 'listar', 'obter', 'resolver', 'responder']);
@@ -155,6 +160,7 @@ test('o módulo exporta os nove grupos do contrato', () => {
   assert.deepEqual(funcoes('despesas'), ['agendar', 'cancelar', 'criar', 'pagar', 'sincronizarEtapas']);
   assert.deepEqual(funcoes('ia'), ['assumir', 'conversa', 'devolver', 'listar', 'responder']);
   assert.deepEqual(funcoes('anexos'), ['baixar']);
+  assert.deepEqual(funcoes('avisos'), ['criar', 'encerrar', 'listar']);
 });
 
 // ================= Diligências =================
@@ -807,6 +813,51 @@ test('consulta: recusas por perfil, dono e entrada não gravam nada', async (t) 
   assert.deepEqual(await c.ok(DIRETOR, 'consultas.listar', { status: [] }), []);
 });
 
+test('consulta: listar filtra por prazo, caso e autor no banco; com "próprios", o autor é sempre quem pede', async (t) => {
+  const c = await cena(t), caso = c.novoCaso(), outroCaso = c.novoCaso();
+  const prazo = c.novoPrazo(caso), outroPrazo = c.novoPrazo(caso, { tipo: 'Réplica' }), prazoNoOutro = c.novoPrazo(outroCaso);
+  const daRenata = c.novoCaso({ advogado: RENATA }), prazoDaRenata = c.novoPrazo(daRenata, { advogado_id: String(RENATA), advogado_nome: 'Dra. Renata Moura' });
+  const texto = 'Qual a melhor estratégia para este ponto?';
+  const q1 = await c.ok(BEATRIZ, 'consultas.abrir', { prazoId: prazo, assunto: 'Consulta do prazo um', texto });
+  const q2 = await c.ok(BEATRIZ, 'consultas.abrir', { prazoId: outroPrazo, assunto: 'Consulta do prazo dois', texto });
+  const q3 = await c.ok(BEATRIZ, 'consultas.abrir', { prazoId: prazoNoOutro, assunto: 'Consulta do outro caso', texto });
+  const q4 = await c.ok(RENATA, 'consultas.abrir', { prazoId: prazoDaRenata, assunto: 'Consulta da Renata', texto });
+  const q5 = await c.ok(COORD_TEC, 'consultas.abrir', { casoId: caso.id, assunto: 'Consulta do supervisor no caso', texto });
+  const ids = async (usuario, f) => (await c.ok(usuario, 'consultas.listar', f)).map((x) => x.id);
+
+  assert.deepEqual(await ids(DIRETOR, {}), [q5, q4, q3, q2, q1]);
+  assert.deepEqual(await ids(DIRETOR, { prazoId: prazo }), [q1]);
+  assert.deepEqual(await ids(DIRETOR, { prazoId: String(outroPrazo) }), [q2]);
+  assert.deepEqual(await ids(DIRETOR, { casoId: caso.id }), [q5, q2, q1]);
+  assert.deepEqual(await ids(DIRETOR, { autorId: BEATRIZ }), [q3, q2, q1]);
+  assert.deepEqual(await ids(COORD_TEC, { autorId: String(RENATA) }), [q4]);
+  assert.deepEqual(await ids(DIRETOR, { casoId: caso.id, autorId: BEATRIZ }), [q2, q1]);
+  assert.deepEqual(await ids(DIRETOR, { prazoId: 999999 }), []);
+  assert.deepEqual(await ids(DIRETOR, { prazoId: 0, casoId: '', autorId: null }), [q5, q4, q3, q2, q1], '0, vazio e null valem "sem filtro"');
+  assert.deepEqual(await ids(DIRETOR, { casoId: caso.id, status: 'respondida' }), []);
+  await c.ok(COORD_TEC, 'consultas.responder', q2, 'Siga com a tese principal.');
+  assert.deepEqual(await ids(DIRETOR, { casoId: caso.id, status: 'respondida' }), [q2]);
+  assert.deepEqual(await ids(DIRETOR, { casoId: caso.id, status: [] }), []);
+  const [so] = await c.ok(DIRETOR, 'consultas.listar', { prazoId: outroPrazo });
+  assert.deepEqual(so.mensagens.map((m) => m.texto), [texto, 'Siga com a tese principal.'], 'as mensagens são só as da consulta filtrada');
+
+  // "próprios": vale sempre o autor que pede, qualquer que seja o filtro
+  assert.deepEqual(await ids(BEATRIZ, { autorId: RENATA }), [], 'autorId de outra pessoa: nada');
+  assert.deepEqual(await ids(BEATRIZ, { casoId: caso.id }), [q2, q1], 'a consulta do supervisor no caso dela não entra');
+  assert.deepEqual(await ids(BEATRIZ, { prazoId: prazoDaRenata }), []);
+  assert.deepEqual(await ids(BEATRIZ, { autorId: BEATRIZ, prazoId: prazo }), [q1]);
+  assert.deepEqual(await ids(RENATA, { casoId: caso.id }), []);
+  assert.deepEqual(await ids(RENATA, {}), [q4]);
+
+  // id malformado é entrada errada (400); filtro que não é objeto também; nome de filtro desconhecido é engano de quem programa
+  for (const ruim of [{ prazoId: 'abc' }, { casoId: -1 }, { autorId: 'x' }, { prazoId: [prazo] }, { autorId: 905.5 }, { status: 'aberta' }, 'prazo', [prazo], 7]) {
+    await c.recusa(400, DIRETOR, 'consultas.listar', ruim);
+  }
+  t.mock.method(console, 'error', () => {});
+  for (const ruim of [{ prazo: prazo }, { advogadoId: BEATRIZ }, { status: 'aguardando', autor: BEATRIZ }]) await c.recusa(500, BEATRIZ, 'consultas.listar', ruim);
+  for (const perfil of [COORD_ADM, FINANCEIRO, COMERCIAL]) await c.recusa(403, perfil, 'consultas.listar', { prazoId: prazo });
+});
+
 // ================= Revisão da peça =================
 test('revisão: o advogado envia a peça, o supervisor pede ajuste, ele reenvia e o supervisor valida', async (t) => {
   const c = await cena(t), caso = c.novoCaso(), prazo = c.novoPrazo(caso);
@@ -1043,11 +1094,17 @@ test('fatura: criar é recusado por perfil e por entrada — e nada é gravado',
   const parcela = { casoId: caso.id, tipo: 'Parcela de acordo', titulo: 'Acordo · parcela 1/3', valor: 900, vence: '2026-12-21', parcela: '1/3', honorarios: 270 };
   for (const perfil of [COORD_TEC, COORD_ADM, BEATRIZ, COMERCIAL]) assert.equal(await c.recusa(403, perfil, 'faturas.criar', pacote), 'Seu perfil não tem acesso a esta função.');
   const ruins = [
-    { tipo: 'Mensalidade' }, { tipo: 7 }, { titulo: 'ab' }, { titulo: 'x'.repeat(201) }, { valor: 0 }, { valor: -10 }, { valor: 'abc' }, { valor: '1.234,56' }, { valor: null }, { valor: 1e10 }, { valor: 0.001 },
+    { tipo: 'Mensalidade' }, { tipo: 7 }, { titulo: 'ab' }, { titulo: 'x'.repeat(201) }, { valor: 0 }, { valor: -10 }, { valor: 'abc' }, { valor: '1.234,567' }, { valor: '1,234.56' }, { valor: '12.3456' }, { valor: 'R$ -5' }, { valor: '0,00' }, { valor: null }, { valor: 1e10 }, { valor: '1.000.000.000,01' }, { valor: 0.001 },
     { vence: undefined }, { vence: '2026-02-30' }, { vence: '21/12/2026' }, { competencia: undefined }, { competencia: '2026-13' }, { competencia: '12/2026' },
     { empresaId: undefined }, { empresaId: 'abc' }, { empresaId: 424242 }, { casoId: caso.id }, { honorarios: 100 }, { parcela: 'segunda' },
   ];
   for (const ruim of ruins) await c.recusa(400, FINANCEIRO, 'faturas.criar', { ...pacote, ...ruim });
+  assert.equal(await c.recusa(400, FINANCEIRO, 'faturas.criar', { ...pacote, valor: '1.234,567' }), 'Valor: valor inválido.');
+  // como se digita em reais vale (D.reais): ponto de milhar, vírgula decimal, "R$" na frente
+  for (const [digitado, gravado] of [['3.000,00', '3000.00'], ['R$ 1.250,5', '1250.50'], ['4500.5', '4500.50'], ['  980 ', '980.00']]) {
+    const id = await c.ok(FINANCEIRO, 'faturas.criar', { ...pacote, valor: digitado });
+    assert.equal(c.bruto(id).OPPORTUNITY, gravado, digitado);
+  }
   for (const ruim of [{ casoId: undefined }, { parcela: undefined }, { parcela: '7/6' }, { parcela: '0/6' }, { parcela: 2 }, { honorarios: 901 }, { honorarios: -1 }, { honorarios: 'muito' }]) await c.recusa(400, FINANCEIRO, 'faturas.criar', { ...parcela, ...ruim });
   await c.recusa(404, FINANCEIRO, 'faturas.criar', { ...parcela, casoId: 999999 });
   await c.recusa(400, FINANCEIRO, 'faturas.criar', { tipo: 'Orçamento', titulo: 'Orçamento solto', valor: 100, vence: '2026-12-21' });
@@ -1131,6 +1188,61 @@ test('fatura: parcela de acordo recebida aguarda o repasse; repassar guarda o co
   // honorários que consomem a parcela inteira: não há repasse, a parcela vai direto para "Paga"
   const semRepasse = await c.ok(FINANCEIRO, 'faturas.criar', { casoId: caso.id, tipo: 'Parcela de acordo', titulo: 'Parcela só de honorários', valor: 500, vence: '2026-12-05', parcela: '2/4', honorarios: 500 });
   assert.equal(await c.ok(FINANCEIRO, 'faturas.receber', semRepasse), 'Paga');
+});
+
+test('anexos.baixar com { modulo: "acordos" }: o comprovante do repasse pela conferência dos acordos — parcela de acordo de caso que a pessoa vê', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const c = await cena(t);
+  const meu = c.novoCaso({ funil: 'Trabalhista', etapa: 'Protocolada · processo ativo', empresa: null, comercial: COMERCIAL });
+  const daRenata = c.novoCaso({ funil: 'Trabalhista', etapa: 'Protocolada · processo ativo', empresa: null, advogado: RENATA });
+  const comprovante = { nome: 'pix repasse.pdf', base64: PDF };
+  async function parcelaRepassada(caso, n) {
+    const id = await c.ok(FINANCEIRO, 'faturas.criar', { casoId: caso.id, tipo: 'Parcela de acordo', titulo: `Acordo · parcela ${n}/4`, valor: 2000, vence: '2026-12-05', parcela: `${n}/4`, honorarios: 600 });
+    await c.ok(FINANCEIRO, 'faturas.receber', id, { pagoEm: '2026-12-08' });
+    await c.ok(FINANCEIRO, 'faturas.repassar', id, { repasseEm: '2026-12-09', comprovante });
+    return id;
+  }
+  const minha = await parcelaRepassada(meu, 1), dela = await parcelaRepassada(daRenata, 2);
+  const arquivo = (id) => ({ nome: `Repasse - fatura ${id} - pix repasse.pdf`, base64: PDF });
+  const pelosAcordos = { modulo: 'acordos' };
+
+  // sem a opção (ou com o módulo do próprio comprovante), nada muda: quem não lê faturas não baixa
+  for (const perfil of [COORD_TEC, BEATRIZ, COMERCIAL]) {
+    await c.recusa(403, perfil, 'anexos.baixar', 'comprovante_repasse', minha);
+    await c.recusa(403, perfil, 'anexos.baixar', 'comprovante_repasse', minha, { modulo: 'faturas' });
+  }
+  assert.deepEqual(await c.ok(FINANCEIRO, 'anexos.baixar', 'comprovante_repasse', minha, { modulo: 'faturas' }), arquivo(minha));
+  // pelos acordos: quem vê os acordos inteiros baixa qualquer parcela; advogada e comercial, só as dos casos deles
+  for (const perfil of [DIRETOR, COORD_TEC, COORD_ADM, FINANCEIRO]) for (const id of [minha, dela]) assert.deepEqual(await c.ok(perfil, 'anexos.baixar', 'comprovante_repasse', id, pelosAcordos), arquivo(id));
+  assert.deepEqual(await c.ok(BEATRIZ, 'anexos.baixar', 'comprovante_repasse', minha, pelosAcordos), arquivo(minha));
+  assert.deepEqual(await c.ok(COMERCIAL, 'anexos.baixar', 'comprovante_repasse', minha, pelosAcordos), arquivo(minha));
+  assert.deepEqual(await c.ok(RENATA, 'anexos.baixar', 'comprovante_repasse', dela, pelosAcordos), arquivo(dela));
+  await c.recusa(404, BEATRIZ, 'anexos.baixar', 'comprovante_repasse', dela, pelosAcordos);
+  await c.recusa(404, RENATA, 'anexos.baixar', 'comprovante_repasse', minha, pelosAcordos);
+  await c.recusa(404, COMERCIAL, 'anexos.baixar', 'comprovante_repasse', dela, pelosAcordos);
+
+  // o comprovante tem de ser de parcela de acordo com caso: fatura de outro tipo, parcela sem caso, caso que saiu do Bitrix24 → 404
+  const { arquivo_id: arquivoId } = c.linhas('anexos', 'negocio_id = ?', minha)[0];
+  const anexo = (negocio) => c.db.ins('anexos', { tipo: 'comprovante_repasse', negocio_id: negocio, arquivo_id: arquivoId, nome: 'comprovante.pdf', tamanho: PDF_BYTES.length, criado_em: AGORA, criado_por: 'teste' });
+  const pacote = await c.ok(FINANCEIRO, 'faturas.criar', { empresaId: c.RM, tipo: 'Pacote mensal', titulo: 'Pacote mensal · dezembro', valor: 4500, vence: '2026-12-21', competencia: '2026-12' });
+  const semCaso = c.f.novo('Faturas', 'Paga', { TITLE: 'Parcela sem caso', FATTIPO: 'Parcela de acordo', OPPORTUNITY: 100 });
+  const sumido = c.novoCaso({ funil: 'Trabalhista', etapa: 'Protocolada · processo ativo', empresa: null });
+  const doSumido = await parcelaRepassada(sumido, 3);
+  for (const id of [pacote, semCaso]) anexo(id);
+  c.f.negocios.delete(sumido.id);
+  for (const id of [pacote, semCaso, doSumido]) assert.equal((await c.ok(FINANCEIRO, 'anexos.baixar', 'comprovante_repasse', id)).base64, PDF, 'pela regra de faturas, o arquivo existe');
+  for (const id of [pacote, semCaso, doSumido, 999999, 'abc', 0]) assert.equal(await c.recusa(404, DIRETOR, 'anexos.baixar', 'comprovante_repasse', id, pelosAcordos), 'Registro não encontrado.');
+  // Bitrix24 fora do ar na leitura da parcela: 502, nada baixado
+  c.f.falhar('crm.deal.get');
+  await c.recusa(502, DIRETOR, 'anexos.baixar', 'comprovante_repasse', minha, pelosAcordos);
+  assert.deepEqual(await c.ok(DIRETOR, 'anexos.baixar', 'comprovante_repasse', minha, pelosAcordos), arquivo(minha));
+
+  // módulo que não mostra este comprovante, ou opção com outra forma: engano de quem programa
+  for (const [tipo, op] of [['comprovante_repasse', { modulo: 'dre' }], ['comprovante_repasse', { modulo: 'prazos' }], ['comprovante_despesa', pelosAcordos], ['comprovante_repasse', { modulo: 'acordos', caso: 1 }],
+    ['comprovante_repasse', 'acordos'], ['comprovante_repasse', [pelosAcordos]], ['comprovante_repasse', { modulo: 'constructor' }]]) {
+    await c.recusa(500, DIRETOR, 'anexos.baixar', tipo, minha, op);
+  }
+  await c.recusa(400, DIRETOR, 'anexos.baixar', 'comprovante_qualquer', minha, pelosAcordos);
 });
 
 test('fatura: cancelar exige motivo e só vale em aberto; o motivo fica no histórico do caso ou na linha do tempo da fatura', async (t) => {
@@ -1313,8 +1425,9 @@ test('despesa: pagar sem comprovante, nascer atrasada, cancelar e as recusas de 
     await c.recusa(403, perfil, 'despesas.pagar', atrasada, {});
     await c.recusa(403, perfil, 'despesas.sincronizarEtapas');
   }
-  const ruins = [{ titulo: 'ab' }, { valor: 0 }, { valor: '12,50' }, { vence: 'amanhã' }, { categoria: 'Diversos' }, { categoria: undefined }, { recorrencia: 'Semanal' }, { favorecido: 'x'.repeat(161) }, { competencia: '2026-00' }, { origem: 'x'.repeat(121) }];
+  const ruins = [{ titulo: 'ab' }, { valor: 0 }, { valor: '12,505' }, { valor: '1.2,50' }, { valor: '-12,50' }, { vence: 'amanhã' }, { categoria: 'Diversos' }, { categoria: undefined }, { recorrencia: 'Semanal' }, { favorecido: 'x'.repeat(161) }, { competencia: '2026-00' }, { origem: 'x'.repeat(121) }];
   for (const ruim of ruins) await c.recusa(400, FINANCEIRO, 'despesas.criar', { ...dados, ...ruim });
+  assert.equal(c.bruto(await c.ok(FINANCEIRO, 'despesas.criar', { ...dados, valor: 'R$ 3.200,75' })).OPPORTUNITY, '3200.75', 'valor como se digita em reais');
   c.f.falhar('crm.deal.add');
   await c.recusa(502, FINANCEIRO, 'despesas.criar', dados);
 
@@ -1531,6 +1644,75 @@ test('IA: follow-up só abre a conversa da IA Fernanda, e o advogado não chega 
   assert.deepEqual(c.linhas('followups', 'caso_id = ?', lead.id).map((l) => l.responsavel_id), [String(RENATA), String(RENATA)]);
 });
 
+test('IA e follow-up com o caso conferido pelo módulo ({ caso: d }): a dona do caso, sem prazo nem follow-up, vê, assume e responde', async (t) => {
+  const c = await cena(t);
+  const pasta = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, comercial: COMERCIAL, cliente: 'Tatiane Rocha' });
+  const outraPasta = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, cliente: 'Joana Prates' });
+  const daRenata = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, advogado: RENATA, cliente: 'Paula Dias' });
+  const conversa = conversaDeIa(c, { caso_id: pasta.id, ia: 'fernanda', cliente: 'Tatiane Rocha', estado: 'aguarda_humano', aguarda_desde: '2026-12-10T14:01:00.000Z' });
+  const outra = conversaDeIa(c, { caso_id: outraPasta.id, ia: 'fernanda', cliente: 'Joana Prates' });
+  const dela = conversaDeIa(c, { caso_id: daRenata.id, ia: 'fernanda', cliente: 'Paula Dias' });
+  const conferido = (caso) => ({ $conferido: { id: caso.id, modulo: 'leads' } });
+  const lido = (caso) => ({ $negocio: caso.id });                           // lido sem conferir nada: a operação confere
+  const ids = async (usuario, f, op) => (await c.ok(usuario, 'ia.listar', f, op)).map((x) => x.id);
+
+  // sem a opção, a regra de sempre: nada no banco liga a pasta à advogada
+  assert.deepEqual(await ids(BEATRIZ, { ia: 'fernanda', casoId: pasta.id }), []);
+  for (const op of ['conversa', 'assumir']) await c.recusa(404, BEATRIZ, `ia.${op}`, conversa);
+
+  // com o caso conferido: a conversa do caso é dela
+  assert.deepEqual(await ids(BEATRIZ, { ia: 'fernanda', casoId: pasta.id }, conferido(pasta)), [conversa]);
+  assert.deepEqual(await ids(BEATRIZ, {}, conferido(pasta)), [conversa], 'só a do caso conferido, não as outras pastas dela');
+  const lida = await c.ok(BEATRIZ, 'ia.conversa', conversa, conferido(pasta));
+  assert.deepEqual([lida.id, lida.estado, lida.mensagens.length], [conversa, 'aguarda_humano', 2]);
+  assert.equal(await c.ok(BEATRIZ, 'ia.assumir', conversa, conferido(pasta)), 'humano');
+  const resposta = await c.ok(BEATRIZ, 'ia.responder', conversa, 'Tatiane, aqui é a Dra. Beatriz. Recebi a sua pasta.', conferido(pasta));
+  assert.deepEqual(c.linhas('ia_mensagens', 'id = ?', resposta).map((m) => [m.conversa_id, m.de, m.texto]), [[conversa, 'humano', 'Tatiane, aqui é a Dra. Beatriz. Recebi a sua pasta.']]);
+  assert.equal(await c.ok(BEATRIZ, 'ia.devolver', conversa, conferido(pasta)), 'ativa');
+  assert.deepEqual(['ia.assumir', 'ia.responder', 'ia.devolver'].map((acao) => c.auditoria(acao).map((l) => [l.alvo, l.quem_id])), [[[`ia:${conversa}`, String(BEATRIZ)]], [[`ia:${conversa}`, String(BEATRIZ)]], [[`ia:${conversa}`, String(BEATRIZ)]]]);
+  await c.recusa(404, BEATRIZ, 'ia.conversa', conversa);                       // devolvida, sem a opção volta a não ser dela
+  // a comercial dona do lead (UF_CRM_DX_COMERCIAL) também
+  assert.deepEqual(await ids(COMERCIAL, { casoId: pasta.id }), []);
+  assert.deepEqual(await ids(COMERCIAL, { casoId: pasta.id }, conferido(pasta)), [conversa]);
+
+  // negócio de outro caso, ou de outro dono: a regra de sempre
+  for (const op of ['conversa', 'assumir', 'devolver']) {
+    await c.recusa(404, BEATRIZ, `ia.${op}`, outra, conferido(pasta));
+    await c.recusa(404, BEATRIZ, `ia.${op}`, dela, lido(daRenata));
+    await c.recusa(404, RENATA, `ia.${op}`, conversa, lido(pasta));
+  }
+  await c.recusa(404, BEATRIZ, 'ia.responder', outra, 'Resposta na conversa de outra pasta.', conferido(pasta));
+  assert.deepEqual(await ids(BEATRIZ, { casoId: outraPasta.id }, conferido(pasta)), []);
+  assert.deepEqual(await ids(RENATA, { casoId: pasta.id }, lido(pasta)), []);
+  assert.deepEqual(await ids(COMERCIAL, { casoId: daRenata.id }, conferido(daRenata)), [], 'lead sem a comercial: não é dela');
+  // quem vê todas continua vendo todas; quem não entra nas conversas continua sem entrar
+  assert.deepEqual(await ids(COORD_ADM, {}, lido(pasta)), [dela, outra, conversa].sort((a, b) => b - a));
+  await c.recusa(403, FINANCEIRO, 'ia.conversa', conversa, lido(pasta));
+
+  // follow-up: a dona do caso agenda nele, mesmo sem nada no banco que o ligue a ela
+  const dados = { casoId: pasta.id, quando: HOJE, oque: 'Ligar para a cliente' };
+  assert.match(await c.recusa(404, BEATRIZ, 'followups.criar', dados), /Caso não encontrado/);
+  assert.match(await c.recusa(404, BEATRIZ, 'followups.criar', { ...dados, casoId: outraPasta.id }, conferido(pasta)), /Caso não encontrado/);
+  assert.match(await c.recusa(404, RENATA, 'followups.criar', dados, lido(pasta)), /Caso não encontrado/);
+  const id = await c.ok(BEATRIZ, 'followups.criar', dados, conferido(pasta));
+  assert.deepEqual(c.linhas('followups', 'id = ?', id).map((l) => [l.caso_id, l.responsavel_id, l.cliente]), [[pasta.id, String(BEATRIZ), 'Tatiane Rocha']]);
+  assert.deepEqual(c.linhas('eventos', 'caso_id = ? AND titulo = ?', pasta.id, 'Follow-up agendado').map((e) => e.quem_id), [String(BEATRIZ)]);
+  assert.equal(c.auditoria('followups.criar').at(-1).alvo, `followup:${id}`);
+
+  // opção com outra forma é engano de quem programa
+  t.mock.method(console, 'error', () => {});
+  for (const ruim of ['caso', [pasta.id], { casoId: pasta.id }, { caso: {}, outra: 1 }]) {
+    await c.recusa(500, BEATRIZ, 'ia.listar', {}, ruim);
+    await c.recusa(500, BEATRIZ, 'ia.conversa', conversa, ruim);
+    await c.recusa(500, BEATRIZ, 'followups.criar', { ...dados, oque: 'Outro contato' }, ruim);
+  }
+  // e o caso que não é caso (outro funil) não vale
+  const chamado = c.f.novo('Chamados', 'Aberto', { TITLE: 'Chamado', ADVOGADO: String(BEATRIZ) });
+  c.db.upd('ia_conversas', outra, { caso_id: chamado });
+  await c.recusa(404, BEATRIZ, 'ia.conversa', outra, { $negocio: chamado, funil: 'Chamados' });
+  assert.deepEqual(await ids(BEATRIZ, { casoId: chamado }, { $negocio: chamado, funil: 'Chamados' }), []);
+});
+
 // ================= Dois pedidos para o mesmo registro =================
 test('dois pedidos quase juntos para o mesmo registro: o segundo espera, relê e é recusado (409) — nada sai em dobro', async (t) => {
   const c = await cena(t), caso = c.novoCaso(), prazo = c.novoPrazo(caso), comprovante = { nome: 'comprovante.pdf', base64: PDF };
@@ -1677,6 +1859,87 @@ test('revisão: o prazo muda de mãos, é encerrado ou perde o caso durante o en
   assert.equal(await c.ok(BEATRIZ, 'revisao.enviar', certo, envio), 'enviada');
   assert.deepEqual(c.linhas('eventos').map((e) => [e.titulo, e.texto]), [['Peça enviada para revisão do supervisor', 'peca.pdf — Atenção ao pedido de tutela.']]);
   assert.deepEqual(c.linhas('auditoria').map((l) => l.acao), ['revisao.enviar']);
+});
+
+// ================= Avisos de prioridade =================
+test('avisos: criar para a equipe ou para um colaborador ativo, listar os ativos (da equipe e dele) e encerrar — com auditoria', async (t) => {
+  const c = await cena(t);
+  const equipe = await c.ok(COORD_TEC, 'avisos.criar', { alvo: 'equipe', texto: 'Sistema do TJRS fora do ar até as 14h.' });
+  const paraBeatriz = await c.ok(FINANCEIRO, 'avisos.criar', { alvo: BEATRIZ, texto: 'Parcela 2/4 do acordo do Marcos em atraso há 5 dias.' });
+  const paraRenata = await c.ok(DIRETOR, 'avisos.criar', { alvo: String(RENATA), texto: '  Reunião com a parceira amanhã às 10h.\nLeve o relatório.  ' });
+  assert.deepEqual([equipe, paraBeatriz, paraRenata].map((id) => ({ ...c.linhas('avisos', 'id = ?', id)[0] })), [
+    { id: equipe, autor_id: String(COORD_TEC), autor_nome: 'Carlos Mendes', alvo: 'equipe', texto: 'Sistema do TJRS fora do ar até as 14h.', ativo: 1, criado_em: AGORA },
+    { id: paraBeatriz, autor_id: String(FINANCEIRO), autor_nome: 'Setor financeiro', alvo: String(BEATRIZ), texto: 'Parcela 2/4 do acordo do Marcos em atraso há 5 dias.', ativo: 1, criado_em: AGORA },
+    { id: paraRenata, autor_id: String(DIRETOR), autor_nome: 'Diretoria', alvo: String(RENATA), texto: 'Reunião com a parceira amanhã às 10h.\nLeve o relatório.', ativo: 1, criado_em: AGORA },
+  ]);
+  assert.deepEqual(c.auditoria('avisos.criar').map((l) => [l.alvo, l.quem_id, l.detalhe]), [
+    [`aviso:${equipe}`, String(COORD_TEC), { alvo: 'equipe', texto: 'Sistema do TJRS fora do ar até as 14h.' }],
+    [`aviso:${paraBeatriz}`, String(FINANCEIRO), { alvo: String(BEATRIZ), texto: 'Parcela 2/4 do acordo do Marcos em atraso há 5 dias.' }],
+    [`aviso:${paraRenata}`, String(DIRETOR), { alvo: String(RENATA), texto: 'Reunião com a parceira amanhã às 10h.\nLeve o relatório.' }],
+  ]);
+
+  // listar: os ativos, do mais novo para o mais antigo; com alvo, os da equipe e os dele; sem alvo, todos
+  const ids = async (f) => (await c.ok(DIRETOR, 'avisos.listar', f)).map((a) => a.id);
+  assert.deepEqual(await ids({ alvo: BEATRIZ }), [paraBeatriz, equipe]);
+  assert.deepEqual(await ids({ alvo: String(RENATA) }), [paraRenata, equipe]);
+  assert.deepEqual(await ids({ alvo: 'equipe' }), [equipe]);
+  assert.deepEqual(await ids({ alvo: COMERCIAL }), [equipe]);
+  assert.deepEqual(await ids({}), [paraRenata, paraBeatriz, equipe]);
+  assert.deepEqual(await ids(), [paraRenata, paraBeatriz, equipe]);
+  assert.deepEqual(await ids({ max: 2 }), [paraRenata, paraBeatriz]);
+  const [lido] = await c.ok(BEATRIZ, 'avisos.listar', { alvo: BEATRIZ, max: 1 });
+  assert.deepEqual({ ...lido }, { id: paraBeatriz, autor_id: String(FINANCEIRO), autor_nome: 'Setor financeiro', alvo: String(BEATRIZ), texto: 'Parcela 2/4 do acordo do Marcos em atraso há 5 dias.', ativo: 1, criado_em: AGORA, alvo_nome: 'Dra. Beatriz Lopes' });
+  assert.equal((await c.ok(DIRETOR, 'avisos.listar', { alvo: 'equipe' }))[0].alvo_nome, '', 'para a equipe, sem nome');
+
+  // encerrar: some da lista; de novo é 409; o que não existe é 404
+  assert.equal(await c.ok(COORD_ADM, 'avisos.encerrar', paraBeatriz), 'encerrado');
+  assert.equal(c.linhas('avisos', 'id = ?', paraBeatriz)[0].ativo, 0);
+  assert.deepEqual(c.auditoria('avisos.encerrar').map((l) => [l.alvo, l.quem_id, l.detalhe]), [[`aviso:${paraBeatriz}`, String(COORD_ADM), null]]);
+  assert.deepEqual(await ids({ alvo: BEATRIZ }), [equipe]);
+  assert.equal(await c.recusa(409, COORD_ADM, 'avisos.encerrar', paraBeatriz), 'Este aviso já foi encerrado.');
+  for (const ruim of [999999, 'abc', 0, -1, null, [equipe]]) assert.equal(await c.recusa(404, COORD_ADM, 'avisos.encerrar', ruim), 'Aviso não encontrado.');
+  assert.equal(await c.ok(COORD_ADM, 'avisos.encerrar', String(equipe)), 'encerrado');
+  assert.deepEqual(await ids({}), [paraRenata]);
+});
+
+test('avisos: entrada inválida é 400 e não grava nada; o texto passa pelo leitor do domínio; cabem no tx de quem chama', async (t) => {
+  const c = await cena(t);
+  c.db.run("INSERT INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES ('950', 'Dra. Helena Prado', 'advogado', 0, ?, 'teste')", AGORA);
+  const PARA = 'Para: escolha a equipe ou um colaborador ativo.';
+  const bom = { alvo: 'equipe', texto: 'Plantão de sábado com a Dra. Renata.' };
+  for (const alvo of [undefined, null, '', 'todos', 'Equipe', 'abc', -1, 0, 905.5, [BEATRIZ], { id: BEATRIZ }, 999999, 950]) {
+    assert.equal(await c.recusa(400, DIRETOR, 'avisos.criar', { ...bom, alvo }), PARA, JSON.stringify(alvo));
+  }
+  for (const [texto, erro] of [[undefined, 'Aviso: preencha.'], ['', 'Aviso: preencha.'], ['   \n ', 'Aviso: preencha.'], ['​⁦⁩‮ㅤ⠀', 'Aviso: preencha.'],
+    ['x'.repeat(501), 'Aviso: no máximo 500 caracteres.'], [7, 'Aviso: texto inválido.'], [['aviso'], 'Aviso: texto inválido.']]) {
+    assert.equal(await c.recusa(400, DIRETOR, 'avisos.criar', { ...bom, texto }), erro, JSON.stringify(texto));
+  }
+  for (const ruim of [undefined, 'equipe', [bom]]) await c.recusa(400, DIRETOR, 'avisos.criar', ruim);
+  for (const ruim of [{ alvo: 'todos' }, { alvo: -1 }, 'equipe', [1]]) await c.recusa(400, DIRETOR, 'avisos.listar', ruim);
+  t.mock.method(console, 'error', () => {});
+  for (const ruim of [{ para: 'equipe' }, { alvo: 'equipe', ativos: true }, { max: 0 }, { max: 1001 }, { max: 'muitos' }]) await c.recusa(500, DIRETOR, 'avisos.listar', ruim);
+
+  // no limite, passa; marca de direção e caractere de controle saem do texto
+  assert.ok(await c.ok(DIRETOR, 'avisos.criar', { alvo: BEATRIZ, texto: 'x'.repeat(500) }));
+  const id = await c.ok(DIRETOR, 'avisos.criar', { alvo: 'equipe', texto: 'Prazo ‮urgente‬ no ⁦TJRS⁩\u0007.' });
+  assert.equal(c.linhas('avisos', 'id = ?', id)[0].texto, 'Prazo urgente no TJRS.');
+
+  // síncronos: dentro do tx de quem chama, o aviso entra ou sai junto com o resto
+  const ctx = { u: { id: String(COORD_ADM), nome: 'Patrícia Rocha', perfil: 'coord_adm' }, db: c.db, agora: () => AGORA,
+    auditar: (acao, alvo, detalhe) => c.db.ins('auditoria', { quando: AGORA, quem_id: String(COORD_ADM), quem_nome: 'Patrícia Rocha', acao, alvo, detalhe: JSON.stringify(detalhe) }) };
+  const antes = c.linhas('avisos').length;
+  assert.throws(() => c.db.tx(() => { O.avisos.criar(ctx, { alvo: RENATA, texto: 'Aviso que não fica.' }); throw new Error('falhou depois do aviso'); }), /falhou depois do aviso/);
+  assert.equal(c.linhas('avisos').length, antes, 'desfeito com o tx de quem chamou');
+  assert.equal(c.auditoria('avisos.criar').filter((l) => l.detalhe.texto === 'Aviso que não fica.').length, 0);
+  const [novo, encerrado] = c.db.tx(() => {
+    const n = O.avisos.criar(ctx, { alvo: RENATA, texto: 'Parcela em atraso: avalie a execução do acordo.' });
+    assert.equal(typeof n, 'number', 'devolve o id, não uma promessa');
+    ctx.auditar('acordos.avisarAdvogada', 'fatura:1', { aviso: n });
+    return [n, O.avisos.encerrar(ctx, id)];
+  });
+  assert.equal(encerrado, 'encerrado');
+  assert.deepEqual((await c.ok(RENATA, 'avisos.listar', { alvo: RENATA })).map((a) => a.id), [novo]);
+  assert.deepEqual(c.auditoria('acordos.avisarAdvogada').map((l) => l.detalhe), [{ aviso: novo }]);
 });
 
 // ================= Mensagem em branco não sai =================

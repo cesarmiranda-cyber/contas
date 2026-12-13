@@ -100,13 +100,13 @@ function cnj(v, nome = 'Número do processo') {
 // ---------- texto digitado ----------
 // O que se lê de um texto: letras, números, pontuação e símbolos, com os espaços entre eles. Caractere invisível (largura zero,
 // marca de direção, controle, espaço exótico, acento solto) sai da conta, e também as letras e símbolos que não desenham nada.
-const EM_BRANCO = /[ᅟᅠ⠀ㅤﾠ￼\u{1D159}]/gu;
+const EM_BRANCO = /[\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{1D159}]/gu;
 const NAO_SE_LE = /[^\p{L}\p{N}\p{P}\p{S} \n\t]/gu;
 const oQueSeLe = (t) => String(t ?? '').normalize('NFC').replace(EM_BRANCO, '').replace(NAO_SE_LE, '').trim();
 // Marcas que mudam a ordem em que o texto aparece (incorporação, substituição e isolamento de direção: U+202A a U+202E e
 // U+2066 a U+2069) saem do texto digitado: com elas "fdp.exe" aparece como "exe.pdf", e um trecho pode esconder outro na tela
 // de quem lê — a parceira no Portal, o cliente, o histórico.
-const DIRECAO = /[‪-‮⁦-⁩]/g;
+const DIRECAO = /[\u202A-\u202E\u2066-\u2069]/g;
 const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 // Texto digitado: sem caracteres de controle (quebra de linha e tabulação ficam) e sem as marcas de direção; com `linha`, numa
 // linha só. Passou do máximo é recusa, não corte calado. O mínimo conta o que se lê: texto só com caracteres invisíveis é texto
