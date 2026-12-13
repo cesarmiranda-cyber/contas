@@ -9,7 +9,6 @@ const H = DX.H, ui = DX.ui, fmt = DX.fmt;
 
 DX.css(`
 .acordos-mes { display: inline-flex; align-items: center; gap: 2px; }
-.acordos-mes > b { min-width: 128px; padding: 0 4px; color: var(--nv); font-size: 13.5px; text-align: center; }
 .acordos-sub { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.35; }
 .acordos-fica { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 700; }
 .acordos-texto { margin: 0; line-height: 1.5; }
@@ -22,7 +21,6 @@ DX.css(`
 .acordos-fica > b:first-child { color: var(--nv); }
 .acordos-fica > b:last-child { color: var(--vd); }
 @container tela (max-width: 980px) {
-  .acordos-mes > b { min-width: 0; }
   .acordos-quem, .acordos-nome { white-space: normal; }
 }
 `);
@@ -54,9 +52,9 @@ const pctTxt = (v) => (typeof v === 'number' && Number.isFinite(v) ? fmt.pct(v, 
 const param = (texto, definido) => (definido ? texto : `[${texto}]`);
 const reais = (v) => fmt.dinheiro(v);
 const redondo = (v) => fmt.dinheiro(v, Number.isInteger(v) ? 0 : 2);
-const emReais = (v) => fmt.dinheiro(v).replace(/^R\$\s*/, '');          // valor inicial de campo de dinheiro ("2.100,00")
+const emReais = (v) => fmt.dinheiro(v).replace(/^R\$\s*/, '');          // valor inicial de campo de dinheiro, sem o "R$"
 const nomeDoMes = (mes) => (d && mes.slice(0, 4) === d.hoje.slice(0, 4) ? fmt.mes(mes).replace(/ de \d{4}$/, '') : fmt.mes(mes));
-// "Clínica Vida Ltda." → "Clínica Vida", como a reclamada aparece no calendário da página 20.
+// A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI), como aparece no calendário da página 20.
 const curta = (r) => String(r || '').replace(/[\s,]+(ltda|s\/?a|s\.a\.?|me|epp|eireli)\.?$/i, '').trim();
 const valor = (v) => H`<span class="acordos-valor dx-num">${reais(v)}</span>`;
 const acordoTxt = (a) => (a && a.valor ? `${redondo(a.valor)} · ${a.parcelas === 1 ? 'à vista' : `${a.parcelas}x`}` : '—');

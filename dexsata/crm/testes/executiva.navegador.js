@@ -373,6 +373,7 @@ async function vazio() {
     c.ok((await texto(n, '#executiva-parceiras .executiva-pe')).includes('os números se preenchem quando elas enviarem indicações pelo Portal do Parceiro'), 'vazio: a tabela zerada diz o que vai preenchê-la');
     c.ok((await textos(n, `${PARCEIRAS} td:nth-child(7)`)).every((x) => x === '—'), 'vazio: variação sem base vira "—"');
     c.igual(await href(n, '#executiva-faturamento .dx-vazio a'), '#faturas', 'vazio: o gráfico vazio leva a Faturas e cobrança');
+    c.igual(await href(n, '#executiva-provisao .dx-vazio a'), '#dre', 'vazio: a provisão vazia leva a Receitas e despesas');
     c.igual(await href(n, '#executiva-produtividade .dx-vazio a'), '#publicacoes', 'vazio: a produtividade vazia leva a Publicações e distribuição');
     const tudo = await texto(n, 'main#tela');
     c.ok(!lixo.test(tudo), 'vazio: nenhum NaN, undefined ou null na tela');

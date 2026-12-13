@@ -80,10 +80,10 @@ const pct = (n) => `${String(n).replace('.', ',')}%`;
 const soma = (lista, f) => centavos(lista.reduce((t, x) => t + (Number(f(x)) || 0), 0));
 const nomeLimpo = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const diaDe = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? '' : R.hojeBR(new Date(t)); };
-// "Clínica Vida Ltda." → "Clínica Vida": é como a reclamada aparece no título da parcela.
+// A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI): é como ela aparece no título da parcela.
 const curta = (reclamada) => nomeLimpo(reclamada).replace(/[\s,]+(ltda|s\/?a|s\.a|me|epp|eireli)\.?$/i, '');
 const numeroDaParcela = (p) => { const m = /^(\d+)\/(\d+)$/.exec(String(p || '')); return m ? [Number(m[1]), Number(m[2])] : [0, 0]; };
-// Como a pessoa aparece na remuneração e no título da despesa ("Dra. Renata Moura · advogada").
+// Como a pessoa aparece na remuneração ("<nome> · advogada") e no título da despesa ("Remuneração da advogada").
 function papelDe(papel, nome) {
   if (papel === 'comercial') return { rotulo: 'comercial', titulo: 'do comercial' };
   if (/^dra\.?\s/i.test(nome)) return { rotulo: 'advogada', titulo: 'da advogada' };

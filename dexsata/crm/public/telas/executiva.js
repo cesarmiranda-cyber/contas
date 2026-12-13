@@ -113,7 +113,8 @@ function cartaoFaturamento(d) {
 function cartaoProvisao(d) {
   const p = d.provisao, titulo = `Provisão · próximos ${p.dias} dias`;
   if (!p.entradasN && !p.saidasN) {
-    return ui.cartao({ id: 'executiva-provisao', titulo, corpo: ui.vazio(`Aqui entram as faturas em aberto que vencem nos próximos ${p.dias} dias (entradas previstas) e as despesas a pagar no mesmo período (saídas previstas), com o saldo projetado. Aparece quando houver fatura lançada em Faturas e cobrança ou despesa lançada em Receitas e despesas.`, { icone: 'dinheiro' }) });
+    return ui.cartao({ id: 'executiva-provisao', titulo, corpo: ui.vazio(`Aqui entram as faturas em aberto que vencem nos próximos ${p.dias} dias (entradas previstas) e as despesas a pagar no mesmo período (saídas previstas), com o saldo projetado. Aparece quando houver fatura lançada em Faturas e cobrança ou despesa lançada em Receitas e despesas.`,
+      { icone: 'dinheiro', acoes: ui.botao({ rotulo: 'Abrir receitas e despesas', href: DX.rota('dre'), pequeno: true }) }) });
   }
   const g = Object.fromEntries(p.grupos.map((x) => [x.id, x]));
   // como na página: um grupo por linha; tráfego e aluguel dividem a mesma
