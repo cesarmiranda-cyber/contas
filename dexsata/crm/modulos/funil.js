@@ -1,0 +1,422 @@
+'use strict';
+// CRM DEXSATA — módulo "funil": #funil (Funil trabalhista, página 17 do layout) e #followup (Agenda de follow-up, página 18).
+// Contrato: crm/ARQUITETURA.md. Acesso pelo módulo "leads": comercial e coordenações veem tudo, advogado só os casos dele,
+// coordenação administrativa só lê. As etapas andam por D.transicao e os follow-ups por D.followups.
+// A assinatura eletrônica e o WhatsApp (IA Fernanda) não estão conectados: as datas do contrato são registradas à mão, e os
+// lembretes das regras automáticas entram na agenda como tarefa de uma pessoa.
+const R = require('../../lib/regras');
+const CAMPOS = require('../../bitrix/campos.json');
+const D = require('../dominio');
+const { Erro } = D;
+
+const FUNIL = 'Trabalhista', MODULO = 'leads';
+const COLUNAS = ['Novo lead', 'Em qualificação', 'Contrato enviado', 'Assinado · reunião', 'Documentos pendentes', 'Pasta com a advogada'];
+const PROTOCOLADA = 'Protocolada · processo ativo', DESQUALIFICADO = 'Desqualificado';
+// Daqui em diante o lead já passou pela qualificação: o contrato só sai depois dela.
+const QUALIFICADAS = ['Contrato enviado', 'Assinado · reunião', 'Documentos pendentes', 'Pasta com a advogada', PROTOCOLADA, 'Encerrada com êxito ou acordo', 'Encerrada sem êxito'];
+const COM_PASTA_PRONTA = ['Assinado · reunião', 'Documentos pendentes'];
+// As ações que esta tela oferece. As da advogada (conferir, protocolar, devolver, encerrar) ficam na pasta trabalhista.
+const ACOES = ['qualificar', 'enviar-contrato', 'contrato-assinado', 'pedir-documentos', 'enviar-pasta', 'desqualificar', 'reabrir-lead'];
+const MOTIVOS = CAMPOS.negocio.MOTDESQ.lista;
+const FASES = Object.values(R.FASES_TRAB);
+const CANAIS = ['WhatsApp', 'Ligação', 'Ligação + WhatsApp', 'Videochamada', 'E-mail', 'Presencial', 'CRM'];
+const PERIODOS = ['hoje', 'semana'], ESCOPOS = ['meus', 'todos'];
+const QUEM_AGENDA = ['comercial', 'advogado', 'coord_tecnico', 'diretor'];
+const MAX_CARTOES = 60, MAX_DESQ = 100, MAX_LINHAS = 300;
+const HORA = 3600000;
+
+// Regras automáticas da página 18. `faz` é o que o CRM faz hoje: sem o WhatsApp, o lembrete da IA vira tarefa de uma pessoa.
+const REGRAS = [
+  { id: 'assinatura', titulo: 'Assinatura', texto: 'lembrete da IA em 24h e 72h; depois tarefa para o comercial.',
+    faz: 'Contrato enviado há 24h sem assinatura: o CRM agenda "Cobrar assinatura" para o comercial; com 72h, o segundo lembrete.' },
+  { id: 'documentos', titulo: 'Documentos', texto: 'cobrança a cada 2 dias úteis, com a lista do que falta.',
+    faz: 'Lead em "Documentos pendentes": o CRM agenda "Cobrar documentos" a cada 2 dias úteis, com os itens do checklist que faltam.' },
+  { id: 'pasta', titulo: 'Pasta completa', texto: 'aviso imediato à advogada responsável.',
+    faz: 'Checklist completo: o CRM agenda "Enviar pasta à advogada" para o comercial; pasta enviada, agenda "Conferir a pasta e dar o aceite" para a advogada.' },
+  { id: 'sem_resposta', titulo: 'Lead sem resposta por 5 dias', texto: 'última tentativa e desqualificação para revisão.',
+    faz: 'Lead novo recebe "Primeiro contato" na hora; parado 5 dias sem retorno, o CRM agenda "Última tentativa de contato" (sem resposta, desqualifique por "Sem resposta após 5 dias").' },
+];
+const AUTO = {
+  assinatura: 'Cobrar assinatura', documentos: 'Cobrar documentos', enviarPasta: 'Enviar pasta à advogada',
+  conferir: 'Conferir a pasta e dar o aceite', primeiro: 'Primeiro contato', ultima: 'Última tentativa de contato',
+};
+
+// ---------- entrada do navegador ----------
+function idDe(v, rotulo = 'Identificador') {
+  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (!/^[1-9]\d{0,14}$/.test(s)) throw new Erro(400, `${rotulo}: identificador inválido.`);
+  return Number(s);
+}
+function umDe(v, lista, rotulo) {
+  if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: escolha uma das opções.`);
+  return v;
+}
+const opcional = (v) => v === undefined || v === null || v === '';
+// Sem caracteres de controle; o mínimo conta o que se lê (caractere invisível não vale como texto).
+const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}\p{Z}]/gu;
+function textoDe(v, rotulo, { min = 0, max }) {
+  if (opcional(v)) v = '';
+  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
+  const t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '').trim();
+  if (t.replace(INVISIVEL, '').length < min) throw new Erro(400, min > 1 ? `${rotulo}: escreva pelo menos ${min} caracteres.` : `${rotulo}: preencha.`);
+  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
+  return t;
+}
+// Dia ('AAAA-MM-DD') ou dia e hora do campo do navegador ('AAAA-MM-DDTHH:MM', hora de Brasília).
+function quandoDe(v, rotulo) {
+  const m = typeof v === 'string' ? /^(\d{4}-\d{2}-\d{2})(T([01]\d|2[0-3]):[0-5]\d)?$/.exec(v.trim()) : null;
+  if (!m || D.dia(m[1]) !== m[1] || m[1] < '2000-01-01' || m[1] > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
+  return v.trim();
+}
+
+// ---------- contas ----------
+const ms = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };
+const isoDe = (v) => { const t = ms(v); return t === null ? '' : new Date(t).toISOString(); };
+const diaBR = (iso) => { const t = ms(iso); return t === null ? '' : R.hojeBR(new Date(t)); };
+const maisRecente = (...isos) => isos.filter((x) => ms(x) !== null).sort((a, b) => ms(a) - ms(b)).pop() || '';
+const centavos = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const pct = (parte, todo) => (todo > 0 ? Math.round((parte / todo) * 100) : null);
+// "CTPS (física ou digital)" → "CTPS"; "Extrato do FGTS" → "extrato do FGTS": como o layout escreve no meio da frase.
+function curto(nome) {
+  const s = String(nome || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  return /^\p{Lu}\p{Ll}/u.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+}
+
+// ---------- casos do funil, lidos em lote ----------
+// Leitura direta, e não D.casos, porque a tela precisa do checklist item a item e da hora em que o caso entrou na etapa
+// (MOVED_TIME), que o caso mapeado não traz. Quem vê o quê segue a regra de D.casos: com `proprios`, só os casos de que quem
+// pede é o dono (advogado pelo ADVOGADO, comercial pelo COMERCIAL); a condição vai no filtro e é conferida de novo no que voltou.
+const DONO = { advogado: 'ADVOGADO', comercial: 'COMERCIAL' };
+async function lerCasos(ctx) {
+  ctx.exige(MODULO, 'ver');
+  let lidos;
+  if (ctx.proprios(MODULO)) {
+    const eu = String(ctx.u.id), campo = Object.hasOwn(DONO, ctx.u.perfil) ? D.dx(DONO[ctx.u.perfil]) : '';
+    if (!campo || !/^[1-9]\d*$/.test(eu)) return [];
+    lidos = (await ctx.bx.negocios(FUNIL, { [campo]: eu })).filter((d) => String(d[campo] ?? '') === eu);
+  } else {
+    lidos = await ctx.bx.negocios(FUNIL);
+  }
+  const c = await D.contexto(ctx, lidos);
+  return lidos.map((d) => {
+    const caso = D.caso(c, d), itens = D.checklist(c, d);
+    return { caso, faltam: itens.filter((i) => i.situacao === 'pendente').map((i) => curto(i.nome)), movidoEm: isoDe(d.MOVED_TIME) };
+  });
+}
+
+// Quando o caso entrou na etapa: a data que a própria etapa grava ou a hora da última mudança de etapa, a mais recente.
+function desdeDe(x, agoraMs) {
+  const k = x.caso, t = k.trab;
+  const passada = (v) => (ms(v) !== null && ms(v) <= agoraMs ? v : '');
+  const marco = {
+    'Contrato enviado': t.contratoEnviadoEm, 'Assinado · reunião': t.contratoAssinadoEm,
+    'Documentos pendentes': passada(t.reuniaoEm) || t.contratoAssinadoEm, 'Pasta com a advogada': k.distribuidoEm,
+  }[k.etapa];
+  return maisRecente(k.criadoEm, x.movidoEm, marco);
+}
+
+// O que a qualificação ainda não levantou (vínculo, período, verbas pedidas e empresa reclamada).
+function qualificacaoQueFalta(k) {
+  const t = k.trab;
+  return [!t.vinculo && 'vínculo', !t.periodo && 'período', !t.pedidos.length && 'verbas', !t.reclamada && 'reclamada'].filter(Boolean);
+}
+
+// Cor do cartão: vermelho = passou do ponto; laranja = pede atenção hoje; verde = pronto para o próximo passo.
+function alertaDe(k, x, hoje, agoraMs) {
+  const horas = (iso) => (ms(iso) === null ? 0 : (agoraMs - ms(iso)) / HORA);
+  switch (k.etapa) {
+    case 'Novo lead': return x.conversa === 'aguarda_humano' || horas(x.desde) >= 24 ? 'laranja' : '';
+    case 'Em qualificação': return x.conversa === 'aguarda_humano' ? 'laranja' : '';
+    case 'Contrato enviado': return horas(k.trab.contratoEnviadoEm || x.desde) >= 24 ? 'vermelho' : '';
+    case 'Assinado · reunião': return !x.faltam.length ? 'verde' : k.trab.reuniaoEm && diaBR(k.trab.reuniaoEm) < hoje ? 'laranja' : '';
+    case 'Documentos pendentes': return !x.faltam.length ? 'verde' : x.proximo && x.proximo.dia <= hoje ? 'laranja' : '';
+    case 'Pasta com a advogada': return !k.limiteProtocolo ? '' : k.limiteProtocolo < hoje ? 'vermelho' : k.limiteProtocolo === hoje ? 'laranja' : '';
+    default: return '';
+  }
+}
+
+// Follow-ups e conversas da IA Fernanda por caso: só banco, uma leitura de cada.
+function porCaso(ctx) {
+  const followups = new Map(), conversas = new Map();
+  for (const f of D.followups.listar(ctx, {})) {
+    if (!f.caso_id) continue;
+    const k = Number(f.caso_id);
+    (followups.get(k) || followups.set(k, []).get(k)).push(f);
+  }
+  // a lista vem da conversa mexida por último para a primeira: fica a mais recente de cada caso
+  for (const c of D.ia.listar(ctx, { ia: 'fernanda' })) if (c.caso_id && !conversas.has(Number(c.caso_id))) conversas.set(Number(c.caso_id), c.estado);
+  return { followups, conversas };
+}
+const proximoDe = (fups) => { const f = fups.find((x) => x.status === 'aberto'); return f ? { id: f.id, quando: f.quando, dia: f.dia, oque: f.oque, situacao: f.situacao } : null; };
+const ehCobrancaDeDocumentos = (f) => f.status !== 'cancelado' && /^cobrar (os )?documentos/i.test(f.oque || '');
+
+function cartao(ctx, x, extra, hoje, agoraMs) {
+  const k = x.caso, t = k.trab, fups = extra.followups.get(k.id) || [];
+  const item = {
+    id: k.id, numero: k.numero, cliente: k.cliente || k.titulo, pedidos: t.pedidos, campanha: t.campanha, origem: k.origem,
+    etapa: k.etapa, desde: desdeDe(x, agoraMs), comercialId: k.comercialId, comercial: k.comercial, advogadoId: k.advogadoId, advogado: k.advogado,
+    docs: k.docs, faltam: x.faltam, qualificacao: qualificacaoQueFalta(k), vinculo: t.vinculo,
+    contratoEnviadoEm: t.contratoEnviadoEm, reuniaoEm: t.reuniaoEm, aceiteEm: k.aceiteEm, limiteProtocolo: k.limiteProtocolo,
+    conversa: extra.conversas.get(k.id) || '', proximo: proximoDe(fups), avisos: fups.filter(ehCobrancaDeDocumentos).length,
+    acoes: D.acoesPossiveis(ctx, k).filter((a) => ACOES.includes(a)),
+  };
+  item.alerta = alertaDe(k, { ...x, desde: item.desde, conversa: item.conversa, proximo: item.proximo }, hoje, agoraMs);
+  return item;
+}
+const PESO = { vermelho: 0, laranja: 1, verde: 2, '': 3 };
+// Na coluna, o que pede atenção sobe; depois, o lead novo mais recente primeiro e, nas outras etapas, quem espera há mais tempo.
+const naOrdem = (etapa) => (a, b) => PESO[a.alerta] - PESO[b.alerta]
+  || (etapa === 'Novo lead' ? (ms(b.desde) || 0) - (ms(a.desde) || 0) : (ms(a.desde) || 0) - (ms(b.desde) || 0)) || a.id - b.id;
+
+// Despesas de tráfego pago da competência (funil Despesas, categoria "Tráfego pago"), sem as canceladas.
+async function trafegoDoMes(ctx, mes) {
+  const bx = ctx.bx;
+  const [categoria, cancelada] = await Promise.all([bx.lista('DESPCAT', 'Tráfego pago'), bx.etapa('Despesas', 'Cancelada')]);
+  const lidas = await bx.negocios('Despesas', { [bx.dx('DESPCAT')]: categoria, [bx.dx('COMPET')]: mes });
+  return centavos(lidas.filter((d) => d.STAGE_ID !== cancelada).reduce((s, d) => s + (D.dinheiro(d[bx.dx('VLPAGO')]) || D.dinheiro(d.OPPORTUNITY)), 0));
+}
+
+function colaboradores(ctx, perfis) {
+  return ctx.db.all(`SELECT bitrix_id, nome, perfil FROM colaboradores WHERE ativo = 1 AND perfil IN (${perfis.map(() => '?').join(', ')}) ORDER BY nome`, ...perfis)
+    .map((l) => ({ id: String(l.bitrix_id), nome: l.nome || `Usuário ${l.bitrix_id}`, perfil: l.perfil }));
+}
+
+// ---------- #funil ----------
+async function painel(ctx) {
+  const hoje = ctx.hoje(), mes = hoje.slice(0, 7), agoraMs = Date.parse(ctx.agora());
+  const veCusto = !!ctx.nivel('dre');
+  const [casos, trafego] = await Promise.all([lerCasos(ctx), veCusto ? trafegoDoMes(ctx, mes) : null]);
+  const extra = porCaso(ctx);
+
+  const doMes = casos.filter((x) => diaBR(x.caso.criadoEm).slice(0, 7) === mes);
+  const qualificados = doMes.filter((x) => QUALIFICADAS.includes(x.caso.etapa)).length;
+  const contratos = casos.filter((x) => diaBR(x.caso.trab.contratoAssinadoEm).slice(0, 7) === mes).length;
+  // "vencendo hoje": a agenda de quem pede, se for do comercial; a de todos, para quem cuida da equipe.
+  const minhaAgenda = ctx.u.perfil === 'comercial' ? { responsavelId: ctx.u.id } : {};
+  const abertos = D.followups.listar(ctx, { status: 'aberto', ate: hoje, ...minhaAgenda });
+  const dias = D.param(ctx, 'dias_protocolo_trab');
+
+  const colunas = COLUNAS.map((etapa) => {
+    const itens = casos.filter((x) => x.caso.etapa === etapa).map((x) => cartao(ctx, x, extra, hoje, agoraMs)).sort(naOrdem(etapa));
+    return { etapa, total: itens.length, cartoes: itens.slice(0, MAX_CARTOES), foraDaLista: Math.max(0, itens.length - MAX_CARTOES) };
+  });
+
+  const protocoladas = casos.filter((x) => x.caso.etapa === PROTOCOLADA).map((x) => x.caso);
+  const porFase = new Map(FASES.map((f) => [f, 0]));
+  let semFase = 0;
+  for (const k of protocoladas) { if (porFase.has(k.faseDetalhe)) porFase.set(k.faseDetalhe, porFase.get(k.faseDetalhe) + 1); else semFase++; }
+
+  const porMotivo = new Map();
+  for (const x of casos.filter((y) => y.caso.etapa === DESQUALIFICADO)) {
+    const motivo = x.caso.trab.motivoDesq || 'Sem motivo informado';
+    (porMotivo.get(motivo) || porMotivo.set(motivo, []).get(motivo)).push(x);
+  }
+  const ordemDoMotivo = (m) => (MOTIVOS.includes(m) ? MOTIVOS.indexOf(m) : MOTIVOS.length);
+  const motivos = [...porMotivo.entries()].sort((a, b) => b[1].length - a[1].length || ordemDoMotivo(a[0]) - ordemDoMotivo(b[0])).map(([motivo, lista]) => ({
+    motivo, n: lista.length,
+    leads: lista.map((x) => ({ x, desde: desdeDe(x, agoraMs) })).sort((a, b) => (ms(b.desde) || 0) - (ms(a.desde) || 0)).slice(0, MAX_DESQ).map(({ x, desde }) => ({
+      id: x.caso.id, numero: x.caso.numero, cliente: x.caso.cliente || x.caso.titulo, campanha: x.caso.trab.campanha, pedidos: x.caso.trab.pedidos, desde,
+      reabrir: D.acoesPossiveis(ctx, x.caso).includes('reabrir-lead'),
+    })),
+  }));
+
+  return {
+    hoje, mes,
+    indicadores: {
+      leadsMes: doMes.length, leadsHoje: doMes.filter((x) => diaBR(x.caso.criadoEm) === hoje).length,
+      qualificados, qualificadosPct: pct(qualificados, doMes.length), contratos,
+      // custo do tráfego pago: só para quem vê as despesas do escritório
+      trafego: trafego === null ? null : { total: trafego, porLead: doMes.length && trafego ? centavos(trafego / doMes.length) : null, porContrato: contratos && trafego ? centavos(trafego / contratos) : null },
+      followupsHoje: abertos.filter((f) => f.dia === hoje).length, followupsAtrasados: abertos.filter((f) => f.dia < hoje).length,
+      pastas: casos.filter((x) => x.caso.etapa === 'Pasta com a advogada').length, diasProtocolo: Number.isInteger(dias) ? dias : null,
+    },
+    colunas,
+    fases: { total: protocoladas.length, itens: FASES.map((fase) => ({ fase, n: porFase.get(fase) })), semFase },
+    desqualificados: { total: motivos.reduce((s, m) => s + m.n, 0), motivos },
+    advogados: colaboradores(ctx, ['advogado']).map(({ id, nome }) => ({ id, nome })),
+    motivos: MOTIVOS,
+  };
+}
+
+// ---------- #followup ----------
+function tipoDoFollowup(f) {
+  if (f.auto) return 'automatico';
+  if (/^enviar (a )?pasta/i.test(f.oque || '')) return 'pasta';
+  if (/^reuni/i.test(f.oque || '') || f.canal === 'Videochamada') return 'reuniao';
+  return 'contato';
+}
+
+async function agenda(ctx) {
+  const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora()), eu = String(ctx.u.id);
+  const periodo = opcional(ctx.q.get('periodo')) ? 'hoje' : umDe(ctx.q.get('periodo'), PERIODOS, 'Período');
+  // Quem vê a agenda inteira escolhe; o advogado (só os dele) vê a própria. O comercial abre na dele.
+  const podeTodos = !ctx.proprios(MODULO);
+  const pedido = opcional(ctx.q.get('escopo')) ? '' : umDe(ctx.q.get('escopo'), ESCOPOS, 'Mostrar');
+  const escopo = !podeTodos ? 'meus' : pedido || (ctx.u.perfil === 'comercial' ? 'meus' : 'todos');
+  const ate = periodo === 'hoje' ? hoje : R.somaDias(hoje, 6);
+
+  const casos = await lerCasos(ctx);
+  const porId = new Map(casos.map((x) => [x.caso.id, x]));
+  const doEscopo = escopo === 'todos' ? casos : casos.filter((x) => x.caso.comercialId === eu || x.caso.advogadoId === eu);
+  const naEtapa = (etapa) => doEscopo.filter((x) => x.caso.etapa === etapa);
+
+  const lista = D.followups.listar(ctx, { status: 'aberto', ate, ...(escopo === 'meus' ? { responsavelId: eu } : {}) });
+  const perfilDe = new Map(colaboradores(ctx, R.INTERNOS).map((c) => [c.id, c.perfil]));
+  const itens = lista.slice(0, MAX_LINHAS).map((f) => {
+    const x = f.caso_id ? porId.get(Number(f.caso_id)) : null, acoes = x ? D.acoesPossiveis(ctx, x.caso) : [];
+    return {
+      id: f.id, casoId: Number(f.caso_id) || 0, cliente: f.cliente || (x ? x.caso.cliente : ''), quando: f.quando, dia: f.dia, comHora: String(f.quando || '').length > 10,
+      situacao: f.situacao, oque: f.oque, detalhe: f.detalhe || '', responsavelId: f.responsavel_id || '', responsavel: f.responsavel_nome || '',
+      responsavelPerfil: perfilDe.get(String(f.responsavel_id)) || '', canal: f.canal || '', auto: !!f.auto, tipo: tipoDoFollowup(f),
+      caso: x ? { etapa: x.caso.etapa, numero: x.caso.numero, faltam: x.faltam.length, enviarPasta: acoes.includes('enviar-pasta') && !x.faltam.length } : null,
+    };
+  });
+
+  const emAberto = casos.filter((x) => COLUNAS.includes(x.caso.etapa));
+  return {
+    hoje, periodo, escopo, podeTodos, mais: Math.max(0, lista.length - MAX_LINHAS),
+    indicadores: {
+      assinatura: naEtapa('Contrato enviado').length,
+      reunioes: naEtapa('Assinado · reunião').filter((x) => x.caso.trab.reuniaoEm && diaBR(x.caso.trab.reuniaoEm) >= hoje).length,
+      documentos: naEtapa('Documentos pendentes').filter((x) => x.faltam.length).length,
+      prontas: doEscopo.filter((x) => COM_PASTA_PRONTA.includes(x.caso.etapa) && !x.faltam.length).length,
+    },
+    itens,
+    regras: { ligada: D.param(ctx, 'auto_andamento') === true, itens: REGRAS },
+    documentos: {
+      itens: R.checklist('trabalhista').map((i) => i.nome),
+      casos: naEtapa('Documentos pendentes').filter((x) => x.faltam.length).map((x) => ({ x, desde: desdeDe(x, agoraMs) }))
+        .sort((a, b) => (ms(a.desde) || 0) - (ms(b.desde) || 0))
+        .map(({ x, desde }) => ({ id: x.caso.id, numero: x.caso.numero, cliente: x.caso.cliente || x.caso.titulo, faltam: x.faltam, desde })),
+    },
+    leads: emAberto.map((x) => ({ id: x.caso.id, cliente: x.caso.cliente || x.caso.titulo, numero: x.caso.numero, etapa: x.caso.etapa }))
+      .sort((a, b) => a.cliente.localeCompare(b.cliente, 'pt-BR') || a.id - b.id),
+    responsaveis: podeTodos ? colaboradores(ctx, QUEM_AGENDA) : [{ id: eu, nome: ctx.u.nome, perfil: ctx.u.perfil }],
+    advogados: colaboradores(ctx, ['advogado']).map(({ id, nome }) => ({ id, nome })),
+    canais: CANAIS, agoraMs,
+  };
+}
+
+// ---------- automação: os follow-ups das regras da página 18 ----------
+// Só com o parâmetro auto_andamento ligado. Nunca duplica: um follow-up aberto por caso e regra, e cada lembrete uma vez por
+// passagem pela etapa (o que foi agendado depois de o caso entrar nela conta, feito ou não).
+async function automatizar(ctx) {
+  const criados = [];
+  if (D.param(ctx, 'auto_andamento') !== true) return { motivo: 'desligada', criados };
+  const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora());
+  const casos = await lerCasos(ctx);
+  const todos = D.followups.listar(ctx, {});
+  const doCaso = new Map();
+  for (const f of todos) if (f.caso_id) (doCaso.get(Number(f.caso_id)) || doCaso.set(Number(f.caso_id), []).get(Number(f.caso_id))).push(f);
+  const ativos = new Set(colaboradores(ctx, R.INTERNOS).map((c) => c.id));
+  const comercialPadrao = (colaboradores(ctx, ['comercial'])[0] || {}).id || '';
+
+  for (const x of casos) {
+    const k = x.caso, fups = doCaso.get(k.id) || [], desde = desdeDe(x, agoraMs);
+    const horas = (iso) => (ms(iso) === null ? -1 : (agoraMs - ms(iso)) / HORA);
+    const depois = (iso) => fups.filter((f) => ms(f.criado_em) !== null && ms(iso) !== null && ms(f.criado_em) >= ms(iso));
+    const daRegra = (lista, oque) => lista.filter((f) => f.auto && f.oque === oque);
+    const aberto = (oque) => daRegra(fups, oque).some((f) => f.status === 'aberto');
+    const comercial = ativos.has(k.comercialId) ? k.comercialId : comercialPadrao;
+    const agendar = (oque, detalhe, responsavelId, canal) => {
+      if (!responsavelId || aberto(oque)) return;
+      const id = D.followups.criar(ctx, { casoId: k.id, cliente: k.cliente || k.titulo, quando: hoje, oque, detalhe, responsavelId, canal });
+      const f = { id, caso_id: k.id, oque, auto: 1, status: 'aberto', criado_em: ctx.agora(), quando: hoje };
+      fups.push(f);
+      criados.push({ casoId: k.id, oque, responsavelId });
+    };
+
+    if (k.etapa === 'Contrato enviado' && k.trab.contratoEnviadoEm) {
+      const feitos = daRegra(depois(k.trab.contratoEnviadoEm), AUTO.assinatura).length, h = horas(k.trab.contratoEnviadoEm);
+      if (feitos === 0 && h >= 24) agendar(AUTO.assinatura, 'Contrato enviado há 24h e ainda sem assinatura · lembrete de 24h', comercial, 'WhatsApp');
+      else if (feitos === 1 && h >= 72) agendar(AUTO.assinatura, 'Contrato enviado há 72h e ainda sem assinatura · lembrete de 72h; sem retorno, ligue para o cliente', comercial, 'Ligação + WhatsApp');
+    }
+    if (k.etapa === 'Documentos pendentes' && x.faltam.length) {
+      const cobrancas = daRegra(fups, AUTO.documentos).filter((f) => f.status !== 'cancelado');
+      const base = maisRecente(desde, ...cobrancas.map((f) => (String(f.quando).length === 10 ? `${f.quando}T12:00:00-03:00` : f.quando)));
+      if (R.uteisEntre(diaBR(base), hoje) >= 2) agendar(AUTO.documentos, `Faltam: ${x.faltam.join(', ')} · ${cobrancas.length + 1}º aviso`, comercial, 'WhatsApp');
+    }
+    if (COM_PASTA_PRONTA.includes(k.etapa) && !x.faltam.length && !daRegra(depois(desde), AUTO.enviarPasta).length) {
+      agendar(AUTO.enviarPasta, 'Documentos completos: envie a pasta para a advogada', comercial, 'CRM');
+    }
+    if (k.etapa === 'Pasta com a advogada' && !k.aceiteEm && ativos.has(k.advogadoId) && !daRegra(depois(k.distribuidoEm || desde), AUTO.conferir).length) {
+      agendar(AUTO.conferir, 'Pasta completa enviada pelo comercial: confira e dê o aceite', k.advogadoId, 'CRM');
+    }
+    if (k.etapa === 'Novo lead' && !fups.length) {
+      agendar(AUTO.primeiro, k.trab.campanha ? `Lead novo da campanha ${k.trab.campanha}: faça o primeiro contato` : 'Lead novo: faça o primeiro contato', comercial, 'WhatsApp');
+    }
+    if ((k.etapa === 'Novo lead' || k.etapa === 'Em qualificação') && horas(desde) >= 5 * 24
+      && !fups.some((f) => f.status === 'aberto') && !daRegra(depois(desde), AUTO.ultima).length) {
+      agendar(AUTO.ultima, 'Sem resposta há 5 dias: última tentativa. Sem retorno, desqualifique por "Sem resposta após 5 dias" para revisão.', comercial, 'WhatsApp');
+    }
+  }
+  return { motivo: '', criados };
+}
+
+module.exports = (app) => {
+  // Tudo o que #funil mostra, numa chamada só.
+  app.get('/api/funil/painel', { modulo: MODULO }, async (ctx) => painel(ctx));
+  // Tudo o que #followup mostra, numa chamada só.
+  app.get('/api/funil/followups', { modulo: MODULO }, async (ctx) => agenda(ctx));
+
+  // Mudança de etapa do lead. O caso é conferido para quem pede antes (404 para o que não é dele); a tabela de transições
+  // decide o resto. Com followupId, o follow-up que pediu a ação é marcado como feito depois.
+  app.post('/api/funil/transicao', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const b = ctx.corpo, id = idDe(b.id, 'Lead'), acao = umDe(b.acao, ACOES, 'Ação'), d = b.dados && typeof b.dados === 'object' && !Array.isArray(b.dados) ? b.dados : {};
+    const dados = {};
+    if (acao === 'contrato-assinado' && !opcional(d.reuniaoEm)) {
+      const r = quandoDe(d.reuniaoEm, 'Reunião');
+      if (r.length === 10) throw new Erro(400, 'Reunião: informe o dia e a hora.');
+      dados.reuniaoEm = r;
+    }
+    if (acao === 'enviar-pasta') dados.advogadoId = String(idDe(d.advogadoId, 'Advogada'));
+    if (acao === 'desqualificar') Object.assign(dados, { motivo: umDe(d.motivo, MOTIVOS, 'Motivo'), detalhe: textoDe(d.detalhe, 'Detalhe', { max: 500 }) });
+    const followupId = opcional(b.followupId) ? 0 : idDe(b.followupId, 'Follow-up');
+    if (followupId) {
+      const f = ctx.db.get('SELECT caso_id, status FROM followups WHERE id = ?', followupId);
+      if (!f || Number(f.caso_id) !== id) throw new Erro(400, 'Follow-up: não é deste lead.');
+    }
+    await D.casoPorId(ctx, id, { modulo: MODULO, funil: FUNIL });
+    const r = await D.transicao(ctx, id, acao, dados);
+    const avisos = [...(r.avisos || [])];
+    if (followupId) {
+      try { D.followups.concluir(ctx, followupId, { nota: `Feito pela agenda: ${r.etapa}` }); } catch (e) {
+        if (!e || !e.status || e.status >= 500) throw e;
+        avisos.push('O follow-up não foi marcado como feito: marque à mão na agenda.');
+      }
+    }
+    return { ok: true, etapa: r.etapa, avisos };
+  });
+
+  app.post('/api/funil/followup-novo', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const b = ctx.corpo, casoId = idDe(b.casoId, 'Lead');
+    const quando = quandoDe(b.quando, 'Quando'), oque = textoDe(b.oque, 'O quê', { min: 3, max: 200 });
+    const detalhe = textoDe(b.detalhe, 'Detalhe', { max: 2000 }), canal = umDe(b.canal, CANAIS, 'Canal');
+    const responsavelId = opcional(b.responsavelId) ? String(ctx.u.id) : String(idDe(b.responsavelId, 'Responsável'));
+    if (!colaboradores(ctx, QUEM_AGENDA).some((c) => c.id === responsavelId)) throw new Erro(400, 'Responsável: escolha um colaborador do comercial, da advocacia ou da coordenação.');
+    const { caso } = await D.casoPorId(ctx, casoId, { modulo: MODULO, funil: FUNIL });
+    const id = D.followups.criar(ctx, { casoId, cliente: caso.cliente || caso.titulo, quando, oque, detalhe, canal, responsavelId });
+    return { ok: true, id };
+  });
+  app.post('/api/funil/followup-concluir', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Follow-up'), nota = textoDe(ctx.corpo.nota, 'Nota', { max: 1000 });
+    return { ok: true, status: D.followups.concluir(ctx, id, { nota }) };
+  });
+  app.post('/api/funil/followup-adiar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Follow-up'), quando = quandoDe(ctx.corpo.quando, 'Nova data'), motivo = textoDe(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
+    return { ok: true, quando: D.followups.adiar(ctx, id, { quando, motivo }) };
+  });
+  app.post('/api/funil/followup-cancelar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Follow-up'), motivo = textoDe(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
+    return { ok: true, status: D.followups.cancelar(ctx, id, { motivo }) };
+  });
+
+  // Selo do menu: follow-ups atrasados e de hoje — os do próprio comercial; os de todos, para quem cuida da equipe.
+  app.selo('followup', { modulo: MODULO }, async (ctx) => D.followups.listar(ctx, {
+    status: 'aberto', ate: ctx.hoje(), ...(ctx.u.perfil === 'comercial' ? { responsavelId: ctx.u.id } : {}),
+  }).length);
+
+  app.rotina('funil.followups', { cadaMin: 30 }, automatizar);
+};
+module.exports.REGRAS = REGRAS;
+module.exports.AUTO = AUTO;
