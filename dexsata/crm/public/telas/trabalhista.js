@@ -89,6 +89,7 @@ const FILTROS_HIST = [
   { id: 'documento', rotulo: 'Documentos', tipos: ['documento'] },
   { id: 'prazo', rotulo: 'Prazos', tipos: ['prazo'] },
   { id: 'processo', rotulo: 'Processo', tipos: ['processo'] },
+  { id: 'equipe', rotulo: 'Equipe e sistema', tipos: ['coordenador', 'anotacao', 'sistema', 'parceira'] },
 ];
 const MAX_HIST_RESUMO = 8;
 const SEM_WHATSAPP = 'O WhatsApp não está conectado: a resposta fica registrada aqui e no histórico do caso, mas não chega ao cliente. Envie também pelo WhatsApp do escritório.';
@@ -127,7 +128,13 @@ function linhaDaLista(c) {
   };
 }
 
-function telaLista(d, q) {
+function celulaProtocolo(c) {
+  if (c.protocoladoEm) return fmt.data(c.protocoladoEm);
+  if (!c.limiteProtocolo) return c.etapa === 'Pasta com a advogada' ? H`<span class="dx-mt">a conferir</span>` : '';
+  return c.limiteProtocolo < hojeBr() ? H`<b class="dx-cor t-vermelho">${fmt.data(c.limiteProtocolo)}</b>` : fmt.data(c.limiteProtocolo);
+}
+
+function telaLista(d) {
   lista = d;
   ultimaLista = DX.rota('trabalhista', { etapa: d.filtro.etapa, busca: d.filtro.busca });
   const sub = d.proprios ? 'Os casos trabalhistas que estão com você.' : 'Todos os casos do funil trabalhista, do lead ao processo.';
@@ -149,7 +156,7 @@ function telaLista(d, q) {
       { rotulo: 'Reclamada', chave: 'reclamada' },
       { rotulo: 'Responsáveis', celula: (c) => c.advogado || 'Sem advogada', sub: (c) => (c.comercial ? `Comercial: ${c.comercial}` : '') },
       { rotulo: 'Documentos', alinhar: 'centro', celula: (c) => ui.chip(`${c.docs.resolvidos}/${c.docs.total}`, c.docs.resolvidos === c.docs.total ? 'verde' : 'laranja') },
-      { rotulo: 'Protocolar até', celula: (c) => (c.limiteProtocolo ? fmt.data(c.limiteProtocolo) : ''), alinhar: 'direita' },
+      { rotulo: 'Protocolo', alinhar: 'direita', celula: celulaProtocolo, sub: (c) => (c.protocoladoEm ? 'protocolada' : c.limiteProtocolo ? 'limite' : '') },
     ],
     linhas: d.casos,
     vazio: d.filtro.busca || d.filtro.etapa ? 'Nenhum caso com este filtro. Troque a etapa ou a busca.' : 'Nenhum caso para mostrar.',
@@ -338,9 +345,11 @@ function cartaoDadosQualificacao() {
 
 function secaoQualificacao() {
   const cv = p.conversa;
-  const nc = DX.conexao('whatsapp') ? '' : ui.naoConectado('whatsapp', cv
-    ? 'A conversa abaixo é um dado de exemplo: mostra como a qualificação fica quando a IA Fernanda estiver ligada ao WhatsApp do escritório. No modo real, enquanto a integração não existe, nenhuma mensagem sai sozinha.'
-    : 'Para a IA Fernanda qualificar os leads faltam o número de WhatsApp Business do escritório, o provedor da API do WhatsApp e a ligação dele com o CRM. Até lá, registre a qualificação à mão aqui embaixo.');
+  const nc = DX.conexao('whatsapp') ? '' : ui.naoConectado('whatsapp', !cv
+    ? 'Para a IA Fernanda qualificar os leads faltam o número de WhatsApp Business do escritório, o provedor da API do WhatsApp e a ligação dele com o CRM. Até lá, registre a qualificação à mão aqui embaixo.'
+    : DX.eu.demo
+      ? 'A conversa abaixo é um dado de exemplo: mostra como a qualificação fica quando a IA Fernanda estiver ligada ao WhatsApp do escritório. Sem a integração, nenhuma mensagem sai sozinha.'
+      : 'Sem a integração, a IA Fernanda não manda nem recebe mensagens: o que aparece abaixo foi registrado no CRM, e a resposta da equipe precisa ser enviada também pelo WhatsApp do escritório.');
   return { centro: [nc, cartaoConversa({ completa: true }), cartaoDadosQualificacao()].filter(Boolean) };
 }
 
@@ -405,7 +414,7 @@ function cartaoChecklist() {
   const tabela = ui.tabela({
     colunas: [
       { rotulo: 'Nº', chave: 'n', largura: 44 },
-      { rotulo: 'Documento', celula: (i) => H`<b>${i.nome}</b>`, sub: (i) => (i.multiplo ? 'pode ter vários arquivos' : '') },
+      { rotulo: 'Documento', largura: 200, celula: (i) => H`<b>${i.nome}</b>`, sub: (i) => (i.multiplo ? 'pode ter vários arquivos' : '') },
       { rotulo: 'Situação', celula: (i) => ui.chip(SITUACAO_DOC[i.situacao][0], SITUACAO_DOC[i.situacao][1]) },
       { rotulo: 'Arquivos', celula: (i) => (i.arquivos.length ? arquivosDoItem(i) : i.situacao === 'nao_aplica' ? H`<span class="dx-mt dx-pq">${i.justificativa}</span>` : '') },
       { rotulo: '', alinhar: 'direita', celula: (i) => acoesDoItem(i) },
@@ -565,7 +574,7 @@ DX.tela('trabalhista', {
   abrir: async ({ args, q }) => {
     if (!args.length || args[0] === '') {
       p = null;
-      return telaLista(await DX.api(DX.url('/api/trabalhista/lista', { etapa: q.etapa, busca: q.busca })), q);
+      return telaLista(await DX.api(DX.url('/api/trabalhista/lista', { etapa: q.etapa, busca: q.busca })));
     }
     const casoId = args[0];
     if (!/^[1-9]\d{0,14}$/.test(String(casoId))) return naoEncontrada();

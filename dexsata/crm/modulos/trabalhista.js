@@ -194,7 +194,7 @@ function casoDaLista(caso) {
   return {
     id: caso.id, numero: caso.numero, cliente: caso.cliente || caso.titulo, etapa: caso.etapa, etapaTipo: caso.etapaTipo,
     pedidos: caso.trab.pedidos, reclamada: caso.trab.reclamada, campanha: caso.trab.campanha, advogado: caso.advogado, comercial: caso.comercial,
-    docs: caso.docs, fase: faseDe(caso), limiteProtocolo: caso.limiteProtocolo, aceiteEm: caso.aceiteEm, criadoEm: caso.criadoEm,
+    docs: caso.docs, fase: faseDe(caso), limiteProtocolo: caso.limiteProtocolo, aceiteEm: caso.aceiteEm, protocoladoEm: caso.protocoladoEm, criadoEm: caso.criadoEm,
   };
 }
 function casoDaPastaResposta(caso) {
