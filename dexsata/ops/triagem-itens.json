@@ -1,0 +1,1213 @@
+[
+ {
+  "id": "feito-nucleo-teste-isolado",
+  "pedido": "Isolar os testes de crm/testes/nucleo.test.js (antigas linhas 231 e 1653) dos módulos reais de crm/modulos, que faziam falhar as contagens de rotas e registros.",
+  "origem": [
+   "dados de exemplo (P0.3)",
+   "construir: ia (P5.3)",
+   "revisar: ia (P6.4)",
+   "domínio: casos e transições (P14.0)",
+   "domínio: serviços (P15.1)"
+  ],
+  "decisao": "feito",
+  "area": "nucleo",
+  "como": "Já feito: nucleo.test.js monta o app sem os módulos reais (SEM_MODULOS, linhas 19-24). A suíte inteira roda hoje 778 de 778, sem falha (rodada nesta triagem)."
+ },
+ {
+  "id": "feito-suite-verde",
+  "pedido": "Falhas da suíte inteira relatadas em arquivos de outros agentes durante a construção (dominio-operacoes.test.js:635, nucleo.test.js:231/:1653, perfis.test.js:691, extensão de publicações sem s.jaHoje) e roteiros de navegador não rodados.",
+  "origem": [
+   "dados de exemplo (N0.1)",
+   "construir: funil (N4.5)",
+   "construir: ia (N5.6)",
+   "revisar: ia (N6.8)",
+   "operações: ajuste ao domínio (N7.1)",
+   "construir: pastas (N9.1)",
+   "domínio: casos e transições (N14.0, N14.6)",
+   "domínio: serviços (N15.2, N15.3)"
+  ],
+  "decisao": "feito",
+  "area": "nucleo",
+  "como": "Conferido nesta triagem: node --test crm/testes/*.test.js termina com 778 de 778 (cerca de 15 s); demo.test.js cobre o modo de exemplo com todas as extensões; a etapa Conferir desta rodada roda todos os *.navegador.js."
+ },
+ {
+  "id": "feito-revisao-enviar",
+  "pedido": "O teste de revisao.enviar esperava 'Peça enviada para revisão do supervisor' e recebia 'Documento anexado'; decidir se muda o domínio ou o teste.",
+  "origem": [
+   "dados de exemplo (P0.4)",
+   "revisar: ia (P6.5)",
+   "domínio: casos e transições (P14.1)",
+   "domínio: serviços (P15.0)"
+  ],
+  "decisao": "feito",
+  "area": "dominio",
+  "como": "Já feito pela saída (a): revisao.enviar sobe a peça direto no Drive com ctx.bx.enviar e D.arquivos.pasta, como prazos.cumprir (cabeçalho de crm/dominio/operacoes.js, linha 12), e o teste passa."
+ },
+ {
+  "id": "feito-sonda-sem-registro",
+  "pedido": "A sonda de vazio do núcleo (bx.negocios com max: 1) escrevia 'a lista passou de 1 itens e foi cortada' no registro a cada partida e a cada 5 minutos.",
+  "origem": [
+   "construir: ia (P5.5)",
+   "revisar: ia (P6.10)",
+   "núcleo: servidor e banco (P12.2, primeira parte)"
+  ],
+  "decisao": "feito",
+  "area": "nucleo",
+  "como": "Já feito: crm/server.js:434 chama bx.negocios(funil, {}, { max: 1, quieto: true }) e crm/bitrix.js:227-243 não anota o corte com quieto. A consulta barata (só o ID) é o item nuc-select-sonda."
+ },
+ {
+  "id": "feito-casca-503",
+  "pedido": "Na casca, buscarEu() só limpava as chaves de modo velhas com erro 4xx; com o 503 'Dados de exemplo indisponíveis.' a diretoria ficava presa em 'Não foi possível abrir o CRM'.",
+  "origem": [
+   "núcleo: servidor e banco (P12.1)"
+  ],
+  "decisao": "feito",
+  "area": "navegador",
+  "como": "Já feito: crm/public/base.js:1915-1929 tenta de novo sem modo para qualquer erro com status (503 incluído) e só devolve as chaves se o segundo pedido também falhar."
+ },
+ {
+  "id": "feito-comando-suite",
+  "pedido": "O comando oficial da suíte (node --test crm/testes/) não roda no Node 22; passar a usar o glob crm/testes/*.test.js.",
+  "origem": [
+   "núcleo: servidor e banco (P12.6, N12.0)",
+   "núcleo: Bitrix24 e falso (P13.0)"
+  ],
+  "decisao": "feito",
+  "area": "contrato",
+  "como": "Já feito: ARQUITETURA.md:510 e as regras dos fluxos usam node --test crm/testes/*.test.js, que não pega crm/testes/real.js."
+ },
+ {
+  "id": "feito-demo-existe",
+  "pedido": "crm/demo.js ainda não existia (a chave Dados de exemplo dava 503) e a fábrica tinha de devolver { bx, db, personas }, com o pai antes do filho nas tabelas com chave estrangeira.",
+  "origem": [
+   "base do navegador (P22.4)",
+   "núcleo: servidor e banco (P12.5, N12.2)"
+  ],
+  "decisao": "feito",
+  "area": "nucleo",
+  "como": "Já feito: crm/demo.js existe, criar() devolve { bx, db, f, personas, falhas } (linha 1653), as 8 extensões de crm/demo rodam sem falha e as telas reais existem; demo.test.js confere."
+ },
+ {
+  "id": "feito-demo-tempo",
+  "pedido": "Com todas as extensões de crm/demo, a criação do exemplo tem de continuar abaixo de 0,5 s.",
+  "origem": [
+   "dados de exemplo (N0.2)"
+  ],
+  "decisao": "feito",
+  "area": "nucleo",
+  "como": "Medido nesta triagem com as 8 extensões: 174 a 312 ms, 405 negócios; demo.test.js:702 prende o limite."
+ },
+ {
+  "id": "feito-menu-pastas",
+  "pedido": "O item 'Pastas dos clientes' aparecia para quem só tem o módulo prazos (comercial); mostrar só com indicacoes.",
+  "origem": [
+   "construir: pastas (P9.1)"
+  ],
+  "decisao": "feito",
+  "area": "navegador",
+  "como": "Já feito: no MENU de crm/public/base.js:1543 o item 'pastas' tem modulos: ['indicacoes'], e a tabela do menu do contrato (ARQUITETURA.md:406) diz isso."
+ },
+ {
+  "id": "feito-navegador-imagem-idioma",
+  "pedido": "Ferramenta de imagem: esticar a janela para a tela inteira (a casca não rola), abrir o Chromium em pt_BR, tirar a faixa em branco depois de mudar a largura e fazer conferidor().igual comparar listas por conteúdo.",
+  "origem": [
+   "base do navegador (P22.0, P22.2)",
+   "revisar: ia (P6.3, N6.9)"
+  ],
+  "decisao": "feito",
+  "area": "navegador",
+  "como": "Já feito em crm/testes/navegador.js: LANGUAGE=pt_BR e LC_ALL=C.UTF-8 (linhas 75-78); imagem estica a janela pela sobra de main#tela e dos modais, com assentar e até 5 voltas (perto da linha 142); conferidor().igual compara lista e objeto por conteúdo (linhas 186-190). O corte causado por max-height em vh é o item nav-imagem-vh."
+ },
+ {
+  "id": "feito-contrato-ja-escrito",
+  "pedido": "Registrar no contrato: quatro arquivos do domínio, avisos de D.transicao, acoesPossiveis/TRANSICOES/COM_ORCAMENTO, opções de casos e casoPorId, formatos e armadilhas do Bitrix24, ajudantes do falso, fuso do webhook, regras para quem escreve módulos e testes, chaves de prazos.listar e tipos dos marcos no histórico.",
+  "origem": [
+   "domínio: casos e transições (P14.2, P14.4)",
+   "núcleo: Bitrix24 e falso (P13.2, P13.3, P13.4, P13.5)",
+   "núcleo: servidor e banco (P12.3, P12.4)",
+   "domínio: serviços (P15.3, P15.4)"
+  ],
+  "decisao": "feito",
+  "area": "contrato",
+  "como": "Já está no ARQUITETURA.md: linha 32 (quatro arquivos), 513 (tx síncrono, NOT NULL, Erro), 516 (modos só para o diretor real, 503), 520-521 (montar({ modulos }), t.rotina), 525-533 (filtros, moverNegocio, campo vazio, OPPORTUNITY, f.falhar e tipos, f.etapa/f.lista/f.usuarios, FALSO_*, fuso do webhook), 538-544 (avisos, acoesPossiveis, TRANSICOES, COM_ORCAMENTO, casos/casoPorId, prazos.listar, marcos). O que ainda falta está nos itens ctr-*."
+ },
+ {
+  "id": "feito-2-nao",
+  "pedido": "Decidir o que vale no '2 - NÃO' da anuência: a régua do PDF (pedido segue pendente) ou a transição que escrevia à parceira que a indicação 'foi encerrada'.",
+  "origem": [
+   "revisar: ia (P6.0, N6.4)"
+  ],
+  "decisao": "feito",
+  "area": "dominio",
+  "como": "Já alinhado ao PDF: crm/dominio/casos.js:473 escreve 'O pedido fica pendente: converse com o cliente…' e o contrato (ARQUITETURA.md:186) diz o mesmo. Só os dados de exemplo ainda têm o texto antigo: item nuc-demo-mensagem-nao."
+ },
+ {
+  "id": "feito-perfis-modulo",
+  "pedido": "Refazer no módulo perfis o que a v0.1.0 atendia: colaboradores, bloqueio, estrutura, auditoria, consulta de CNPJ e de CEP.",
+  "origem": [
+   "núcleo: servidor e banco (P12.0)"
+  ],
+  "decisao": "feito",
+  "area": "modulo:perfis",
+  "como": "Já feito em crm/modulos/perfis.js: /api/perfis/painel (abas permissões, colaboradores, termos, parâmetros, auditoria, estrutura, consultas, conexões), colaborador, bloquear/desbloquear, auditoria-exportar, cnpj e cep pela BrasilAPI; publicado na v14."
+ },
+ {
+  "id": "feito-telas-existem",
+  "pedido": "Links e roteiros que levavam a telas de outros módulos ainda inexistentes (#prazos, #pasta, #trabalhista, #acordos, #faturas, #funil, #acervo) e telas ainda não vistas no navegador com os dados de exemplo.",
+  "origem": [
+   "dados de exemplo (N0.3, N0.4)",
+   "construir: anuencias (N1.1)",
+   "construir: prazo (N2.0)",
+   "construir: cadastro (N3.1)",
+   "construir: ia (N5.5)",
+   "revisar: ia (N6.6, N6.7)",
+   "construir: trabalhista (N16.3)",
+   "base do navegador (N22.1)"
+  ],
+  "decisao": "feito",
+  "area": "navegador",
+  "como": "As 15 telas existem em crm/public/telas e estão publicadas na v14; cada roteiro *.navegador.js roda com os dados de exemplo, e a etapa Conferir desta rodada roda todos de novo, já com as mudanças."
+ },
+ {
+  "id": "feito-perfis-commit",
+  "pedido": "As alterações de crm/public/telas/perfis.js ainda não estavam no git.",
+  "origem": [
+   "construir: perfis (N21.0)"
+  ],
+  "decisao": "feito",
+  "area": "modulo:perfis",
+  "como": "A árvore do git está limpa (HEAD d474c05) e perfis.js entrou no pacote publicado na v14."
+ },
+ {
+  "id": "feito-producao",
+  "pedido": "Nada conferido em Node 24, no caminho padrão /opt/data nem com o banco de produção da v0.1.0.",
+  "origem": [
+   "núcleo: servidor e banco (N12.1, N12.3, N12.4)",
+   "núcleo: Bitrix24 e falso (N13.9)",
+   "domínio: serviços (N15.0)"
+  ],
+  "decisao": "feito",
+  "area": "nucleo",
+  "como": "A v0.2 roda em produção desde a v3 e está na v14: o serviço sobe ('CRM DEXSATA 0.2.0 na porta 3000') e conferir-producao.js respondeu sem problema em /saude, /api/eu real e nos painéis de todas as telas (99 a 111 pedidos, 0 com problema). Nada a fazer nesta rodada."
+ },
+ {
+  "id": "feito-followup-valida-caso",
+  "pedido": "A rota de follow-up de #followup tem de conferir o caso no Bitrix24 (D.casoPorId com módulo leads) antes de D.followups.criar, que é síncrono e não confere.",
+  "origem": [
+   "operações: ajuste ao domínio (N7.0)"
+  ],
+  "decisao": "feito",
+  "area": "modulo:funil",
+  "como": "Já feito: crm/modulos/funil.js:405 faz await D.casoPorId(ctx, casoId, { modulo: 'leads', funil: 'Trabalhista' }) antes de D.followups.criar (linha 407)."
+ },
+ {
+  "id": "nav-menu-acervo",
+  "pedido": "Pôr no menu o item do acervo (Jurisprudências e modelos, rota #acervo) para quem tem o módulo acervo; hoje a tela só abre por link de #prazos/#prazo ou pelo endereço, e no modo real o acervo começa vazio e é abastecido por ela.",
+  "origem": [
+   "construir: prazo (P2.0, N2.2)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.js, MENU (linha 1540), grupo OPERAÇÃO, depois de 'Pastas dos clientes': { rota: 'acervo', rotulo: 'Jurisprudências e modelos', icone: 'documento', modulos: ['acervo'] } (nome da linha da página 25; pelo mapa veem diretor, coordenação técnica e advogado). Teste em base.test.js ou base.navegador.js: o item aparece para esses três perfis e não para coordenação administrativa, financeiro e comercial. Nenhum módulo adota. A linha na tabela do menu do contrato é o item ctr-menu-acervo. Abastecer o acervo real (decisões em PDF, modelos em Word) é tarefa do escritório pela própria tela."
+ },
+ {
+  "id": "nav-doc-confirmar-perguntar",
+  "pedido": "Documentar no cabeçalho de base.js a opção cancelar de DX.confirmar, que existe no código.",
+  "origem": [
+   "construir: cadastro (P3.3)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Só documentação no cabeçalho de crm/public/base.js (linhas 64-65): DX.confirmar aceita também cancelar (rótulo do botão de recusa); DX.perguntar aceita cancelar, perigo e largura — tudo já tratado no código (linhas 1248-1262). Nenhum módulo adota."
+ },
+ {
+  "id": "nav-juntar-texto",
+  "pedido": "DX.juntar devolve Html (sempre verdadeiro), então DX.juntar([...]) || 'alternativa' nunca usa a alternativa e não serve para avisos e confirmações; documentar e oferecer versão em texto.",
+  "origem": [
+   "construir: funil (P4.7)",
+   "construir: prazos (P10.2)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.js: dizer no cabeçalho (linha 30) que DX.juntar devolve Html e criar DX.juntarTexto(lista, separador) → texto, '' quando tudo vazio (mesma regra de pular null, false e ''), exportado no objeto DX. Teste em base.test.js. Adotam: funil (crm/public/telas/funil.js:67, junta local) e prazos (crm/public/telas/prazos.js:129, junta local, que também pula 0 e usa ' · ' de padrão — manter o comportamento)."
+ },
+ {
+  "id": "nav-fechar-modais",
+  "pedido": "DX.recarregar() mantém os modais abertos e DX.fecharModal() fecha só o de cima; falta DX.fecharModais().",
+  "origem": [
+   "construir: acordos (P17.4)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.js, exportar no objeto DX o fecharModais() que já existe (linha 1246, usado em navegar) e documentar no cabeçalho junto de DX.fecharModal (linha 63). Teste em base.navegador.js (dois modais abertos, uma chamada fecha os dois). Adota: acordos (crm/public/telas/acordos.js:81 troca o laço de fecharModal por DX.fecharModais())."
+ },
+ {
+  "id": "nav-colunas-nota-tom",
+  "pedido": "DX.ui.colunas: aceitar uma cor por nota (verde no positivo, vermelho no negativo); hoje a tela pinta as notas por uma classe no contêiner e, com meses de lucro e de prejuízo juntos, ficam na cor neutra.",
+  "origem": [
+   "construir: dre (P18.1)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.js, DX.ui.colunas: cada posição de notas aceita texto ou { texto, tom } (tom do vocabulário da base: verde, vermelho, laranja…); a nota (linha 940) sai com a classe do tom e base.css ganha a cor; documentar no cabeçalho (linhas 155-156). Teste em base.test.js. Adota: dre (crm/public/telas/dre.js:174-176 passa { texto, tom } por mês e tira .dre-notas-pos e .dre-notas-neg, linhas 27-28)."
+ },
+ {
+  "id": "nav-persona-sem-repeticao",
+  "pedido": "A faixa do modo de exemplo e o seletor de persona mostram 'Diretoria · Diretoria' quando o nome da persona é igual ao perfil.",
+  "origem": [
+   "construir: perfis (P21.2)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.js, no seletor de persona (linha 1594) e na faixa (linha 1697), só acrescentar ' · perfilNome' quando ele for diferente do nome (a persona 901 do exemplo chama-se 'Diretoria'). Teste em base.navegador.js. Nenhum módulo adota."
+ },
+ {
+  "id": "nav-chave-clique",
+  "pedido": "pointer-events: none em .dx-chave-t: sem texto ao lado e alinhada no alto, o desenho cobre a caixa de marcar e o clique direto nela falha.",
+  "origem": [
+   "construir: perfis (P21.3)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.css (linha 158), .dx-chave-t ganha pointer-events: none. Teste em base.navegador.js (clique direto na caixa da chave muda o estado). Adota: perfis (crm/public/telas/perfis.js:27 tira o pointer-events local)."
+ },
+ {
+  "id": "nav-imagem-vh",
+  "pedido": "n.imagem corta o fim de páginas longas: .dx-tabela-rol { max-height: 70vh } cresce com a janela esticada e as 5 voltas nunca cabem (ex.: #faturas a 1070 px com 50 faturas).",
+  "origem": [
+   "construir: faturas (P19.1)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/testes/navegador.js, imagem (perto da linha 142): antes de esticar a janela, fixar em px a altura máxima dos elementos cujo max-height vem de vh (por exemplo, em cada elemento com rolagem própria, el.style.maxHeight = getComputedStyle(el).maxHeight) e desfazer depois da foto, para a altura não crescer junto. Conferir em base.navegador.js com uma página de tabela longa (a imagem sai inteira). Nenhum módulo adota."
+ },
+ {
+  "id": "nav-cli-tolerar",
+  "pedido": "A imagem avulsa pela linha de comando marca como PROBLEMA a mensagem que o Chromium põe no console num 404 esperado (ex.: --real --usuario 905 --rota '#pasta/1001'); falta opção para tolerar.",
+  "origem": [
+   "construir: pastas (P9.2)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/testes/navegador.js, linhaDeComando (perto da linha 197): aceitar --tolerar <expressão regular> (pode repetir), passada como RegExp a n.problemas(tolerados), e pôr a opção na linha de uso. Nenhum módulo adota."
+ },
+ {
+  "id": "nav-imagem-janela",
+  "pedido": "Tirar também foto em janela de tamanho real (ex.: 1366 × 600), porque a foto de página inteira estica a janela e esconde defeito de altura.",
+  "origem": [
+   "base do navegador (P22.1)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/testes/navegador.js, n.imagem(caminho, { janela: true }) fotografa só a janela, no tamanho atual, sem esticar; usar uma vez em base.navegador.js. Os roteiros dos módulos não precisam adotar nesta rodada (base.navegador.js e ia.navegador.js já fotografam em janela real); a revisão das telas usa a opção quando for olhar altura."
+ },
+ {
+  "id": "nav-conversa-comeco",
+  "pedido": "DX.ui.conversa: opção para abrir no começo da conversa; hoje abre sempre no fim e a janela da simulação usa regra local que depende do column-reverse interno da base.",
+  "origem": [
+   "construir: ia (P5.4)",
+   "revisar: ia (P6.9)"
+  ],
+  "decisao": "fazer",
+  "area": "navegador",
+  "como": "Em crm/public/base.js, DX.ui.conversa(mensagens, { comeco: true }) acrescenta uma classe que troca o column-reverse de .dx-conversa (base.css:526) por column, abrindo no começo; documentar no cabeçalho (linha 149). Teste em base.navegador.js. Adota: ia (crm/public/telas/ia.js:54 tira a regra .ia-do-comeco .dx-conversa e a linha 480 passa { comeco: true })."
+ },
+ {
+  "id": "dom-consultas-filtros",
+  "pedido": "D.consultas.listar aceitar filtro por prazo (e por caso); hoje o módulo lista tudo e filtra por prazo_id.",
+  "origem": [
+   "construir: prazo (P2.1)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/operacoes.js, consultas.listar (linha 556) aceita prazoId, casoId e autorId além de status, filtrando no SQL (a tabela tem prazo_id, caso_id e autor_id); com nível 'proprios' o autor continua sendo quem pede. Teste em dominio-operacoes.test.js. Adotam: prazo (crm/modulos/prazo.js:354 passa { prazoId: p.id } em vez de filtrar a lista) e prazos (crm/modulos/prazos.js:334 pode passar { autorId })."
+ },
+ {
+  "id": "dom-historico-negocio",
+  "pedido": "D.historico.doCaso aceitar o caso já lido; hoje abrir um prazo (e a pasta) faz crm.deal.get duas vezes.",
+  "origem": [
+   "construir: prazo (P2.2)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/servicos.js, historico.doCaso(ctx, casoId, { funil, negocio }): com negocio (o negócio bruto já lido, como o d de D.casoPorId) não relê; confere Number(negocio.ID) === casoId e o funil, e exigeVerCaso continua valendo. Teste em dominio-servicos.test.js (com negocio, nenhum crm.deal.get a mais; negocio de outro caso é erro). Adotam: prazo (crm/modulos/prazo.js:348), pastas (crm/modulos/pastas.js:201) e trabalhista (crm/modulos/trabalhista.js:271)."
+ },
+ {
+  "id": "dom-caso-movido-checklist",
+  "pedido": "D.casos/D.caso devolverem a entrada na etapa (MOVED_TIME) e os itens do checklist, para o funil não ler negócio bruto nem repetir a regra de dono.",
+  "origem": [
+   "construir: funil (P4.0)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/casos.js: o caso mapeado ganha movidoEm (MOVED_TIME em ISO, '' sem valor; documentar no topo do arquivo) e D.casos(ctx, { funil, filtro, modulo, max, checklist: true }) devolve cada caso com checklist: D.checklist(c, d). Teste em dominio-casos.test.js. Adota: funil (lerCasos, crm/modulos/funil.js:85-104, troca a leitura bruta e a regra DONO própria por D.casos(ctx, { modulo: 'leads', funil: 'Trabalhista', checklist: true }))."
+ },
+ {
+  "id": "dom-caso-conferido",
+  "pedido": "Aceitar no domínio o caso já conferido pelo módulo: a advogada (ou o comercial) dona do caso no Bitrix24 hoje não agenda follow-up nele (409) nem vê ou assume a conversa da IA enquanto o banco não a liga ao caso por prazo, follow-up ou conversa assumida.",
+  "origem": [
+   "construir: funil (P4.1, N4.4)",
+   "construir: trabalhista (P16.0)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/operacoes.js: followups.criar(ctx, dados, { caso: d }) e D.ia — listar(ctx, f, op), conversa(ctx, id, op), assumir(ctx, id, op), devolver(ctx, id, op), responder(ctx, id, mensagem, op) — aceitam como último argumento opcional { caso: d }, o negócio bruto que o módulo conferiu com await D.casoPorId; o domínio confere Number(d.ID) com o caso e ehDono(ctx, d) e, se valer, trata o caso como dele (IA_DELE, linha 1121, e a regra de proprios de followups.criar). Continuam síncronas; sem a opção nada muda ('proprios' no mapa já são os casos de que a pessoa é dona). Testes em dominio-operacoes.test.js (dona sem prazo vê, assume e responde; d de outro caso ou de outro dono cai na regra de hoje). Adotam: trabalhista (conversaDoCaso, crm/modulos/trabalhista.js:118-147, deixa a leitura direta do banco e o 'peça à coordenação para assumir') e funil (followup-novo, crm/modulos/funil.js:405-407); pastas e prazo podem passar { caso: d } nas chamadas a D.ia que já fazem."
+ },
+ {
+  "id": "dom-param-auto-followups",
+  "pedido": "Um parâmetro próprio para a automação da agenda de follow-up do funil (auto_followups), em vez de reaproveitar auto_andamento, cujo rótulo fala só do prazo 'Dar andamento'.",
+  "origem": [
+   "construir: funil (P4.2)",
+   "construir: perfis (P21.1)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/servicos.js, D.PARAMS (linha 832) ganha auto_followups: P('Automação: agendar sozinho os follow-ups do funil trabalhista', 'sim_nao', false), desligada como as outras (linha 830); auto_andamento fica só para o prazo 'Dar andamento'. Atualizar dominio-servicos.test.js:1626 e :1635. Esperado, e não é seu arquivo: perfis.test.js (:374, :416, :728) e perfis.navegador.js:320 passam a ver quatro automações até o perfis adotar. Adotam: funil (crm/modulos/funil.js:288 e :308 leem auto_followups) e perfis (AUTOMACOES ganha auto_followups com o texto de hoje sobre a agenda, acoes ['followups.criar']); o exemplo liga a chave no item nuc-demo-auto-followups. A aba Parâmetros já explica hoje que auto_andamento liga a agenda (perfis.js:142-147). Se a produção já tiver auto_andamento ligado, a diretoria liga auto_followups em Perfis > Parâmetros."
+ },
+ {
+  "id": "dom-anexos-modulo",
+  "pedido": "D.anexos.baixar exige faturas:ver; para coordenação técnica, advogada e comercial baixarem o comprovante do repasse pela rota de acordos, o módulo passa um ctx com o exige trocado. Pedido: opção de módulo.",
+  "origem": [
+   "construir: acordos (P17.0)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/operacoes.js, anexos.baixar(ctx, tipo, negocioId, { modulo }) (linhas 805-834): com { modulo: 'acordos' } e tipo comprovante_repasse, exige acordos:ver em vez de faturas:ver e confere a parcela no próprio domínio — a fatura tem de ser parcela de acordo (FATTIPO) e o caso dela (UF_CRM_DX_CASO) tem de passar por D.casoPorId(ctx, caso, { modulo: 'acordos' }) (com proprios, só o dono). Sem a opção, nada muda. Teste em dominio-operacoes.test.js. Adota: acordos (crm/modulos/acordos.js:386-387 tira o ctx delegado que desliga o exige de faturas)."
+ },
+ {
+  "id": "dom-reais",
+  "pedido": "O valorDe do domínio (D.faturas.criar, receber e repassar; D.despesas.criar) não aceita dinheiro em pt-BR ('3.000,00'), que é o que o campo dinheiro do DX.form envia; criar um conversor compartilhado.",
+  "origem": [
+   "construir: acordos (P17.1)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/base.js, criar e exportar em D o leitor reais(v, nome, opcional) → número em reais com centavos (null se opcional e vazio): aceita número, '1234.56', '3.000,00', '3000,5' e 'R$ 3.000' — ponto de milhar só em grupos de 3, vírgula decimal com até 2 casas, ponto decimal só com 1 ou 2 casas; zero, negativo, acima do teto ou formato estranho → 400 '<nome>: valor inválido.'. O valorDe de crm/dominio/operacoes.js:116 passa a usá-lo, mantendo o que já aceita e o teto. Nada em lib/regras.js (compartilhado com o Portal em produção). Testes em dominio-*.test.js. Adotam: acordos (valorDe, crm/modulos/acordos.js:37), dre (dinheiroDe, crm/modulos/dre.js:98) e faturas (valorDe, crm/modulos/faturas.js:54)."
+ },
+ {
+  "id": "dom-avisos",
+  "pedido": "Não há operação de domínio para os avisos internos: acordos, anuências e publicações gravam direto na tabela avisos e auditam; prazos e publicações leem direto.",
+  "origem": [
+   "construir: acordos (P17.2)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Criar em crm/dominio/operacoes.js D.avisos = { criar(ctx, { alvo, texto }) → id, listar(ctx, { alvo }) → ativos para 'equipe' e para o alvo, do mais novo ao mais velho, encerrar(ctx, id) } sobre a tabela avisos (ARQUITETURA.md:346): alvo 'equipe' ou id de colaborador ativo, texto pelo leitor de texto do domínio (1 a 500), autor da sessão, auditoria avisos.criar/avisos.encerrar com alvo aviso:<id>, 404 e 409 como crm/modulos/publicacoes.js:593-602; síncronas, para caber em ctx.db.tx. Quem pode avisar continua decidido pela rota do módulo. Teste em dominio-operacoes.test.js. Adotam: acordos (crm/modulos/acordos.js:406), anuencias (anuencias.js:330), publicacoes (publicacoes.js:324, :587 e :593-602) e prazos (prazos.js:324), mantendo as auditorias próprias."
+ },
+ {
+  "id": "dom-param-definido",
+  "pedido": "D.param não diz se o valor foi gravado pela diretoria ou é o padrão; acordos, dre e perfis leem a tabela config direto para mostrar '[validar]' e os colchetes.",
+  "origem": [
+   "construir: acordos (P17.3)",
+   "construir: dre (P18.0)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/servicos.js, D.paramDefinido(ctx, chave) → true quando config tem valor gravado válido para a chave (mesmo critério de guardavel), false quando D.param cai no padrão; chave desconhecida é erro de programação, como em D.param. Síncrona. Teste em dominio-servicos.test.js. Adotam: acordos (crm/modulos/acordos.js:109), dre (crm/modulos/dre.js:152) e perfis (crm/modulos/perfis.js:155)."
+ },
+ {
+  "id": "dom-zip",
+  "pedido": "Levar para a fundação o ZIP mínimo (sem compressão, nomes em UTF-8) de baixar vários arquivos de uma vez. Achado ao conferir: há duas cópias quase iguais, com relógio diferente (uma em UTC, outra na hora de Brasília).",
+  "origem": [
+   "construir: trabalhista (P16.3)",
+   "triagem (achado: cópias em prazo.js e trabalhista.js)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/base.js, D.zip(arquivos, quando) → Buffer: ZIP sem compressão, nomes em UTF-8 (bit 11), arquivos [{ nome, bytes }], nome repetido (sem diferenciar maiúsculas) vira 'nome (2).ext', data e hora do arquivo na hora de Brasília a partir do instante ISO quando (ctx.agora()). Hoje: crm/modulos/prazo.js:385-412 (zipar + nomesUnicos, hora em UTC) e crm/modulos/trabalhista.js:162-190 (zip + nomeUnico, hora de Brasília). Teste em dominio-*.test.js (assinaturas, CRC, diretório central, nomes repetidos, hora). Adotam: prazo e trabalhista (tiram as cópias locais)."
+ },
+ {
+  "id": "dom-texto-cnj",
+  "pedido": "Exportar do domínio a conferência e a máscara do número CNJ e o leitor de texto. E: D.historico.registrar com paraParceira não conta só o que se lê — título só de caracteres invisíveis chega à parceira como aviso em branco — e mantém as marcas de direção (U+202A a U+202E, U+2066 a U+2069).",
+  "origem": [
+   "construir: cadastro (P3.2)",
+   "revisar: ia (P6.1)",
+   "triagem (achado: servicos.js e casos.js não usam a regra do que se lê de operacoes.js)"
+  ],
+  "decisao": "fazer",
+  "area": "dominio",
+  "como": "Em crm/dominio/base.js, exportar em D: oQueSeLe(t) e texto(v, nome, { min, max, linha }) — os de crm/dominio/operacoes.js:76-98, em que o mínimo conta só o que se lê e texto sem nada para ler volta '' quando opcional — e cnj(v, nome) → número CNJ formatado (0000000-00.0000.0.00.0000) ou 400, como cnjDe de crm/dominio/casos.js:154-159. Usar o mesmo leitor em servicos.js (texto, linha 61) e casos.js (textoDe, linha 106), tirando também do texto digitado as marcas de direção U+202A–U+202E e U+2066–U+2069; em historico.registrar com paraParceira, recusar com 400 se a mensagem que sai (texto ou, sem ele, o título) não tiver nada para ler. Nada em lib/regras.js (compartilhado com o Portal em produção). Testes em dominio-*.test.js. Adota: cadastro (troca textoDe e cnjDe locais, crm/modulos/cadastro.js:49-60 e :112-116). Os outros módulos com textoDe local não adotam nesta rodada: as mensagens de erro deles estão fixadas nos testes."
+ },
+ {
+  "id": "nuc-tipo-ics",
+  "pedido": "Acrescentar ics: 'text/calendar; charset=utf-8' a TIPOS_ANEXO; hoje o tipo que a rota pede é descartado e a agenda sai como application/octet-stream, que o celular e o Outlook não abrem direto.",
+  "origem": [
+   "construir: prazos (P10.0, N10.2)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/server.js, TIPOS_ANEXO (linha 27), acrescentar ics: 'text/calendar; charset=utf-8' (tipoDeAnexo, linhas 83-87, já escolhe pelo tipo pedido ou pela extensão). Teste em nucleo.test.js: anexo pedido como text/calendar, ou com nome .ics, sai com Content-Type text/calendar; charset=utf-8. A rota /api/prazos/agenda-ics (crm/modulos/prazos.js:607, tipo pedido na linha 433) passa a sair certa sem mudar o módulo."
+ },
+ {
+  "id": "nuc-contato-cnpj",
+  "pedido": "bx.contatoPorDoc devolve null para CNPJ (14 dígitos); o cadastro procura o cliente pessoa jurídica com bx.todos('crm.contact.list') no campo UF_CRM_HUB_CPF, nas duas grafias.",
+  "origem": [
+   "construir: cadastro (P3.0)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/bitrix.js, contatoPorDoc (linha 433) aceita também 14 dígitos: procura no mesmo campo as duas grafias (só dígitos e 00.000.000/0000-00), como já faz com o CPF, e confere os dígitos no que voltou; mesmo no falso, se faltar. Teste em bitrix.test.js. Adota: cadastro (contatoDoDoc deixa o bx.todos('crm.contact.list') do CNPJ)."
+ },
+ {
+  "id": "nuc-mudar-contato",
+  "pedido": "Falta bx.mudarContato(id, campos) e LGPDEM em bx.criarContato; o cadastro usa bx.chamar('crm.contact.update', { id, fields }) com bx.campos({ LGPDEM }, 'contato') para gravar o consentimento e completar WhatsApp e e-mail vazios.",
+  "origem": [
+   "construir: cadastro (P3.1)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/bitrix.js: criarContato({ nome, cpf, telefone, email, lgpdEm }) grava lgpdEm em UF_CRM_DX_LGPDEM com o acerto de fuso de bx.campos; nasce bx.mudarContato(id, { telefone, email, lgpdEm }) que grava só o que vier (telefone e e-mail no formato de criarContato, acrescentando) e dá 404 para contato que não existe. Mesmo no falso. Teste em bitrix.test.js. Adota: cadastro (crm/modulos/cadastro.js:238 troca o bx.chamar('crm.contact.update', …) por bx.mudarContato, e o contato novo já nasce com lgpdEm)."
+ },
+ {
+  "id": "nuc-select-sonda",
+  "pedido": "A sonda de vazio traz uma página de 50 negócios completos só para saber se existe algum; oferecer consulta barata (select só do ID). O painel executivo também pediu select só com os campos usados.",
+  "origem": [
+   "núcleo: servidor e banco (P12.2, segunda parte)",
+   "construir: executiva (P20.0)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/bitrix.js, bx.negocios(funil, filtro, { ordem, max, quieto, select }) (linha 360): select é a lista de campos brutos, e ID, CATEGORY_ID e STAGE_ID entram sempre (o filtro de funil da linha 364 precisa de CATEGORY_ID); sem select, continua ['*', 'UF_*']; o falso respeita select, se ainda não respeitar. Em crm/server.js, sondaVazio (linha 434) passa select: ['ID']. Testes em bitrix.test.js e nucleo.test.js. Não pedir que módulos adotem: quem passa os negócios por D.caso, D.fatura ou D.despesa (a executiva, por exemplo) precisa de todos os campos, e com select parcial o mapeador sairia com campos vazios sem erro."
+ },
+ {
+  "id": "nuc-demo-ajudantes",
+  "pedido": "As extensões de crm/demo recebem só f, db, bx, relogio, hoje, dia, util, P, empresas e casos, sem os ajudantes de hora jaHoje, as, em e ha; a extensão de publicações reescreveu jaHoje.",
+  "origem": [
+   "construir: publicacoes (P8.0)",
+   "operações: ajuste ao domínio (N7.1)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/demo.js, no objeto público das extensões (linha 1650), acrescentar os ajudantes que já existem em s: as, em, jaHoje e ha (linhas 239-246). Teste em demo.test.js (extensão de teste usa s.jaHoje e s.as). Adota: publicacoes (crm/demo/publicacoes.js:25-26 tira o jaHoje local)."
+ },
+ {
+  "id": "nuc-demo-com-orcamento",
+  "pedido": "crm/demo.js mantém cópia própria da lista de teses com orçamento; usar D.COM_ORCAMENTO para as duas não se separarem.",
+  "origem": [
+   "domínio: casos e transições (P14.7)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/demo.js:199, trocar a cópia local por COM_ORCAMENTO de require('./dominio/casos') (ou de './dominio'), conferindo que a criação continua abaixo de 0,5 s (demo.test.js:702). Teste em demo.test.js (as teses com orçamento do exemplo são as do domínio)."
+ },
+ {
+  "id": "nuc-demo-mensagem-nao",
+  "pedido": "Achado ao conferir: os casos 'Cliente respondeu NÃO' do exemplo trazem para a parceira a mensagem antiga ('…não segue para o advogado e foi encerrada. Se o cliente mudar de ideia, envie uma nova indicação pelo Portal.'), que contradiz o domínio e o contrato.",
+  "origem": [
+   "triagem (achado em crm/demo.js:868)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/demo.js:868, usar o mesmo texto que D.transicao grava em anuencia-nao (crm/dominio/casos.js:473: 'O cliente respondeu NÃO ao pedido de anuência. … O pedido fica pendente: converse com o cliente…'), lido de D.TRANSICOES['Indicações']['anuencia-nao'] ou copiado com um teste em demo.test.js que compare com o que D.transicao grava no falso. Nenhum teste fixa o texto antigo."
+ },
+ {
+  "id": "nuc-demo-energia",
+  "pedido": "Nos dados de exemplo, os meses passados têm 'Energia elétrica e telefonia' (CEEE Equatorial e operadora) e o mês atual tem 'Energia elétrica' e 'Internet e telefonia' separadas; a prévia das recorrentes do mês propõe a antiga de novo.",
+  "origem": [
+   "construir: dre (P18.2)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/demo.js:1190, nos meses passados, trocar a despesa única por duas com os títulos e favorecidos do mês atual (linhas 1201-1202: 'Energia elétrica'/CEEE Equatorial e 'Internet e telefonia'/Operadora Sul Telecom), dividindo energia[i] sem mudar o total da categoria 'Energia e telefonia'. Conferido nesta triagem: a prévia de recorrentes do mês continua com 'Tarifas de cobrança' a gerar, então dre.navegador.js:368 segue valendo. O exemplo ganha uma despesa por mês passado; ajustar demo.test.js se contar."
+ },
+ {
+  "id": "nuc-demo-auto-followups",
+  "pedido": "Ligar no exemplo a nova automação dos follow-ups do funil, como as outras automações já ficam ligadas.",
+  "origem": [
+   "construir: funil (P4.2)"
+  ],
+  "decisao": "fazer",
+  "area": "nucleo",
+  "como": "Em crm/demo.js:1313-1314, acrescentar auto_followups: true aos parâmetros e incluí-la em demo.test.js:472. Só com a chave já no domínio: demo.test.js:473 recusa parâmetro que D.PARAMS não conhece. Faça por último: confira com node -e que require('./crm/dominio').PARAMS.auto_followups existe (o item dom-param-auto-followups corre em paralelo); se ainda não existir, espere e confira de novo; se no fim não existir, relate em naoFeitos."
+ },
+ {
+  "id": "ctr-exemplo-providencias",
+  "pedido": "Contrato: a chave da tabela providencias não está definida, e o texto dos dados de exemplo envelheceu ('São 384 negócios nos 7 funis', 'A tabela providencias nasce vazia').",
+  "origem": [
+   "dados de exemplo (P0.1, N0.0)",
+   "operações: ajuste ao domínio (P7.1)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "Em ARQUITETURA.md:350, documentar o que o código faz: a agenda de providências da coordenação administrativa é recalculada a cada abertura e só a marca de feito é gravada, com chave '<tipo>:<id>:<dia>' (crm/modulos/anuencias.js:4-5 e a expressão CHAVE na linha 30). Em ARQUITETURA.md:545, trocar os números fixos por texto que não envelhece (por exemplo, 'cerca de 380 negócios no núcleo, mais o que as extensões de crm/demo somam — uns 400 no total', conferido com node) e corrigir 'A tabela providencias nasce vazia': a extensão crm/demo/anuencias.js grava uma providência feita."
+ },
+ {
+  "id": "ctr-cancelar-409",
+  "pedido": "Contrato (ARQUITETURA.md:282 e :290): dizer que o motivo de diligencias.cancelar e de chamados.cancelar é interno e que a parceira recebe só o aviso; e que repetir a mesma mensagem dá 409 em chamados.responder e diligencias.comentar.",
+  "origem": [
+   "operações: revisão adversarial (P11.0)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "Em ARQUITETURA.md:282 e :290: o motivo do cancelamento vai só para o histórico do caso e a auditoria; a parceira recebe 'Diligência cancelada pela DEXSATA.' / 'Chamado cancelado pela DEXSATA.' (crm/dominio/operacoes.js:392 e :446). Em diligencias.comentar e chamados.responder: se a mesma mensagem já é a última da conversa, 409 'Esta mensagem já foi enviada à parceira.' / 'Esta resposta já foi enviada à parceira.' (operacoes.js:404 e :492); depois de falha na mudança de etapa, repetir a mesma resposta só muda a etapa."
+ },
+ {
+  "id": "ctr-nucleo",
+  "pedido": "Contrato: registrar o que o núcleo faz além do texto — /saude em qualquer método, /index.html igual a /, resposta {} para manipulador sem retorno e chaves estrangeiras no banco.",
+  "origem": [
+   "núcleo: servidor e banco (P12.7)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "Seção 2 (ARQUITETURA.md:64 e :114): /saude responde a qualquer método (crm/server.js:570-571); /index.html serve a mesma casca que / (server.js:523); manipulador que termina sem devolver nada responde {} (server.js:550-551). Seção 6: consulta_msgs.consulta_id e ia_mensagens.conversa_id têm REFERENCES, com PRAGMA foreign_keys = ON (crm/banco.js:38, :66 e :157) — o pai entra antes do filho. O resto do pedido (modos X-DX-*, 503, montar, t.rotina, NOT NULL, tx síncrono) já está nas linhas 513-521."
+ },
+ {
+  "id": "ctr-bitrix",
+  "pedido": "Contrato, seção 3: registrar o que o cliente do Bitrix24 garante e não está escrito — terceiro parâmetro de Bitrix.criar, segundo de bx.empresas, bx.conectado, quieto e a limpeza de campo de arquivo.",
+  "origem": [
+   "núcleo: Bitrix24 e falso (P13.1)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "Seção 3: Bitrix.criar(webhook, buscar = fetch, opcoes = {}) com opcoes { tempoLimite 20000, tempoArquivo 60000, simultaneos 2, esperas [600, 1500, 4000], maxDownload 50 MB, agora } (crm/bitrix.js:15 e :136; a linha 128 do contrato mostra só dois); bx.empresas(filtro, { ordem, max = 3000 }) (bitrix.js:457; a linha 150 mostra só o filtro); bx.negocios(funil, filtro, { ordem, max, quieto }) e bx.todos(metodo, params, max = 3000, quieto = false): quieto não anota o corte (bitrix.js:227-243); bx.conectado (bitrix.js:645) diz se há webhook; mudarNegocio com '' ou null num campo de arquivo único lê o negócio e tira o arquivo, porque o Bitrix24 ignora o '' (bitrix.js:378-390). Filtros, moverNegocio, tarefas e tipos dos ids já estão em 525-533."
+ },
+ {
+  "id": "ctr-dominio-exportacoes",
+  "pedido": "Contrato, seção 5: documentar as exportações a mais do domínio e quais funções são síncronas.",
+  "origem": [
+   "domínio: serviços (P15.2)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "Documentar o que D exporta hoje e o contrato não cita: D.anexos.baixar(ctx, tipo, negocioId) (comprovante_repasse → faturas:ver, comprovante_despesa → dre:ver; crm/dominio/operacoes.js:805-834), D.despesas.sincronizarEtapas, D.Erro, D.cnjValido, D.numeroCaso, D.historico.TIPOS e MARCA_INTERNA, D.tempo.CATEGORIAS e D.acervo.CLASSES. E completar a frase das síncronas (ARQUITETURA.md:540, que cita só as de servicos): em operacoes, as declaradas sem async são consultas.*, followups.*, ia.*, revisao.validar, revisao.pedirAjuste, chamados.resolver, faturas.situacao e faturas.encargos — confira no código quais devolvem valor e quais devolvem promessa antes de escrever."
+ },
+ {
+  "id": "ctr-menu-acervo",
+  "pedido": "Tabela do menu do contrato com o novo item do acervo.",
+  "origem": [
+   "construir: prazo (P2.0)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "No fim do seu trabalho, confira com grep se crm/public/base.js já tem no MENU o item rota 'acervo' (item nav-menu-acervo, feito em paralelo). Se tiver, acrescentar na tabela do menu (ARQUITETURA.md:402-420), grupo OPERAÇÃO, a linha 'Jurisprudências e modelos | #acervo | módulo acervo (diretor, coord_tecnico, advogado)' e trocar o título 'Menu (igual ao PDF)' por um que diga a diferença. Se ainda não tiver, relate em naoFeitos."
+ },
+ {
+  "id": "ctr-apis-novas",
+  "pedido": "Registrar no contrato as APIs que a fundação ganha nesta rodada.",
+  "origem": [
+   "triagem (consequência dos itens fazer desta rodada)"
+  ],
+  "decisao": "fazer",
+  "area": "contrato",
+  "como": "As outras áreas mudam o código em paralelo. No fim do seu trabalho, confira com grep quais destes nomes já existem e documente só esses, na seção certa (3 cliente do Bitrix24, 5 domínio, 7 navegador, 8 testes): D.texto, D.oQueSeLe, D.cnj, D.reais, D.zip, D.paramDefinido, D.avisos.criar/listar/encerrar, D.anexos.baixar(…, { modulo }), D.consultas.listar com prazoId/casoId/autorId, D.historico.doCaso com { negocio }, caso.movidoEm e D.casos com { checklist: true }, o último argumento { caso: d } de D.followups.criar e de D.ia.*, PARAMS.auto_followups; bx.contatoPorDoc com CNPJ, bx.mudarContato, lgpdEm em bx.criarContato, select em bx.negocios, ics em TIPOS_ANEXO; DX.juntarTexto, DX.fecharModais, notas { texto, tom } em DX.ui.colunas, { comeco } em DX.ui.conversa; n.imagem(…, { janela }) e --tolerar. O que ainda não existir, relate em naoFeitos como 'documentar na próxima rodada'."
+ },
+ {
+  "id": "mod-ia-exportar-textos",
+  "pedido": "ia.js exportar ACAO_DA_TESE, whats e primeiroNome em textos, para #anuencias não duplicar.",
+  "origem": [
+   "construir: anuencias (P1.0)"
+  ],
+  "decisao": "fazer",
+  "area": "modulo:ia",
+  "como": "Em crm/modulos/ia.js:388, acrescentar a module.exports.textos o que já existe no arquivo: ACAO_DA_TESE (linha 82), primeiroNome (87) e whats (89), sem mudar comportamento. Teste em ia.test.js. A troca das cópias em anuencias é o item mod-anuencias-textos-da-ia."
+ },
+ {
+  "id": "mod-anuencias-textos-da-ia",
+  "pedido": "#anuencias usar ACAO_DA_TESE, whats e primeiroNome de ia.js em vez das cópias.",
+  "origem": [
+   "construir: anuencias (P1.0)"
+  ],
+  "decisao": "fazer",
+  "area": "modulo:anuencias",
+  "como": "Em crm/modulos/anuencias.js:75-86, trocar as cópias de ACAO_DA_TESE, primeiroNome e whats pelas de require('./ia').textos (o arquivo já importa textos na linha 10) — só se crm/modulos/ia.js já as exportar (confira com grep; o item mod-ia-exportar-textos pode estar em outro lote); se ainda não, relate em naoFeitos. Comportamento igual; testes e roteiro de anuencias continuam passando."
+ },
+ {
+  "id": "mod-funil-concluir-conferir",
+  "pedido": "Concluir sozinho o follow-up 'Conferir a pasta e dar o aceite' quando a advogada dá o aceite na pasta trabalhista; hoje ela marca na agenda.",
+  "origem": [
+   "construir: funil (P4.5, N4.3)"
+  ],
+  "decisao": "fazer",
+  "area": "modulo:funil",
+  "como": "Em crm/modulos/funil.js, na rotina automatizar (linhas 306-357, já sob a chave da automação): caso com aceite (k.aceiteEm) e follow-up automático aberto AUTO.conferir → D.followups.concluir(ctx, id, { nota: 'Aceite dado na pasta trabalhista' }), uma vez. A regra fica no próprio funil, sem gancho no módulo trabalhista. Teste em funil.test.js com await t.rotina('funil.followups')."
+ },
+ {
+  "id": "mod-publicacoes-rotina-andamento",
+  "pedido": "O parâmetro auto_andamento promete criar sozinho o prazo 'Dar andamento' nos processos parados, mas nenhuma rotina faz isso; implementar a rotina (com parado_dias) e corrigir o comentário de publicacoes.js que diz que a automação existe.",
+  "origem": [
+   "construir: perfis (P21.1)"
+  ],
+  "decisao": "fazer",
+  "area": "modulo:publicacoes",
+  "como": "Em crm/modulos/publicacoes.js, registrar app.rotina('publicacoes.andamento', { cadaMin: 60 }, …), como a publicacoes.distribuir (linha 615), que só age com auto_andamento ligado e dias_andamento definido (sem ele, devolve o motivo e não cria nada): para cada caso com processo ativo (ATIVAS), sem movimentação há parado_dias ou mais, com advogado e sem 'Dar andamento' aberto, cria o prazo com a mesma regra e a mesma função da rota manual /api/publicacoes/andamento (linhas 532-545; extrair a parte comum), data interna = hoje + dias_andamento úteis. Idempotente, um por caso. É o que as páginas 11 e 14 do PDF mostram ('Auto · Dar andamento', 'PARADOS HÁ 60+ DIAS · prazo criado'). Corrigir o comentário da linha 532. Testes em publicacoes.test.js com await t.rotina('publicacoes.andamento'): desligada, sem dias_andamento, cria e não duplica."
+ },
+ {
+  "id": "mod-perfis-automacoes",
+  "pedido": "Atualizar a explicação das automações em #perfis quando o domínio separar auto_followups e a rotina do 'Dar andamento' existir.",
+  "origem": [
+   "construir: funil (P4.2)",
+   "construir: perfis (P21.1)"
+  ],
+  "decisao": "fazer",
+  "area": "modulo:perfis",
+  "como": "Em crm/modulos/perfis.js, AUTOMACOES (linhas 133-152) e o comentário da linha 134: (1) se D.PARAMS já tiver auto_followups, criar a entrada dela com o texto de hoje sobre a agenda de follow-up (acoes ['followups.criar']) e deixar auto_andamento só com o prazo 'Dar andamento'; (2) se crm/modulos/publicacoes.js já registrar a rotina 'publicacoes.andamento', tirar o aviso 'ainda não é criado sozinho' e pôr em acoes a ação que a rotina audita. Atualizar perfis.test.js (:374, :416, :728) e perfis.navegador.js:320. O que ainda não existir quando você chegar, deixe como está e relate em naoFeitos."
+ },
+ {
+  "id": "dec-prazo-documentos-cobranca",
+  "pedido": "Parâmetros do prazo da parceira para devolver documentos e da regra de cobrar ou suspender fatura vencida; hoje a agenda usa o dia seguinte, fixo, e os termos no vencimento.",
+  "origem": [
+   "construir: anuencias (P1.3, N1.3)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar ao escritório: quantos dias a parceira tem para devolver os documentos pedidos? Com fatura vencida, depois de quantos dias cobrar e quando suspender o acesso ao Portal (a régua do PDF fala em D+10)? O pedido de novo aceite dos termos sai no vencimento ou antes? Com as respostas, viram chaves em D.PARAMS e #anuencias passa a lê-las."
+ },
+ {
+  "id": "dec-coord-adm-diligencia",
+  "pedido": "Um jeito de a coordenação administrativa comentar na diligência da parceira; D.diligencias.comentar exige indicações 'editar' e ela tem só 'ver'.",
+  "origem": [
+   "construir: anuencias (P1.4)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: a coordenação administrativa pode escrever para a parceira nas diligências (cobrar documento, responder dúvida), ou isso fica com a diretoria, a coordenação técnica e o advogado do caso? Se puder, muda a permissão da operação (crm/dominio/operacoes.js:399), sem mexer no mapa de perfis de lib/regras.js (compartilhado com o Portal)."
+ },
+ {
+  "id": "dec-dias-protocolo-andamento",
+  "pedido": "Definir dias_protocolo_trab ('protocolo em até [N] dias' no funil e na pasta trabalhista) e dias_andamento ('[DIAS] úteis' do prazo 'Dar andamento').",
+  "origem": [
+   "construir: funil (P4.3, N4.1)",
+   "construir: prazos (N10.1)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar à diretoria: quantos dias úteis para protocolar a ação trabalhista depois da conferência da pasta, e quantos dias úteis o advogado tem para cumprir o 'Dar andamento' de um processo parado? Até lá as telas mostram [N] e [DIAS], como no PDF, e a conferência trabalhista pede a data à mão. Define-se em Perfis > Parâmetros, sem código."
+ },
+ {
+  "id": "dec-advogados-mensagem1",
+  "pedido": "Cadastro ou parâmetro dos advogados responsáveis e dos telefones que entram na mensagem 1 ao cliente; hoje saem entre colchetes e a pessoa troca à mão.",
+  "origem": [
+   "construir: ia (P5.0, N5.1)",
+   "revisar: ia (P6.6, N6.1)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: na mensagem 1 (página 24) entram sempre os mesmos advogados e telefones do escritório ou o advogado de cada caso? Quais nomes e números? Com a resposta, vira parâmetro de texto (D.PARAMS hoje só tem inteiro, percentual e sim/não) ou sai do advogado do caso."
+ },
+ {
+  "id": "dec-horas-lembretes",
+  "pedido": "Parâmetros para as horas dos lembretes ao cliente (hoje 24h e 48h fixos no módulo ia).",
+  "origem": [
+   "construir: ia (P5.1)",
+   "revisar: ia (P6.7)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar se o escritório quer mudar os lembretes de 24h e 48h depois da mensagem 1. Se quiser, viram chaves em D.PARAMS e o módulo ia passa a lê-las; se não, ficam fixos como no PDF."
+ },
+ {
+  "id": "dec-vencimento-dia-nao-util",
+  "pedido": "Regra do vencimento da fatura em sábado, domingo ou feriado (CC art. 132 §1º; Lei 7.089/83 na cobrança bancária).",
+  "origem": [
+   "operações: revisão adversarial (P11.1, N11.0)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar ao financeiro: fatura que vence em dia não útil só fica 'Vencida' depois do primeiro dia útil seguinte (contando o atraso desde o vencimento original, como na página 23)? Se sim, a mudança é em crm/dominio/operacoes.js:838 (etapaDaFatura, com R.diaUtil) e nos testes dominio-casos.test.js:504 e executiva.test.js:190."
+ },
+ {
+  "id": "dec-mensagem-parceira-falhou",
+  "pedido": "Quando a mudança já foi gravada e só o comentário para a parceira falha, avisar() engole a falha: a operação devolve 200, a auditoria marca semMensagem e ninguém é avisado.",
+  "origem": [
+   "operações: revisão adversarial (N11.1)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: se a etapa mudou mas a mensagem para a parceira não saiu (falha momentânea do Bitrix24), o escritório quer que a ação valha e a tela avise para reenviar, ou que a ação inteira falhe para ser repetida? A primeira muda o retorno de diligencias.decidir, prorrogar, cancelar e chamados.cancelar (hoje devolvem só a etapa ou a data) e as telas de pastas, prazos e publicações; a segunda quebra o comportamento documentado e 4 testes (dominio-operacoes.test.js:343, 385, 392 e 683)."
+ },
+ {
+  "id": "dec-pagamento-parcial-repasse",
+  "pedido": "Regras de dinheiro a confirmar: faturas.receber aceita valor menor que o da fatura e encerra como 'Paga', sem saldo; faturas.repassar aceita repassar até o valor recebido inteiro, honorários incluídos.",
+  "origem": [
+   "operações: revisão adversarial (N11.2)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar ao financeiro: pagamento menor que a fatura encerra como 'Paga' ou deixa saldo em aberto? No repasse ao cliente, o teto é o recebido menos os honorários do escritório? Com as respostas, a mudança é em D.faturas.receber e D.faturas.repassar (crm/dominio/operacoes.js)."
+ },
+ {
+  "id": "dec-caso-sem-parceira",
+  "pedido": "Definir como um caso SEM empresa parceira (cadastro manual) sai de 'Devolvida · complementar documentos' e de 'Orçamento para aprovar'; hoje só o Portal tira o caso dessas etapas.",
+  "origem": [
+   "domínio: casos e transições (P14.3, N14.3)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: num caso cadastrado à mão, sem parceira, quem complementa os documentos e quem aprova o orçamento (o cliente, pelo escritório?), e para qual etapa ele vai depois? Com a resposta, entram ações novas na tabela de transições (crm/dominio/casos.js) e no contrato (seção 4). Hoje quem faz a ação recebe um aviso."
+ },
+ {
+  "id": "dec-prazo-acompanha-pasta",
+  "pedido": "Quando o comercial reenvia a pasta trabalhista para OUTRA advogada, o prazo aberto fica com a anterior (prazos.transferir só aceita diretor e coordenação técnica).",
+  "origem": [
+   "domínio: casos e transições (P14.5, N14.4)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: o prazo de protocolo acompanha a pasta sozinho quando ela muda de advogada, ou a coordenação técnica transfere à mão (hoje fica o aviso e a marca prazosSemTransferir na auditoria)? Se acompanhar, o serviço ganha uma transferência ligada à transição (crm/dominio/servicos.js e casos.js)."
+ },
+ {
+  "id": "dec-tese-outra-orcamento",
+  "pedido": "lib/regras.js diz que a tese 'Outra' tem orçamento (TESES.outra.orcamento: true), mas o domínio, como o Portal, não a trata como tese com orçamento (D.COM_ORCAMENTO).",
+  "origem": [
+   "domínio: casos e transições (P14.6)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: caso de tese 'Outra' (só existe no cadastro manual; o Portal não oferece essa tese) passa por orçamento antes de seguir? Se sim, a mudança é em COM_ORCAMENTO (crm/dominio/casos.js:80); se não, nada muda no CRM. Não mexer em lib/regras.js sem autorização: é compartilhado com o Portal em produção."
+ },
+ {
+  "id": "dec-advogada-prazos-do-caso",
+  "pedido": "D.prazos.listar não tem opção para a advogada ver todos os prazos de um caso dela, inclusive os de outras pessoas.",
+  "origem": [
+   "construir: trabalhista (P16.2)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: na pasta, a advogada vê todos os prazos do caso dela (de outros advogados também) ou só os dela, como hoje (prazos 'proprios' no mapa)? Se todos, o domínio ganha a opção em D.prazos.listar."
+ },
+ {
+  "id": "dec-tipoped-itens",
+  "pedido": "A lista TIPOPED (pedidos da reclamação trabalhista) não tem 'Multa do FGTS' nem 'Intervalo intrajornada', que aparecem no PDF (página 19).",
+  "origem": [
+   "construir: trabalhista (P16.4)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar se esses itens entram na lista de pedidos. Acrescentar exige mudar o campo no Bitrix24 de verdade e bitrix/campos.json, o que depende de autorização."
+ },
+ {
+  "id": "dec-remuneracao",
+  "pedido": "Definir a base da remuneração da advogada e do comercial (honorário bruto, como hoje, ou lucro) e os percentuais, e validar o modelo de remuneração do comercial (Estatuto da OAB, art. 34, III).",
+  "origem": [
+   "construir: acordos (N17.0, N17.1)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar à diretoria a base e os percentuais (rem_advogada_pct e rem_comercial_pct em Parâmetros) e ao jurídico se o modelo do comercial é permitido. Enquanto isso a linha do comercial fica marcada 'validar'."
+ },
+ {
+  "id": "dec-parametros-faturas",
+  "pedido": "Parâmetros das faturas a definir: multa_pct e juros_dia_pct (a tela mostra [MULTA] e [JUROS]), fatura_aviso_dias ('Vence em breve') e auto_faturas_etapa (rotina de hora em hora).",
+  "origem": [
+   "construir: faturas (N19.2)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar ao financeiro: multa e juros por dia da fatura vencida; quantos dias antes do vencimento ela entra em 'Vence em breve' (hoje 3); se a etapa das faturas deve mudar sozinha pela data. Define-se em Perfis > Parâmetros, sem código."
+ },
+ {
+  "id": "dec-concentracao-receita",
+  "pedido": "Uma chave para o limite de concentração da receita, hoje fixo em 40% na Visão executiva.",
+  "origem": [
+   "construir: executiva (P20.1)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar se a diretoria quer ajustar o limite de 40%. Se sim, D.PARAMS ganha a chave (com 40 de padrão), a executiva passa a lê-la e o perfis a explica."
+ },
+ {
+  "id": "dec-rotulo-advogada",
+  "pedido": "O rótulo do perfil 'Advogado(a)' (lib/regras.js, PERFIS) aparece no menu, no seletor de persona e na faixa; o PDF mostra 'Advogada'.",
+  "origem": [
+   "base do navegador (P22.3)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar se o escritório prefere 'Advogada'. O rótulo está em lib/regras.js, compartilhado com o Portal em produção: mudar exige autorização do usuário (ou um rótulo só do CRM)."
+ },
+ {
+  "id": "dec-recesso-forense",
+  "pedido": "As datas calculadas não consideram recesso forense nem suspensões dos tribunais.",
+  "origem": [
+   "construir: publicacoes (N8.2)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar se o recesso (20/12 a 20/1) e as suspensões dos tribunais devem entrar no cálculo dos prazos e quem manteria esse calendário. Se sim, vira parâmetro com períodos e a soma de dias úteis passa a pulá-los."
+ },
+ {
+  "id": "dec-pasta-drive-cadastro",
+  "pedido": "O cadastro manual não cria a pasta do cliente no Drive (UF_CRM_DX_PASTA fica vazio).",
+  "origem": [
+   "construir: cadastro (N3.0)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar se a pasta do cliente no Drive deve nascer já no cadastro manual ou só quando o caso anda. Se no cadastro, o módulo cadastro passa a criá-la com D.arquivos.pasta."
+ },
+ {
+  "id": "dec-ligar-automacoes",
+  "pedido": "No CRM real todas as automações nascem desligadas (distribuir sozinho, 'Dar andamento' e follow-ups do funil, etapa das faturas): as regras aparecem como desligadas e as rotinas não criam nada até a diretoria ligar.",
+  "origem": [
+   "construir: funil (N4.2)",
+   "construir: faturas (N19.2)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar à diretoria quais automações ligar em produção e quando. É de propósito (crm/dominio/servicos.js:830: o que grava sozinho no Bitrix24 só roda depois que a diretoria liga); liga-se em Perfis > Parâmetros, sem código."
+ },
+ {
+  "id": "dec-comercial-prazo-indicacoes",
+  "pedido": "Achado anotado para a revisão de segurança: o comercial (prazos 'ver', indicações sem acesso) abre #prazo/<id> de caso de Indicações e vê resumo, documentos e jurisprudências do caso, pela regra 'quem vê o prazo vê o caso'.",
+  "origem": [
+   "ESTADO.md (nota do orquestrador para a revisão de segurança)"
+  ],
+  "decisao": "decisao",
+  "area": "escritorio",
+  "como": "Perguntar: o 'ver' de prazos do comercial deve cobrir só os casos do funil Trabalhista? Se sim, a regra entra no domínio (D.prazos e o acesso ao caso pelo prazo) e no módulo prazo. Hoje a produção é só do dono e não há comercial cadastrado, então não há exposição; tratar na revisão de segurança."
+ },
+ {
+  "id": "ext-whatsapp",
+  "pedido": "WhatsApp (IA Caroline e IA Fernanda) não conectado: nenhuma mensagem sai pelo CRM, a fila fica vazia no modo real, mensagem 1, lembretes, aviso à parceira e aviso ao cliente no repasse são manuais e as respostas ficam só registradas.",
+  "origem": [
+   "construir: ia (P5.2, N5.0, N5.2, N5.3)",
+   "revisar: ia (P6.8, N6.0, N6.2, N6.3)",
+   "construir: anuencias (N1.0)",
+   "construir: prazo (N2.1)",
+   "construir: pastas (N9.0)",
+   "construir: trabalhista (N16.0)",
+   "construir: acordos (N17.2)",
+   "construir: perfis (N21.4)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Depende de o escritório contratar o número de WhatsApp Business e o provedor de API. As telas já mostram 'não conectado' (DX.conexao('whatsapp')) com o caminho manual; quando ligar, D.ia.responder passa a enviar e a integração grava MSG1EM/LEMBRETES e ia_conversas/ia_mensagens. O aviso interno à advogada pela parcela atrasada já existe à mão em #acordos."
+ },
+ {
+  "id": "ext-asaas-email",
+  "pedido": "Asaas e e-mail não conectados: falta emitir boleto e PIX, a baixa automática e a atualização do boleto vencido, e a régua de cobrança não envia sozinha.",
+  "origem": [
+   "construir: faturas (N19.0, N19.1)",
+   "construir: anuencias (N1.0)",
+   "construir: perfis (N21.4)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Depende de contrato e chave do Asaas e de um serviço de e-mail. Hoje conexoes.asaas é false fixo e a tela oferece texto pronto, mailto:/wa.me e 'Marquei como enviado'; quando a integração vier, revisar o rótulo 'no Asaas' do botão e garantir que as faturas criadas no CRM ganhem a cobrança."
+ },
+ {
+  "id": "ext-assinatura-agenda",
+  "pedido": "Assinatura eletrônica do contrato de honorários, videochamada e agenda Google/Outlook (botão 'Entrar', convite da reunião, sincronização dos prazos) não conectadas.",
+  "origem": [
+   "construir: funil (P4.4, N4.0)",
+   "construir: prazos (N10.0)",
+   "construir: trabalhista (N16.1)",
+   "construir: perfis (N21.4)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Dependem de contratar e autorizar os serviços. Os botões registram à mão o que foi feito fora e explicam o que falta (DX.ui.naoConectado); a agenda já sai em .ics pela rota /api/prazos/agenda-ics."
+ },
+ {
+  "id": "ext-diarios",
+  "pedido": "A captura dos diários oficiais continua não conectada.",
+  "origem": [
+   "construir: publicacoes (N8.1)",
+   "construir: perfis (N21.4)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Depende de contratar e ligar o serviço de captura. A tela de publicações mostra 'não conectado' e aceita o lançamento manual."
+ },
+ {
+  "id": "ext-minuta-ia",
+  "pedido": "Minuta com IA não conectada.",
+  "origem": [
+   "construir: prazos (N10.0)",
+   "construir: perfis (N21.4)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Depende de serviço e autorização do escritório; a tela mostra 'não conectado' com a alternativa manual (modelos do acervo)."
+ },
+ {
+  "id": "ext-word-pdf",
+  "pedido": "Preencher o Word do modelo (nome, CPF, número do processo, vara, advogado), ler o número e a data dentro do PDF do protocolo e gerar um PDF único com todos os documentos.",
+  "origem": [
+   "construir: prazo (P2.3, P2.4, N2.3)",
+   "domínio: serviços (N15.4)",
+   "construir: trabalhista (N16.2)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Precisa de biblioteca de .docx/PDF, e o app é Node sem dependências por regra do contrato. Hoje o Word sai como está (a tela diz isso), confere-se só que o comprovante é um PDF válido, e os documentos saem num .zip."
+ },
+ {
+  "id": "ext-portal-diligencia",
+  "pedido": "A parceira não vê no Portal as mensagens que a DEXSATA escreve na diligência (comentar, resposta de prorrogar, aviso de cancelamento); sugestão de conversaPrazo em portal/bitrix.js e de mostrá-la em 'Prazos e diligências'.",
+  "origem": [
+   "operações: ajuste ao domínio (P7.0)",
+   "operações: revisão adversarial (P11.2)"
+  ],
+  "decisao": "externo",
+  "area": "portal",
+  "como": "Mudança no Portal do Parceiro, que está em produção e só muda com autorização do usuário. O lado do CRM está pronto: as mensagens ficam na linha do tempo da diligência com a marca '[Para a parceira]', e a orientação da recusa chega pelo campo ORIENT."
+ },
+ {
+  "id": "ext-portal-termos",
+  "pedido": "O Portal gravar TERMOSEM e TERMOSVENC na empresa parceira quando ela aceita os termos e barrar nova indicação com termo vencido; sem isso a aba Termos de #perfis mostra 'Nunca aceito' para todas em produção.",
+  "origem": [
+   "construir: perfis (P21.0, N21.3)"
+  ],
+  "decisao": "externo",
+  "area": "portal",
+  "como": "Mudança no Portal do Parceiro (portal/server.js), que depende de autorização do usuário. O CRM já lê os dois campos e permite à diretoria definir o vencimento."
+ },
+ {
+  "id": "ext-portal-suspensao",
+  "pedido": "Suspender e reativar a parceira no Portal pelo CRM (D+10 da régua, 'Cobrar ou suspender'): o Portal guarda a situação na própria tabela e só a muda pela rota interna POST /interno/situacao, que nada no CRM chama.",
+  "origem": [
+   "construir: anuencias (P1.2)",
+   "construir: faturas (P19.0, N19.3)"
+  ],
+  "decisao": "externo",
+  "area": "portal",
+  "como": "Depende de ligar o CRM ao Portal (endereço e chave da rota interna, que não podem ir para arquivo) ou de o Portal passar a ler o campo SITPORTAL do Bitrix24 — as duas mexem no Portal em produção e precisam de autorização. Até lá a régua só sugere a suspensão."
+ },
+ {
+  "id": "ext-portal-checklist-10",
+  "pedido": "portal/bitrix.js corta em 10 os arquivos de um item do checklist, sem avisar (slice(-10)); sugestão de constante única em lib/regras e recusa explícita nos dois apps.",
+  "origem": [
+   "construir: trabalhista (P16.1)"
+  ],
+  "decisao": "externo",
+  "area": "portal",
+  "como": "O corte está no Portal em produção (portal/bitrix.js:246) e a constante iria para lib/regras.js, compartilhado com ele: precisa de autorização. No CRM o limite já é explícito (MAX_ARQUIVOS_ITEM = 36, com 409, em crm/modulos/trabalhista.js:20 e :366)."
+ },
+ {
+  "id": "ext-ia-quem-pediu",
+  "pedido": "Guardar na conversa quem o cliente pediu, para o subtítulo 'Cliente pediu a advogada' do PDF.",
+  "origem": [
+   "construir: ia (P5.6)",
+   "revisar: ia (P6.11)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Quem preenche isso é a IA no WhatsApp quando o cliente pede uma pessoa; sem a integração não há de onde tirar. O campo entra em ia_conversas junto com a integração."
+ },
+ {
+  "id": "ext-bitrix-real",
+  "pedido": "Conferências que só o Bitrix24 de verdade responde: paginação acima de 50, gravação de empresa, cliente que volta com empresa, fronteira de dia em DATE_CREATE, filtros de contatos/empresas/tarefas, download com redirecionamento, aba Estrutura, gravação de TERMOSVENC, sonda de Conexões e download por blob dentro da moldura.",
+  "origem": [
+   "construir: anuencias (N1.2)",
+   "núcleo: Bitrix24 e falso (N13.0, N13.1, N13.2, N13.3, N13.5, N13.6, N13.7, N13.8, N13.10)",
+   "domínio: casos e transições (N14.1)",
+   "domínio: serviços (N15.1)",
+   "construir: perfis (N21.1)",
+   "base do navegador (N22.2)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Rodar contra o Bitrix24 real é proibido nesta etapa. O falso cobre esses caminhos e a v14 em produção responde sem problema nos painéis (conferir-producao.js). Fica para conferência com o usuário no portal real; redirecionamento de download para outro host, se aparecer, pede decisão sobre aceitar o host."
+ },
+ {
+  "id": "ext-hospedagem",
+  "pedido": "Hospedagem: caminho e método da conferência de saúde do Vibe, compressão no Gateway e saída HTTPS para brasilapi.com.br.",
+  "origem": [
+   "núcleo: servidor e banco (N12.5)",
+   "construir: perfis (N21.2)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Depende do ambiente do Vibe. /saude responde a qualquer método e o app sobe normalmente em produção; compressão não é pedida pelo contrato; a saída para a BrasilAPI só se confere chamando /api/perfis/cnpj em produção."
+ },
+ {
+  "id": "ext-lixeira",
+  "pedido": "Os registros de teste apagados no portal real (35 negócios, 5 contatos e 5 tarefas) ficam nas lixeiras do CRM e das tarefas até o Bitrix24 expirá-los.",
+  "origem": [
+   "núcleo: Bitrix24 e falso (N13.4)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Esvaziar lixeira é ação manual no Bitrix24 de verdade, fora do alcance desta rodada; o Bitrix24 expira sozinho. Avisar o usuário no relatório."
+ },
+ {
+  "id": "ext-navegadores",
+  "pedido": "Firefox, Safari e Edge não foram exercitados; só o Chromium está instalado.",
+  "origem": [
+   "base do navegador (N22.0)"
+  ],
+  "decisao": "externo",
+  "area": "integracao",
+  "como": "Depende de navegadores que esta máquina não tem. O código evita recursos novos demais; a conferência fica para o uso real (cada colaborador abre o Bitrix24 no próprio navegador)."
+ },
+ {
+  "id": "rec-chamados-dois-funis",
+  "pedido": "D.chamados.listar só busca o cliente em casos de Indicações; chamado ligado a caso Trabalhista ficaria sem nome de cliente.",
+  "origem": [
+   "construir: anuencias (P1.1)"
+  ],
+  "decisao": "recusar",
+  "area": "dominio",
+  "como": "Não há caminho real para isso: o chamado nasce no Portal, que só lista casos de Indicações da parceira (portal/bitrix.js:6), e diligência só se cria em caso de Indicações (crm/dominio/operacoes.js:304). Só editando o negócio à mão no Bitrix24 apareceria o caso; uma leitura a mais em toda listagem não se paga."
+ },
+ {
+  "id": "rec-volume-3000",
+  "pedido": "Listas acima de 3000 negócios (acordos, despesas, Visão executiva) e de 300 faturas cortam a leitura; pedidos de paginação mais rápida (start=-1 ou batch), filtro por período e paginar/exportar tudo.",
+  "origem": [
+   "construir: acordos (P17.5, N17.3)",
+   "construir: faturas (N19.4)",
+   "construir: executiva (P20.0)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "Por ora: o volume está longe (o exemplo tem cerca de 400 negócios nos 7 funis; o portal real, poucos). bx.negocios já aceita filtro por período com operadores em campos de data (crm/bitrix.js:321-357), então o módulo pode ler só o mês quando precisar. Trocar a paginação (start=-1, batch) não dá para conferir no portal real nesta rodada e mexeria no que foi validado em 5 rodadas. Rever quando o funil Indicações passar de uns 2000 negócios (cerca de 140 por mês, pelo PDF)."
+ },
+ {
+  "id": "rec-indice-irmaos",
+  "pedido": "Índice por pasta-mãe em irmaos() do Bitrix24 de mentira, que varre todas as pastas e arquivos (cerca de 50 ms da criação do exemplo).",
+  "origem": [
+   "dados de exemplo (P0.0)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "A criação do exemplo está em 174 a 312 ms com todas as extensões, abaixo do limite de 0,5 s. Um índice a mais no falso é mais um estado para manter em dia em cada mudança de pasta, sem ganho visível hoje."
+ },
+ {
+  "id": "rec-f-tarefa",
+  "pedido": "Ajudante f.tarefa no Bitrix24 de mentira para criar a tarefa-espelho de um prazo no exemplo.",
+  "origem": [
+   "dados de exemplo (P0.2)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "Nenhuma tela usa tarefa_id no modo de exemplo; o próprio pedido condiciona a 'se alguma tela precisar'. Fica para quando precisar."
+ },
+ {
+  "id": "rec-ia-teste-contagens",
+  "pedido": "ia.test.js fixa contagens do exemplo (anuências pendentes, conversas 1 a 3), e mudar esse trecho dos dados exige mexer no teste.",
+  "origem": [
+   "dados de exemplo (P0.5)"
+  ],
+  "decisao": "recusar",
+  "area": "modulo:ia",
+  "como": "É de propósito: as contagens prendem a vitrine que a tela mostra e acusam mudança sem querer nos dados. Mudança intencional no exemplo atualiza o teste na mesma rodada (a etapa Conferir pode fazer isso)."
+ },
+ {
+  "id": "rec-protocolar-cumprir",
+  "pedido": "Operação de domínio que cumpra o prazo protocolando o caso, em vez de o módulo encadear D.transicao('protocolar') e D.prazos.cumprir.",
+  "origem": [
+   "construir: prazo (P2.5)"
+  ],
+  "decisao": "recusar",
+  "area": "dominio",
+  "como": "O Bitrix24 não tem transação: uma operação única teria a mesma falha parcial entre os dois passos, só escondida. O módulo já encadeia e relata a falha parcial com mensagem clara (crm/modulos/prazo.js, perto da linha 483)."
+ },
+ {
+  "id": "rec-ficha-acao-canto",
+  "pedido": "DX.ui.ficha com ação no canto do cartão (ícone); hoje o funil usa CSS próprio para o 'Desqualificar'.",
+  "origem": [
+   "construir: funil (P4.6)"
+  ],
+  "decisao": "recusar",
+  "area": "navegador",
+  "como": "Um uso só, resolvido no CSS do próprio módulo (prefixo funil-); uma opção nova na base para um caso não se paga."
+ },
+ {
+  "id": "rec-tom-base",
+  "pedido": "Opção na base para o tom ficar só na moldura (.dx-tempo.linhas li.tom, .dx-ficha.tom) e para os limites de largura de .dx-cab-sub e .dx-msg.de-sistema.",
+  "origem": [
+   "revisar: ia (P6.2)"
+  ],
+  "decisao": "recusar",
+  "area": "navegador",
+  "como": "Só a tela de simulação precisa e o módulo já sobrescreve no próprio escopo; mudar a base mudaria o visual das outras telas que usam o tom pintando o texto."
+ },
+ {
+  "id": "rec-rota-com-ponto",
+  "pedido": "Aceitar ponto no último segmento da rota para ter /api/prazos/agenda.ics 'como no contrato', ou trocar o nome no contrato.",
+  "origem": [
+   "construir: prazos (P10.1)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "O contrato não cita agenda.ics; a rota já é /api/prazos/agenda-ics e o nome do arquivo .ics vem no anexo. Abrir ponto no caminho afrouxa a regra de rotas (CAMINHO em crm/server.js:21) sem ganho. O tipo text/calendar é o item nuc-tipo-ics."
+ },
+ {
+  "id": "rec-409-como-aviso",
+  "pedido": "Mostrar o 409 'já foi enviada' como aviso, não como erro, em pastas, anuencias, publicacoes e prazos, e mostrar o texto do 502 de chamados.responder.",
+  "origem": [
+   "operações: revisão adversarial (P11.3)"
+  ],
+  "decisao": "recusar",
+  "area": "navegador",
+  "como": "O texto do erro já diz o que aconteceu ('Esta mensagem já foi enviada à parceira.') e DX.api mostra a mensagem do servidor em qualquer status, inclusive a do 502; trocar a cor em quatro telas não muda o que a pessoa entende."
+ },
+ {
+  "id": "rec-multiprocesso",
+  "pedido": "Travas contra clique dobrado e corrida ('Marquei como enviada', registro de acordo, fila por caso, umPorVez) valem só dentro de um processo; com mais de uma instância, ou com a parceira agindo no Portal no meio, a corrida volta.",
+  "origem": [
+   "construir: ia (N5.4)",
+   "revisar: ia (N6.5)",
+   "operações: revisão adversarial (N11.3)",
+   "domínio: casos e transições (N14.2)",
+   "construir: acordos (N17.4)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "O CRM roda em um processo só (um serviço no Vibe) e o Bitrix24 não tem gravação condicional para fechar a janela com o Portal. Fica como limite conhecido; rever se um dia houver mais de uma instância."
+ },
+ {
+  "id": "rec-mutante",
+  "pedido": "Mutante sobrevivente: a última conferência de paraParceira (mensagem sem nada para ler → 400) não é alcançável pela API, porque texto() recusa antes; testá-la exigiria exportar a função.",
+  "origem": [
+   "operações: revisão adversarial (N11.4)"
+  ],
+  "decisao": "recusar",
+  "area": "dominio",
+  "como": "É defesa em profundidade de propósito; exportar uma função interna só para matar o mutante abre API sem uso."
+ },
+ {
+  "id": "rec-movimentar-repetido",
+  "pedido": "Movimentar duas vezes com os mesmos dados gera dois registros no histórico.",
+  "origem": [
+   "domínio: casos e transições (N14.5)"
+  ],
+  "decisao": "recusar",
+  "area": "dominio",
+  "como": "Não dá para separar clique dobrado de movimentação legítima (regravar a mesma fase atualiza a data da última movimentação); a casca já trava o botão enquanto a ação corre (ocupados em crm/public/base.js:1290-1333)."
+ },
+ {
+  "id": "rec-despesa-renomeada",
+  "pedido": "Se alguém renomear no Bitrix24 a despesa de remuneração lançada, #acordos deixa de reconhecê-la e o botão 'Lançar como despesa' volta.",
+  "origem": [
+   "construir: acordos (N17.5)"
+  ],
+  "decisao": "recusar",
+  "area": "modulo:acordos",
+  "como": "Depende de editar à mão no Bitrix24 um registro que o CRM gerou; não há campo próprio no Bitrix24 para marcar a despesa e a auditoria serve para rastrear, não para guardar estado. Fica como limite conhecido."
+ },
+ {
+  "id": "rec-numeros-pdf",
+  "pedido": "Números do modo de exemplo diferentes dos do PDF ('Prazos hoje (equipe)' 23 contra 41, 'Vencem em 48h' 11 contra 12, Recebido em 25%, dezembro parcial).",
+  "origem": [
+   "construir: publicacoes (N8.0)",
+   "construir: executiva (N20.0)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "Os números saem dos dados de exemplo, que são coerentes entre as telas; copiar os do PDF mudaria contagens fixadas nos testes de outras telas sem ganho de função."
+ },
+ {
+  "id": "rec-demo-vitrine",
+  "pedido": "Ajustes de vitrine no exemplo: chamado e anotação interna no caso 1001 com Documentos = 24 (página 13), mais leads de tráfego no mês anterior (página 22) e a conversa da vitrine 1002 'ativa' para 'Assumir conversa' aparecer habilitado (página 19).",
+  "origem": [
+   "construir: pastas (P9.0)",
+   "construir: dre (P18.3)",
+   "construir: trabalhista (P16.5)"
+  ],
+  "decisao": "recusar",
+  "area": "nucleo",
+  "como": "São cópias do PDF que mudam contagens de outras telas: a conversa 2 é a única 'encerrada' do exemplo e ia.test.js:825-826 e ia.navegador.js:62-90 dependem dela; um chamado a mais muda as contagens de pastas, anuências e publicações. As telas já tratam os dois estados."
+ },
+ {
+  "id": "rec-menu-1366",
+  "pedido": "Em janela de 1366 × 600, com o painel de exemplo aberto, o menu da diretoria mostra cerca de 5 itens por vez.",
+  "origem": [
+   "base do navegador (N22.3)"
+  ],
+  "decisao": "recusar",
+  "area": "navegador",
+  "como": "A lista rola por dentro, tem busca e o menu recolhe; o próprio autor deixou assim."
+ }
+]
