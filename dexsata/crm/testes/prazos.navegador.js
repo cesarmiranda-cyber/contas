@@ -76,6 +76,7 @@ async function advogada() {
     c.igual(await atributo(n, '.prazos-alertas a[href="#ia"]', 'href'), '#ia', 'alerta de clientes: link "abrir a fila da IA"');
     c.ok(alertas.includes('Revisa Mais Consultoria devolveu') && alertas.includes('1 pedido de baixa'), 'alerta "Retornos das parceiras": documentos devolvidos e pedido de baixa');
     c.ok(/^#pasta\/\d+$/.test(await atributo(n, '.prazos-alertas .dx-cartao.t-azul a', 'href') || ''), 'alerta de retornos: link "abrir pasta"');
+    c.ok(/^#pasta\/\d+$/.test(await atributo(n, '#prazos-retornos a[href^="#pasta/"]', 'href') || ''), 'retorno da parceira: link "abrir pasta"');
     c.ok(alertas.includes('1 peça validada') && alertas.includes('1 prazo automático'), 'alerta "Coordenador e automações"');
     await p.click('[data-a="prazos.coordenacao"]');
     c.ok(await comModal(n, 'Coordenador e automações'), '"Ver tudo" abre o modal da coordenação');
@@ -138,15 +139,18 @@ async function advogada() {
     c.ok(await avisou(n, `${d.prazos.length} prazos exportados`), 'aviso de exportação');
 
     // ----- abrir um prazo: ciência e #prazo/<id> -----
-    const antesCiencia = m.db.get('SELECT ciencia_em FROM prazos WHERE id = ?', V.prazoId).ciencia_em;
-    await p.locator(`${LINHAS} >> nth=0`).locator('[data-a="prazos.abrir"]').first().click();
-    c.ok(await esperar(n, (id) => location.hash === `#prazo/${id}`, V.prazoId), '"Abrir" leva a #prazo/<id>');
-    const depoisCiencia = m.db.get('SELECT ciencia_em FROM prazos WHERE id = ?', V.prazoId).ciencia_em;
-    c.ok(antesCiencia ? depoisCiencia === antesCiencia : !!depoisCiencia, '"Abrir" registra a ciência da advogada (uma vez)');
+    const semCiencia = d.prazos.find((x) => x.daCiencia), jaCiente = d.prazos.find((x) => !x.daCiencia);
+    const cienciaDe = (id) => m.db.get('SELECT ciencia_em FROM prazos WHERE id = ?', id).ciencia_em;
+    c.ok(!!semCiencia && cienciaDe(semCiencia.id) === null, 'há prazo de hoje ainda sem a ciência da advogada');
+    await p.locator(`${LINHAS} button[data-a="prazos.abrir"][data-id="${semCiencia.id}"]`).click();
+    c.ok(await esperar(n, (id) => location.hash === `#prazo/${id}`, semCiencia.id), '"Abrir" leva a #prazo/<id>');
+    c.ok(!!cienciaDe(semCiencia.id), '"Abrir" registra a ciência da advogada');
+    c.igual(conta(m, "SELECT COUNT(*) AS n FROM eventos WHERE prazo_id = ? AND titulo = 'Ciência do prazo'", semCiencia.id), 1, 'a ciência fica no histórico do caso');
     await n.ir('#prazos');
-    const segunda = d.prazos[1];
-    await p.locator(`${LINHAS} >> nth=1`).locator('td >> nth=2').click();
-    c.ok(await esperar(n, (id) => location.hash === `#prazo/${id}`, segunda.id), 'clicar na linha também abre o prazo');
+    const cienciaAntes = cienciaDe(jaCiente.id);
+    await p.locator(LINHAS).filter({ has: p.locator(`button[data-id="${jaCiente.id}"]`) }).locator('td').nth(2).click();
+    c.ok(await esperar(n, (id) => location.hash === `#prazo/${id}`, jaCiente.id), 'clicar na linha também abre o prazo');
+    c.igual(cienciaDe(jaCiente.id), cienciaAntes, 'o prazo que já tinha ciência continua com a mesma');
     await n.ir('#prazos');
 
     // ----- retornos das parceiras: ciência, download, responder, recusar -----
@@ -194,7 +198,7 @@ async function advogada() {
     const alvo = atual.comParceira.find((x) => x.fatal && x.fatal > x.vence);
     c.ok(!!alvo, 'há prazo com a parceira que pode ser prorrogado');
     if (alvo) {
-      await p.locator('#prazos-parceira .dx-ficha', { hasText: alvo.titulo }).first().click();
+      await p.locator(`#prazos-parceira .dx-ficha[data-a="prazos.retorno"][data-id="${alvo.id}"]`).click();
       c.ok(await comModal(n, alvo.cliente), 'o prazo com a parceira abre no modal');
       c.ok(!(await desligado(n, '.dx-modal [data-a="prazos.dil.prorrogar"]')) && await desligado(n, '.dx-modal [data-a="prazos.dil.validar"]'), 'com a parceira: "Prorrogar" ligado e "Validar" desligado');
       await p.click('.dx-modal [data-a="prazos.dil.prorrogar"]');
@@ -244,6 +248,14 @@ async function advogada() {
     c.igual(conta(m, "SELECT COUNT(*) AS n FROM agenda WHERE titulo = 'Ligar para o perito'"), 0, 'compromisso apagado do banco');
     c.ok(/^#prazo\/\d+$/.test(await atributo(n, '#prazos-agenda a.prazos-item.prazos-tom-prazo', 'href') || ''), 'prazo na agenda leva a #prazo/<id>');
     c.ok(await quantos(n, '#prazos-agenda .prazos-item.prazos-tom-audiencia') > 0, 'audiência na agenda da semana');
+    const mais = p.locator('#prazos-agenda button[data-a="prazos.dia"]').first();
+    c.ok(await mais.count() > 0, 'dia cheio na agenda tem o botão "+ N prazos"');
+    if (await mais.count()) {
+      const dia = await mais.getAttribute('data-dia');
+      c.ok(await recarrega(n, () => mais.click()), '"+ N prazos" na agenda recarrega a lista');
+      c.igual(await quantos(n, LINHAS), d.proximos.find((x) => x.dia === dia).total, '"+ N prazos" lista todos os prazos daquele dia');
+      if (dia !== hoje) await recarrega(n, () => p.click(`.prazos-dia[data-dia="${hoje}"]`));
+    }
     const parceiraNaAgenda = p.locator('#prazos-agenda button.prazos-item.prazos-tom-parceira').first();
     if (await parceiraNaAgenda.count()) {
       await parceiraNaAgenda.click();
@@ -293,7 +305,7 @@ async function advogada() {
     await p.fill('.dx-modal [name="dias"]', '5');
     await p.click('.dx-modal button[type=submit]');
     c.ok(await comTexto(n, '.prazos-calc-r', '28 de dezembro de 2026'), 'calculadora: 5 dias úteis a partir de 18/12/2026 vencem em 28/12/2026');
-    c.ok((await texto(n, '.prazos-calc-r')).includes('25/12/2026'), 'calculadora: mostra o feriado no caminho');
+    c.ok((await texto(n, '.prazos-calc-r')).includes('Feriados no caminho: 25/12'), 'calculadora: mostra o feriado no caminho');
     await p.locator('.dx-modal label.dx-opcao', { hasText: 'Dias corridos' }).click();
     await p.fill('.dx-modal [name="dias"]', '2');
     await p.fill('.dx-modal [name="inicio"]', '2026-12-17');

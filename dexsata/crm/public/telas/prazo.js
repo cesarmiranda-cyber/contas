@@ -86,7 +86,13 @@ DX.tela('prazo', {
     }
     const aba = ABAS.some(([a]) => a === args[1]) ? args[1] : 'resumo';
     const busca = aba === 'jurisprudencias' ? String(q.busca || '').slice(0, 80) : '';
-    const novo = await DX.api(DX.url('/api/prazo/abrir', { id, busca }));
+    let novo;
+    try { novo = await DX.api(DX.url('/api/prazo/abrir', { id, busca })); }
+    catch (e) {
+      // o servidor responde 404 tanto ao prazo que não existe quanto ao de outra pessoa: tentar de novo não adianta
+      if (e && e.status === 404) return ui.vazio('Este prazo não existe ou não está na sua fila. Abra-o pela lista de prazos.', { titulo: 'Prazo não encontrado', icone: 'busca', acoes: ui.botao({ rotulo: 'Ir para Meus prazos', href: DX.rota('prazos') }) });
+      throw e;
+    }
     if (!d || d.prazo.id !== novo.prazo.id) { anexo = null; semProtocolo = false; filtro = 'todos'; }
     d = novo;
     if (d.acoes.ciencia) await registrarCiencia();

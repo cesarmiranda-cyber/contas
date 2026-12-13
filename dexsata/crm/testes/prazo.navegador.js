@@ -102,15 +102,15 @@ function soltar(n, nome, conteudo, tipo) {
   }, { nome, conteudo, tipo });
 }
 
-// O navegador registra como erro de console cada resposta 400; o roteiro provoca algumas de propósito (número CNJ com
-// verificador errado, recusado pelo servidor). Elas são contadas, não ignoradas: qualquer outro problema é falha.
+// O navegador registra como erro de console cada resposta 400 ou 404; o roteiro provoca algumas de propósito (número CNJ
+// com verificador errado; prazo de outro advogado). Elas são contadas, não ignoradas: qualquer outro problema é falha.
 // A conferência de CSP vive na página: ao trocar de persona (página nova), o que ela juntou é guardado antes.
 const cspGuardadas = [];
 async function guardarCsp(n) { cspGuardadas.push(...(await n.pagina.evaluate(() => window.__csp || []).catch(() => []))); }
 async function conferirProblemas(n, provocados, quem) {
   const problemas = [...await n.problemas(), ...cspGuardadas.splice(0).map((v) => `CSP: ${v}`)];
-  const recusas = problemas.filter((x) => /status of 400 \(Bad Request\)/.test(x)), outros = problemas.filter((x) => !recusas.includes(x));
-  c.igual(recusas.length, provocados, `${quem}: só as recusas 400 provocadas pelo roteiro`);
+  const recusas = problemas.filter((x) => /status of 40[04] \((Bad Request|Not Found)\)/.test(x)), outros = problemas.filter((x) => !recusas.includes(x));
+  c.igual(recusas.length, provocados, `${quem}: só as recusas (400 e 404) provocadas pelo roteiro`);
   c.ok(!outros.length, `${quem}: sem erro de JavaScript nem violação de CSP — ${outros.join(' | ')}`);
 }
 // Troca a persona do exemplo. A instância do exemplo é a mesma: o que uma persona fez, a outra vê.
@@ -448,6 +448,15 @@ async function cumprimentos(n) {
     await feito(n, () => preencher(n, { orientacao: 'Falta o contrato legível e o comprovante de residência atualizado.' }), 'Pasta devolvida à parceira.', '905 · devolver a pasta à parceira');
     c.ok(naEtapa(f, naConferencia.caso_id, 'Devolvida · complementar documentos'), '905 · o caso voltou para a parceira complementar os documentos');
   }
+
+  // Prazo de outro advogado (o servidor responde 404, como ao que não existe) e endereço sem número
+  const alheio = db.get("SELECT id FROM prazos WHERE advogado_id <> '905' ORDER BY id").id;
+  await n.ir(`#prazo/${alheio}`);
+  provocados += 1;
+  c.ok((await texto(n, 'main#tela')).includes('Prazo não encontrado') && await quantos(n, 'main#tela a[href="#prazos"]') === 1 && !(await quantos(n, 'main#tela [data-a="dx.recarregar"]')),
+    '905 · prazo de outro advogado: "Prazo não encontrado", com o caminho para a lista e sem "tentar de novo"');
+  await n.ir('#prazo/abc');
+  c.ok((await texto(n, 'main#tela')).includes('Prazo não informado'), '905 · endereço sem o número do prazo: a tela explica');
   return provocados;
 }
 
