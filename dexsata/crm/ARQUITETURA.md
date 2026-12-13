@@ -177,6 +177,7 @@ await bx.mudarTarefa(id, campos)    await bx.concluirTarefa(id)    await bx.apag
 ```
 Formatos do Bitrix24 que o cliente já trata (e o de mentira imita): lista = id do item (string); vários valores = array; dinheiro = `"2500|BRL"`; sim/não = `"1"`/`"0"`; data = `"2026-12-20T03:00:00+03:00"` (usar os 10 primeiros caracteres); data e hora = ISO; funcionário = id.
 `criarNegocio`, `mudarNegocio` e `moverNegocio` recebem campos brutos do Bitrix24 (`TITLE`, `COMPANY_ID`, `CONTACT_ID`, `ASSIGNED_BY_ID`, `UF_CRM_DX_*`…): monte os `UF_CRM_DX_*` com `await bx.campos({...})`. Filtros de `negocios` também são brutos (`{ [bx.dx('ADVOGADO')]: '905', '>=DATE_CREATE': '2026-12-01' }`).
+Campo de arquivo único (tipo `arquivo` sem `varios` em `bitrix/campos.json`: hoje `COMPROV` e `REPCOMP`): o Bitrix24 ignora calado o `''` e o arquivo ficaria. Por isso `mudarNegocio` (e `moverNegocio`, que passa por ele) com `''` ou `null` num desses campos lê o negócio antes e manda tirar o arquivo que está lá (`{ id, remove: 'Y' }`); campo que já estava vazio sai do pedido, e sem mais nada a gravar só lê. Trocar o arquivo (`{ nome, base64 }` por `bx.campos`) não precisa da leitura.
 Onde este documento e o código do Portal (`portal/bitrix.js`) divergirem sobre como um dado fica no Bitrix24, vale o Portal: os dois apps leem os mesmos registros.
 
 ## 4. Convenções de dados no Bitrix24 (iguais às do Portal do Parceiro — não mudar)
