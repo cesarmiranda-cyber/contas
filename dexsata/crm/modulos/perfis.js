@@ -131,8 +131,9 @@ const SOBRE = {
   repasse_dias: { grupo: 2, unidade: 'dias', explicacao: 'Prazo para repassar ao cliente a parcela de acordo depois de recebida.' },
 };
 // O que cada automação passa a gravar sozinha, tirado das rotinas que leem a chave (publicacoes.distribuir lê auto_distribuir;
-// funil.followups lê auto_andamento; a das faturas chama D.faturas.sincronizarEtapas). `bitrix` vazio = não grava nada no
-// Bitrix24. `acoes` são as ações que essas rotinas deixam na auditoria em nome da Automação (daí a última gravação de cada uma).
+// funil.followups lê auto_followups; a das faturas chama D.faturas.sincronizarEtapas; auto_andamento ainda não tem rotina).
+// `bitrix` vazio = não grava nada no Bitrix24. `acoes` são as ações que essas rotinas deixam na auditoria em nome da
+// Automação (daí a última gravação de cada uma).
 const AUTOMACOES = {
   auto_distribuir: {
     titulo: 'Distribuir sozinho as pastas novas', acoes: ['casos.distribuir'],
@@ -140,10 +141,15 @@ const AUTOMACOES = {
     crm: 'Os mesmos fatos no histórico do caso e na auditoria.',
   },
   auto_andamento: {
-    titulo: 'Criar sozinho o prazo "Dar andamento" nos processos parados', acoes: ['followups.criar'],
+    titulo: 'Criar sozinho o prazo "Dar andamento" nos processos parados', acoes: [],
     bitrix: '',
-    crm: 'Hoje esta chave liga as regras da Agenda de follow-up do funil trabalhista: o CRM agenda sozinho "Primeiro contato" para o lead novo, "Cobrar assinatura" 24h e 72h depois do contrato enviado, "Cobrar documentos" a cada 2 dias úteis, "Enviar pasta à advogada" com o checklist completo, "Conferir a pasta e dar o aceite" para a advogada e "Última tentativa de contato" depois de 5 dias sem resposta. Fica na agenda, no histórico do caso e na auditoria.',
-    aviso: 'O prazo "Dar andamento" dos processos parados ainda não é criado sozinho: a coordenação cria à mão, em Publicações e distribuição.',
+    crm: 'Ainda não há rotina que leia esta chave: ligada ou desligada, hoje nada é gravado sozinho.',
+    aviso: 'O prazo "Dar andamento" dos processos parados ainda não é criado sozinho: a coordenação cria à mão, em Publicações e distribuição (cartão "Parados há [N] dias").',
+  },
+  auto_followups: {
+    titulo: 'Agendar sozinho os follow-ups do funil trabalhista', acoes: ['followups.criar'],
+    bitrix: '',
+    crm: 'Liga as regras da Agenda de follow-up do funil trabalhista: o CRM agenda sozinho "Primeiro contato" para o lead novo, "Cobrar assinatura" 24h e 72h depois do contrato enviado, "Cobrar documentos" a cada 2 dias úteis, "Enviar pasta à advogada" com o checklist completo, "Conferir a pasta e dar o aceite" para a advogada e "Última tentativa de contato" depois de 5 dias sem resposta. Fica na agenda, no histórico do caso e na auditoria.',
   },
   auto_faturas_etapa: {
     titulo: 'Mudar sozinho a etapa das faturas pela data', acoes: ['faturas.sincronizarEtapas'],

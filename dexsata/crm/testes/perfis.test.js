@@ -371,14 +371,18 @@ test('parametros: todos os de D.PARAMS, com rótulo, explicação e valor (ou nu
     assert.ok(['inteiro', 'percentual'].includes(i.tipo));
   }
   assert.deepEqual(itens.filter((i) => i.valor === null).map((i) => i.chave).sort(), ['aliquota_pct', 'dias_andamento', 'dias_protocolo_trab', 'juros_dia_pct', 'multa_pct']);
-  assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, ''], ['auto_faturas_etapa', false, '']]);
+  assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, ''], ['auto_faturas_etapa', false, ''], ['auto_followups', false, '']]);
   for (const x of d.automacoes) { assert.equal(x.descrita, true, x.chave); assert.ok(x.crm.length > 20, x.chave); }
   // O que cada uma grava no Bitrix24 é dito com todas as letras; a que só grava no CRM diz que lá não grava nada.
   assert.match(d.automacoes[0].bitrix, /"Com o advogado · conferência".*"Advogado responsável" e "Distribuído em"/);
   assert.equal(d.automacoes[1].bitrix, '');
-  assert.match(d.automacoes[1].crm, /Agenda de follow-up/);
+  assert.match(d.automacoes[1].crm, /Ainda não há rotina que leia esta chave/);
   assert.match(d.automacoes[1].aviso, /"Dar andamento".*ainda não é criado sozinho/);
   assert.match(d.automacoes[2].bitrix, /muda só a etapa.*Nenhum outro campo é alterado/);
+  // auto_followups (separada de auto_andamento): a agenda de follow-up do funil, que só grava no CRM.
+  assert.equal(d.automacoes[3].bitrix, '');
+  assert.match(d.automacoes[3].crm, /Agenda de follow-up/);
+  assert.equal(d.automacoes[3].aviso, '');
 });
 
 test('definir parâmetro: grava pela regra do domínio e audita; vazio volta ao padrão; valor inválido e chave desconhecida não gravam', async (t) => {
@@ -413,7 +417,7 @@ test('automação: liga e desliga pela mesma rota; a última gravação mostrada
   registro(a, { quando: '2026-12-14T10:00:00.000Z', quem_id: '902', quem_nome: 'Carlos Mendes', acao: 'prazos.criar' });
   registro(a, { quando: '2026-12-14T11:00:00.000Z', quem_id: '0', quem_nome: 'Automação', acao: 'followups.criar', alvo: 'followup:3' });
   let d = await painel(a, 'parametros');
-  assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, '2026-12-14T11:00:00.000Z'], ['auto_faturas_etapa', true, '2026-12-13T10:00:00.000Z']]);
+  assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, ''], ['auto_faturas_etapa', true, '2026-12-13T10:00:00.000Z'], ['auto_followups', false, '2026-12-14T11:00:00.000Z']]);
   assert.deepEqual((await a.post('/api/perfis/parametro', { chave: 'auto_faturas_etapa', valor: false })).corpo, { ok: true, valor: false });
   d = await painel(a, 'parametros');
   assert.equal(d.automacoes[2].ligada, false);
@@ -725,7 +729,7 @@ test('modo de exemplo: colaboradores, termos, parâmetros e auditoria são os do
   assert.deepEqual(termos.resumo, { total: 6, emDia: 3, vencendo: 1, vencido: 1, nunca: 1 });
   const p = await painel(a, 'parametros', o);
   assert.ok(p.automacoes.every((x) => x.ligada), 'no exemplo as automações vêm ligadas, como no documento');
-  assert.ok(p.automacoes.find((x) => x.chave === 'auto_andamento').ultimaGravacao, 'os follow-ups que a automação agendou no exemplo');
+  assert.ok(p.automacoes.find((x) => x.chave === 'auto_followups').ultimaGravacao, 'os follow-ups que a automação agendou no exemplo');
   const aud = await painel(a, 'auditoria', o);
   assert.ok(aud.total > 100 && aud.paginas > 2 && aud.linhas.length === 50);
   assert.ok(aud.pessoas.some((x) => x.nome === 'Automação') && aud.acoes.some((x) => x.id === 'perfis.conceder') && aud.acoes.some((x) => x.id === 'followups.criar'));

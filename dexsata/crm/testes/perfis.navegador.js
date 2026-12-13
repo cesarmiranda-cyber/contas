@@ -317,11 +317,11 @@ async function parametros(n) {
 
   // automações: no exemplo vêm ligadas; cada uma diz o que grava no Bitrix24 e no CRM
   const autos = await p.$$eval('.perfis-auto', (l) => l.map((x) => ({ chave: x.querySelector('input').dataset.chave, ligada: x.querySelector('input').checked, texto: x.innerText })));
-  c.igual(autos.map((x) => [x.chave, x.ligada]), [['auto_distribuir', true], ['auto_andamento', true], ['auto_faturas_etapa', true]], '#perfis/parametros: as três automações, ligadas no exemplo');
+  c.igual(autos.map((x) => [x.chave, x.ligada]), [['auto_distribuir', true], ['auto_andamento', true], ['auto_faturas_etapa', true], ['auto_followups', true]], '#perfis/parametros: as quatro automações, ligadas no exemplo');
   c.ok(autos.every((x) => x.texto.includes('O que grava sozinha no Bitrix24:') && x.texto.includes('No CRM:')), '#perfis/parametros: cada automação diz o que grava no Bitrix24 e no CRM');
   c.ok(autos[0].texto.includes('"Com o advogado · conferência"') && autos[1].texto.includes('O que grava sozinha no Bitrix24: nada.') && autos[1].texto.includes('ainda não é criado sozinho')
-    && autos[2].texto.includes('Nenhum outro campo é alterado'), '#perfis/parametros: o que cada automação grava, dito com todas as letras');
-  c.ok(autos[1].texto.includes('Última gravação registrada na auditoria:'), '#perfis/parametros: a última gravação da automação, lida da auditoria');
+    && autos[2].texto.includes('Nenhum outro campo é alterado') && autos[3].texto.includes('Agenda de follow-up'), '#perfis/parametros: o que cada automação grava, dito com todas as letras');
+  c.ok(autos[3].texto.includes('Última gravação registrada na auditoria:'), '#perfis/parametros: a última gravação da automação, lida da auditoria');
   const chave = '.perfis-auto input[data-chave="auto_faturas_etapa"]';
   antes = retrato(m);
   await p.click(chave);
@@ -548,8 +548,8 @@ async function vazio() {
     c.ok((await texto(n, 'main#tela')).includes('Nenhuma ação registrada ainda. Tudo o que alguém (ou uma automação) fizer no CRM aparece aqui'), 'real #perfis/auditoria: vazia, explica o que vai aparecer');
     c.ok(await p.locator('[data-a="perfis.exportar"]').isDisabled(), 'real #perfis/auditoria: sem registro, "Exportar planilha" fica desligado');
     await n.ir('#perfis/parametros');
-    c.igual(await p.$$eval('.perfis-auto input', (l) => l.map((x) => x.checked)), [false, false, false], 'real #perfis/parametros: toda automação nasce desligada');
-    c.igual(await quantos(n, '.perfis-auto .dx-chip:text-is("desligada")'), 3, 'real #perfis/parametros: e diz "desligada"');
+    c.igual(await p.$$eval('.perfis-auto input', (l) => l.map((x) => x.checked)), [false, false, false, false], 'real #perfis/parametros: toda automação nasce desligada');
+    c.igual(await quantos(n, '.perfis-auto .dx-chip:text-is("desligada")'), 4, 'real #perfis/parametros: e diz "desligada"');
     c.ok((await texto(n, 'main#tela')).includes('Nenhuma gravação desta automação na auditoria até agora.'), 'real #perfis/parametros: sem gravação, a automação diz que nunca gravou');
     await n.ir('#perfis/termos');
     const l = await linhas(n, 'Parceiras');

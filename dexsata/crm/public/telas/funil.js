@@ -365,7 +365,7 @@ function cartaoDasRegras(r) {
   const chip = r.ligada ? ui.chip('ligada', 'verde') : ui.chip('desligada', 'cinza');
   const nota = r.ligada
     ? 'Ligadas pelo parâmetro de automação do escritório: a cada 30 minutos o CRM agenda o que as regras pedem, sem repetir follow-up em aberto. O WhatsApp não está conectado, então o lembrete que a IA mandaria vira tarefa de uma pessoa, enviada pelo WhatsApp do escritório.'
-    : 'Desligadas: quem liga é a diretoria, em Perfis e permissões › Parâmetros, no parâmetro de automação do escritório (o mesmo que cria o prazo "Dar andamento" nos processos parados). Enquanto isso, agende à mão em "+ Novo follow-up".';
+    : 'Desligadas: quem liga é a diretoria, em Perfis e permissões › Parâmetros, no parâmetro "Automação: agendar sozinho os follow-ups do funil trabalhista". Enquanto isso, agende à mão em "+ Novo follow-up".';
   const verParametros = DX.eu.perfil === 'diretor' && !DX.eu.persona && !DX.eu.como
     ? ui.botao({ rotulo: 'Ver os parâmetros', href: DX.rota('perfis', 'parametros'), tipo: 'texto', pequeno: true }) : '';
   return ui.cartao({

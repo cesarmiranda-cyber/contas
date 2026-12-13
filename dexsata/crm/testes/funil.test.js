@@ -409,7 +409,7 @@ test('agenda: indicadores, documentos que faltam por lead e o estado real das re
   assert.deepEqual(g.documentos.itens, R.checklist('trabalhista').map((i) => i.nome));
   assert.equal(g.regras.ligada, false);
   assert.deepEqual(g.regras.itens.map((r) => r.titulo), ['Assinatura', 'Documentos', 'Pasta completa', 'Lead sem resposta por 5 dias']);
-  parametro(a, 'auto_andamento', true);
+  parametro(a, 'auto_followups', true);
   g = await agenda(a);
   assert.equal(g.regras.ligada, true);
 });
@@ -507,14 +507,14 @@ test('rotina: com a automação desligada não cria nada', async (t) => {
   lead(a, 'Novo lead');
   const antes = foto(a);
   assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [] });
-  parametro(a, 'auto_andamento', false);
+  parametro(a, 'auto_followups', false);
   assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [] });
   assert.equal(foto(a), antes);
 });
 
 test('rotina: cobra a assinatura em 24h e de novo em 72h, para a comercial, sem nunca duplicar', async (t) => {
   const a = await cena(t);
-  parametro(a, 'auto_andamento', true);
+  parametro(a, 'auto_followups', true);
   const id = lead(a, 'Contrato enviado', { CONTENVEM: ha(20), criadoHa: 40 });
   await a.rotina('funil.followups');
   assert.equal(followupsDe(a, id).length, 0, 'antes de 24h, nada');
@@ -543,7 +543,7 @@ test('rotina: cobra a assinatura em 24h e de novo em 72h, para a comercial, sem 
 
 test('rotina: documentos a cada 2 dias úteis com a lista do que falta; pasta completa avisa a comercial e depois a advogada', async (t) => {
   const a = await cena(t, { relogio: relogio('2026-12-11T15:00:00.000Z') });       // sexta-feira
-  parametro(a, 'auto_andamento', true);
+  parametro(a, 'auto_followups', true);
   const id = lead(a, 'Documentos pendentes', { faltam: ['ctps', 'holerites'], criadoHa: 24 * 10 });
   a.f.negocios.get(id).MOVED_TIME = '2026-12-11T15:00:00.000Z';
   await a.rotina('funil.followups');
@@ -591,7 +591,7 @@ test('rotina: documentos a cada 2 dias úteis com a lista do que falta; pasta co
 
 test('rotina: lead novo recebe o primeiro contato; parado 5 dias sem nada em aberto, a última tentativa', async (t) => {
   const a = await cena(t);
-  parametro(a, 'auto_andamento', true);
+  parametro(a, 'auto_followups', true);
   const novo = lead(a, 'Novo lead', { criadoHa: 1 });
   const parado = lead(a, 'Em qualificação', { criadoHa: 24 * 6, comercial: '' });
   followup(a, parado, { oque: 'Ligar', status: 'feito', criado: ha(24 * 6) });

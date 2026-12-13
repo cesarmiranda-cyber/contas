@@ -285,7 +285,7 @@ async function agenda(ctx) {
       prontas: doEscopo.filter((x) => COM_PASTA_PRONTA.includes(x.caso.etapa) && !x.faltam.length).length,
     },
     itens,
-    regras: { ligada: D.param(ctx, 'auto_andamento') === true, itens: REGRAS },
+    regras: { ligada: D.param(ctx, 'auto_followups') === true, itens: REGRAS },
     documentos: {
       itens: R.checklist('trabalhista').map((i) => i.nome),
       casos: naEtapa('Documentos pendentes').filter((x) => x.faltam.length).map((x) => ({ x, desde: desdeDe(x, agoraMs) }))
@@ -301,11 +301,11 @@ async function agenda(ctx) {
 }
 
 // ---------- automação: os follow-ups das regras da página 18 ----------
-// Só com o parâmetro auto_andamento ligado. Nunca duplica: um follow-up aberto por caso e regra, e cada lembrete uma vez por
+// Só com o parâmetro auto_followups ligado. Nunca duplica: um follow-up aberto por caso e regra, e cada lembrete uma vez por
 // passagem pela etapa (o que foi agendado depois de o caso entrar nela conta, feito ou não).
 async function automatizar(ctx) {
   const criados = [];
-  if (D.param(ctx, 'auto_andamento') !== true) return { motivo: 'desligada', criados };
+  if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criados };
   const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora());
   const casos = await lerCasos(ctx);
   const todos = D.followups.listar(ctx, {});
