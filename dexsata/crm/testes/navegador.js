@@ -18,18 +18,24 @@
 //   const d = await n.baixar(() => n.pagina.click('[data-a="prazos.exportar"]'));   // → { nome, bytes }
 //   await n.escolherArquivo(() => n.pagina.click('[data-a="prazo.anexar"]'), { nome: 'protocolo.pdf', bytes: pdfMinimo() });
 //   await n.imagem('/tmp/…/prazos.png');           // a tela inteira (a casca rola por dentro; fullPage sozinho não pega)
+//   await n.imagem('/tmp/…/prazos-janela.png', { janela: true });   // só a janela, no tamanho de agora, sem esticar: a imagem da
+//                                                  // tela inteira estica a janela e esconde defeito de altura (veja em 1366 × 600)
 //   await n.largura(1070);                         // muda a largura da janela e espera a tela se rearrumar (depois: n.imagem de novo)
+//   await n.largura(1366, 600);                    // largura e altura (janela de notebook dentro do Bitrix24)
 //   c.ok(n.semErros(), 'sem erro de JavaScript nem violação de CSP: ' + n.erros.join(' | '));
 //   await n.fechar();
 //   c.fim();                                       // imprime "N verificações, M falhas" e marca o código de saída
 //
+//   fotografar(pagina, caminho, { janela })        // a imagem de n.imagem para uma página do Playwright aberta por outro caminho
+//
 // Só imagem, pela linha de comando:
 //   node crm/testes/navegador.js --persona 905 --rota '#prazos' --saida /caminho/x.png
-//        [--largura 1500] [--altura 950] [--real] [--usuario 905] [--como advogado] [--modulos prazos,prazo] [--clicar 'seletor']... [--esperar 300]
+//        [--largura 1500] [--altura 950] [--janela] [--real] [--usuario 905] [--como advogado] [--modulos prazos,prazo] [--clicar 'seletor']... [--esperar 300]
+//        [--tolerar 'expressão regular']...       mensagem esperada que não conta como PROBLEMA (sai como "tolerado:"), ex.: o console do
+//                                                  Chromium num 404 que a tela espera: --real --usuario 905 --rota '#pasta/1001' --tolerar 'status of 404'
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { montar, USUARIOS } = require('./apoio');
 
 const ESPERA = 20000;
 
@@ -51,8 +57,74 @@ function publicoSo(nomes) {
   return destino;
 }
 
+// Depois de mudar o tamanho da janela, o desenho só fica pronto alguns quadros adiante.
+async function assentar(pagina) {
+  await pagina.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  await pagina.waitForTimeout(60);
+}
+
+// Imagem de uma página do Playwright (n.imagem é esta; base.navegador.js usa direto, com a página dele).
+// Padrão: a tela inteira. A casca tem a altura da janela e rola por dentro, então a janela é esticada até caber tudo.
+// Bloco que rola por conta própria (tabela alta, quadro, conversa) aparece como a pessoa vê: com a rolagem dele. Para isso, durante
+// a foto, a altura máxima de cada um fica presa no valor de agora: a da tabela (70vh) cresceria junto com a janela esticada, e a
+// página longa nunca caberia nas 5 voltas. Depois da foto tudo volta: a janela e o estilo de cada bloco.
+// { janela: true }: só a janela, no tamanho de agora, sem esticar.
+async function fotografar(pagina, caminho, op = {}) {
+  fs.mkdirSync(path.dirname(caminho), { recursive: true });
+  await assentar(pagina);
+  if (op.janela) { await pagina.screenshot({ path: caminho }); return caminho; }
+  const janela = pagina.viewportSize();
+  await pagina.evaluate(() => {
+    const presos = [];
+    for (const el of document.querySelectorAll('*')) {
+      const c = getComputedStyle(el);
+      if (!/^(auto|scroll|overlay)$/.test(c.overflowY) || c.maxHeight === 'none') continue;
+      presos.push({ el, valor: el.style.getPropertyValue('max-height'), prioridade: el.style.getPropertyPriority('max-height'), semEstilo: !el.hasAttribute('style') });
+      el.style.setProperty('max-height', c.maxHeight, 'important');           // 70vh já vem em px no estilo calculado
+    }
+    window.__dxFoto = presos;
+  });
+  try {
+    for (let volta = 0; volta < 5; volta += 1) {
+      const sobra = await pagina.evaluate(() => {
+        const presos = new Set((window.__dxFoto || []).map((p) => p.el));
+        const falta = (el) => (el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0);
+        let maior = Math.max(falta(document.scrollingElement), falta(document.querySelector('main#tela')));
+        // o corpo do modal acompanha a altura da janela: cresce até caber tudo (quem tem altura máxima própria fica com a rolagem dele)
+        for (const modal of document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]')) {
+          for (const el of [modal, ...modal.querySelectorAll('*')]) {
+            if (presos.has(el)) continue;
+            const rolagem = getComputedStyle(el).overflowY;
+            if (rolagem === 'auto' || rolagem === 'scroll') maior = Math.max(maior, falta(el));
+          }
+        }
+        return maior;
+      });
+      if (sobra < 2) break;
+      const atual = pagina.viewportSize();
+      if (atual.height >= 16000) break;
+      await pagina.setViewportSize({ width: atual.width, height: Math.min(atual.height + sobra + (volta ? 0 : 8), 16000) });
+      await assentar(pagina);
+    }
+    await pagina.screenshot({ path: caminho });
+  } finally {
+    await pagina.evaluate(() => {
+      for (const p of window.__dxFoto || []) {
+        if (p.valor) p.el.style.setProperty('max-height', p.valor, p.prioridade); else p.el.style.removeProperty('max-height');
+        if (p.semEstilo && !p.el.getAttribute('style')) p.el.removeAttribute('style');
+      }
+      delete window.__dxFoto;
+    }).catch(() => {});
+    const depois = pagina.viewportSize();
+    if (depois.height !== janela.height || depois.width !== janela.width) { await pagina.setViewportSize(janela); await assentar(pagina); }
+  }
+  return caminho;
+}
+
 async function abrir(o = {}) {
   const { persona, como, usuario, real = false, largura = 1500, altura = 950, modulos, relogio, antes } = o;
+  // Só aqui: quem usa só fotografar ou lerOpcoes (base.navegador.js, base.test.js) não carrega o servidor do CRM.
+  const { montar, USUARIOS } = require('./apoio');
   const rota = String(o.rota || '').replace(/^#/, '');
   const { chromium } = require('playwright');
   const publico = modulos ? publicoSo(o.telas || modulos) : null;
@@ -103,8 +175,6 @@ async function abrir(o = {}) {
     await pagina.goto(`${t.url}/?${consulta}${rota ? `#${rota}` : ''}`);
     await pronto();
 
-    // Depois de mudar o tamanho da janela, o desenho só fica pronto alguns quadros adiante.
-    const assentar = async () => { await pagina.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))); await pagina.waitForTimeout(60); };
     const n = {
       pagina, erros, pronto, app: t.app, url: t.url, f: t.f, db: t.db,
       // Vai para outra rota (ou refaz a atual) e espera a tela terminar.
@@ -132,40 +202,13 @@ async function abrir(o = {}) {
         const [seletor] = await Promise.all([pagina.waitForEvent('filechooser', { timeout: ESPERA }), acao()]);
         await seletor.setFiles({ name: nome, mimeType: tipo, buffer: bytes });
       },
-      // Imagem da tela inteira: a casca tem a altura da janela e rola por dentro, então a janela é esticada até caber tudo.
-      // Muda a largura da janela (por exemplo 1070) e espera a tela se rearrumar.
+      // Muda a largura da janela (por exemplo 1070; com a altura também, 1366 × 600) e espera a tela se rearrumar.
       async largura(px, alturaPx) {
         await pagina.setViewportSize({ width: px, height: alturaPx || pagina.viewportSize().height });
-        await assentar();
+        await assentar(pagina);
       },
-      // Imagem da tela inteira: a casca tem a altura da janela e rola por dentro, então a janela é esticada até caber tudo.
-      // Bloco que rola por conta própria (tabela alta, quadro, conversa) aparece como a pessoa vê: com a rolagem dele.
-      async imagem(caminho) {
-        const janela = pagina.viewportSize();
-        await assentar();
-        for (let volta = 0; volta < 5; volta += 1) {
-          const sobra = await pagina.evaluate(() => {
-            const falta = (el) => (el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0);
-            let maior = Math.max(falta(document.scrollingElement), falta(document.querySelector('main#tela')));
-            const modal = document.querySelector('dialog[open], [role="dialog"]');
-            if (modal) for (const el of [modal, ...modal.querySelectorAll('*')]) {
-              const rolagem = getComputedStyle(el).overflowY;
-              if (rolagem === 'auto' || rolagem === 'scroll') maior = Math.max(maior, falta(el));
-            }
-            return maior;
-          });
-          if (sobra < 2) break;
-          const atual = pagina.viewportSize();
-          if (atual.height >= 16000) break;
-          await pagina.setViewportSize({ width: atual.width, height: Math.min(atual.height + sobra + (volta ? 0 : 8), 16000) });
-          await assentar();
-        }
-        fs.mkdirSync(path.dirname(caminho), { recursive: true });
-        await pagina.screenshot({ path: caminho });
-        const depois = pagina.viewportSize();
-        if (depois.height !== janela.height) { await pagina.setViewportSize(janela); await assentar(); }
-        return caminho;
-      },
+      // Imagem da tela inteira (com { janela: true }, só a janela): veja fotografar, no começo do arquivo.
+      imagem: (caminho, op) => fotografar(pagina, caminho, op),
       async fechar() { await navegador.close().catch(() => {}); await t.fechar(); limpar(); },
     };
     return n;
@@ -193,26 +236,41 @@ function conferidor() {
   };
 }
 
-async function linhaDeComando(argv) {
-  const o = { clicar: [] };
+const USO = "Uso: node crm/testes/navegador.js --persona 905 --rota '#prazos' --saida /caminho/x.png [--largura 1500] [--altura 950] [--janela] [--real [--usuario 905 | --como advogado]] [--modulos a,b] [--clicar 'seletor']... [--esperar 300] [--tolerar 'expressão regular']...";
+
+// As opções da linha de comando, à parte para o teste conferir sem abrir navegador. --real, --janela: sem valor;
+// --clicar e --tolerar: podem repetir (--tolerar vira RegExp; sem expressão seria tolerar tudo, então é erro).
+function lerOpcoes(argv) {
+  const o = { clicar: [], tolerar: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const chave = argv[i];
-    if (chave === '--real') o.real = true;
+    if (chave === '--real' || chave === '--janela') o[chave.slice(2)] = true;
     else if (chave === '--clicar') o.clicar.push(argv[i += 1]);
-    else if (chave.startsWith('--')) o[chave.slice(2)] = argv[i += 1];
+    else if (chave === '--tolerar') {
+      const texto = argv[i += 1];
+      if (texto == null || texto === '') throw new Error('--tolerar precisa de uma expressão regular depois (ex.: --tolerar "status of 404").');
+      try { o.tolerar.push(new RegExp(texto)); } catch (e) { throw new Error(`--tolerar: "${texto}" não é uma expressão regular válida (${e.message}).`); }
+    } else if (chave.startsWith('--')) o[chave.slice(2)] = argv[i += 1];
   }
-  if (!o.saida) { console.error("Uso: node crm/testes/navegador.js --persona 905 --rota '#prazos' --saida /caminho/x.png [--largura 1500] [--real] [--modulos a,b] [--clicar 'seletor']"); process.exitCode = 2; return; }
+  return o;
+}
+
+async function linhaDeComando(argv) {
+  let o;
+  try { o = lerOpcoes(argv); } catch (e) { console.error(`ERRO: ${e.message}\n${USO}`); process.exitCode = 2; return; }
+  if (!o.saida) { console.error(USO); process.exitCode = 2; return; }
   const n = await abrir({ persona: o.persona, como: o.como, usuario: o.usuario, rota: o.rota, real: o.real, largura: Number(o.largura) || 1500, altura: Number(o.altura) || 950, modulos: o.modulos ? o.modulos.split(',') : undefined });
   try {
     for (const seletor of o.clicar) { await n.pagina.click(seletor, { timeout: ESPERA }); await n.pronto(); }
     if (o.esperar) await n.pagina.waitForTimeout(Number(o.esperar));
-    console.log(`imagem: ${await n.imagem(o.saida)}`);
-    const problemas = await n.problemas();
-    for (const p of problemas) console.log(`PROBLEMA: ${p}`);
+    console.log(`imagem: ${await n.imagem(o.saida, { janela: !!o.janela })}`);
+    const todos = await n.problemas();
+    const problemas = await n.problemas(o.tolerar);
+    for (const p of todos) console.log(`${problemas.includes(p) ? 'PROBLEMA' : 'tolerado'}: ${p}`);
     if (problemas.length) process.exitCode = 1;
   } finally { await n.fechar(); }
 }
 
-module.exports = { abrir, conferidor, pdfMinimo, wordMinimo };
+module.exports = { abrir, conferidor, pdfMinimo, wordMinimo, fotografar, lerOpcoes };
 
 if (require.main === module) linhaDeComando(process.argv.slice(2)).catch((e) => { console.error(`ERRO: ${e.message}`); process.exitCode = 1; });

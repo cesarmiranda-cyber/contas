@@ -14,6 +14,7 @@
 //   casos a que eles se referem: é do contexto que diligencia, publicacao, chamado e fatura tiram numeroCaso, cliente e advogado.
 //
 // D.caso(c, d) → { id, funil: 'Indicações' | 'Trabalhista', numero, titulo, tese, defesa, trabalhista, origem, etapa, etapaTipo: 'A' | 'G' | 'P',
+//   movidoEm (instante em que o caso entrou na etapa de agora: MOVED_TIME do negócio; '' sem valor),
 //   urgente, resumo, empresaId, empresa, contatoId, cliente, cpf (11 dígitos), cpfMascarado ('***.456.789-**'), telefone, email,
 //   advogadoId, advogado, comercialId, comercial, criadoEm, enviadoEm, enviadoPor,
 //   anuencia: { resposta: '' | 'Sem resposta' | 'SIM' | 'NÃO', em, msg1Em, lembretes }, distribuidoEm, aceiteEm, limiteProtocolo (dia), protocoladoEm,
@@ -26,6 +27,9 @@
 //
 // D.checklist(c, d) → [{ n, item, nome, situacao: 'pendente' | 'enviado' | 'nao_aplica', arquivos: [{ id, nome, tamanho, em }], justificativa, modelo, multiplo }]
 //   Itens de regras.checklist (defesa_empresa, trabalhista ou revisional), sempre completos e na ordem, cruzados com UF_CRM_DX_CHECKLIST.
+//
+// await D.casos(ctx, { funil, filtro, modulo, max, checklist }) → [caso mapeado], com `proprios` do módulo aplicado aqui (a tela
+//   não monta a regra do dono). Com checklist: true, cada caso sai também com `checklist` (o mesmo de D.checklist).
 //
 // D.diligencia(c, d) — funil Diligências da parceira → { id, titulo, etapa, etapaTipo, coluna: 'novo' | 'andamento' | 'validando' | 'baixado',
 //   criadoEm, empresaId, empresa, casoId, numeroCaso, cliente, advogadoId, advogado, pedido,
@@ -82,7 +86,6 @@ const FUNIS_DE_CASO = Object.freeze(['Indicações', 'Trabalhista']);
 const FUNIL_POR_ID = new Map(Object.entries(IDS.funis).map(([nome, id]) => [Number(id), nome]));
 const COLUNA_DA_DILIGENCIA = { 'Novo · dar ciência': 'novo', 'Em andamento': 'andamento', 'Com o advogado · validando': 'validando' };
 const DONO = { advogado: dx('ADVOGADO'), comercial: dx('COMERCIAL') };
-const TETO = 1e9;                               // acima disto é erro de digitação, não orçamento nem valor de causa
 const DIA_MINIMO = '2000-01-01', DIA_MAXIMO = '2099-12-31';   // os mesmos limites de data do serviço de prazos
 const DIAS_PROTOCOLO = 5;                       // dias úteis entre o aceite e o protocolo, se o parâmetro não vier
 
@@ -102,18 +105,8 @@ function instante(v) {
 }
 
 // ---------- entrada (o que vem da tela) ----------
-// Texto digitado: sem caracteres de controle (quebra de linha e tabulação ficam). Passou do máximo é recusa, não corte calado.
-function textoDe(v, nome, { min = 0, max = 2000, linha = false } = {}) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${nome}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  if (!t && min > 0) throw new Erro(400, `${nome}: preencha.`);
-  if (t.length < min) throw new Erro(400, `${nome}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${nome}: no máximo ${max} caracteres.`);
-  return t;
-}
+// Texto digitado: o leitor do domínio (base.js) — sem controle nem marcas de direção, e o mínimo conta só o que se lê.
+const textoDe = B.texto;
 function dataDe(v, nome) {
   if (vazio(v)) throw new Erro(400, `${nome}: informe a data.`);
   if (typeof v !== 'string' || v.length !== 10 || B.dia(v) !== v || v < DIA_MINIMO || v > DIA_MAXIMO) throw new Erro(400, `${nome}: data inválida.`);
@@ -126,20 +119,8 @@ function instanteDe(v, nome) {
   if (Number.isNaN(t)) throw new Erro(400, `${nome}: data e hora inválidas.`);
   return new Date(t).toISOString();
 }
-// Dinheiro: número, "1234.56" ou como se digita em reais ("1.234,56", "R$ 2.500"). Maior que zero, em centavos.
-function valorDe(v, nome) {
-  if (vazio(v)) throw new Erro(400, `${nome}: informe o valor.`);
-  let n = NaN;
-  if (typeof v === 'number') n = v;
-  else if (typeof v === 'string') {
-    const s = v.trim().replace(/^R\$\s*/i, '');
-    if (/^\d{1,3}(\.\d{3})*(,\d{1,2})?$/.test(s) || /^\d+,\d{1,2}$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
-    else if (/^\d+(\.\d{1,2})?$/.test(s)) n = Number(s);
-  }
-  const c = Number.isFinite(n) ? Math.round((n + Number.EPSILON) * 100) / 100 : NaN;
-  if (!(c > 0) || c > TETO) throw new Erro(400, `${nome}: valor inválido.`);
-  return c;
-}
+// Dinheiro: número, "1234.56" ou como se digita em reais ("1.234,56", "R$ 2.500"). Maior que zero, em centavos (base.js).
+const valorDe = (v, nome) => B.reais(v, nome);
 function umDe(v, lista, nome) {
   if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${nome}: escolha uma das opções (${lista.join(', ')}).`);
   return v;
@@ -151,12 +132,7 @@ function simNao(v, nome) {
   throw new Erro(400, `${nome}: informe sim ou não.`);
 }
 // Número único do processo: confere os dígitos verificadores e devolve na máscara do CNJ, que é como o advogado e a parceira leem.
-function cnjDe(v) {
-  const d = typeof v === 'string' ? v.replace(/[\s.-]/g, '') : '';
-  if (!d) throw new Erro(400, 'Número do processo: informe o número CNJ (20 dígitos).');
-  if (!B.cnjValido(d)) throw new Erro(400, 'Número do processo: confira o número CNJ (20 dígitos, com os dígitos verificadores).');
-  return `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d.slice(13, 14)}.${d.slice(14, 16)}.${d.slice(16)}`;
-}
+const cnjDe = (v) => B.cnj(v, 'Número do processo');
 const br = (dia) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
 const reais = (n) => `R$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const FORMATO_BR = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -233,14 +209,18 @@ function checklist(c, d) {
 
 function caso(c, d) {
   conferir(c, d, 'caso');
+  return casoMapeado(c, d, checklist(c, d));
+}
+// O caso a partir do checklist já cruzado (D.casos com checklist: true não o monta duas vezes).
+function casoMapeado(c, d, itens) {
   const f = (codigo) => d[dx(codigo)], lista = (codigo) => nomeDaLista(c, codigo, f(codigo));
-  const e = etapaDe(c, d), funil = funilDe(d), tese = lista('TESE'), itens = checklist(c, d);
+  const e = etapaDe(c, d), funil = funilDe(d), tese = lista('TESE');
   const contatoId = inteiro(d.CONTACT_ID), empresaId = inteiro(d.COMPANY_ID), contato = c.contatos.get(contatoId) || SEM_CONTATO;
   const advogadoId = usuarioId(f('ADVOGADO')), comercialId = usuarioId(f('COMERCIAL')), cpf = R.soDigitos(contato.cpf);
   const pedidos = c.listas.get('TIPOPED') || SEM_ITENS;
   return {
     id: inteiro(d.ID), funil, numero: numeroDoCaso(d), titulo: txt(d.TITLE), tese, defesa: tese === DEFESA, trabalhista: funil === 'Trabalhista',
-    origem: lista('ORIGEM'), etapa: e.nome, etapaTipo: e.tipo, urgente: B.sim(f('URGENTE')), resumo: txt(f('RESUMO')),
+    origem: lista('ORIGEM'), etapa: e.nome, etapaTipo: e.tipo, movidoEm: instante(d.MOVED_TIME), urgente: B.sim(f('URGENTE')), resumo: txt(f('RESUMO')),
     empresaId, empresa: nomeDaEmpresa(c, empresaId), contatoId, cliente: contato.nome || '', cpf, cpfMascarado: cpf.length === 11 ? R.mascara(cpf) : '',
     telefone: contato.telefone || '', email: contato.email || '',
     advogadoId, advogado: nomeDoUsuario(c, advogadoId), comercialId, comercial: nomeDoUsuario(c, comercialId),
@@ -353,10 +333,11 @@ function filtroDaTela(filtro, campoProibido) {
   return saida;
 }
 
-async function casos(ctx, { funil, filtro, modulo, max } = {}) {
+async function casos(ctx, { funil, filtro, modulo, max, checklist: comChecklist } = {}) {
   ctx.exige(modulo, 'ver');
   funilDeCaso(funil, 'casos');
   if (max !== undefined && (!Number.isInteger(max) || max < 1)) throw new Error('casos: max tem de ser um inteiro positivo.');
+  if (comChecklist !== undefined && typeof comChecklist !== 'boolean') throw new Error('casos: checklist é true ou false.');
   const dono = campoDoDono(ctx, modulo);
   if (dono === '') return [];
   // A condição do dono entra por último e no lugar de qualquer outra sobre o mesmo campo: a tela não consegue trocá-la nem negá-la.
@@ -365,7 +346,10 @@ async function casos(ctx, { funil, filtro, modulo, max } = {}) {
   const lidos = await ctx.bx.negocios(funil, seguro, max === undefined ? {} : { max });
   const brutos = dono ? lidos.filter((d) => ehDono(ctx, d, dono)) : lidos;
   const c = await contexto(ctx, brutos);
-  return brutos.map((d) => caso(c, d));
+  return brutos.map((d) => {
+    const itens = checklist(c, d), k = casoMapeado(c, d, itens);
+    return comChecklist ? { ...k, checklist: itens } : k;
+  });
 }
 
 // 404 também para quem não tem o módulo e para o caso que é de outro: quem não pode ver não fica sabendo nem que existe.

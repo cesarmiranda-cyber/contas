@@ -1,9 +1,13 @@
 'use strict';
 // Ajudantes puros do domínio (crm/dominio/base.js): formatos do Bitrix24, números de caso, validação de arquivo e CNJ.
+// No fim, as partes puras da base do navegador (crm/public/base.js, carregada num contexto sem navegador: DX.juntarTexto,
+// DX.ui.colunas, DX.ui.conversa…) e as opções da linha de comando de crm/testes/navegador.js. O resto da base do navegador
+// (casca, menu, modais, cliques) é conferido no navegador de verdade, por crm/testes/base.navegador.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const B = require('../dominio/base');
 const Portal = require('../../portal/bitrix');
 const IDS = require('../../bitrix/ids.json');

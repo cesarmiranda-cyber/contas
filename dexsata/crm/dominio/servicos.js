@@ -57,18 +57,8 @@ function ref(v, nome, opcional = false) {
   if (!n) throw new Erro(400, `${nome}: identificador inválido.`);
   return n;
 }
-// Texto digitado: sem caracteres de controle (quebra de linha e tabulação ficam). Passou do máximo é recusa, não corte calado.
-function texto(v, nome, { min = 0, max = 2000, linha = false } = {}) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${nome}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  if (!t && min > 0) throw new Erro(400, `${nome}: preencha.`);
-  if (t.length < min) throw new Erro(400, `${nome}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${nome}: no máximo ${max} caracteres.`);
-  return t;
-}
+// Texto digitado: o leitor do domínio (base.js) — sem controle nem marcas de direção, e o mínimo conta só o que se lê.
+const texto = B.texto;
 function data(v, nome, opcional = false) {
   if (vazio(v)) {
     if (opcional) return '';
@@ -167,10 +157,13 @@ async function registrarEvento(ctx, dados) {
     return evento.id;
   }
   // Para a parceira o comentário É a entrega: vai primeiro, com a marca que o Portal reconhece, e leva só a mensagem
-  // (o texto; sem texto, o título). Se ele falhar, a exceção sobe e nada é gravado.
+  // (o texto; sem texto, o título). Se ele falhar, a exceção sobe e nada é gravado. Mensagem sem nada para ler não sai: o
+  // leitor de texto já devolve '' para o que é só invisível, e esta é a última conferência antes da marca.
+  const mensagem = e.texto || e.titulo;
+  if (!B.oQueSeLe(mensagem)) throw new Erro(400, 'Escreva a mensagem.');
   const d = await negocioDoCaso(ctx, e.casoId, e.funil);
   if (!inteiro(d.COMPANY_ID)) throw new Erro(409, 'Este caso não tem empresa parceira: não há para quem enviar a mensagem.');
-  const comentario = await ctx.bx.comentar(e.casoId, `${B.MARCA_DEXSATA} ${e.texto || e.titulo}`);
+  const comentario = await ctx.bx.comentar(e.casoId, `${B.MARCA_DEXSATA} ${mensagem}`);
   return ctx.db.tx(() => {
     const evento = gravarEvento(ctx, e);
     // é por este par que doCaso sabe que o comentário e o evento são o mesmo fato
@@ -217,15 +210,25 @@ function marcosDoNegocio(d, n, funil) {
   return lista;
 }
 
-// doCaso(ctx, casoId, { funil }) → [{ quando, tipo, titulo, texto, quem, origem, prazoId, paraParceira }], do mais antigo ao mais novo.
+// O negócio que o módulo já leu (o `d` de D.casoPorId), para o caso não ser lido duas vezes. Tem de ser o deste caso: outro é
+// engano de quem programa (Error simples); de outro funil — ou que não é caso — é o mesmo 404 que a leitura daria.
+function negocioJaLido(d, id, funil) {
+  if (!objeto(d) || inteiro(d.ID) !== id) throw new Error('historico.doCaso: o negócio passado não é o deste caso.');
+  const doFunil = funilDe(d);
+  if (!doFunil || (funil && doFunil !== funil)) throw new Erro(404, T.semCaso);
+  return d;
+}
+
+// doCaso(ctx, casoId, { funil, negocio }) → [{ quando, tipo, titulo, texto, quem, origem, prazoId, paraParceira }], do mais antigo ao mais novo.
 // origem: 'crm' (evento do banco) · 'parceira' (ela escreveu no Portal) · 'dexsata' (mensagem para ela que não nasceu de
 // um evento) · 'negocio' (data do negócio). A cópia interna de um evento nunca volta do Bitrix24: de lá só se lê o que tem
-// marca do Portal.
+// marca do Portal. Com `negocio` (o negócio bruto já lido pelo módulo, como o `d` de D.casoPorId), o caso não é relido; quem
+// vê o histórico continua conferido do mesmo jeito.
 async function historicoDoCaso(ctx, casoId, opcoes) {
   const o = corpo(opcoes), id = inteiro(casoId), bx = ctx.bx;
   if (!['indicacoes', 'leads', 'prazos'].some((m) => ctx.nivel(m))) throw new Erro(403, T.semAcesso);
   if (!id || (!vazio(o.funil) && !CASOS.includes(o.funil))) throw new Erro(404, T.semCaso);
-  const d = await negocioDoCaso(ctx, id, o.funil);
+  const d = vazio(o.negocio) ? await negocioDoCaso(ctx, id, o.funil) : negocioJaLido(o.negocio, id, o.funil || null);
   const funil = funilDe(d), f = (c) => d[dx(c)];
   exigeVerCaso(ctx, d, funil);
 
@@ -827,7 +830,8 @@ function indice(ctx, opcoes) {
 }
 
 // ================= Parâmetros do escritório (tabela config, valores em JSON) =================
-// Toda automação nasce desligada: o que grava sozinho no Bitrix24 só roda depois que a diretoria liga.
+// Toda automação nasce desligada: o que grava sozinho só roda depois que a diretoria liga. Cada automação tem a sua chave:
+// auto_andamento é só o prazo "Dar andamento"; a agenda de follow-up do funil trabalhista é auto_followups.
 const P = (rotulo, tipo, padrao) => Object.freeze({ rotulo, tipo, padrao });
 const PARAMS = Object.freeze({
   dias_protocolo: P('Dias úteis para protocolar depois do aceite da pasta', 'inteiro', 5),
@@ -846,6 +850,7 @@ const PARAMS = Object.freeze({
   auto_distribuir: P('Automação: distribuir sozinho', 'sim_nao', false),
   auto_andamento: P('Automação: criar sozinho o prazo "Dar andamento" nos processos parados', 'sim_nao', false),
   auto_faturas_etapa: P('Automação: mudar sozinho a etapa das faturas pela data', 'sim_nao', false),
+  auto_followups: P('Automação: agendar sozinho os follow-ups do funil trabalhista', 'sim_nao', false),
 });
 const INTEIRO_MAX = 100000;
 // O valor como pode ficar guardado, ou null quando não serve para o tipo (o que está gravado errado vale como não definido).
@@ -859,12 +864,19 @@ function guardado(ctx, chave) {
   const linha = ctx.db.get('SELECT v FROM config WHERE k = ?', chave);
   return linha ? guardavel(PARAMS[chave], B.ler(linha.v, null)) : null;
 }
+function chaveDe(chave, quem) {
+  if (typeof chave !== 'string' || !Object.hasOwn(PARAMS, chave)) throw new Error(`${quem}: parâmetro desconhecido (${String(chave).slice(0, 40)}).`);
+  return chave;
+}
 // param(ctx, chave) → o valor gravado, ou o padrão, ou null quando não há nenhum dos dois
 function param(ctx, chave) {
-  if (typeof chave !== 'string' || !Object.hasOwn(PARAMS, chave)) throw new Error(`param: parâmetro desconhecido (${String(chave).slice(0, 40)}).`);
-  const v = guardado(ctx, chave);
+  const v = guardado(ctx, chaveDe(chave, 'param'));
   return v === null ? PARAMS[chave].padrao : v;
 }
+// paramDefinido(ctx, chave) → true quando a diretoria gravou um valor que vale (o que param devolve é ele); false quando
+// param cai no padrão — é o que a tela usa para mostrar "[validar]" ou o colchete do PDF. Valor gravado fora do formato
+// não conta como definido.
+const paramDefinido = (ctx, chave) => guardado(ctx, chaveDe(chave, 'paramDefinido')) !== null;
 function valorDoParametro(def, valor) {
   if (def.tipo === 'sim_nao') {
     if (valor === true || valor === 1 || valor === '1') return true;
@@ -902,5 +914,5 @@ module.exports = {
   tempo: { registrar: registrarTempo, indice, CATEGORIAS: CATEGORIAS_TEMPO },
   arquivos: { pasta: pastaDoCaso, listar: listarArquivos, enviar: enviarArquivo, baixar: baixarArquivo },
   acervo: { listar: listarAcervo, baixar: baixarAcervo, enviar: enviarAcervo, apagar: apagarAcervo, CLASSES: Object.freeze(Object.keys(CLASSES)) },
-  param, definirParam, PARAMS,
+  param, paramDefinido, definirParam, PARAMS,
 };

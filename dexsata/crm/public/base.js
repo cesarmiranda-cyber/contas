@@ -27,16 +27,23 @@
  *                                  Valor de atributo sempre entre aspas. Em href/src só entra #rota, /caminho, https:, mailto:, tel: (o resto vira "#").
  *  DX.cru(html)                    HTML de confiança, só constante do próprio código.  DX.cru('<br>')
  *  DX.attrs({ nome: valor })       atributos com escape; false/null somem, true vira atributo solto.   DX.H`<input ${DX.attrs({ name: 'urgente', type: 'checkbox', checked: c.urgente })}>`
- *  DX.juntar(lista, separador)     junta pulando vazios.                              DX.juntar([c.cliente, c.tese], ' · ')
+ *  DX.juntar(lista, separador)     junta pulando vazios (null, undefined, false, ''). DX.juntar([c.cliente, c.tese], ' · ')
+ *                                  Devolve DX.H, que é sempre verdadeiro (mesmo vazio): DX.juntar([…]) || 'outro' nunca usa o 'outro'.
+ *  DX.juntarTexto(lista, separador)   o mesmo em texto puro ('' quando nada sobra), para aviso, confirmação, título e "|| alternativa";
+ *                                  DX.H na lista entra como o texto dele. O separador padrão é '' (como em DX.juntar).
+ *                                  DX.juntarTexto([p.tipo, p.cliente], ' · ') || 'Sem título'
  *  DX.montar(elemento, h)          troca o conteúdo; aceita elemento ou seletor; só DX.H (string lança erro).   DX.montar('#prazos-lista', h)
  *  DX.css(texto)                   estilo próprio da tela.                            DX.css('.prazos-agenda { display: grid }')
  *
  * ───────────────────────────── TELAS E ENDEREÇOS ─────────────────────────────
  *  DX.tela(nome, { titulo, menu, abrir })   registra #nome, #nome/a/b e #nome?k=v. abrir({ args, q }) devolve DX.H.
+ *                                  menu: item do menu que fica aceso na tela que não é ela mesma item do menu (padrão: a própria
+ *                                  rota). Rota que está no menu acende sempre o próprio item, e quem não vê o item não abre a tela.
  *                                  DX.tela('prazo', { titulo: 'Prazo', menu: 'prazos', abrir: async ({ args, q }) => DX.H`…` })
  *  DX.rota(nome, ...args, {q}?)    endereço com tudo codificado.                      DX.rota('prazo', 12) → '#prazo/12'   DX.rota('prazos', { periodo: 'mes' }) → '#prazos?periodo=mes'
  *  DX.ir(endereco, { trocar }?)    navega (trocar: sem criar passo no histórico).     DX.ir(DX.rota('pasta', 55, 'historico'))
- *  DX.recarregar()                 refaz a tela atual mantendo a rolagem (devolve Promise).   await DX.api(…, {…}); DX.recarregar();
+ *  DX.recarregar()                 refaz a tela atual mantendo a rolagem e os modais abertos (devolve Promise; navegar fecha os modais).
+ *                                  await DX.api(…, {…}); DX.fecharModais(); DX.recarregar();
  *  DX.atual()                      rota aberta: { nome, args, q }.                    DX.atual().args[0]
  *  DX.titulo(texto)                troca o título do documento depois de carregar.    DX.titulo('Réplica · Ana C. Prado')
  *  DX.selos()                      atualiza já os selos do menu (depois de POST isso acontece sozinho).
@@ -61,10 +68,15 @@
  *  DX.modal(titulo, h, { largura, fixo, aoFechar })   abre e devolve o elemento do modal. largura: 'pequena' | 'media' | 'grande' | px.
  *                                  fixo: não fecha com Esc nem clique fora.           DX.modal('Checklist', DX.H`…`, { largura: 'grande' })
  *  DX.fecharModal()                fecha o modal de cima.
- *  await DX.confirmar(texto, { perigo, titulo, botao })   → true | false.            if (await DX.confirmar('Cancelar este prazo?', { perigo: true, botao: 'Cancelar prazo' })) …
- *  await DX.perguntar(titulo, campos, { botao, texto, enviar })   formulário curto → { nome: valor } | null. Campos como em DX.ui.campo;
- *                                  confere obrigatorio, min e max antes de fechar. enviar: async (valores) => … roda com o modal
- *                                  aberto (erro aparece dentro dele, sem perder o que foi digitado).
+ *  DX.fecharModais()               fecha todos os modais abertos, os de baixo também (cada um chama o seu aoFechar).
+ *  await DX.confirmar(texto, { perigo, titulo, botao, cancelar })   → true | false. botao: rótulo do sim; cancelar: rótulo do não
+ *                                  (padrão "Cancelar"). perigo: botão vermelho, e o foco começa no não.
+ *                                  if (await DX.confirmar('Cancelar este prazo?', { perigo: true, botao: 'Cancelar prazo', cancelar: 'Manter' })) …
+ *  await DX.perguntar(titulo, campos, { botao, cancelar, perigo, largura, texto, enviar })   formulário curto → { nome: valor } | null.
+ *                                  Campos como em DX.ui.campo; confere obrigatorio, min e max antes de fechar. botao e cancelar: rótulos;
+ *                                  perigo: botão de envio vermelho; largura: como em DX.modal (padrão 'media'); texto: parágrafo acima
+ *                                  dos campos. enviar: async (valores) => … roda com o modal aberto (erro aparece dentro dele, sem
+ *                                  perder o que foi digitado).
  *                                  const r = await DX.perguntar('Reagendar', [{ nome: 'data', rotulo: 'Nova data', tipo: 'data', obrigatorio: true },
  *                                    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10 }], { botao: 'Reagendar' });
  *
@@ -146,15 +158,19 @@
  *  DX.ui.linhaTempo([{ quando, titulo, texto, quem, tom }], { modo })   modo: 'linhas' (data à esquerda) | 'pontos' (etapas de um
  *                                  andamento) | 'regua' (marco em etiqueta: D-3, D0, D+3). quando: ISO/data (formata sozinho) ou texto pronto.
  *                                  DX.ui.linhaTempo(eventos)   DX.ui.linhaTempo([{ quando: 'D+3', texto: 'Alerta à coordenação', tom: 'laranja' }], { modo: 'regua' })
- *  DX.ui.conversa([{ de, texto, quando, quem }], { altura })   de: 'cliente' | 'ia' | 'humano' | 'sistema'. *negrito* do WhatsApp vale.
+ *  DX.ui.conversa([{ de, texto, quando, quem }], { altura, comeco })   de: 'cliente' | 'ia' | 'humano' | 'sistema'. *negrito* do WhatsApp vale.
+ *                                  Abre rolada no fim (a última mensagem); comeco: true abre no começo (texto longo para ler de cima).
  *                                  DX.ui.conversa([{ de: 'cliente', texto: 'Como está meu processo?', quando: iso }, { de: 'ia', texto: 'Olá, Ana!…' }])
  *  DX.ui.quadro([{ titulo, selo, tom, cartoes: [h], vazio }], { altura })   kanban; cada coluna rola sozinha.
  *                                  DX.ui.quadro([{ titulo: 'Novo lead', selo: 42, cartoes: leads.map((l) => DX.ui.ficha({ titulo: l.nome })) }])
  *
  *  Gráficos (SVG; passe o ponteiro para ver os valores; "Ver números" abre a tabela)
  *  DX.ui.colunas({ rotulos, series: [{ nome, tom, valores }], empilhado, formato, altura, destaque, notas, rotular })
- *                                  formato: 'numero' | 'dinheiro' | 'pct' | (v) => texto. destaque: 'ultimo' | índice. notas: linha extra sob cada rótulo.
+ *                                  formato: 'numero' | 'dinheiro' | 'pct' | (v) => texto. destaque: 'ultimo' | índice.
+ *                                  notas: linha extra sob cada rótulo; cada posição é texto ou { texto, tom } (tom da base: a nota sai
+ *                                  pintada, ex.: verde no mês de lucro e vermelho no de prejuízo).
  *                                  DX.ui.colunas({ rotulos: ['Jul', 'Ago'], series: [{ nome: 'Pacote mensal', tom: 'marinho', valores: [62, 68] }], empilhado: true, formato: 'dinheiro' })
+ *                                  notas: resultados.map((v) => ({ texto: DX.fmt.dinheiro(v), tom: v < 0 ? 'vermelho' : 'verde' }))
  *  DX.ui.barras([{ rotulo, valor, tom, texto }], { total, formato, degrade })   barras horizontais (degrade: do escuro ao claro, para funil).
  *  DX.ui.rosca([{ rotulo, valor, tom }], { centro, sub, formato })   rosca com legenda.
  *  DX.ui.barra([{ rotulo, valor, tom, texto }], { legenda, formato })   barra única dividida em partes, com legenda e valores.
@@ -305,6 +321,17 @@ function dadosAttr(d) {
 function juntar(lista, separador) {
   const itens = (lista || []).filter((x) => x != null && x !== false && x !== '');
   return H`${itens.map((x, i) => (i ? H`${separador == null ? '' : separador}${x}` : x))}`;
+}
+// Texto puro de um valor, como DX.H o mostraria (DX.H vira o texto dele, sem marcação).
+function textoDe(v) {
+  if (v == null || v === false || v === true) return '';
+  if (v instanceof Html) return semTags(v);
+  if (Array.isArray(v)) return v.map(textoDe).join('');
+  return String(v);
+}
+// O DX.juntar devolve DX.H, que é sempre "verdadeiro": para aviso, confirmação e "|| alternativa" vale esta, que devolve texto.
+function juntarTexto(lista, separador) {
+  return (lista || []).map(textoDe).filter((x) => x !== '').join(textoDe(separador));
 }
 
 function montar(alvo, h) {
@@ -840,7 +867,7 @@ function conversa(mensagens, op) {
     const hora = !cheio(m.quando) ? '' : pareceData(m.quando) ? fmt.hora(m.quando) : m.quando;
     return H`${separador}<div class="dx-msg de-${de}"><div class="dx-balao">${m.quem ? H`<b class="dx-msg-q">${m.quem}</b>` : ''}<div class="dx-msg-t">${comNegrito(m.texto)}</div>${hora && hora !== NADA ? H`<time>${hora}</time>` : ''}</div></div>`;
   });
-  return H`<div class="dx-conversa" role="log" aria-label="${op.rotulo || 'Conversa'}"${attrs({ style: Number(op.altura) > 0 ? `max-height:${Number(op.altura)}px` : null })}><div class="dx-conversa-m">${itens}</div></div>`;
+  return H`<div class="${classes('dx-conversa', op.comeco && 'comeco')}" role="log" aria-label="${op.rotulo || 'Conversa'}"${attrs({ style: Number(op.altura) > 0 ? `max-height:${Number(op.altura)}px` : null })}><div class="dx-conversa-m">${itens}</div></div>`;
 }
 
 function quadro(colunasDoQuadro, op) {
@@ -883,6 +910,10 @@ function marca(x, y, w, h, cor, ponta) {
   return H`<svg class="dx-g-marca g-${cor}" x="${r2(x)}%" y="${r2(y)}" width="${r2(w)}%" height="${r2(alt)}"><rect width="100%" y="${ponta === 'baixo' ? -folga : 0}" height="${r2(alt + folga)}" rx="${ponta ? 4 : 0}"></rect></svg>`;
 }
 
+// A nota sob o rótulo é texto ou { texto, tom }: com o tom ela sai pintada (verde no mês de lucro, vermelho no de prejuízo).
+function notaDoGrafico(v) {
+  return v && typeof v === 'object' && !(v instanceof Html) && !Array.isArray(v) ? { texto: v.texto, tom: v.tom } : { texto: v, tom: '' };
+}
 function colunas(o) {
   o = o || {};
   const rot = (o.rotulos || []).map((r) => semTags(r));
@@ -937,7 +968,8 @@ function colunas(o) {
     grupos.push(H`<g class="dx-g-grupo" data-dica="${dica}"><rect class="dx-g-alvo" x="${r2(slot * j)}%" y="${TOPO}" width="${r2(slot)}%" height="${A}"></rect>${marcas}</g>`);
     if (rotular && totais[j]) textos.push(H`<text class="dx-g-rv" x="${r2(centro)}%" y="${r2(totais[j] > 0 ? topo - 6 : fundo + 14)}" text-anchor="middle">${F.curto(ns === 1 ? series[0].v[j] : totais[j])}</text>`);
     if (j % pulo === 0 || j === destaque) textos.push(H`<text class="${classes('dx-g-rx', j === destaque && 'forte')}" x="${r2(centro)}%" y="${TOPO + A + FOLGA + 18}" text-anchor="middle">${rot[j]}</text>`);
-    if (o.notas && cheio(o.notas[j])) textos.push(H`<text class="dx-g-rn" x="${r2(centro)}%" y="${TOPO + A + FOLGA + 35}" text-anchor="middle">${semTags(o.notas[j])}</text>`);
+    const nota = o.notas ? notaDoGrafico(o.notas[j]) : null;
+    if (nota && cheio(nota.texto)) textos.push(H`<text class="${classes('dx-g-rn', ct(nota.tom))}" x="${r2(centro)}%" y="${TOPO + A + FOLGA + 35}" text-anchor="middle">${semTags(nota.texto)}</text>`);
   }
   const marcasDoEixo = E.marcas.map((m) => [m, F.curto(m)]);
   const maisLongo = marcasDoEixo.reduce((a, m) => (m[1].length > a.length ? m[1] : a), '');
@@ -1541,6 +1573,7 @@ const MENU = [
   { grupo: 'OPERAÇÃO', itens: [
     { rota: 'prazos', rotulo: 'Meus prazos', icone: 'relogio', modulos: ['prazos'] },
     { rota: 'pastas', rotulo: 'Pastas dos clientes', icone: 'pessoas', modulos: ['indicacoes'] },
+    { rota: 'acervo', rotulo: 'Jurisprudências e modelos', icone: 'documento', modulos: ['acervo'] },
     { rota: 'publicacoes', rotulo: 'Publicações e distribuição', icone: 'caixa', perfis: ['diretor', 'coord_tecnico'] },
     { rota: 'anuencias', rotulo: 'Anuências e documentos', icone: 'documento', perfis: ['diretor', 'coord_adm'] },
     { rota: 'cadastro', rotulo: 'Cadastro manual', icone: 'mais-circulo', perfis: ['diretor', 'coord_tecnico', 'coord_adm', 'comercial'] },
@@ -1580,7 +1613,12 @@ function itemDoMenu(rotaDoItem) {
   for (const g of MENU) for (const it of g.itens) if (it.rota === rotaDoItem) return it;
   return null;
 }
+// Rota que é item do menu acende o próprio item, e o acesso é conferido por ele; o "menu" da tela vale para as outras rotas
+// (a tela #acervo nasceu acesa em "Meus prazos", antes de ter item próprio).
+const menuDaRota = (nome, t) => (itemDoMenu(nome) ? nome : (t && t.menu) || nome);
 const semAcento = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// "Dra. Beatriz Lopes · Advogado(a)"; a persona que se chama como o perfil ("Diretoria") não repete: "Diretoria", não "Diretoria · Diretoria".
+const outroPerfil = (nome, perfilNome) => !!perfilNome && semAcento(perfilNome).trim() !== semAcento(nome == null ? '' : nome).trim();
 
 function controlesDoModo() {
   // "Ver como…" é de quem é diretoria de verdade; a chave do exemplo só aparece onde o servidor tem o modo de exemplo
@@ -1591,7 +1629,7 @@ function controlesDoModo() {
   const persona = eu.demo ? sessao.ler(K.persona) : '', como = eu.como ? sessao.ler(K.como) : '';
   return H`<div class="dx-modo" role="group" aria-label="Modo de exibição">
     ${comExemplo ? H`<label class="dx-chave"><input type="checkbox" role="switch" data-a="dx.modo.demo"${attrs({ checked: !!eu.demo })}><span class="dx-chave-t" aria-hidden="true"></span><span>Dados de exemplo</span></label>` : ''}
-    ${personas.length ? H`<select class="dx-msel" data-a="dx.modo.persona" aria-label="Ver o exemplo como uma pessoa da equipe"><option value="">Como você (diretoria)</option>${personas.map((p) => H`<option${attrs({ value: p.id, selected: String(p.id) === persona })}>${p.nome}${p.perfilNome ? H` · ${p.perfilNome}` : ''}</option>`)}</select>` : ''}
+    ${personas.length ? H`<select class="dx-msel" data-a="dx.modo.persona" aria-label="Ver o exemplo como uma pessoa da equipe"><option value="">Como você (diretoria)</option>${personas.map((p) => H`<option${attrs({ value: p.id, selected: String(p.id) === persona })}>${p.nome}${outroPerfil(p.nome, p.perfilNome) ? H` · ${p.perfilNome}` : ''}</option>`)}</select>` : ''}
     <select class="dx-msel" data-a="dx.modo.como" aria-label="Ver como outro perfil"><option value="">Ver como…</option>${perfis.map((p) => H`<option${attrs({ value: p.id, selected: p.id === como })}>${p.nome}</option>`)}</select>
   </div>`;
 }
@@ -1694,7 +1732,7 @@ function desenharFaixas() {
   const faixa = document.getElementById('dx-faixa'), barraVazio = document.getElementById('dx-barra');
   if (faixa) {
     let h = null;
-    const quem = eu.persona ? H`<span> · vendo como <b>${eu.nome}</b>${eu.perfilNome ? H` · ${eu.perfilNome}` : ''}</span>` : eu.como ? H`<span> · vendo como <b>${eu.perfilNome || eu.perfil}</b></span>` : '';
+    const quem = eu.persona ? H`<span> · vendo como <b>${eu.nome}</b>${outroPerfil(eu.nome, eu.perfilNome) ? H` · ${eu.perfilNome}` : ''}</span>` : eu.como ? H`<span> · vendo como <b>${eu.perfilNome || eu.perfil}</b></span>` : '';
     if (eu.demo) {
       h = H`<span class="dx-faixa-t"><strong>DADOS DE EXEMPLO — nada aqui é real nem é gravado no Bitrix24</strong>${quem}</span><span class="dx-faixa-a">${botao({ rotulo: 'Restaurar exemplo', acao: 'dx.demo.restaurar', pequeno: true })}${eu.como && !eu.persona ? botao({ rotulo: 'Voltar ao meu perfil', acao: 'dx.como.sair', pequeno: true }) : ''}${botao({ rotulo: 'Sair do exemplo', acao: 'dx.demo.sair', pequeno: true, tipo: 'escuro' })}</span>`;
     } else if (eu.como) {
@@ -1727,7 +1765,7 @@ async function recarregarTudo() {
   desenharMenu();
   desenharFaixas();
   atualizarSelos();
-  const r = lerHash(location.hash), t = telas[r.nome], item = itemDoMenu((t && t.menu) || r.nome);
+  const r = lerHash(location.hash), item = itemDoMenu(menuDaRota(r.nome, telas[r.nome]));
   if (item && !ve(item)) history.replaceState(null, '', inicio());     // a tela aberta não existe para o novo perfil
   await navegar();
 }
@@ -1865,7 +1903,7 @@ async function navegar(op) {
   const main = document.getElementById('tela');
   if (!main) return;
   const t = telas[r.nome];
-  rotaAtual = { nome: r.nome, args: r.args, q: r.q, menu: (t && t.menu) || r.nome };
+  rotaAtual = { nome: r.nome, args: r.args, q: r.q, menu: menuDaRota(r.nome, t) };
   if (!manter) fecharModais();
   fecharDica();
   acenderMenu(rotaAtual.menu);
@@ -1985,13 +2023,13 @@ const DX = {
   conexao: (nome) => !!(eu && eu.conexoes && eu.conexoes[nome] === true),
   hoje,
   api, url,
-  H, cru, attrs, juntar, montar, css,
+  H, cru, attrs, juntar, juntarTexto, montar, css,
   tela, rota, ir, recarregar,
   atual: () => (rotaAtual ? { nome: rotaAtual.nome, args: rotaAtual.args.slice(), q: Object.assign({}, rotaAtual.q) } : null),
   titulo(texto) { document.title = String(texto == null ? '' : texto) || 'CRM DEXSATA'; },
   selos: atualizarSelos,
   acao, form, valores: (f) => valoresDe(typeof f === 'string' ? document.querySelector(f) : f), erroCampo,
-  aviso, modal, fecharModal, confirmar, perguntar,
+  aviso, modal, fecharModal, fecharModais, confirmar, perguntar,
   arquivo, baixar, csv,
   fmt: Object.freeze(fmt),
   ui: Object.freeze({

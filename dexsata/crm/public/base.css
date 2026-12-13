@@ -155,7 +155,8 @@ body.dx-menu-recolhido .dx-mi-breve::after { display: none; }
 .dx-modo { display: grid; gap: 8px; margin-bottom: 10px; padding: 10px; border: 1px dashed var(--nv3); border-radius: 10px; }
 .dx-chave { position: relative; display: flex; align-items: center; gap: 10px; color: #e3e9f7; font-size: 13px; font-weight: 600; cursor: pointer; }
 .dx-chave input { position: absolute; left: 0; top: 0; width: 36px; height: 20px; margin: 0; opacity: 0; cursor: pointer; }
-.dx-chave-t { flex: none; position: relative; width: 36px; height: 20px; border-radius: 999px; background: #3b4e7c; transition: background .15s ease; }
+/* o desenho fica por cima da caixa de marcar (invisível) e deixa o clique passar para ela: sem texto ao lado, nada mais o pegaria */
+.dx-chave-t { flex: none; position: relative; width: 36px; height: 20px; border-radius: 999px; background: #3b4e7c; transition: background .15s ease; pointer-events: none; }
 .dx-chave-t::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s ease; }
 .dx-chave input:checked + .dx-chave-t { background: #f0a41b; }
 .dx-chave input:checked + .dx-chave-t::after { transform: translateX(16px); }
@@ -522,8 +523,9 @@ a.dx-ficha-n:hover { text-decoration: underline; }
 
 /* ───────────── Conversa ───────────── */
 
-/* column-reverse: a caixa já abre rolada no fim, onde está a última mensagem */
+/* column-reverse: a caixa já abre rolada no fim, onde está a última mensagem; "comeco" abre no começo (texto longo para ler de cima) */
 .dx-conversa { display: flex; flex-direction: column-reverse; max-height: 460px; overflow-y: auto; padding: 14px 16px; border: 1px solid #e3dccf; border-radius: 10px; background: #efe9de; scrollbar-width: thin; }
+.dx-conversa.comeco { flex-direction: column; }
 .dx-conversa-m { display: flex; flex-direction: column; gap: 6px; }
 .dx-msg { display: flex; }
 .dx-msg.de-cliente { justify-content: flex-end; }
@@ -582,6 +584,7 @@ a.dx-ficha-n:hover { text-decoration: underline; }
 .dx-g-rx { fill: var(--mt); font-size: 12px; }
 .dx-g-rx.forte { fill: var(--nv); font-weight: 700; }
 .dx-g-rn { fill: var(--mt); font-size: 11px; }
+.dx-g-rn.tom { fill: var(--tt); font-weight: 600; }
 .dx-g-num { margin-top: 8px; font-size: 12.5px; }
 .dx-g-num summary { width: fit-content; padding: 2px 0; color: var(--az); font-weight: 600; cursor: pointer; }
 .dx-g-num .dx-tabela-rol { max-height: 260px; margin-top: 6px; border: 1px solid var(--ln); border-radius: 8px; }
