@@ -11,6 +11,9 @@ const Portal = require('../../portal/bitrix');
 const IDS = require('../../bitrix/ids.json');
 const B = require('../dominio/base');
 const O = require('../dominio/operacoes');
+const Casos = require('../dominio/casos');
+const Servicos = require('../dominio/servicos');
+const Demo = require('../demo');
 
 const dx = B.dx;
 const AGORA = '2026-12-10T15:00:00.000Z';        // quinta-feira, 12h em Brasília
@@ -1492,6 +1495,31 @@ test('IA: diretoria e coordenações veem todas; advogado e comercial só as dos
   assert.equal((await c.ok(COMERCIAL, 'ia.conversa', d)).assumida_por_nome, 'Lúcia Andrade');
 });
 
+test('IA: follow-up só abre a conversa da IA Fernanda, e o advogado não chega à conversa de caso alheio agendando follow-up nele', async (t) => {
+  const c = await cena(t), daBeatriz = c.novoCaso(), lead = c.novoCaso({ funil: 'Trabalhista', etapa: 'Em qualificação', empresa: null, advogado: null, comercial: COMERCIAL });
+  c.novoPrazo(daBeatriz);
+  const caroline = conversaDeIa(c, { caso_id: daBeatriz.id }), fernanda = conversaDeIa(c, { caso_id: lead.id, ia: 'fernanda', cliente: 'Tatiane Rocha' });
+  const ids = async (usuario) => (await c.ok(usuario, 'ia.listar')).map((x) => x.id).sort((x, y) => x - y);
+
+  // A comercial agenda follow-up no caso da parceira: a conversa da IA Caroline com o cliente continua fora do alcance dela.
+  await c.ok(COMERCIAL, 'followups.criar', { casoId: daBeatriz.id, quando: HOJE, oque: 'Ligar para o cliente' });
+  assert.deepEqual(await ids(COMERCIAL), []);
+  for (const op of ['conversa', 'assumir']) await c.recusa(404, COMERCIAL, `ia.${op}`, caroline);
+
+  // A advogada não liga follow-up a caso que o CRM não liga a ela (nem grava nada); agendado pela comercial, a conversa do lead abre.
+  assert.match(await c.recusa(404, RENATA, 'followups.criar', { casoId: lead.id, quando: HOJE, oque: 'Conferir a pasta' }), /Caso não encontrado/);
+  assert.match(await c.recusa(404, BEATRIZ, 'followups.criar', { casoId: lead.id, quando: HOJE, oque: 'Ler a conversa do lead' }), /Caso não encontrado/);
+  assert.deepEqual([await ids(RENATA), await ids(BEATRIZ)], [[], [caroline]]);
+  await c.ok(COMERCIAL, 'followups.criar', { casoId: lead.id, quando: HOJE, oque: 'Conferir a pasta e dar o aceite', responsavelId: RENATA });
+  assert.deepEqual(await ids(RENATA), [fernanda]);
+  assert.ok(await c.ok(RENATA, 'followups.criar', { casoId: lead.id, quando: '2026-12-11', oque: 'Reunião com o cliente' }));
+  // Onde tem prazo, a advogada agenda; follow-up sem caso não depende de vínculo nenhum.
+  assert.ok(await c.ok(BEATRIZ, 'followups.criar', { casoId: daBeatriz.id, quando: HOJE, oque: 'Ligar para o cliente' }));
+  assert.ok(await c.ok(BEATRIZ, 'followups.criar', { quando: HOJE, oque: 'Ligar para a parceira' }));
+  assert.deepEqual(await ids(BEATRIZ), [caroline]);
+  assert.deepEqual(c.linhas('followups', 'caso_id = ?', lead.id).map((l) => l.responsavel_id), [String(RENATA), String(RENATA)]);
+});
+
 // ================= Dois pedidos para o mesmo registro =================
 test('dois pedidos quase juntos para o mesmo registro: o segundo espera, relê e é recusado (409) — nada sai em dobro', async (t) => {
   const c = await cena(t), caso = c.novoCaso(), prazo = c.novoPrazo(caso), comprovante = { nome: 'comprovante.pdf', base64: PDF };
@@ -1714,4 +1742,124 @@ test('nota interna do CRM nunca aparece em conversa nenhuma do Portal — nem qu
   for (const texto of c.comentariosDe(caso.id)) assert.ok(!texto.startsWith(Portal.MARCA_DEXSATA) && !texto.startsWith(Portal.MARCA_PARCEIRA), texto);
   for (const id of [fatura, avulsa]) for (const texto of c.comentariosDe(id)) assert.ok(!texto.startsWith(Portal.MARCA_DEXSATA), texto);
   assert.ok(c.comentariosDe(caso.id).length >= 5, 'as cópias do histórico estão no caso, como notas internas');
+});
+
+// ================= Dados de exemplo =================
+// Caminhos em que uma leitura devolveu undefined, número que não é número (NaN, infinito) ou texto que traz isso escrito.
+function buracos(valor, caminho, saida = []) {
+  if (valor === undefined) saida.push(`${caminho}: undefined`);
+  else if (typeof valor === 'number') { if (!Number.isFinite(valor)) saida.push(`${caminho}: ${valor}`); }
+  else if (typeof valor === 'string') { if (/\bundefined\b|\bNaN\b|Invalid Date|\[object Object\]/.test(valor)) saida.push(`${caminho}: ${JSON.stringify(valor.slice(0, 80))}`); }
+  else if (Array.isArray(valor)) valor.forEach((v, i) => buracos(v, `${caminho}[${i}]`, saida));
+  else if (valor && typeof valor === 'object') for (const [k, v] of Object.entries(valor)) buracos(v, `${caminho}.${k}`, saida);
+  return saida;
+}
+
+test('dados de exemplo (a fábrica de verdade: os 384 negócios e o que as extensões somam): as leituras respondem a cada persona, sem campo undefined nem NaN', async (t) => {
+  const capturado = {};
+  const a = await montar({ modulos: [], relogio: () => new Date(AGORA), modulosExtras: { ops: (app) => { app.get('/api/ops/exemplo', { livre: true }, async (ctx) => { capturado.ctx = ctx; return { ok: true }; }); } } });
+  t.after(() => a.fechar());
+  // O ctx de verdade de cada persona no modo de exemplo: o Bitrix24 de mentira e o banco que crm/demo.js preencheu.
+  const ctxDe = async (persona) => {
+    const r = await a.get('/api/ops/exemplo', { usuario: DIRETOR, demo: true, persona });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.deepEqual([capturado.ctx.u.demo, capturado.ctx.u.persona], [true, String(persona)]);
+    return capturado.ctx;
+  };
+  const diretor = await ctxDe(DIRETOR), hoje = diretor.hoje(), V = Demo.VITRINE;
+  const porFunil = Object.fromEntries(await Promise.all(['Indicações', 'Trabalhista', F.dilig, 'Publicações', F.chamados, F.faturas, F.despesas].map(async (funil) => [funil, await diretor.bx.negocios(funil)])));
+  // As extensões dos módulos (crm/demo/<módulo>.js) podem somar negócios aos 384 do núcleo do exemplo.
+  const negocios = Object.values(porFunil).reduce((n, l) => n + l.length, 0);
+  assert.ok(negocios >= 384, `o exemplo inteiro: ${negocios} negócios`);
+
+  // Fatura e despesa não têm leitura em operacoes.js: lê-se como a tela lê, com o mapeamento de casos.js.
+  async function faturasLidas(ctx) {
+    ctx.exige('faturas', 'ver');
+    const negocios = await ctx.bx.negocios(F.faturas), c = await Casos.contexto(ctx, negocios), aviso = Number(Servicos.param(ctx, 'fatura_aviso_dias'));
+    return negocios.map((d) => { const f = Casos.fatura(c, d); return { ...f, situacao: O.faturas.situacao(f, hoje, aviso), encargos: O.faturas.encargos(ctx, f, hoje) }; });
+  }
+  async function despesasLidas(ctx) {
+    ctx.exige('dre', 'ver');
+    const negocios = await ctx.bx.negocios(F.despesas), c = await Casos.contexto(ctx, negocios);
+    return negocios.map((d) => Casos.despesa(c, d));
+  }
+  // Cada lista e, onde há, a leitura de cada item dela (o que a tela abre ao clicar).
+  const LEITURAS = {
+    diligencias: async (ctx) => { const lista = await O.diligencias.listar(ctx, {}); return { lista, abertas: await Promise.all(lista.map((x) => O.diligencias.obter(ctx, x.id))) }; },
+    chamados: async (ctx) => { const lista = await O.chamados.listar(ctx, {}); return { lista, abertos: await Promise.all(lista.map((x) => O.chamados.obter(ctx, x.id))) }; },
+    consultas: (ctx) => ({ lista: O.consultas.listar(ctx, {}) }),
+    followups: (ctx) => ({ lista: O.followups.listar(ctx, {}) }),
+    ia: (ctx) => { const lista = O.ia.listar(ctx, {}); return { lista, abertas: lista.map((x) => O.ia.conversa(ctx, x.id)) }; },
+    faturas: async (ctx) => ({ lista: await faturasLidas(ctx) }),
+    despesas: async (ctx) => ({ lista: await despesasLidas(ctx) }),
+  };
+  // Quem o perfil deixa de fora de cada leitura (403, como na tabela de permissões); para os outros, a leitura tem de responder.
+  const FORA = {
+    diligencias: ['financeiro', 'comercial'], chamados: ['comercial'], consultas: ['coord_adm', 'financeiro', 'comercial'], followups: ['financeiro'],
+    ia: ['financeiro'], faturas: ['coord_tecnico', 'advogado', 'comercial'], despesas: ['coord_tecnico', 'coord_adm', 'advogado', 'comercial'],
+  };
+  const lido = {};
+  for (const p of Demo.PERSONAS) {
+    const ctx = await ctxDe(p.id);
+    lido[p.id] = {};
+    for (const [nome, ler] of Object.entries(LEITURAS)) {
+      let r;
+      try { r = await ler(ctx); } catch (e) {
+        assert.ok(e && e.status === 403 && FORA[nome].includes(p.perfil), `${nome} como ${p.nome} (${p.perfil}) lançou: ${(e && e.stack) || e}`);
+        continue;
+      }
+      assert.ok(!FORA[nome].includes(p.perfil), `${nome} como ${p.nome} (${p.perfil}) deveria ser recusada`);
+      assert.deepEqual(buracos(r, `${nome} como ${p.nome}`).slice(0, 10), []);
+      lido[p.id][nome] = r.lista;
+    }
+  }
+
+  // A coordenação e a diretoria veem tudo, com os itens que o documento mostra abertos.
+  const todos = lido[DIRETOR], ids = (l) => l.map((x) => x.id).sort((x, y) => x - y);
+  for (const p of [COORD_TEC, COORD_ADM]) for (const nome of ['diligencias', 'chamados', 'ia']) assert.deepEqual(ids(lido[p][nome]), ids(todos[nome]), `${nome} como ${p}`);
+  assert.equal(todos.diligencias.length, porFunil[F.dilig].length);
+  assert.equal(todos.chamados.length, porFunil[F.chamados].length);
+  assert.ok(todos.diligencias.some((x) => x.id === V.diligenciaId) && todos.chamados.some((x) => x.id === V.chamadoId), 'a diligência e o chamado da vitrine');
+  assert.ok(todos.consultas.some((x) => x.id === V.consultaId && x.status === 'aguardando') && todos.consultas.every((x) => x.mensagens.length >= 1), 'consultas com as mensagens');
+  assert.ok(todos.followups.length >= 19, `follow-ups: ${todos.followups.length}`);
+  assert.deepEqual(ids(lido[COORD_TEC].followups), ids(todos.followups));
+  assert.ok([V.conversaId, V.conversaTrabId, V.conversaHumanoId].every((id) => todos.ia.some((x) => x.id === id)), 'as conversas da vitrine');
+  // Todas as faturas e despesas mapeadas, com as seis situações; sem multa e juros em Parâmetros (como no exemplo), sem encargos.
+  assert.deepEqual([todos.faturas.length, todos.despesas.length], [porFunil[F.faturas].length, porFunil[F.despesas].length]);
+  assert.deepEqual([...new Set(todos.faturas.map((x) => x.situacao))].sort(), ['a_vencer', 'aguardando_repasse', 'cancelada', 'paga', 'vence_em_breve', 'vencida']);
+  assert.equal(todos.faturas.find((x) => x.id === V.faturaVencidaId).situacao, 'vencida');
+  assert.ok(todos.faturas.every((x) => x.encargos === null));
+  assert.deepEqual(ids(lido[FINANCEIRO].faturas), ids(todos.faturas));
+
+  // "Os próprios": advogado só com os casos, as consultas e a agenda dele; financeiro só nos chamados do financeiro.
+  const casoBruto = (id) => porFunil['Indicações'].find((d) => Number(d.ID) === Number(id));
+  for (const p of Demo.PERSONAS.filter((x) => x.perfil === 'advogado')) {
+    const meu = lido[p.id];
+    for (const x of meu.diligencias) assert.equal(casoBruto(x.caso.id)[dx('ADVOGADO')], p.id, `diligência ${x.id} para ${p.nome}`);
+    for (const x of meu.chamados) assert.equal(casoBruto(x.casoId)[dx('ADVOGADO')], p.id, `chamado ${x.id} para ${p.nome}`);
+    assert.ok(meu.consultas.every((x) => x.autor_id === p.id) && meu.followups.every((x) => x.responsavel_id === p.id), `consultas e follow-ups de ${p.nome}`);
+  }
+  assert.ok(lido[BEATRIZ].diligencias.some((x) => x.id === V.diligenciaEntregueId), 'a diligência entregue chega à Dra. Beatriz');
+  assert.ok(lido[FINANCEIRO].chamados.length >= 1 && lido[FINANCEIRO].chamados.every((x) => x.destino === 'Financeiro'), 'o financeiro só com os chamados do financeiro');
+  // IA: cada conversa de advogado e comercial tem no banco o vínculo que a torna dele; as da vitrine chegam a quem cuida do caso.
+  for (const p of Demo.PERSONAS.filter((x) => x.perfil === 'advogado' || x.perfil === 'comercial')) {
+    for (const k of lido[p.id].ia) {
+      const ligada = k.assumida_por_id === p.id || !!diretor.db.get('SELECT 1 AS ok FROM prazos WHERE caso_id = ? AND advogado_id = ?', k.caso_id, p.id)
+        || (k.ia === 'fernanda' && !!diretor.db.get('SELECT 1 AS ok FROM followups WHERE caso_id = ? AND responsavel_id = ?', k.caso_id, p.id));
+      assert.ok(ligada, `conversa ${k.id} para ${p.nome}`);
+    }
+  }
+  assert.ok(lido[BEATRIZ].ia.some((k) => k.id === V.conversaId), 'a conversa da página 13 chega à Dra. Beatriz');
+  assert.ok(lido[RENATA].ia.some((k) => k.id === V.conversaTrabId), 'a conversa da página 19 chega à Dra. Renata (pelo follow-up da pasta)');
+  assert.ok(lido[COMERCIAL].ia.some((k) => k.id === V.conversaHumanoId), 'o lead que pediu uma pessoa chega à comercial');
+
+  // Com multa e juros definidos, os encargos saem em todas as faturas: só a vencida paga, e paga por dia de atraso.
+  diretor.db.run("INSERT OR REPLACE INTO config (k, v) VALUES ('multa_pct', '2'), ('juros_dia_pct', '0.033')");
+  const comEncargos = (await LEITURAS.faturas(await ctxDe(FINANCEIRO))).lista;
+  assert.deepEqual(buracos(comEncargos, 'faturas com encargos').slice(0, 10), []);
+  for (const x of comEncargos) {
+    const e = x.encargos;
+    assert.ok(e && (x.situacao === 'vencida' ? e.dias > 0 && e.multa > 0 && e.juros > 0 && e.total > x.valor : e.dias === 0 && e.multa === 0 && e.juros === 0 && e.total === x.valor), `encargos da fatura ${x.id} (${x.situacao}): ${JSON.stringify(e)}`);
+  }
+  assert.equal(comEncargos.find((x) => x.id === V.faturaVencidaId).encargos.dias, 13, 'a fatura da Crédito Justo vencida há 13 dias');
 });

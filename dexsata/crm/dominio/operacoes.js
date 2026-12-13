@@ -3,6 +3,22 @@
 // Cada operação confere perfil e dono, valida a entrada, relê o registro na hora (409 se já não está no estado de origem),
 // grava no Bitrix24 numa atualização só e, só depois, registra no histórico do caso e audita. Recusada, não grava nada.
 // O que vai para o Bitrix24 é o que o Portal do Parceiro lê (portal/bitrix.js): mesmos campos, etapas e marcas da conversa.
+//
+// O que a tela vê além do que o contrato escreve (nomes, parâmetros e retornos são os do contrato):
+// - Texto: o mínimo conta só o que se lê. Só com caracteres invisíveis é texto vazio: obrigatório → 400 "<Campo>: preencha.";
+//   opcional → ''. Para a parceira (marca "[Para a parceira]") nada sai sem algo para ler: 400 "Escreva a mensagem.".
+// - Dois pedidos quase juntos para a mesma diligência, chamado, prazo em revisão, fatura ou despesa: o segundo espera, relê e
+//   recebe 409. Nada sai em dobro.
+// - revisao.enviar guarda a peça direto no Drive (não por D.arquivos.enviar): o histórico e a auditoria ficam só com o envio
+//   para revisão, sem um "Documento anexado" a mais. Caso que saiu do Bitrix24 → 409.
+// - chamados.responder escreve a resposta antes de mudar a etapa. Se a etapa não muda, a parceira já tem a resposta: a
+//   auditoria registra com semEtapa: true e a operação devolve o erro.
+// - Consultas, follow-ups e conversas das IAs são só banco (e síncronos): o evento entra em `eventos` na mesma transação, sem
+//   a cópia na linha do tempo do negócio que D.historico.registrar faz.
+// - IA, para advogado e comercial: a conversa é "dele" se ele a assumiu, se o caso tem prazo dele ou, só na IA Fernanda, se o
+//   caso tem follow-up dele. followups.criar com `proprios` (advogado) só liga o follow-up a caso que o banco já liga a quem
+//   pede (prazo, follow-up ou conversa assumida): fora disso, 404. Sem caso, nada muda.
+// - faturas.encargos devolve também dias e jurosDia; sem `hoje`, vale o dia do relógio.
 const R = require('../../lib/regras');
 const IDS = require('../../bitrix/ids.json');
 const CAMPOS = require('../../bitrix/campos.json');
@@ -648,6 +664,10 @@ function clienteDoCaso(db, casoId) {
   }
   return '';
 }
+// Caso que o banco já liga à pessoa: prazo dela, follow-up dela (que alguém com a agenda inteira agendou) ou conversa que ela assumiu.
+const casoLigado = (db, casoId, eu) => !!db.get(`SELECT 1 AS ok FROM prazos WHERE caso_id = ? AND advogado_id = ?
+  UNION ALL SELECT 1 FROM followups WHERE caso_id = ? AND responsavel_id = ? UNION ALL SELECT 1 FROM ia_conversas WHERE caso_id = ? AND assumida_por_id = ? LIMIT 1`,
+casoId, eu, casoId, eu, casoId, eu);
 function situacaoDoFollowup(l, hoje, agoraMs) {
   if (l.status === 'feito' || l.status === 'cancelado') return l.status;
   const dia = diaDe(l.quando);
@@ -685,6 +705,9 @@ const followups = {
     const responsavel = colaborador(ctx, vazio(p.responsavelId) ? ctx.u.id : p.responsavelId);
     if (nivel === 'proprios' && responsavel.id !== String(ctx.u.id)) throw new Erro(403, 'Você só agenda follow-up para você.');
     return db.tx(() => {
+      // O follow-up abre ao responsável a conversa da IA do caso (IA_DELE) e põe um evento no histórico dele. Sem ler o Bitrix24,
+      // a operação não confere o dono do negócio: com `proprios`, só vale caso que o banco já liga a quem pede.
+      if (casoId && nivel === 'proprios' && !casoLigado(db, casoId, String(ctx.u.id))) throw new Erro(404, 'Caso não encontrado entre os seus.');
       const id = db.ins('followups', {
         caso_id: casoId || null, cliente: nome || (casoId ? clienteDoCaso(db, casoId) : ''), quando, oque, detalhe, responsavel_id: responsavel.id, responsavel_nome: responsavel.nome,
         canal, auto: ctx.u.sistema ? 1 : 0, status: 'aberto', criado_em: ctx.agora(),
@@ -1063,8 +1086,10 @@ const despesas = {
 
 // ================= Conversas das IAs (só banco) =================
 const IAS = ['caroline', 'fernanda'], ESTADOS_IA = ['ativa', 'aguarda_humano', 'humano', 'encerrada'];
-// Só banco: para advogado e comercial, a conversa é "dele" quando ele a assumiu ou quando o caso tem prazo ou follow-up dele.
-const IA_DELE = '(c.assumida_por_id = ? OR c.caso_id IN (SELECT caso_id FROM prazos WHERE advogado_id = ? AND caso_id IS NOT NULL) OR c.caso_id IN (SELECT caso_id FROM followups WHERE responsavel_id = ? AND caso_id IS NOT NULL))';
+// Só banco: para advogado e comercial, a conversa é "dele" quando ele a assumiu, quando o caso tem prazo dele ou, na IA
+// Fernanda (a dos leads trabalhistas), quando o caso tem follow-up dele. O follow-up é a agenda do comercial e se liga a
+// qualquer caso sem passar pelo dono do negócio no Bitrix24: não abre a conversa da IA Caroline com o cliente da parceira.
+const IA_DELE = "(c.assumida_por_id = ? OR c.caso_id IN (SELECT caso_id FROM prazos WHERE advogado_id = ? AND caso_id IS NOT NULL) OR (c.ia = 'fernanda' AND c.caso_id IN (SELECT caso_id FROM followups WHERE responsavel_id = ? AND caso_id IS NOT NULL)))";
 function alcanceDaIa(ctx) {
   const p = ctx.u.perfil;
   if (p === 'diretor' || p === 'coord_adm' || p === 'coord_tecnico') return 'todas';

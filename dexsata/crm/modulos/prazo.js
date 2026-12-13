@@ -1,0 +1,503 @@
+'use strict';
+// CRM DEXSATA — módulo "prazo": #prazo/<id>/<aba>, o prazo aberto e as jurisprudências (página 12 do layout).
+// Contrato: crm/ARQUITETURA.md. A tela abre com uma chamada só (GET /api/prazo/abrir); cada botão é um POST que chama a
+// operação do domínio; cada arquivo sai por uma rota daqui, que confere de quem ele é.
+// Quem vê o prazo vê o caso dele — a mesma regra de D.historico.doCaso (o advogado alcança o caso em que tem prazo). Por isso
+// o caso é lido a partir do prazo, e não por D.casoPorId, que com "próprios" exige ser o advogado do caso (prazo transferido).
+const zlib = require('node:zlib');
+const R = require('../../lib/regras');
+const D = require('../dominio');
+const { Erro } = D;
+
+const CASOS = ['Indicações', 'Trabalhista'];
+const EM_CURSO = ['aberto', 'com_supervisor'];
+const MODELOS = 'Modelos de peça', JURIS = 'Jurisprudências';
+const ENVIO = ['Peças do escritório', 'Juízo e decisões'];
+const COM_ARQUIVO = 14_500_000;
+const PACOTE_MAX = 60 * 1024 * 1024;
+const SUPERIORES = ['stj', 'stf'];
+// Os documentos da pasta que cada peça costuma responder ou usar (itens de regras.checklist).
+const CHAVE_DA_PECA = { revisional: ['contrato', 'laudo'], defesa_empresa: ['inicial_autor', 'citacao_ar', 'defesa_docs'], trabalhista: ['rescisao', 'holerites', 'provas'] };
+// Aderência dos modelos: regra fixa e explicada na tela (não é IA).
+const PESOS = { peca: 40, tese: 25, tribunal: 15, parte: 15, assunto: 5 };
+const REGRA_MODELOS = 'Aderência por regra, não por IA: mesma peça (40%), mesma tese (25%), mesmo tribunal (15%), mesma parte contrária (15%) e assunto do caso (5%), pelo nome e pela pasta do modelo.';
+const REGRA_JURIS = 'Relevância por regra, não por IA: a pasta da tese do caso, o tribunal do caso (ou STJ e STF) e os termos do resumo e da fase no nome do arquivo.';
+const PALAVRAS_VAZIAS = new Set(['acima', 'abaixo', 'cliente', 'sobre', 'entre', 'quando', 'ainda', 'depois', 'antes', 'desde', 'contra', 'mesmo', 'mesma',
+  'outro', 'outra', 'outros', 'outras', 'juntou', 'apresentada', 'apresentado', 'pedido', 'processo', 'quer', 'pelos', 'pelas', 'tambem', 'porque', 'sendo', 'feita', 'feito']);
+
+// ---------- entrada do navegador ----------
+const objeto = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const vazio = (v) => v === undefined || v === null || v === '';
+function idDe(v, rotulo = 'Identificador') {
+  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (!/^[1-9]\d{0,14}$/.test(s)) throw new Erro(400, `${rotulo}: identificador inválido.`);
+  return Number(s);
+}
+function umDe(v, lista, rotulo) {
+  if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: escolha uma das opções.`);
+  return v;
+}
+const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
+function textoDe(v, rotulo, { min = 0, max = 2000, linha = false } = {}) {
+  if (vazio(v)) v = '';
+  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
+  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
+  if (linha) t = t.replace(/\s+/g, ' ');
+  t = t.trim();
+  const lido = t.replace(INVISIVEL, '').trim().length;
+  if (min > 0 && !lido) throw new Erro(400, `${rotulo}: preencha.`);
+  if (lido < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
+  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
+  return t;
+}
+const buscaDe = (v) => textoDe(v, 'Busca', { max: 80, linha: true });
+function arquivoDe(v, rotulo) {
+  if (!objeto(v) || typeof v.nome !== 'string' || typeof v.base64 !== 'string') throw new Erro(400, `${rotulo}: anexe o arquivo.`);
+  return { nome: v.nome, base64: v.base64 };
+}
+
+// ---------- texto e datas ----------
+const norm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const palavras = (t) => norm(t).split(/[^a-z0-9]+/).filter(Boolean);
+const termosDe = (...textos) => [...new Set(textos.flatMap(palavras).filter((p) => p.length >= 5 && !PALAVRAS_VAZIAS.has(p) && !/^\d+$/.test(p)))];
+const diaDe = (iso) => (iso ? R.hojeBR(new Date(iso)) : '');
+const HORA = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+const hm = (iso) => (iso && !Number.isNaN(Date.parse(iso)) ? HORA.format(new Date(iso)) : '');
+// 'dd/mm', com o ano quando não é o de hoje (como DX.fmt.data)
+function dm(dia, hoje) {
+  if (!dia || !/^\d{4}-\d{2}-\d{2}/.test(dia)) return '';
+  const s = `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+  return dia.slice(0, 4) === hoje.slice(0, 4) ? s : `${s}/${dia.slice(0, 4)}`;
+}
+const juntar = (partes, sep) => partes.filter((p) => p !== '' && p !== null && p !== undefined).join(sep);
+const dmHm = (iso, hoje) => juntar([dm(diaDe(iso), hoje), hm(iso)], ' ');
+// "Ana Carolina Prado" → "Ana C. Prado", como o layout escreve o cliente no título do prazo
+const LIGACOES = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
+function abreviado(nome) {
+  const p = String(nome || '').trim().split(/\s+/).filter(Boolean);
+  if (p.length < 3) return p.join(' ');
+  const meio = p.slice(1, -1).filter((x) => !LIGACOES.has(x.toLowerCase())).map((x) => `${x[0].toUpperCase()}.`);
+  return [p[0], ...meio, p[p.length - 1]].join(' ');
+}
+// Sigla do tribunal ("TJRS · 3ª Vara Cível de Porto Alegre" → "TJRS"); sem sigla reconhecível, o primeiro trecho.
+function siglaDo(tribunal) {
+  const m = /\b(STF|STJ|TST|TJDFT|TJ[A-Z]{2}|TRF\s?\d|TRT\s?\d{1,2})\b/i.exec(tribunal || '');
+  return m ? m[1].toUpperCase().replace(/\s/g, '') : String(tribunal || '').split(' · ')[0].trim().slice(0, 30);
+}
+const parteCurta = (nome) => String(nome || '').replace(/[\s,]+(S\.?\s?\/?A\.?|LTDA\.?|EIRELI|ME|EPP)\s*$/i, '').trim();
+const TESE_CURTA = Object.fromEntries(Object.values(R.TESES).map((t) => [t.nome, t.curto]));
+const curtaDaTese = (tese) => TESE_CURTA[tese] || ({ 'Revisão de veículos': 'Revisão veicular', 'Busca e apreensão': 'Defesa busca e apreensão', 'Defesa da empresa': 'Defesa da empresa' }[tese]) || tese;
+
+// ---------- caso do prazo ----------
+async function casoDoPrazo(ctx, p) {
+  let d;
+  try { d = await ctx.bx.negocio(p.caso_id, CASOS); } catch (e) { if (e && e.status === 404) return null; throw e; }
+  const c = await D.contexto(ctx, [d]);
+  return { d, c, caso: D.caso(c, d) };
+}
+async function casoOuRecusa(ctx, p) {
+  const x = await casoDoPrazo(ctx, p);
+  if (!x) throw new Erro(409, 'O caso deste prazo não está mais no Bitrix24.');
+  return x;
+}
+// A petição inicial (ou a contestação, na defesa) de um caso ainda não protocolado: cumprir o prazo também protocola o caso.
+function protocolaOCaso(ctx, p, caso) {
+  if (!caso || p.status !== 'aberto') return { exige: false, pode: false };
+  const peca = caso.defesa ? 'Contestação' : 'Petição inicial';
+  const naEtapa = caso.trabalhista ? caso.etapa === 'Pasta com a advogada' && !!caso.aceiteEm : caso.etapa === 'Aprovada · em elaboração';
+  const exige = p.tipo === peca && naEtapa;
+  return { exige, pode: exige && D.acoesPossiveis(ctx, caso).includes('protocolar') };
+}
+
+// ---------- o que este usuário pode fazer agora ----------
+function acoesDe(ctx, p, x, hoje) {
+  const eu = String(ctx.u.id), caso = x && x.caso, nivel = ctx.nivel('prazos');
+  const edita = R.pode(ctx.u.perfil, 'prazos', 'editar');
+  const emCurso = EM_CURSO.includes(p.status), aberto = p.status === 'aberto';
+  const doPrazo = String(p.advogado_id || '') === eu;
+  const SO_VE = 'Seu perfil acompanha os prazos sem alterar.';
+  const fechado = p.status === 'cumprido' ? 'Este prazo já foi cumprido.' : p.status === 'cancelado' ? 'Este prazo foi cancelado.' : '';
+  const comSupervisor = 'A peça está com o supervisor: aguarde a devolução.';
+  const motivo = (...regras) => (regras.find(([vale]) => vale) || [false, ''])[1];
+
+  const fatal = p.data_fatal || '';
+  const semDia = fatal && fatal <= hoje && (p.data_interna === fatal || fatal < hoje);
+  const reagendar = { ate: fatal, motivo: motivo([!edita, SO_VE], [!!fechado, fechado], [p.status === 'com_supervisor', comSupervisor],
+    [semDia, fatal < hoje ? 'O prazo fatal já passou: não há data para onde reagendar.' : 'O prazo fatal é hoje: não há para onde reagendar.']) };
+
+  let devolver;
+  if (!caso) devolver = { modo: '', motivo: 'O caso deste prazo não está mais no Bitrix24.' };
+  else if (caso.etapa === 'Com o advogado · conferência') {
+    devolver = { modo: 'pasta', motivo: motivo([!edita, SO_VE], [!emCurso, fechado], [!D.acoesPossiveis(ctx, caso).includes('devolver-pasta'), 'Só o advogado do caso, a coordenação técnica ou a diretoria devolvem a pasta.']) };
+  } else {
+    const indicacoes = ctx.nivel('indicacoes');
+    devolver = { modo: 'diligencia', motivo: motivo([!edita, SO_VE], [!emCurso, fechado],
+      [caso.trabalhista, 'Caso trabalhista: não há parceira. Os documentos são pedidos ao cliente pelo comercial, na pasta trabalhista.'],
+      [!caso.empresaId, 'Este caso não tem empresa parceira: não há a quem pedir os documentos pelo Portal.'],
+      [!R.pode(ctx.u.perfil, 'indicacoes', 'editar'), 'Seu perfil não pede diligências à parceira.'],
+      [indicacoes === 'proprios' && caso.advogadoId !== eu, 'Só o advogado do caso pede documentos à parceira.']) };
+    if (!devolver.motivo) {
+      const vence = R.somaUteis(hoje, 2);
+      devolver.vence = fatal && fatal < vence ? (fatal >= hoje ? fatal : hoje) : vence;
+      devolver.fatal = fatal && fatal >= devolver.vence ? fatal : '';
+    }
+  }
+
+  const revisao = { motivo: motivo([!edita, SO_VE], [!!fechado, fechado], [p.status === 'com_supervisor', 'A peça já está com o supervisor.'], [!doPrazo, 'Só o advogado do prazo envia a peça para revisão.']) };
+  const consultar = { motivo: motivo([nivel !== 'proprios' && nivel !== 'total', SO_VE], [!emCurso, fechado]) };
+  const protocola = protocolaOCaso(ctx, p, caso);
+  const cumprir = {
+    motivo: motivo([!edita, SO_VE], [!!fechado, fechado], [p.status === 'com_supervisor', `${comSupervisor} Depois da validação, cumpra o prazo aqui.`],
+      [protocola.exige && !protocola.pode, 'Cumprir este prazo protocola o caso, e só o advogado do caso, a coordenação técnica ou a diretoria protocolam.']),
+    protocolar: protocola.exige, funil: caso ? caso.funil : '', etapaDepois: !caso ? '' : caso.defesa ? 'Em defesa · processo ativo' : 'Protocolada · processo ativo',
+    atrasado: !!(fatal && fatal < hoje),
+  };
+  const supervisor = nivel === 'total' && p.status === 'com_supervisor' && p.revisao === 'enviada';
+  const lista = (o) => ({ ...o, pode: !o.motivo });
+  return {
+    ciencia: !p.ciencia_em && emCurso && doPrazo && edita,
+    reagendar: lista(reagendar), devolver: lista(devolver), revisao: lista(revisao), consultar: lista(consultar), cumprir: lista(cumprir),
+    validar: supervisor, ajuste: supervisor, enviarDocumento: edita && !!caso,
+  };
+}
+
+// ---------- blocos da tela ----------
+function etiquetasDe(p, caso, hoje) {
+  const l = [{ prioridade: p.prioridade || 'P2', texto: p.prioridade || 'P2' }];
+  if (p.ciencia_em) l.push({ texto: `Ciência registrada ${dmHm(p.ciencia_em, hoje)}`, tom: 'verde' });
+  else if (EM_CURSO.includes(p.status)) l.push({ texto: 'Ciência pendente', tom: 'laranja' });
+  const peca = p.revisao === 'validada' ? ' · peça validada' : p.revisao === 'ajuste' ? ' · ajuste pedido na peça' : '';
+  const status = { aberto: `pendente com o advogado${peca}`, com_supervisor: 'com o supervisor · peça em revisão', cumprido: `cumprido em ${dmHm(p.cumprido_em, hoje)}`, cancelado: 'cancelado' }[p.status] || p.status;
+  l.push({ texto: `Status: ${status}`, tom: p.status === 'cumprido' ? 'verde' : p.status === 'cancelado' ? 'cinza' : 'azul' });
+  if (p.data_fatal) {
+    const tom = !EM_CURSO.includes(p.status) ? 'cinza' : p.diasUteis !== null && p.diasUteis <= 1 ? 'vermelho' : p.diasUteis !== null && p.diasUteis <= 3 ? 'laranja' : 'cinza';
+    l.push({ texto: `Prazo fatal ${dm(p.data_fatal, hoje)}`, tom });
+  } else l.push({ texto: 'Sem prazo fatal', tom: 'cinza' });
+  if (p.data_interna) {
+    const quando = p.data_interna === hoje ? 'hoje' : dm(p.data_interna, hoje);
+    const atrasada = EM_CURSO.includes(p.status) && p.data_interna < hoje;
+    l.push({ texto: juntar([`Data interna: ${quando}${atrasada ? ' (atrasada)' : ''}`, p.data_fatal ? `limite para reagendar ${dm(p.data_fatal, hoje)}` : ''], ' · '), tom: atrasada ? 'vermelho' : 'cinza' });
+  }
+  const segunda = [];
+  if (caso) {
+    segunda.push({ texto: juntar([caso.processo || caso.numero, caso.processo ? siglaDo(caso.tribunal) : ''], ' · '), tom: 'cinza', quebra: true });
+    if (caso.empresa) segunda.push({ texto: caso.empresa, tom: 'cinza' });
+  }
+  return l.concat(segunda);
+}
+
+function resumoDe(p, caso, historico, checklist, hoje) {
+  if (!caso) return { fatos: [], eventos: [] };
+  const [primeiro, ...resto] = String(caso.faseDetalhe || '').split(' · ').map((s) => s.trim()).filter(Boolean);
+  let fase;
+  if (caso.trabalhista) fase = { rotulo: 'Fase atual', valor: caso.faseDetalhe || caso.etapa, sub: caso.faseEm ? `desde ${dm(diaDe(caso.faseEm), hoje)}` : caso.limiteProtocolo ? `limite de protocolo ${dm(caso.limiteProtocolo, hoje)}` : '' };
+  else if (caso.fase || primeiro) fase = { rotulo: 'Fase atual', valor: primeiro || caso.fase, sub: juntar([caso.faseEm ? dm(diaDe(caso.faseEm), hoje) : '', primeiro ? resto.join(' · ') : ''], ' · ') };
+  else fase = { rotulo: 'Fase atual', valor: caso.etapa, sub: caso.limiteProtocolo ? `limite de protocolo ${dm(caso.limiteProtocolo, hoje)}` : 'processo ainda não protocolado' };
+
+  const movimento = historico.filter((h) => h.tipo === 'processo').slice(-1)[0];
+  const doMovimento = movimento ? `${String(movimento.texto || movimento.titulo).split(' · ')[0]} em ${dm(diaDe(movimento.quando), hoje)}` : '';
+  let pedido;
+  if (caso.trabalhista) pedido = { rotulo: 'Pedido', valor: juntar(['Trabalhista', caso.trab.reclamada], ' · '), sub: caso.trab.pedidos.join(', ') || doMovimento };
+  else if (caso.defesa) pedido = { rotulo: 'Pedido', valor: juntar(['Defesa', caso.defesaDados.tipoAcao], ' · '), sub: juntar([caso.defesaDados.autor ? `autor: ${caso.defesaDados.autor}` : '', doMovimento], ' · ') };
+  else pedido = { rotulo: 'Pedido', valor: juntar([curtaDaTese(caso.tese), parteCurta(caso.parteContraria)], ' · ') || caso.titulo, sub: doMovimento || (caso.valorCausa ? `valor da causa R$ ${caso.valorCausa.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '') };
+
+  let cliente;
+  if (caso.trabalhista) cliente = { rotulo: 'Cliente', valor: caso.trab.contratoAssinadoEm ? `Contrato assinado em ${dm(diaDe(caso.trab.contratoAssinadoEm), hoje)}` : 'Contrato ainda não assinado', sub: juntar([caso.trab.vinculo, caso.trab.periodo], ' · ') };
+  else if (caso.defesa) cliente = { rotulo: 'Cliente', valor: caso.empresa ? `Empresa ${caso.empresa}` : 'Defesa da empresa', sub: 'defesa da própria parceira' };
+  else {
+    const termo = checklist.find((i) => i.item === 'termo_contratacao');
+    const a = caso.anuencia;
+    cliente = {
+      rotulo: 'Cliente',
+      valor: a.resposta === 'SIM' ? `Anuência em ${dm(diaDe(a.em), hoje)}` : a.resposta === 'NÃO' ? 'Cliente respondeu NÃO' : 'Anuência pendente',
+      sub: termo && termo.situacao === 'enviado' ? 'termo de contratação assinado' : juntar([caso.cliente, caso.cpfMascarado], ' · '),
+    };
+  }
+  const eventos = historico.slice(-3).reverse().map((h) => ({ quando: h.quando, titulo: h.titulo, texto: h.texto }));
+  return { fatos: [fase, pedido, cliente], eventos };
+}
+
+function documentosDe(caso, categorias, checklist) {
+  const maisNovo = (a, b) => String(b.em || '').localeCompare(String(a.em || ''));
+  const total = categorias.reduce((n, g) => n + g.arquivos.length, 0);
+  if (!caso) return { total, categorias, paraPeca: [] };
+  const juizo = ((categorias.find((g) => g.categoria === 'Juízo e decisões') || {}).arquivos || []).slice().sort(maisNovo).map((a) => ({ ...a, origem: 'Juízo e decisões' }));
+  const tipo = caso.trabalhista ? 'trabalhista' : caso.defesa ? 'defesa_empresa' : 'revisional';
+  const origem = caso.trabalhista ? 'Documentos do cliente' : 'Pasta da parceira';
+  const daPasta = checklist.filter((i) => CHAVE_DA_PECA[tipo].includes(i.item) && i.situacao === 'enviado')
+    .flatMap((i) => i.arquivos.filter((a) => a.id).map((a) => ({ id: a.id, nome: a.nome, tamanho: a.tamanho, em: a.em, origem: `${origem} · ${i.nome}` })));
+  const vistos = new Set(), paraPeca = [];
+  for (const a of [...juizo, ...daPasta]) if (!vistos.has(a.id)) { vistos.add(a.id); paraPeca.push(a); }
+  return { total, categorias, paraPeca };
+}
+
+function alvoDe(p, caso) {
+  const sigla = caso ? siglaDo(caso.tribunal) : '', parte = caso ? norm(parteCurta(caso.defesa ? caso.defesaDados.autor : caso.trabalhista ? caso.trab.reclamada : caso.parteContraria)) : '';
+  const fora = new Set([...palavras(p.tipo), ...palavras(caso && caso.tese), ...palavras(sigla), ...palavras(parte)]);
+  const termos = caso ? termosDe(caso.resumo, caso.faseDetalhe, caso.fase).filter((t) => !fora.has(t)) : [];
+  return { peca: norm(p.tipo), tese: caso ? norm(caso.tese) : '', sigla: norm(sigla), parte: parte.length >= 3 ? parte : '', termos, superiores: caso && caso.trabalhista ? ['tst'] : SUPERIORES };
+}
+function aderencia(m, alvo) {
+  const nome = norm(m.nome), ps = new Set(palavras(m.nome)), criterios = [];
+  let pontos = 0;
+  const soma = (vale, peso, rotulo) => { if (vale) { pontos += peso; criterios.push(rotulo); } };
+  soma(alvo.peca && nome.includes(alvo.peca), PESOS.peca, 'mesma peça');
+  soma(alvo.tese && norm(m.categoria) === alvo.tese, PESOS.tese, 'mesma tese');
+  soma(alvo.sigla && ps.has(alvo.sigla), PESOS.tribunal, 'mesmo tribunal');
+  soma(alvo.parte && nome.includes(alvo.parte), PESOS.parte, 'mesma parte contrária');
+  soma(alvo.termos.some((t) => ps.has(t)), PESOS.assunto, 'assunto do caso');
+  return { id: m.id, nome: m.nome, categoria: m.categoria, em: m.em, tamanho: m.tamanho, aderencia: pontos, criterios };
+}
+function relevancia(j, alvo) {
+  if (!alvo.tese || norm(j.categoria) !== alvo.tese) return null;
+  const ps = new Set(palavras(j.nome)), criterios = ['mesma tese'];
+  let pontos = 2;
+  const tribunal = [alvo.sigla, ...alvo.superiores].find((s) => s && ps.has(s));
+  if (tribunal) { pontos += 1; criterios.push(tribunal.toUpperCase()); }
+  const termos = alvo.termos.filter((t) => ps.has(t));
+  if (termos.length) { pontos += Math.min(2, termos.length); criterios.push(termos.length === 1 ? '1 termo do caso' : `${termos.length} termos do caso`); }
+  return { id: j.id, nome: j.nome, categoria: j.categoria, em: j.em, tamanho: j.tamanho, relevancia: pontos >= 4 ? 'alta' : 'média', pontos, criterios };
+}
+function busca(lista, termo) {
+  const ps = palavras(termo).filter((p) => p.length >= 2);
+  if (!ps.length) return [];
+  return lista.filter((j) => { const alvo = norm(`${j.nome} ${j.categoria}`); return ps.every((p) => alvo.includes(p)); }).slice(0, 50);
+}
+
+// A linha da revisão pelo supervisor (página 12): enviada → com o supervisor → validada ou com ajuste → com o advogado.
+function revisaoDe(ctx, p, arquivos, hoje) {
+  const estado = p.revisao || '';
+  if (!estado) return { estado, etapas: [], arquivo: null };
+  const meu = String(p.advogado_id || '') === String(ctx.u.id), fila = meu ? 'da sua fila' : 'da fila do advogado';
+  const envio = ctx.db.get("SELECT quando FROM eventos WHERE prazo_id = ? AND titulo = 'Peça enviada para revisão do supervisor' ORDER BY id DESC LIMIT 1", p.id);
+  const doDrive = arquivos.flatMap((g) => g.arquivos).find((a) => Number(a.id) === Number(p.revisao_arquivo));
+  const enviadaEm = estado === 'enviada' ? p.revisao_em : (envio && envio.quando) || (doDrive && doDrive.em) || '';
+  const etapas = [{ titulo: 'Enviada para revisão', texto: juntar([enviadaEm ? dmHm(enviadaEm, hoje) : '', p.revisao_nome], ' · '), tom: 'verde' }];
+  if (estado === 'enviada') {
+    etapas.push({ titulo: 'Pendente com o supervisor', texto: `o prazo saiu ${fila} até a devolução`, tom: 'azul', atual: true });
+  } else {
+    etapas.push({ titulo: 'Pendente com o supervisor', texto: `o prazo saiu ${fila} nesse período`, tom: 'verde' });
+    const fala = juntar([p.revisao_por, dmHm(p.revisao_em, hoje)], ' ');
+    const nota = p.revisao_nota ? `${fala}: “${p.revisao_nota}”` : fala;
+    if (estado === 'validada') etapas.push({ titulo: p.revisao_nota ? 'Validada com ajuste' : 'Validada', texto: nota, tom: 'verde' });
+    else etapas.push({ titulo: 'Ajuste pedido pelo supervisor', texto: nota, tom: 'laranja' });
+    if (p.status === 'cumprido') etapas.push({ titulo: 'Prazo cumprido', texto: dmHm(p.cumprido_em, hoje), tom: 'verde' });
+    else if (p.status === 'aberto') {
+      const falta = estado === 'ajuste' ? 'ajustar a peça e enviar de novo para revisão' : p.revisao_nota ? 'corrigir, protocolar e anexar o comprovante' : 'protocolar e anexar o comprovante';
+      etapas.push({ titulo: meu ? 'Pendente com você' : `Pendente com ${p.advogado_nome || 'o advogado'}`, texto: falta, tom: 'azul', atual: true });
+    }
+  }
+  return { estado, etapas, arquivo: p.revisao_arquivo ? { nome: p.revisao_nome || 'peça' } : null };
+}
+
+function conversasDoCaso(ctx, casoId) {
+  let lista;
+  try { lista = D.ia.listar(ctx, { casoId }); } catch (e) { if (e && e.status === 403) return []; throw e; }
+  return lista.slice(0, 10).map((c) => {
+    const inteira = D.ia.conversa(ctx, c.id);
+    return { id: c.id, ia: c.ia, iaNome: c.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline', cliente: c.cliente || '', estado: c.estado, atualizadoEm: c.atualizado_em || '',
+      mensagens: inteira.mensagens.map((m) => ({ de: m.de, texto: m.texto, quando: m.quando || '' })) };
+  });
+}
+
+function prazoDe(p, caso) {
+  return {
+    id: p.id, tipo: p.tipo, nivel: p.nivel, prioridade: p.prioridade || '', status: p.status, situacao: p.situacao, diasUteis: p.diasUteis,
+    inicio: p.inicio || '', dataInterna: p.data_interna || '', dataFatal: p.data_fatal || '', cienciaEm: p.ciencia_em || '', cumpridoEm: p.cumprido_em || '',
+    protocolo: p.protocolo_arquivo ? { id: p.protocolo_arquivo, nome: p.protocolo_nome || 'comprovante.pdf' } : null, semProtocolo: p.sem_protocolo || '',
+    reagendamentos: Number(p.reagendamentos) || 0, advogadoId: String(p.advogado_id || ''), advogado: p.advogado_nome || '', auto: !!p.auto,
+    titulo: juntar([p.tipo, abreviado((caso && caso.cliente) || p.cliente) || (caso && caso.titulo) || ''], ' · '),
+  };
+}
+function casoDe(caso) {
+  if (!caso) return null;
+  return {
+    id: caso.id, funil: caso.funil, numero: caso.numero, titulo: caso.titulo, cliente: caso.cliente, cpfMascarado: caso.cpfMascarado, tese: caso.tese, defesa: caso.defesa,
+    trabalhista: caso.trabalhista, etapa: caso.etapa, processo: caso.processo, tribunal: caso.tribunal, tribunalSigla: siglaDo(caso.tribunal), parteContraria: caso.parteContraria,
+    empresa: caso.empresa, advogado: caso.advogado, fase: caso.trabalhista ? caso.faseDetalhe : caso.fase, faseDetalhe: caso.trabalhista ? '' : caso.faseDetalhe,
+    faseEm: caso.faseEm, ultimaMovimentacao: caso.ultimaMovimentacao, valorCausa: caso.valorCausa, protocoladoEm: caso.protocoladoEm, limiteProtocolo: caso.limiteProtocolo,
+    aceiteEm: caso.aceiteEm, distribuidoEm: caso.distribuidoEm, resumo: caso.resumo, reclamada: caso.trab.reclamada, autor: caso.defesaDados.autor,
+  };
+}
+
+async function abrir(ctx) {
+  const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
+  const termo = buscaDe(ctx.q.get('busca'));
+  const x = await casoDoPrazo(ctx, p);
+  const hoje = ctx.hoje(), nivel = ctx.nivel('prazos'), acervo = R.pode(ctx.u.perfil, 'acervo', 'ver');
+  const [arquivos, historico, modelos, juris] = await Promise.all([
+    x ? D.arquivos.listar(ctx, x.d) : [],
+    x ? D.historico.doCaso(ctx, x.caso.id) : [],
+    acervo ? D.acervo.listar(ctx, MODELOS) : null,
+    acervo ? D.acervo.listar(ctx, JURIS) : null,
+  ]);
+  const caso = x && x.caso, checklist = x ? D.checklist(x.c, x.d) : [];
+  const alvo = alvoDe(p, caso);
+  const consultas = nivel === 'proprios' || nivel === 'total' ? D.consultas.listar(ctx, {}).filter((c) => Number(c.prazo_id) === p.id) : [];
+  const ordenarModelos = (a, b) => b.aderencia - a.aderencia || String(b.em || '').localeCompare(String(a.em || ''));
+  const doCaso = juris ? juris.map((j) => relevancia(j, alvo)).filter(Boolean).sort((a, b) => b.pontos - a.pontos || String(b.em || '').localeCompare(String(a.em || ''))) : [];
+  return {
+    hoje,
+    prazo: prazoDe(p, caso),
+    caso: casoDe(caso),
+    etiquetas: etiquetasDe(p, caso, hoje),
+    resumo: resumoDe(p, caso, historico, checklist, hoje),
+    historico: historico.slice().reverse().map((h) => ({ quando: h.quando, tipo: h.tipo, titulo: h.titulo, texto: h.texto, quem: h.quem, paraParceira: !!h.paraParceira, doPrazo: Number(h.prazoId) === p.id })),
+    documentos: { ...documentosDe(caso, arquivos, checklist), envio: ENVIO },
+    modelos: modelos ? { acesso: true, regra: REGRA_MODELOS, total: modelos.length, itens: modelos.map((m) => aderencia(m, alvo)).sort(ordenarModelos) } : { acesso: false },
+    jurisprudencias: juris ? {
+      acesso: true, regra: REGRA_JURIS, total: juris.length, filtro: caso ? [caso.tese, alvo.sigla.toUpperCase(), parteCurta(caso.parteContraria), p.tipo].filter(Boolean) : [],
+      doCaso, busca: termo, resultados: termo ? busca(juris, termo) : null,
+    } : { acesso: false },
+    revisao: revisaoDe(ctx, p, arquivos, hoje),
+    consultas: consultas.map((c) => ({ id: c.id, assunto: c.assunto, status: c.status, autor: c.autor_nome, criadoEm: c.criado_em, fechadoEm: c.fechado_em || '',
+      mensagens: c.mensagens.map((m) => ({ autor: m.autor_nome, minha: String(m.autor_id) === String(ctx.u.id), texto: m.texto, quando: m.quando })) })),
+    ia: { conversas: caso ? conversasDoCaso(ctx, caso.id) : [] },
+    acoes: acoesDe(ctx, p, x, hoje),
+  };
+}
+
+// ---------- pacote com os documentos da peça (ZIP sem compressão: PDF já vem comprimido) ----------
+function dataDos(d) {
+  return { hora: (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | (d.getUTCSeconds() >> 1), data: ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate() };
+}
+function zipar(arquivos, quando) {
+  const { hora, data } = dataDos(quando), partes = [], centrais = [];
+  let pos = 0;
+  for (const a of arquivos) {
+    const nome = Buffer.from(a.nome, 'utf8'), dados = Buffer.from(a.bytes), crc = zlib.crc32(dados);
+    const local = Buffer.alloc(30), central = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(hora, 10); local.writeUInt16LE(data, 12); local.writeUInt32LE(crc, 14); local.writeUInt32LE(dados.length, 18); local.writeUInt32LE(dados.length, 22);
+    local.writeUInt16LE(nome.length, 26); local.writeUInt16LE(0, 28);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8); central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(hora, 12); central.writeUInt16LE(data, 14); central.writeUInt32LE(crc, 16); central.writeUInt32LE(dados.length, 20); central.writeUInt32LE(dados.length, 24);
+    central.writeUInt16LE(nome.length, 28); central.writeUInt32LE(pos, 42);
+    partes.push(local, nome, dados); centrais.push(central, nome);
+    pos += 30 + nome.length + dados.length;
+  }
+  const diretorio = Buffer.concat(centrais), fim = Buffer.alloc(22);
+  fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(arquivos.length, 8); fim.writeUInt16LE(arquivos.length, 10); fim.writeUInt32LE(diretorio.length, 12); fim.writeUInt32LE(pos, 16);
+  return Buffer.concat([...partes, diretorio, fim]);
+}
+function nomesUnicos(lista) {
+  const usados = new Set();
+  return lista.map((a) => {
+    let nome = a.nome, n = 1;
+    const ponto = nome.lastIndexOf('.'), base = ponto > 0 ? nome.slice(0, ponto) : nome, ext = ponto > 0 ? nome.slice(ponto) : '';
+    while (usados.has(nome.toLowerCase())) nome = `${base} (${++n})${ext}`;
+    usados.add(nome.toLowerCase());
+    return { ...a, nome };
+  });
+}
+
+module.exports = (app) => {
+  // Tudo o que a tela #prazo/<id> mostra, numa chamada só. Só lê.
+  app.get('/api/prazo/abrir', { modulo: 'prazos' }, abrir);
+
+  // ---------- ações do prazo ----------
+  // Ciência: a tela chama ao abrir, quando quem abre é o advogado do prazo e a ciência ainda não existe.
+  app.post('/api/prazo/ciencia', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const p = await D.prazos.ciencia(ctx, idDe(ctx.corpo.id, 'Prazo'));
+    return { ok: true, cienciaEm: p.ciencia_em || '' };
+  });
+  app.post('/api/prazo/reagendar', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const p = await D.prazos.reagendar(ctx, idDe(ctx.corpo.id, 'Prazo'), { data: ctx.corpo.data, motivo: ctx.corpo.motivo });
+    return { ok: true, dataInterna: p.data_interna };
+  });
+  // Na conferência da pasta, devolve a pasta à parceira; depois dela, pede os documentos por diligência no Portal.
+  app.post('/api/prazo/devolver', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const p = D.prazos.obter(ctx, idDe(ctx.corpo.id, 'Prazo'));
+    if (!EM_CURSO.includes(p.status)) throw new Erro(409, 'Este prazo já foi cumprido ou cancelado.');
+    const { caso } = await casoOuRecusa(ctx, p);
+    if (caso.etapa === 'Com o advogado · conferência') {
+      const r = await D.transicao(ctx, caso.id, 'devolver-pasta', { orientacao: ctx.corpo.orientacao });
+      return { ok: true, modo: 'pasta', etapa: r.etapa, avisos: r.avisos || [] };
+    }
+    if (caso.trabalhista) throw new Erro(409, 'Caso trabalhista: não há parceira. Os documentos são pedidos ao cliente pelo comercial, na pasta trabalhista.');
+    const c = ctx.corpo;
+    if (!vazio(c.itens) && typeof c.itens !== 'string' && !Array.isArray(c.itens)) throw new Erro(400, 'Itens: lista inválida.');
+    const itens = Array.isArray(c.itens) ? c.itens : textoDe(c.itens, 'Itens', { max: 4000 }).split('\n').map((s) => s.trim()).filter(Boolean);
+    const id = await D.diligencias.criar(ctx, { casoId: caso.id, titulo: c.titulo, pedido: c.pedido, itens, vence: c.vence, prazoFatal: c.prazoFatal });
+    return { ok: true, modo: 'diligencia', diligenciaId: id };
+  });
+  app.post('/api/prazo/revisao-enviar', { modulo: 'prazos', acao: 'editar', corpoMax: COM_ARQUIVO }, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Prazo');
+    return { ok: true, revisao: await D.revisao.enviar(ctx, id, { arquivo: arquivoDe(ctx.corpo.arquivo, 'Peça'), nota: ctx.corpo.nota }) };
+  });
+  app.post('/api/prazo/revisao-validar', { modulo: 'prazos', acao: 'total' }, async (ctx) => ({ ok: true, revisao: await D.revisao.validar(ctx, idDe(ctx.corpo.id, 'Prazo'), { nota: ctx.corpo.nota }) }));
+  app.post('/api/prazo/revisao-ajuste', { modulo: 'prazos', acao: 'total' }, async (ctx) => ({ ok: true, revisao: await D.revisao.pedirAjuste(ctx, idDe(ctx.corpo.id, 'Prazo'), { nota: ctx.corpo.nota }) }));
+  app.post('/api/prazo/consultar', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const p = D.prazos.obter(ctx, idDe(ctx.corpo.id, 'Prazo'));
+    if (!EM_CURSO.includes(p.status)) throw new Erro(409, 'Este prazo já foi cumprido ou cancelado.');
+    return { ok: true, consultaId: D.consultas.abrir(ctx, { prazoId: p.id, assunto: ctx.corpo.assunto, texto: ctx.corpo.texto }) };
+  });
+  // Resposta numa consulta deste prazo (quem abriu escreve de novo; o supervisor responde).
+  app.post('/api/prazo/consulta-responder', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const p = D.prazos.obter(ctx, idDe(ctx.corpo.id, 'Prazo'));
+    const consultaId = idDe(ctx.corpo.consulta, 'Consulta');
+    const desta = ctx.db.get('SELECT id FROM consultas WHERE id = ? AND prazo_id = ?', consultaId, p.id);
+    if (!desta) throw new Erro(404, 'Consulta não encontrada neste prazo.');
+    return { ok: true, status: D.consultas.responder(ctx, consultaId, ctx.corpo.texto) };
+  });
+
+  // Cumprir: comprovante (PDF) ou justificativa. Na petição inicial (ou contestação) de um caso ainda não protocolado,
+  // protocola o caso antes — tudo conferido antes de gravar; se o segundo passo falhar, a resposta diz o que ficou feito.
+  app.post('/api/prazo/cumprir', { modulo: 'prazos', acao: 'editar', corpoMax: COM_ARQUIVO }, async (ctx) => {
+    const c = ctx.corpo, p = D.prazos.obter(ctx, idDe(c.id, 'Prazo'));
+    const comArquivo = !vazio(c.arquivo), comJustificativa = !vazio(c.semProtocolo);
+    if (comArquivo === comJustificativa) throw new Erro(400, 'Anexe o comprovante de protocolo (PDF) ou marque que o prazo não exige protocolo e justifique: um ou outro.');
+    const dados = comArquivo ? { arquivo: arquivoDe(c.arquivo, 'Comprovante') } : { semProtocolo: textoDe(c.semProtocolo, 'Justificativa', { min: 10, max: 1000 }) };
+    if (comArquivo) D.pdf(dados.arquivo.nome, dados.arquivo.base64);
+    const x = await casoDoPrazo(ctx, p);
+    const protocola = protocolaOCaso(ctx, p, x && x.caso);
+    if (!protocola.exige) {
+      await D.prazos.cumprir(ctx, p.id, dados);
+      return { ok: true, cumprido: true, protocolado: false };
+    }
+    if (!protocola.pode) throw new Erro(403, 'Cumprir este prazo protocola o caso, e só o advogado do caso, a coordenação técnica ou a diretoria protocolam.');
+    const processo = textoDe(c.processo, 'Número do processo', { min: 1, max: 40, linha: true });
+    if (!D.cnjValido(processo)) throw new Erro(400, 'Número do processo: confira o número CNJ (20 dígitos, com os dígitos verificadores).');
+    const tribunal = textoDe(c.tribunal, 'Tribunal e vara', { min: 2, max: 160, linha: true });
+    const r = await D.transicao(ctx, x.caso.id, 'protocolar', { processo, tribunal });
+    const avisos = r.avisos || [];
+    try {
+      await D.prazos.cumprir(ctx, p.id, dados);
+    } catch (e) {
+      const porque = e && Number.isInteger(e.status) && e.status < 500 ? e.message : 'o registro do cumprimento falhou.';
+      return { ok: false, protocolado: true, cumprido: false, etapa: r.etapa, avisos,
+        mensagem: `O caso foi protocolado (processo ${processo}, ${tribunal}) e está em "${r.etapa}", mas o prazo não foi cumprido: ${porque} Cumpra o prazo de novo: agora sem o número do processo.` };
+    }
+    return { ok: true, protocolado: true, cumprido: true, etapa: r.etapa, avisos };
+  });
+
+  // Documento para a pasta do caso: peças do escritório (PDF ou Word) e decisões do juízo (PDF).
+  app.post('/api/prazo/documento', { modulo: 'prazos', acao: 'editar', corpoMax: COM_ARQUIVO }, async (ctx) => {
+    const p = D.prazos.obter(ctx, idDe(ctx.corpo.id, 'Prazo'));
+    const categoria = umDe(ctx.corpo.categoria, ENVIO, 'Categoria');
+    const a = arquivoDe(ctx.corpo.arquivo, 'Documento');
+    const { d } = await casoOuRecusa(ctx, p);
+    return { ok: true, arquivo: await D.arquivos.enviar(ctx, d, categoria, a.nome, a.base64) };
+  });
+
+  // ---------- arquivos: cada rota confere de quem é ----------
+  app.get('/api/prazo/arquivo', { modulo: 'prazos' }, async (ctx) => {
+    const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
+    const arquivo = idDe(ctx.q.get('arquivo'), 'Arquivo');
+    const { d } = await casoOuRecusa(ctx, p);
+    return { arquivo: await D.arquivos.baixar(ctx, d, arquivo) };
+  });
+  app.get('/api/prazo/pacote', { modulo: 'prazos' }, async (ctx) => {
+    const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
+    const x = await casoOuRecusa(ctx, p);
+    const { paraPeca } = documentosDe(x.caso, await D.arquivos.listar(ctx, x.d), D.checklist(x.c, x.d));
+    if (!paraPeca.length) throw new Erro(404, 'Não há documentos para esta peça na pasta do caso.');
+    if (paraPeca.reduce((n, a) => n + (Number(a.tamanho) || 0), 0) > PACOTE_MAX) throw new Erro(413, 'Os documentos passam de 60 MB juntos: baixe um a um.');
+    const baixados = await Promise.all(paraPeca.map((a) => D.arquivos.baixar(ctx, x.d, a.id)));
+    const zip = zipar(nomesUnicos(baixados.map((b, i) => ({ nome: D.nomeArquivo(b.nome || paraPeca[i].nome) || `documento ${i + 1}.pdf`, bytes: b.bytes }))), new Date());
+    return { arquivo: { nome: `Documentos para ${p.tipo} - ${(x.caso.cliente || x.caso.numero || `caso ${x.caso.id}`)}.zip`, tipo: 'application/zip', bytes: zip } };
+  });
+  app.get('/api/prazo/modelo', { modulo: 'acervo' }, async (ctx) => ({ arquivo: await D.acervo.baixar(ctx, MODELOS, idDe(ctx.q.get('arquivo'), 'Modelo')) }));
+  app.get('/api/prazo/jurisprudencia', { modulo: 'acervo' }, async (ctx) => ({ arquivo: await D.acervo.baixar(ctx, JURIS, idDe(ctx.q.get('arquivo'), 'Jurisprudência')) }));
+  app.get('/api/prazo/revisao', { modulo: 'prazos' }, async (ctx) => ({ arquivo: await D.revisao.arquivo(ctx, idDe(ctx.q.get('id'), 'Prazo')) }));
+};

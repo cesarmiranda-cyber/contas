@@ -83,6 +83,8 @@ const PADRAO = {
 const FOLGA = { N1: 3, N2: 2, N3: 1 };
 // O texto é comparado sem acento e em minúsculas. Vale a primeira regra que casar; `so` restringe a regra a um tipo de caso.
 const TEM_ORDEM = /intim|emende|manifeste|apresente|regularize|especifi|comprove|recolha|cumpra|julgo|sentenca|designo|prazo (?:comum |sucessivo |legal |improrrogavel )?de \d/;
+// "Cite-se" só manda o escritório fazer algo quando o cliente é o réu (defesa); nos demais casos quem é citado é a outra parte.
+const CITACAO = /\bcit(?:e-se|em-se|acao|ad[oa])\b/;
 const sentenca = (t) => (/improcedente/.test(t) ? 'Sentença de improcedência' : /procedente/.test(t) ? 'Sentença de procedência' : 'Sentença');
 const REGRAS = [
   { tipo: 'Embargos de declaração', se: /embargos de declaracao/, pista: 'embargos de declaração', titulo: 'Embargos de declaração' },
@@ -112,7 +114,8 @@ const menorCarga = (advs) => advs.reduce((m, a) => (!m || a.carga < m.carga ? a 
 // `completa` diz se dá para distribuir sem ninguém mexer; `falta` diz o que falta quando não dá.
 function sugerir(pub, caso, advs, hoje, forcar) {
   const t = semAcento(pub.texto), base = pub.publicadaEm || hoje;
-  const regra = TEM_ORDEM.test(t) ? REGRAS.find((r) => r.se.test(t) && (!r.so || r.so(caso))) : null;
+  const ordem = TEM_ORDEM.test(t) || (!!caso && caso.defesa && CITACAO.test(t));
+  const regra = ordem ? REGRAS.find((r) => r.se.test(t) && (!r.so || r.so(caso))) : null;
   const tipo = (forcar && forcar.tipo) || (regra ? regra.tipo : '');
   const s = {
     titulo: regra ? (typeof regra.titulo === 'function' ? regra.titulo(t) : regra.titulo) : /juntada/.test(t) ? 'Ato ordinatório: ciência de juntada' : /cit/.test(t) ? 'Citação da parte contrária' : 'Ato sem prazo para o escritório',
@@ -156,10 +159,12 @@ function advogadosComCarga(ctx, emConferencia) {
   const prazos = new Map(ctx.db.all("SELECT advogado_id AS id, COUNT(*) AS n FROM prazos WHERE status IN ('aberto', 'com_supervisor') GROUP BY advogado_id").map((l) => [String(l.id ?? ''), l.n]));
   const pastas = new Map();
   for (const d of emConferencia) { const id = String(d[dx('ADVOGADO')] ?? ''); if (id) pastas.set(id, (pastas.get(id) || 0) + 1); }
-  return ctx.db.all("SELECT bitrix_id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1 ORDER BY nome, bitrix_id").map((a) => {
+  // Empate na carga: vale a ordem alfabética do nome, sem o "Dr."/"Dra." (é a ordem que a sugestão explica).
+  const chave = (a) => a.nome.replace(/^Dra?\.\s+/, '');
+  return ctx.db.all("SELECT bitrix_id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1").map((a) => {
     const id = String(a.bitrix_id), n = prazos.get(id) || 0, p = pastas.get(id) || 0;
     return { id, nome: a.nome || `Usuário ${id}`, prazos: n, pastas: p, carga: n + p };
-  });
+  }).sort((a, b) => chave(a).localeCompare(chave(b), 'pt-BR') || a.id.localeCompare(b.id));
 }
 const emConferencia = async (bx) => bx.negocios(IND, { STAGE_ID: await bx.etapa(IND, CONFERENCIA) });
 // Pastas livres, na ordem em que vão para os advogados: urgentes primeiro, depois as que esperam há mais tempo.
