@@ -51,6 +51,8 @@ a.prazos-item, button.prazos-item { cursor: pointer; }
 a.prazos-item:hover, button.prazos-item:hover { box-shadow: 0 1px 6px rgba(15, 29, 58, .14); }
 .prazos-item .prazos-apagar { position: absolute; top: 3px; right: 3px; }
 .prazos-item.com-apagar > b { padding-right: 24px; }
+.prazos-item b a { color: inherit; text-decoration: none; }
+.prazos-item b a:hover { text-decoration: underline; }
 .prazos-livre { margin: 0; color: #98a2b3; font-size: 12.5px; }
 .prazos-mais { margin: 0; color: var(--mt); font-size: 12px; }
 .prazos-consultas { display: grid; gap: 12px; }
@@ -386,9 +388,12 @@ function itemDaAgenda(i) {
   const miolo = H`<b>${titulo}</b>${i.detalhe ? H`<span>${i.detalhe}</span>` : ''}`;
   if (i.tipo === 'prazo') return H`<a class="${cls}" href="${DX.rota('prazo', i.id)}">${miolo}</a>`;
   if (i.tipo === 'parceira') return H`<button type="button" class="${cls}" data-a="prazos.retorno" data-id="${i.id}">${miolo}</button>`;
-  if (i.casoId) return H`<a class="${cls}" href="${rotaDoCaso(i.funil, i.casoId)}">${miolo}</a>`;
   const apagar = i.apaga ? ui.botao({ icone: 'lixeira', titulo: `Apagar “${i.titulo}”`, pequeno: true, tipo: 'texto', acao: 'prazos.compromisso.apagar', dados: { id: i.agendaId }, confirma: `Apagar o compromisso “${i.titulo}”?`, perigo: true }) : '';
-  return H`<div class="${cls}">${miolo}${apagar ? H`<span class="prazos-apagar">${apagar}</span>` : ''}</div>`;
+  const pasta = i.casoId ? rotaDoCaso(i.funil, i.casoId) : '';
+  if (pasta && !apagar) return H`<a class="${cls}" href="${pasta}">${miolo}</a>`;
+  // Com a lixeira, só o título leva à pasta: um link não pode conter outro botão.
+  const corpo = pasta ? H`<b><a href="${pasta}">${titulo}</a></b>${i.detalhe ? H`<span>${i.detalhe}</span>` : ''}` : miolo;
+  return H`<div class="${cls}">${corpo}${apagar ? H`<span class="prazos-apagar">${apagar}</span>` : ''}</div>`;
 }
 function cartaoDaAgenda(d) {
   const a = d.agenda, vazia = a.dias.every((x) => !x.itens.length);

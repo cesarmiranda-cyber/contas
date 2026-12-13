@@ -250,6 +250,13 @@ async function advogada() {
     c.igual(conta(m, "SELECT COUNT(*) AS n FROM agenda WHERE titulo = 'Ligar para o perito'"), 0, 'compromisso apagado do banco');
     c.ok(/^#prazo\/\d+$/.test(await atributo(n, '#prazos-agenda a.prazos-item.prazos-tom-prazo', 'href') || ''), 'prazo na agenda leva a #prazo/<id>');
     c.ok(await quantos(n, '#prazos-agenda .prazos-item.prazos-tom-audiencia') > 0, 'audiência na agenda da semana');
+    const noCaso = d.agenda.dias.flatMap((x) => x.itens).find((i) => i.agendaId && i.casoId);
+    c.ok(!!noCaso, 'exemplo: a agenda tem um compromisso marcado num caso');
+    if (noCaso) {
+      const alvo = p.locator('#prazos-agenda .prazos-item', { hasText: noCaso.titulo }).first();
+      c.ok(new RegExp(`^#(pasta|trabalhista)/${noCaso.casoId}$`).test(await alvo.locator('b a').getAttribute('href') || ''), 'compromisso marcado num caso: o título leva à pasta');
+      c.igual(await alvo.locator('[data-a="prazos.compromisso.apagar"]').count(), 1, 'compromisso marcado num caso: a lixeira continua ao lado');
+    }
     const mais = p.locator('#prazos-agenda button[data-a="prazos.dia"]').first();
     c.ok(await mais.count() > 0, 'dia cheio na agenda tem o botão "+ N prazos"');
     if (await mais.count()) {

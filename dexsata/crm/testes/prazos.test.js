@@ -287,6 +287,10 @@ test('agenda da semana: prazos pela data interna, audiência do caso, vencimento
   assert.deepEqual(dia(TERCA).map((x) => [x.tipo, x.id]), [['prazo', prazo]]);
   assert.deepEqual(dia(QUARTA).map((x) => [x.tipo, x.id, x.titulo]), [['parceira', dil, 'Prazo da parceira vence']]);
   assert.deepEqual(p.comParceira.map((x) => x.id), [dil]);
+  // A audiência que ela lançou à mão no caso substitui a do caso e continua levando à pasta, com a lixeira.
+  const aMao = c.db.ins('agenda', { usuario_id: String(BEATRIZ), data: SEGUNDA, hora: '10:00', titulo: 'Audiência de instrução', detalhe: 'Videoconferência', tipo: 'audiencia', caso_id: k.id, criado_em: AGORA });
+  assert.deepEqual((await c.painel(BEATRIZ)).agenda.dias.find((x) => x.dia === SEGUNDA).itens,
+    [{ tipo: 'audiencia', agendaId: aMao, hora: '10:00', titulo: 'Audiência de instrução', detalhe: 'Videoconferência', apaga: true, casoId: k.id, funil: 'Indicações' }]);
 
   // A coordenação técnica, filtrando pela advogada, vê a agenda dela e não apaga o compromisso de outra pessoa.
   const coord = await c.painel(COORD_TEC, `?advogado=${BEATRIZ}`);

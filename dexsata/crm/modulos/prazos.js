@@ -297,7 +297,11 @@ async function painel(ctx) {
   const lancadas = new Set(compromissos.filter((l) => l.tipo === 'audiencia' && l.caso_id).map((l) => `${l.caso_id}/${l.data}`));
   const itensDe = (dia) => {
     const doDia = (porDia.get(dia) || []).slice().sort(porPrioridade), marcados = compromissos.filter((l) => l.data === dia);
-    const marcado = (l) => ({ tipo: l.tipo === 'audiencia' ? 'audiencia' : 'compromisso', agendaId: l.id, hora: l.hora || '', titulo: l.titulo || '', detalhe: l.detalhe || '', apaga: podeEditar && donoDaAgenda === eu });
+    // O que foi marcado num caso que a pessoa enxerga leva à pasta dele (a audiência lançada à mão substitui a do caso).
+    const marcado = (l) => {
+      const k = l.caso_id ? casos.get(Number(l.caso_id)) : null;
+      return { tipo: l.tipo === 'audiencia' ? 'audiencia' : 'compromisso', agendaId: l.id, hora: l.hora || '', titulo: l.titulo || '', detalhe: l.detalhe || '', apaga: podeEditar && donoDaAgenda === eu, ...(k ? { casoId: k.id, funil: k.funil } : {}) };
+    };
     return {
       itens: [
         ...audiencias.filter((a) => a.dia === dia && !lancadas.has(`${a.casoId}/${dia}`)).map((a) => ({ tipo: 'audiencia', hora: a.hora, titulo: 'Audiência', detalhe: [a.cliente, a.tribunal || a.numero].filter(Boolean).join(' · '), casoId: a.casoId, funil: a.funil })),
