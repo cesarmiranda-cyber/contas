@@ -20,7 +20,7 @@ const SUPERIORES = ['stj', 'stf'];
 const CHAVE_DA_PECA = { revisional: ['contrato', 'laudo'], defesa_empresa: ['inicial_autor', 'citacao_ar', 'defesa_docs'], trabalhista: ['rescisao', 'holerites', 'provas'] };
 // Aderência dos modelos: regra fixa e explicada na tela (não é IA).
 const PESOS = { peca: 40, tese: 25, tribunal: 15, parte: 15, assunto: 5 };
-const REGRA_MODELOS = 'Aderência por regra, não por IA: mesma peça (40%), mesma tese (25%), mesmo tribunal (15%), mesma parte contrária (15%) e assunto do caso (5%), pelo nome e pela pasta do modelo.';
+const REGRA_MODELOS = 'Aderência por regra, não por IA: peça 40% · tese 25% · tribunal 15% · parte contrária 15% · assunto 5%.';
 const REGRA_JURIS = 'Relevância por regra, não por IA: a pasta da tese do caso, o tribunal do caso (ou STJ e STF) e os termos do resumo e da fase no nome do arquivo.';
 const PALAVRAS_VAZIAS = new Set(['acima', 'abaixo', 'cliente', 'sobre', 'entre', 'quando', 'ainda', 'depois', 'antes', 'desde', 'contra', 'mesmo', 'mesma',
   'outro', 'outra', 'outros', 'outras', 'juntou', 'apresentada', 'apresentado', 'pedido', 'processo', 'quer', 'pelos', 'pelas', 'tambem', 'porque', 'sendo', 'feita', 'feito']);
@@ -57,7 +57,7 @@ function arquivoDe(v, rotulo) {
 }
 
 // ---------- texto e datas ----------
-const norm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const palavras = (t) => norm(t).split(/[^a-z0-9]+/).filter(Boolean);
 const termosDe = (...textos) => [...new Set(textos.flatMap(palavras).filter((p) => p.length >= 5 && !PALAVRAS_VAZIAS.has(p) && !/^\d+$/.test(p)))];
 const diaDe = (iso) => (iso ? R.hojeBR(new Date(iso)) : '');
@@ -192,7 +192,7 @@ function resumoDe(p, caso, historico, checklist, hoje) {
   let fase;
   if (caso.trabalhista) fase = { rotulo: 'Fase atual', valor: caso.faseDetalhe || caso.etapa, sub: caso.faseEm ? `desde ${dm(diaDe(caso.faseEm), hoje)}` : caso.limiteProtocolo ? `limite de protocolo ${dm(caso.limiteProtocolo, hoje)}` : '' };
   else if (caso.fase || primeiro) fase = { rotulo: 'Fase atual', valor: primeiro || caso.fase, sub: juntar([caso.faseEm ? dm(diaDe(caso.faseEm), hoje) : '', primeiro ? resto.join(' · ') : ''], ' · ') };
-  else fase = { rotulo: 'Fase atual', valor: caso.etapa, sub: caso.limiteProtocolo ? `limite de protocolo ${dm(caso.limiteProtocolo, hoje)}` : 'processo ainda não protocolado' };
+  else fase = { rotulo: 'Fase atual', valor: caso.etapa, sub: caso.processo ? 'fase do processo ainda não registrada' : caso.limiteProtocolo ? `limite de protocolo ${dm(caso.limiteProtocolo, hoje)}` : 'processo ainda não protocolado' };
 
   const movimento = historico.filter((h) => h.tipo === 'processo').slice(-1)[0];
   const doMovimento = movimento ? `${String(movimento.texto || movimento.titulo).split(' · ')[0]} em ${dm(diaDe(movimento.quando), hoje)}` : '';
@@ -221,11 +221,11 @@ function documentosDe(caso, categorias, checklist) {
   const maisNovo = (a, b) => String(b.em || '').localeCompare(String(a.em || ''));
   const total = categorias.reduce((n, g) => n + g.arquivos.length, 0);
   if (!caso) return { total, categorias, paraPeca: [] };
-  const juizo = ((categorias.find((g) => g.categoria === 'Juízo e decisões') || {}).arquivos || []).slice().sort(maisNovo).map((a) => ({ ...a, origem: 'Juízo e decisões' }));
+  const juizo = ((categorias.find((g) => g.categoria === 'Juízo e decisões') || {}).arquivos || []).slice().sort(maisNovo).map((a) => ({ ...a, origem: 'Juízo e decisões', item: '' }));
   const tipo = caso.trabalhista ? 'trabalhista' : caso.defesa ? 'defesa_empresa' : 'revisional';
   const origem = caso.trabalhista ? 'Documentos do cliente' : 'Pasta da parceira';
   const daPasta = checklist.filter((i) => CHAVE_DA_PECA[tipo].includes(i.item) && i.situacao === 'enviado')
-    .flatMap((i) => i.arquivos.filter((a) => a.id).map((a) => ({ id: a.id, nome: a.nome, tamanho: a.tamanho, em: a.em, origem: `${origem} · ${i.nome}` })));
+    .flatMap((i) => i.arquivos.filter((a) => a.id).map((a) => ({ id: a.id, nome: a.nome, tamanho: a.tamanho, em: a.em, origem, item: i.nome })));
   const vistos = new Set(), paraPeca = [];
   for (const a of [...juizo, ...daPasta]) if (!vistos.has(a.id)) { vistos.add(a.id); paraPeca.push(a); }
   return { total, categorias, paraPeca };
@@ -241,11 +241,11 @@ function aderencia(m, alvo) {
   const nome = norm(m.nome), ps = new Set(palavras(m.nome)), criterios = [];
   let pontos = 0;
   const soma = (vale, peso, rotulo) => { if (vale) { pontos += peso; criterios.push(rotulo); } };
-  soma(alvo.peca && nome.includes(alvo.peca), PESOS.peca, 'mesma peça');
-  soma(alvo.tese && norm(m.categoria) === alvo.tese, PESOS.tese, 'mesma tese');
-  soma(alvo.sigla && ps.has(alvo.sigla), PESOS.tribunal, 'mesmo tribunal');
-  soma(alvo.parte && nome.includes(alvo.parte), PESOS.parte, 'mesma parte contrária');
-  soma(alvo.termos.some((t) => ps.has(t)), PESOS.assunto, 'assunto do caso');
+  soma(alvo.peca && nome.includes(alvo.peca), PESOS.peca, 'peça');
+  soma(alvo.tese && norm(m.categoria) === alvo.tese, PESOS.tese, 'tese');
+  soma(alvo.sigla && ps.has(alvo.sigla), PESOS.tribunal, 'tribunal');
+  soma(alvo.parte && nome.includes(alvo.parte), PESOS.parte, 'parte contrária');
+  soma(alvo.termos.some((t) => ps.has(t)), PESOS.assunto, 'assunto');
   return { id: m.id, nome: m.nome, categoria: m.categoria, em: m.em, tamanho: m.tamanho, aderencia: pontos, criterios };
 }
 function relevancia(j, alvo) {
@@ -320,6 +320,24 @@ function casoDe(caso) {
   };
 }
 
+// O acervo é o mesmo para todos os prazos e ler as subpastas dele custa um pedido ao Bitrix24 por tese: a lista fica guardada
+// por cinco minutos, por cliente do Bitrix24 (o de exemplo e o de verdade nunca se misturam). A busca lê de novo.
+const acervoGuardado = new WeakMap(), CINCO_MIN = 300000;
+async function acervoDe(ctx, classe, fresco) {
+  let porClasse = acervoGuardado.get(ctx.bx);
+  if (!porClasse) { porClasse = new Map(); acervoGuardado.set(ctx.bx, porClasse); }
+  let g = porClasse.get(classe);
+  try {
+    if (fresco || !g || g.ate <= Date.now()) { g = { itens: await D.acervo.listar(ctx, classe), ate: Date.now() + CINCO_MIN }; porClasse.set(classe, g); }
+  } catch (e) {
+    if (e && e.status === 403) return null;
+    // o prazo abre mesmo com o acervo fora do ar: a tela diz que não deu para ler, em vez de mostrar zero
+    console.error(`${new Date().toISOString()} prazo: o acervo "${classe}" não pôde ser lido — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
+    return { indisponivel: true };
+  }
+  return g.itens;
+}
+
 async function abrir(ctx) {
   const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
   const termo = buscaDe(ctx.q.get('busca'));
@@ -328,14 +346,15 @@ async function abrir(ctx) {
   const [arquivos, historico, modelos, juris] = await Promise.all([
     x ? D.arquivos.listar(ctx, x.d) : [],
     x ? D.historico.doCaso(ctx, x.caso.id) : [],
-    acervo ? D.acervo.listar(ctx, MODELOS) : null,
-    acervo ? D.acervo.listar(ctx, JURIS) : null,
+    acervo ? acervoDe(ctx, MODELOS, false) : null,
+    acervo ? acervoDe(ctx, JURIS, !!termo) : null,
   ]);
   const caso = x && x.caso, checklist = x ? D.checklist(x.c, x.d) : [];
   const alvo = alvoDe(p, caso);
   const consultas = nivel === 'proprios' || nivel === 'total' ? D.consultas.listar(ctx, {}).filter((c) => Number(c.prazo_id) === p.id) : [];
   const ordenarModelos = (a, b) => b.aderencia - a.aderencia || String(b.em || '').localeCompare(String(a.em || ''));
-  const doCaso = juris ? juris.map((j) => relevancia(j, alvo)).filter(Boolean).sort((a, b) => b.pontos - a.pontos || String(b.em || '').localeCompare(String(a.em || ''))) : [];
+  const listaJuris = Array.isArray(juris) ? juris : [];
+  const doCaso = listaJuris.map((j) => relevancia(j, alvo)).filter(Boolean).sort((a, b) => b.pontos - a.pontos || String(b.em || '').localeCompare(String(a.em || '')));
   return {
     hoje,
     prazo: prazoDe(p, caso),
@@ -344,11 +363,13 @@ async function abrir(ctx) {
     resumo: resumoDe(p, caso, historico, checklist, hoje),
     historico: historico.slice().reverse().map((h) => ({ quando: h.quando, tipo: h.tipo, titulo: h.titulo, texto: h.texto, quem: h.quem, paraParceira: !!h.paraParceira, doPrazo: Number(h.prazoId) === p.id })),
     documentos: { ...documentosDe(caso, arquivos, checklist), envio: ENVIO },
-    modelos: modelos ? { acesso: true, regra: REGRA_MODELOS, total: modelos.length, itens: modelos.map((m) => aderencia(m, alvo)).sort(ordenarModelos) } : { acesso: false },
-    jurisprudencias: juris ? {
-      acesso: true, regra: REGRA_JURIS, total: juris.length, filtro: caso ? [caso.tese, alvo.sigla.toUpperCase(), parteCurta(caso.parteContraria), p.tipo].filter(Boolean) : [],
-      doCaso, busca: termo, resultados: termo ? busca(juris, termo) : null,
-    } : { acesso: false },
+    modelos: !modelos ? { acesso: false } : { acesso: true, indisponivel: !!modelos.indisponivel, regra: REGRA_MODELOS,
+      total: Array.isArray(modelos) ? modelos.length : 0, itens: Array.isArray(modelos) ? modelos.map((m) => aderencia(m, alvo)).sort(ordenarModelos) : [] },
+    jurisprudencias: !juris ? { acesso: false } : {
+      acesso: true, indisponivel: !!juris.indisponivel, regra: REGRA_JURIS, total: listaJuris.length,
+      filtro: caso ? [caso.tese, alvo.sigla.toUpperCase(), parteCurta(caso.parteContraria), p.tipo].filter(Boolean) : [],
+      doCaso, busca: termo, resultados: termo ? busca(listaJuris, termo) : null,
+    },
     revisao: revisaoDe(ctx, p, arquivos, hoje),
     consultas: consultas.map((c) => ({ id: c.id, assunto: c.assunto, status: c.status, autor: c.autor_nome, criadoEm: c.criado_em, fechadoEm: c.fechado_em || '',
       mensagens: c.mensagens.map((m) => ({ autor: m.autor_nome, minha: String(m.autor_id) === String(ctx.u.id), texto: m.texto, quando: m.quando })) })),
@@ -464,7 +485,8 @@ module.exports = (app) => {
     try {
       await D.prazos.cumprir(ctx, p.id, dados);
     } catch (e) {
-      const porque = e && Number.isInteger(e.status) && e.status < 500 ? e.message : 'o registro do cumprimento falhou.';
+      // a mensagem de um Erro do domínio ou do Bitrix24 é feita para a pessoa ler; a de um defeito não sai daqui
+      const porque = e instanceof Erro && e.status !== 500 ? e.message : 'o registro do cumprimento falhou.';
       return { ok: false, protocolado: true, cumprido: false, etapa: r.etapa, avisos,
         mensagem: `O caso foi protocolado (processo ${processo}, ${tribunal}) e está em "${r.etapa}", mas o prazo não foi cumprido: ${porque} Cumpra o prazo de novo: agora sem o número do processo.` };
     }

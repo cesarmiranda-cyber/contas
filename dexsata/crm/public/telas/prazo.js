@@ -9,14 +9,13 @@ const H = DX.H, ui = DX.ui, fmt = DX.fmt;
 
 DX.css(`
 .prazo-quebra { flex-basis: 100%; height: 0; }
-.prazo-pasta { margin-top: 16px; }
-.prazo-abas { margin: 18px 0 var(--dx-vao); }
+.prazo-botoes { margin-top: 12px; }
 .prazo-abas .dx-abas-i.tom:not(.on) { background: var(--t2); border-color: var(--t3); color: var(--tt); }
 .prazo-h3 { margin: 16px 0 6px; color: var(--nv); font-size: 14px; line-height: 1.3; font-weight: 700; }
 .prazo-eventos .dx-tempo.linhas > li { grid-template-columns: 96px minmax(0, 1fr); padding: 4px 0; border-bottom: 0; }
 .prazo-eventos .dx-tempo-c p { margin: 0; color: var(--tx); font-size: 13.5px; }
 .prazo-linhas { margin: 0; padding: 0; list-style: none; }
-.prazo-linhas > li { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 34px; padding: 3px 0; border-bottom: 1px solid var(--ln2); }
+.prazo-linhas > li { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 36px; padding: 3px 0; border-bottom: 1px solid var(--ln2); }
 .prazo-linhas > li:last-child { border-bottom: 0; }
 .prazo-linhas .dx-bt { flex: none; }
 .prazo-nome { flex: 1 1 auto; min-width: 0; color: var(--tx); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -52,6 +51,9 @@ DX.css(`
 .prazo-zona .dx-ic { flex: none; width: 22px; height: 22px; color: var(--vd); }
 .prazo-fio { margin: 2px 0; border: 0; border-top: 1px solid var(--ln2); }
 .prazo-cumprir textarea { min-height: 58px; }
+.prazo-cumprir .dx-caixa { padding: 2px 0; border: 0; background: none; }
+/* como no layout: enquanto falta o comprovante, o botão fica cinza (desligado), não azul apagado */
+.prazo-cumprir .dx-bt.p:disabled { background: var(--ln); border-color: var(--ln); color: var(--mt); opacity: 1; }
 .prazo-envio { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
 .prazo-envio .dx-campo { min-width: 200px; }
 .prazo-conversas { display: grid; gap: var(--dx-vao); }
@@ -116,7 +118,7 @@ function tela(aba) {
   });
   const principal = { resumo: abaResumo, fase: abaFase, historico: abaHistorico, documentos: abaDocumentos, modelos: abaModelos, jurisprudencias: abaJurisprudencias, ia: abaIa }[aba]();
   return H`${cabecalho()}
-    ${d.caso ? H`<div class="prazo-pasta">${ui.botao({ rotulo: 'Abrir pasta completa do cliente', href: DX.rota(d.caso.trabalhista ? 'trabalhista' : 'pasta', d.caso.id) })}</div>` : ''}
+    ${d.caso ? H`<div>${ui.botao({ rotulo: 'Abrir pasta completa do cliente', href: DX.rota(d.caso.trabalhista ? 'trabalhista' : 'pasta', d.caso.id) })}</div>` : ''}
     <nav class="prazo-abas" aria-label="Seções do prazo">${ui.abas(itens, aba)}</nav>
     ${ui.duas(principal, [cartaoAcoes(), cartaoCumprir(), cartaoRevisao()])}`;
 }
@@ -143,16 +145,18 @@ function abaResumo() {
 function cartaoDocumentosDaPeca() {
   const docs = d.documentos.paraPeca;
   const corpo = docs.length
-    ? H`<ul class="prazo-linhas">${docs.map((a) => H`<li><span class="prazo-nome">${a.nome}<small>${a.origem}</small></span>${ui.botao({ rotulo: ehPdf(a.nome) ? 'Baixar PDF' : 'Baixar', tipo: 'texto', acao: 'prazo.baixar', dados: { arquivo: a.id } })}</li>`)}</ul>`
+    ? H`<ul class="prazo-linhas">${docs.map((a) => H`<li><span class="prazo-nome">${a.nome}<small${DX.attrs({ title: a.item || null })}>${a.origem}</small></span>${ui.botao({ rotulo: ehPdf(a.nome) ? 'Baixar PDF' : 'Baixar', tipo: 'texto', pequeno: true, acao: 'prazo.baixar', dados: { arquivo: a.id } })}</li>`)}</ul>`
     : ui.vazio(d.caso ? 'As decisões do juízo e os documentos-chave da pasta (contrato, laudo, inicial do autor) aparecem aqui assim que estiverem na pasta do caso.' : 'Sem o caso no Bitrix24 não há pasta de documentos.', { icone: 'documento' });
   return ui.cartao({ titulo: 'Documentos para esta peça', acoes: docs.length ? ui.botao({ rotulo: 'Baixar todos em PDF (.zip)', acao: 'prazo.pacote', titulo: 'Um arquivo .zip com os documentos desta lista' }) : null, corpo });
 }
 
 function linhaJuris(j, relevancia) {
   const partes = semExtensao(j.nome).split(' · ');
-  const nome = partes.length >= 3 ? H`<b>${partes.slice(0, 2).join(' · ')}</b> · ${partes.slice(2).join(' · ')}` : H`<b>${partes.join(' · ')}</b>`;
+  // como no layout: em negrito o tribunal e o recurso; o assunto em texto comum
+  const forte = partes.length >= 3 ? 2 : 1;
+  const nome = partes.length > 1 ? H`<b>${partes.slice(0, forte).join(' · ')}</b> · ${partes.slice(forte).join(' · ')}` : H`<b>${partes[0]}</b>`;
   const chip = relevancia ? H`<span title="${DX.juntar(j.criterios, ' · ')}">${ui.chip(j.relevancia, j.relevancia === 'alta' ? 'verde' : 'azul')}</span>` : '';
-  return H`<li><span class="prazo-nome">${nome}${!relevancia && j.categoria ? H`<small>${j.categoria}</small>` : ''}</span>${chip}${ui.botao({ rotulo: 'Baixar PDF', tipo: 'texto', acao: 'prazo.jurisprudencia', dados: { arquivo: j.id } })}</li>`;
+  return H`<li><span class="prazo-nome">${nome}${!relevancia && j.categoria ? H`<small>${j.categoria}</small>` : ''}</span>${chip}${ui.botao({ rotulo: 'Baixar PDF', tipo: 'texto', pequeno: true, acao: 'prazo.jurisprudencia', dados: { arquivo: j.id } })}</li>`;
 }
 
 function formBusca(valor) {
@@ -161,6 +165,9 @@ function formBusca(valor) {
 
 function acervoVazio(classe) {
   const juris = classe === 'jurisprudencias';
+  if ((juris ? d.jurisprudencias : d.modelos).indisponivel) {
+    return ui.vazio('O Bitrix24 não respondeu na leitura do acervo. Tente de novo em instantes.', { titulo: 'Acervo indisponível agora', icone: 'alerta', acoes: ui.botao({ rotulo: 'Tentar de novo', icone: 'atualizar', pequeno: true, acao: 'dx.recarregar' }) });
+  }
   const pasta = juris ? 'Acervo/Jurisprudências' : 'Acervo/Modelos de peça';
   const tipo = juris ? 'as decisões em PDF' : 'os modelos em Word (.docx)';
   return ui.vazio(`Para alimentar, a diretoria ou a coordenação técnica envia ${tipo} pela tela do acervo, ou coloca os arquivos no Drive do Bitrix24, na pasta ${pasta}, dentro de uma subpasta com o nome da tese.`,
@@ -180,7 +187,8 @@ function cartaoJurisprudenciasDoCaso() {
 
 function linhaModelo(m, i) {
   const tom = m.aderencia >= 90 ? 'verde' : m.aderencia >= 50 ? 'azul' : 'cinza';
-  const sub = DX.juntar([m.categoria, m.criterios.length ? m.criterios.join(', ') : 'nenhum critério em comum', m.em ? `atualizado em ${fmt.data(m.em)}` : ''], ' · ');
+  // a pasta do modelo é a tese: quando ela já está "em comum", repeti-la só alonga a linha
+  const sub = DX.juntar([m.criterios.includes('tese') ? '' : m.categoria, m.criterios.length ? `em comum: ${m.criterios.join(', ')}` : 'nada em comum com este prazo', m.em ? `atualizado em ${fmt.data(m.em)}` : ''], ' · ');
   return H`<div class="${i === 0 && m.aderencia > 0 ? 'prazo-modelo primeiro' : 'prazo-modelo'}">${ui.chip(`${m.aderencia}%`, tom)}<div class="prazo-modelo-t"><b>${semExtensao(m.nome)}</b><small>${sub}</small></div>${ui.botao({ rotulo: 'Baixar Word', tipo: i === 0 && m.aderencia > 0 ? 'primario' : 'secundario', acao: 'prazo.modelo', dados: { arquivo: m.id } })}</div>`;
 }
 
@@ -335,7 +343,7 @@ function cartaoCumprir() {
   const rodape = 'O comprovante ou a justificativa vão para o histórico do cliente, com seu nome, data e hora.';
   if (p.status === 'cumprido') {
     const prova = p.protocolo
-      ? H`<ul class="prazo-linhas"><li><span class="prazo-nome">${p.protocolo.nome}<small>comprovante de protocolo</small></span>${ui.botao({ rotulo: 'Baixar PDF', tipo: 'texto', acao: 'prazo.baixar', dados: { arquivo: p.protocolo.id } })}</li></ul>`
+      ? H`<ul class="prazo-linhas"><li><span class="prazo-nome">${p.protocolo.nome}<small>comprovante de protocolo</small></span>${ui.botao({ rotulo: 'Baixar PDF', tipo: 'texto', pequeno: true, acao: 'prazo.baixar', dados: { arquivo: p.protocolo.id } })}</li></ul>`
       : H`<p class="dx-pq">Sem protocolo: ${p.semProtocolo || '—'}</p>`;
     return ui.cartao({ titulo: 'Prazo cumprido', classe: 'prazo-cumprir', corpo: [ui.nota(`Cumprido em ${fmt.dataHora(p.cumpridoEm)}.`, 'verde'), prova], rodape });
   }
@@ -362,7 +370,7 @@ function cartaoRevisao() {
   const botoes = [];
   if (a.validar) botoes.push(ui.botao({ rotulo: 'Validar peça', tipo: 'primario', pequeno: true, acao: 'prazo.validar' }), ui.botao({ rotulo: 'Pedir ajuste', pequeno: true, acao: 'prazo.ajuste' }));
   if (r.arquivo && DX.pode('prazos', 'editar')) botoes.push(ui.botao({ rotulo: 'Baixar a peça enviada', icone: 'baixar', tipo: 'texto', pequeno: true, acao: 'prazo.peca' }));
-  return ui.cartao({ titulo: 'Revisão da peça pelo supervisor', corpo: [corpo, botoes.length ? H`<div class="prazo-pasta">${ui.fila(botoes)}</div>` : ''], rodape: 'Cada etapa fica no histórico do cliente. O prazo fatal não muda.' });
+  return ui.cartao({ titulo: 'Revisão da peça pelo supervisor', corpo: [corpo, botoes.length ? H`<div class="prazo-botoes">${ui.fila(botoes)}</div>` : ''], rodape: 'Cada etapa fica no histórico do cliente. O prazo fatal não muda.' });
 }
 
 // ---------- ações ----------

@@ -152,6 +152,8 @@ function marcadas(db, chaves) {
   return mapa;
 }
 
+// O título da diligência costuma terminar no nome do cliente, que a agenda já mostra ao lado.
+const semCliente = (titulo, cliente) => (cliente && String(titulo).endsWith(` · ${cliente}`) ? String(titulo).slice(0, -(cliente.length + 3)) : String(titulo || ''));
 const tratamento = (nome) => (/^dra\.?\s/i.test(nome || '') ? 'advogada' : /^dr\.?\s/i.test(nome || '') ? 'advogado' : 'advogado(a)');
 
 // ---------- o painel: listas, indicadores e a agenda montados dos dados ----------
@@ -188,7 +190,7 @@ function montar(ctx, dados, periodo) {
     }),
     ...dados.diligencias.map((g) => ({
       tipo: 'diligencia', id: g.id, casoId: g.casoId, numero: g.numeroCaso, cliente: g.cliente, parceira: g.empresa, empresaId: g.empresaId, etapa: g.etapa,
-      titulo: g.titulo, desde: g.criadoEm, dias: Math.max(0, diasEntre(diaDe(g.criadoEm) || hoje, hoje)), vence: g.vence,
+      titulo: semCliente(g.titulo, g.cliente), desde: g.criadoEm, dias: Math.max(0, diasEntre(diaDe(g.criadoEm) || hoje, hoje)), vence: g.vence,
       itens: { total: g.itens.length, entregues: g.itens.filter((i) => i.arquivo).length }, cobradaEm: cobradas.get(g.casoId) || '',
     })),
   ].sort((a, b) => b.dias - a.dias || a.id - b.id);
@@ -280,7 +282,7 @@ function montar(ctx, dados, periodo) {
   for (const [vence, lista] of repasses) {
     const clientes = new Set(lista.map((f) => f.cliente || `fatura ${f.id}`)).size;
     incluir('repasse', Number(vence.replace(/-/g, '')), vence, {
-      titulo: `Repasse a ${clientes} ${clientes === 1 ? 'cliente' : 'clientes'} de acordo`, cliente: '', origem: 'Financeiro', casoIds: [...new Set(lista.map((f) => f.casoId).filter(Boolean))],
+      titulo: `Repasse de acordo a ${clientes} ${clientes === 1 ? 'cliente' : 'clientes'}`, cliente: '', origem: 'Financeiro', casoIds: [...new Set(lista.map((f) => f.casoId).filter(Boolean))],
       acao: { tipo: 'link', rotulo: 'Conferir lista', href: '#acordos' },
     });
   }

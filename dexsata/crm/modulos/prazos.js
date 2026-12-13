@@ -205,6 +205,14 @@ function aberta(ctx, r, ciencia) {
   };
 }
 
+// Com o filtro por advogado, a fila da IA é a do escolhido, pela regra do domínio (D.ia) para "dele": a conversa que ele
+// assumiu ou a de um caso com prazo dele.
+function conversasDo(ctx, alvo, conversas) {
+  if (!alvo || ctx.proprios('prazos')) return conversas;
+  const casos = new Set(ctx.db.all('SELECT DISTINCT caso_id FROM prazos WHERE advogado_id = ? AND caso_id IS NOT NULL', alvo).map((l) => Number(l.caso_id)));
+  return conversas.filter((k) => String(k.assumida_por_id ?? '') === alvo || casos.has(Number(k.caso_id)));
+}
+
 // ---------- o painel (tudo o que #prazos mostra, numa chamada só) ----------
 async function painel(ctx) {
   const hoje = ctx.hoje(), eu = String(ctx.u.id), q = ctx.q, perfil = ctx.u.perfil, nivel = ctx.nivel('prazos');
@@ -306,7 +314,7 @@ async function painel(ctx) {
   const dias = diasDa(janela, hoje, temItem);
 
   // Alertas do topo.
-  const esperando = D.ia.listar(ctx, { estado: 'aguarda_humano' })
+  const esperando = conversasDo(ctx, alvo, D.ia.listar(ctx, { estado: 'aguarda_humano' }))
     .map((k) => ({ id: k.id, cliente: k.cliente || 'Cliente sem nome', desde: k.aguarda_desde || k.atualizado_em || '' }))
     .sort((a, b) => cmp(a.desde, b.desde) || a.id - b.id);
   const avisos = ctx.db.all("SELECT id, autor_nome, alvo, texto, criado_em FROM avisos WHERE ativo = 1 AND (alvo = 'equipe' OR alvo = ?) ORDER BY id DESC LIMIT 20", eu)
