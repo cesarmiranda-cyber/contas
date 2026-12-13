@@ -347,7 +347,7 @@ function secaoQualificacao() {
   const cv = p.conversa;
   const nc = DX.conexao('whatsapp') ? '' : ui.naoConectado('whatsapp', !cv
     ? 'Para a IA Fernanda qualificar os leads faltam o número de WhatsApp Business do escritório, o provedor da API do WhatsApp e a ligação dele com o CRM. Até lá, registre a qualificação à mão aqui embaixo.'
-    : DX.eu.demo
+    : DX.eu && DX.eu.demo
       ? 'A conversa abaixo é um dado de exemplo: mostra como a qualificação fica quando a IA Fernanda estiver ligada ao WhatsApp do escritório. Sem a integração, nenhuma mensagem sai sozinha.'
       : 'Sem a integração, a IA Fernanda não manda nem recebe mensagens: o que aparece abaixo foi registrado no CRM, e a resposta da equipe precisa ser enviada também pelo WhatsApp do escritório.');
   return { centro: [nc, cartaoConversa({ completa: true }), cartaoDadosQualificacao()].filter(Boolean) };
