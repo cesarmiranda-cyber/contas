@@ -128,9 +128,17 @@ O banco e o Bitrix de exemplo são refeitos quando o dia muda (datas do exemplo 
 ## 3. Cliente do Bitrix24 (`crm/bitrix.js`) — interface de `ctx.bx`
 
 ```js
-const bx = Bitrix.criar(webhook, buscar = fetch);
+const bx = Bitrix.criar(webhook, buscar = fetch, opcoes = {});
+    // webhook: 'https://<portal>/rest/<usuário>/<chave>/'. Vazio ou fora desse formato: o cliente nasce desligado (um aviso no console, sem repetir o endereço)
+    // opcoes, com os padrões: { tempoLimite: 20000 /*ms por pedido REST*/, tempoArquivo: 60000 /*ms do envio e do download de arquivo*/,
+    //   simultaneos: 2 /*pedidos ao mesmo tempo por cliente; o resto espera na fila*/, esperas: [600, 1500, 4000] /*ms entre as novas tentativas*/,
+    //   maxDownload: 50 MB /*bx.baixar acima disso → Erro 413*/, agora: Date.now /*relógio do que fica guardado: dic 10 min, usuários 5 min*/ }
+    // Nova tentativa só sem risco de gravar em dobro: limite de requisições (QUERY_LIMIT_EXCEEDED), HTTP 503 e queda de rede — em método que cria
+    // registro (…add, addsubfolder, uploadfile), queda de rede só se o pedido nem saiu. Tempo esgotado não se repete.
+bx.conectado                              // true quando há webhook válido. Desligado, toda função (menos dx e limparCache) → Erro 503 "Bitrix24 não conectado."
 await bx.chamar(metodo, params)           // devolve d.result; falha → Erro 502 "O Bitrix24 não respondeu…" (detalhe só no log)
-await bx.todos(metodo, params, max=3000)  // todas as páginas (start/next)
+await bx.todos(metodo, params, max=3000, quieto=false)  // todas as páginas (start/next). Passou de max: corta e anota no log ("a lista passou de N itens
+                                          // e foi cortada") — menos com quieto: true, quando o corte é o que se quer (a sonda que só pergunta "existe algum?")
 await bx.dic()                            // { etapas:{[funil]:[{id,nome,tipo}]}, listas:{[CAMPO]:[{id,nome}]}, listasEmpresa:{…} } — guardado 10 min
 bx.dx('NUMERO')                           // 'UF_CRM_DX_NUMERO'
 await bx.campos({ TESE: 'Revisão de veículos', ORCVALOR: 2500, URGENTE: true, ENVEM: iso, ADVOGADO: '905', ITENS: ['a','b'] })
@@ -154,7 +162,7 @@ await bx.contatos(ids) → Map(id → { id, nome, cpf(dígitos), telefone, email
 await bx.contatoPorDoc(doc) → contato | null        // CPF (11 dígitos) ou CNPJ (14), com ou sem pontuação; outro tamanho → null sem pedido
 await bx.criarContato({ nome, cpf, telefone, email, lgpdEm }) → id   // lgpdEm: consentimento, com o acerto de fuso de bx.campos
 await bx.mudarContato(id, { telefone, email, lgpdEm })   // grava só o que vier; telefone e e-mail entram como mais um; lgpdEm '' ou null apaga; 404 se não existe
-await bx.empresas(filtro={}) → [{ id, nome, tipo, codigo, cnpj, pacote, diaVenc, finEmail, finWhats, sitPortal, termosEm, termosVenc }]
+await bx.empresas(filtro={}, { ordem, max = 3000 }) → [{ id, nome, tipo, codigo, cnpj, pacote, diaVenc, finEmail, finWhats, sitPortal, termosEm, termosVenc }]   // ordem padrão { TITLE: 'ASC' }
 await bx.empresa(id) → idem | null                  await bx.criarEmpresa({ nome, cnpj, tipo }) → id       await bx.mudarEmpresa(id, campos)
 // linha do tempo do negócio
 await bx.comentarios(negocioId) → [{ id, quando, autorId, texto }]       await bx.comentar(negocioId, texto) → id
