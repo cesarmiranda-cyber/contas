@@ -1,8 +1,9 @@
 'use strict';
 // Roteiro de navegador do módulo "anuencias": #anuencias (Anuências, documentos e cobranças, página 15 do layout).
-// Modo de exemplo como coordenação administrativa (903) e diretoria (901); o CRM sem dados (Bitrix24 de mentira) como 903;
-// e o financeiro (904), que não entra. Cada pílula, caixa de marcar, botão, link e formulário é exercitado, e o que a tela
-// grava é conferido no Bitrix24 de mentira e no banco do exemplo.
+// Modo de exemplo como coordenação administrativa (903) e diretoria (901); o CRM sem dados (Bitrix24 de mentira) como 903,
+// vazio e depois com um pedido e uma fatura (fora do exemplo os links do WhatsApp e do e-mail levam o destinatário); e o
+// financeiro (904), que não entra. Cada pílula, caixa de marcar, botão, link e formulário é exercitado, e o que a tela
+// grava é conferido no Bitrix24 de mentira e no banco.
 //   node crm/testes/anuencias.navegador.js            ANUENCIAS_IMAGENS=/pasta guarda imagens das telas
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
@@ -15,12 +16,10 @@ const TITULO_AVISO = 'Aviso à parceira: cliente sem anuência', TITULO_DOCS = '
 const c = conferidor();
 
 const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
-// Cada aviso conta uma vez: o mesmo texto de uma ação anterior ainda na tela não vale pela ação seguinte.
-const avisou = (n, trecho) => esperar(n, (t) => {
-  const a = Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).find((x) => !x.dataset.visto && x.textContent.includes(t));
-  if (a) a.dataset.visto = '1';
-  return !!a;
-}, trecho);
+const avisou = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => a.textContent.includes(t)), trecho);
+// A casca só renova o tempo de um aviso igual que ainda está na tela: antes de cada ação, os avisos da anterior saem.
+const limparAvisos = (n) => n.pagina.evaluate(() => document.querySelectorAll('#dx-avisos .dx-aviso').forEach((a) => a.remove()));
+const clicar = async (n, seletor) => { await limparAvisos(n); await n.pagina.click(seletor); };
 const comTexto = (n, seletor, trecho) => esperar(n, ([s, t]) => { const e = document.querySelector(s); return !!e && e.innerText.includes(t); }, [seletor, trecho]);
 const semModal = (n) => esperar(n, () => !document.querySelector('.dx-modal'));
 const texto = (n, seletor) => n.pagina.locator(seletor).first().innerText().catch(() => '');
@@ -38,10 +37,10 @@ const linha = (n, trecho) => n.pagina.locator(AGENDA, { hasText: trecho }).first
 // O modal de cima é o único fundo sem "inert" (a casca trava os de baixo).
 const MODAL = '.dx-modal-fundo:not([inert]) .dx-modal';
 const comModal = (n, titulo) => comTexto(n, `${MODAL} .dx-modal-cab h2`, titulo);
-const enviarModal = (n) => n.pagina.click(`${MODAL} button[type=submit]`);
+const enviarModal = (n) => clicar(n, `${MODAL} button[type=submit]`);
 const cancelarModal = (n) => n.pagina.click(`${MODAL} [data-dx-nao]`);
 const fecharModal = (n) => n.pagina.click(`${MODAL} .dx-modal-x`);
-const confirmar = async (n) => { await n.pagina.waitForSelector(`${MODAL} [data-dx-sim]`, { timeout: 10000 }); await n.pagina.click(`${MODAL} [data-dx-sim]`); };
+const confirmar = async (n) => { await n.pagina.waitForSelector(`${MODAL} [data-dx-sim]`, { timeout: 10000 }); await clicar(n, `${MODAL} [data-dx-sim]`); };
 
 // O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
 function comExemplo(opcoes) {
@@ -59,7 +58,7 @@ async function noWhatsApp(n, seletor) {
   return url;
 }
 async function copiou(n, campo) {
-  await n.pagina.click(`${MODAL} [data-a="anuencias.copiar"]`);
+  await clicar(n, `${MODAL} [data-a="anuencias.copiar"]`);
   const ok = await avisou(n, 'Texto copiado.');
   const area = await n.pagina.evaluate(() => navigator.clipboard.readText()).catch(() => '');
   const valor = await n.pagina.locator(`#${campo}`).inputValue();
@@ -125,7 +124,7 @@ async function coordenacao() {
 
     // ----- marcar e desmarcar uma providência -----
     const caixaJoao = `${AGENDA} input[data-chave="${itemJoao.chave}"]`;
-    await p.click(caixaJoao);
+    await clicar(n, caixaJoao);
     c.ok(await avisou(n, 'Providência marcada como feita.'), 'marcar avisa');
     await n.pronto();
     const marca = m.db.get('SELECT * FROM providencias WHERE chave = ?', itemJoao.chave);
@@ -215,7 +214,7 @@ async function coordenacao() {
     await p.click(`${MODAL} [data-a="anuencias.email"]`);
     c.ok(String(await p.evaluate(() => window.__mailto)).startsWith('mailto:?subject=Fatura'), 'e-mail do financeiro monta assunto e texto (exemplo: sem destinatário)');
     c.igual(await p.locator(`${MODAL} .dx-nota a`).getAttribute('href'), '#faturas', 'suspender aponta para Faturas e cobrança');
-    await p.click(`${MODAL} [data-a="anuencias.marcarNota"]`);
+    await clicar(n, `${MODAL} [data-a="anuencias.marcarNota"]`);
     c.ok(await avisou(n, 'Providência marcada como feita.'), '"Marquei como cobrada" marca a providência');
     await n.pronto();
     c.igual((m.db.get('SELECT nota FROM providencias WHERE chave = ?', fat.chave) || {}).nota, 'Cobrança enviada à parceira por fora do CRM.', 'a marca guarda que a cobrança foi por fora do CRM');
@@ -227,7 +226,7 @@ async function coordenacao() {
     c.ok((await p.locator('#anuencias-termos-texto').inputValue()).includes(aceitar.empresa.nome), 'o texto do pedido traz a parceira');
     c.ok(await copiou(n, 'anuencias-termos-texto'), '"Copiar texto" do pedido de aceite');
     c.ok((await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`)).startsWith('https://wa.me/?text='), 'WhatsApp do pedido de aceite');
-    await p.click(`${MODAL} [data-a="anuencias.marcarNota"]`);
+    await clicar(n, `${MODAL} [data-a="anuencias.marcarNota"]`);
     c.ok(await avisou(n, 'Providência marcada como feita.'), '"Marquei como pedido" marca a providência');
     await n.pronto();
     c.ok(!!m.db.get('SELECT 1 AS ok FROM providencias WHERE chave = ?', aceitar.chave), 'o pedido de aceite fica marcado');
@@ -450,7 +449,7 @@ async function realComDados() {
     c.ok(new URL(await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`)).pathname === '/5511988887777', 'real: o WhatsApp do financeiro da parceira vai no link');
     await p.click(`${MODAL} [data-a="anuencias.email"]`);
     c.ok(String(await p.evaluate(() => window.__mailto)).startsWith('mailto:financeiro@zeta.exemplo?subject=Fatura%20em%20aberto'), 'real: o e-mail do financeiro da parceira vai no link');
-    await p.click(`${MODAL} [data-a="anuencias.marcarNota"]`);
+    await clicar(n, `${MODAL} [data-a="anuencias.marcarNota"]`);
     c.ok(await avisou(n, 'Providência marcada como feita.'), 'real: "Marquei como cobrada"');
     await n.pronto();
     c.ok((await linha(n, 'Zeta Revisional').innerText()).includes('Feita por Patrícia Rocha'), 'real: a cobrança fica marcada como feita');

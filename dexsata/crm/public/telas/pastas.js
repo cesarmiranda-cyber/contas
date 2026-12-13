@@ -89,8 +89,8 @@ function filtrosDaLista(l) {
   const f = l.filtros || {}, o = l.opcoes || {};
   const filtrado = !!(f.busca || f.etapa || f.tese || f.advogado || f.parceira);
   const sel = (rotulo, nome, opcoes, valor, vazio) => ui.campo({ rotulo, nome, tipo: 'selecao', opcoes, valor, vazio, atributos: { 'data-a': 'pastas.filtro' } });
-  return H`<form data-f="pastas.filtrar" class="pastas-filtros" role="search" novalidate>
-    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: f.busca, max: 80, dica: 'Nome, CPF completo ou número do caso ou do processo' })}
+  return H`<form data-f="pastas.filtrar" class="pastas-filtros" role="search">
+    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: f.busca, min: 2, max: 80, dica: 'Nome, CPF completo ou número do caso ou do processo' })}
     ${sel('Etapa', 'etapa', o.etapas || [], f.etapa, 'Todas')}
     ${sel('Tese', 'tese', o.teses || [], f.tese, 'Todas')}
     ${o.advogados ? sel('Advogado', 'advogado', o.advogados.map((a) => ({ valor: a.id, rotulo: a.nome })), f.advogado, 'Todos') : ''}
@@ -155,7 +155,12 @@ DX.tela('pastas', {
   },
 });
 
-const filtrar = (v) => DX.ir(DX.rota('pastas', { busca: v.busca, etapa: v.etapa, tese: v.tese, advogado: v.advogado, parceira: v.parceira }));
+function filtrar(v) {
+  const busca = String(v.busca || '').trim();
+  // a troca de um filtro não passa pela conferência do formulário: a busca curta demais o servidor recusaria
+  if (busca.length === 1) { DX.aviso('Buscar: escreva pelo menos 2 caracteres.', true); return; }
+  DX.ir(DX.rota('pastas', { busca, etapa: v.etapa, tese: v.tese, advogado: v.advogado, parceira: v.parceira }));
+}
 DX.form('pastas.filtrar', (c) => filtrar(c));
 DX.acao('pastas.filtro', (dados, el) => filtrar(DX.valores(el.form)));
 DX.acao('pastas.abrir', ({ id }) => DX.ir(DX.rota('pasta', id)));

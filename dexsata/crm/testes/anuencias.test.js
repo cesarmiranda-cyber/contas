@@ -231,6 +231,16 @@ test('documentos com a parceira: pedidos devolvidos ou à espera dos documentos 
   assert.deepEqual(p.agenda.contagem, { hoje: 1, amanha: 2, depois: 0, feitas: 0 });
 });
 
+test('pedido sem nome de cliente no cadastro aparece na agenda e na lista pelo número do pedido', async (t) => {
+  const a = await cena(t);
+  const semNome = pedido(a, { etapa: 'Aprovado · enviar documentos', cliente: '', numero: 'SOL-2026-0976', entrouHa: 30 });
+  const p = await painel(a);
+  const i = p.agenda.itens.find((x) => x.tipo === 'documentos' && x.acao && x.acao.id === semNome);
+  assert.ok(i, JSON.stringify(p.agenda.itens));
+  assert.equal(i.cliente, 'SOL-2026-0976');
+  assert.equal(p.documentos.find((g) => g.id === semNome).numero, 'SOL-2026-0976');
+});
+
 test('follow-ups atrasados do comercial, com a ação de cobrar; o de hoje que ainda não chegou e o feito ficam de fora', async (t) => {
   const a = await cena(t);
   const atrasado = followup(a);
@@ -545,4 +555,16 @@ test('no modo de exemplo a coordenadora administrativa vê os números dos dados
   assert.ok(r.corpo.agenda.itens.length > 0);
   assert.ok(r.corpo.agenda.itens.some((i) => i.feito), 'a extensão deixa uma providência marcada');
   assert.ok(r.corpo.cobrancas.length > 0 && r.corpo.chamados.length > 0 && r.corpo.documentos.length > 0);
+});
+
+test('o que vai ao navegador não leva link do Drive, endereço do Bitrix24 nem o webhook', async (t) => {
+  const a = await calado(() => cena(t, { demo: { criar: (o) => require('../demo').criar({ ...o, extensoes: ['anuencias'] }) } }));
+  const como = { usuario: DIRETOR, demo: true, persona: COORD_ADM };
+  const p = (await a.get('/api/anuencias/painel?periodo=mes', como)).corpo;
+  const pendente = p.anuencias.find((x) => !x.nao), ch = p.chamados[0];
+  for (const caminho of ['/api/anuencias/painel?periodo=mes', `/api/anuencias/mensagem?id=${pendente.id}`, `/api/anuencias/chamado?id=${ch.id}`]) {
+    const r = await a.get(caminho, como);
+    assert.equal(r.status, 200, caminho);
+    assert.doesNotMatch(JSON.stringify(r.corpo), /drive\.google|docs\.google|googleapis|bitrix24\.(com|net|ru|br)|\/rest\/\d+\/|webhook/i, caminho);
+  }
 });
