@@ -81,7 +81,7 @@ function telaPermissoes(d) {
   const t = d.termos, a = d.auditoria;
   const resumoTermos = !t.ok ? 'O Bitrix24 não respondeu: a situação dos termos não pôde ser lida agora.'
     : !t.total ? 'Nenhuma empresa parceira no Bitrix24 ainda.'
-      : DX.juntar([fmt.plural(t.total, 'parceira'), `${t.emDia} em dia`, t.vencendo ? `${t.vencendo} vencendo em 30 dias` : '', t.vencido ? fmt.plural(t.vencido, 'vencido') : '', t.nunca ? `${t.nunca} sem aceite` : ''], ' · ');
+      : DX.juntar([fmt.plural(t.total, 'parceira'), `${t.emDia} em dia`, t.vencendo ? `${t.vencendo} vencendo` : '', t.vencido ? fmt.plural(t.vencido, 'vencido') : '', t.nunca ? `${t.nunca} sem aceite` : ''], ' · ');
   const resumoAuditoria = a.total ? `${fmt.plural(a.total, 'ação registrada', 'ações registradas')} · a última ${fmt.ha(a.ultima)}` : 'Nenhuma ação registrada ainda.';
   return [
     H`<div class="perfis-legenda">${d.niveis.map((n) => H`<span>${nivel(n.id)}${n.explicacao}</span>`)}</div>`,
@@ -90,18 +90,19 @@ function telaPermissoes(d) {
       colunas: [{ rotulo: 'Módulo', chave: 'nome', forte: true }, ...d.perfis.map((p, i) => ({ rotulo: H`<span title="${p.nome}">${COLUNA[p.id] || p.nome}</span>`, alinhar: 'centro', celula: (m) => nivel(m.niveis[i]) }))],
       linhas: d.modulos, altura: false,
     }) }),
+    // O link fica no alto do cartão: o rodapé leva só a situação, numa linha, e os dois rodapés ficam alinhados em toda largura.
     ui.grade([
       ui.cartao({
-        titulo: 'Termos de conformidade',
+        titulo: 'Termos de conformidade', acoes: link('Ver termos', 'termos'),
         corpo: H`<p class="perfis-texto">Aceite das parceiras no primeiro acesso e a cada indicação: anuência do cliente, proibição de prometer resultado e de obter vantagem sobre honorários.</p>
           <p class="perfis-texto dx-mt">Registro com usuário, data, hora e IP. Termo vencido bloqueia novas indicações.</p>`,
-        rodape: ui.fila([H`<span>${resumoTermos}</span>`, link('Ver termos', 'termos')], { separar: true }),
+        rodape: H`<span>${resumoTermos}</span>`,
       }),
       ui.cartao({
-        titulo: 'Auditoria',
+        titulo: 'Auditoria', acoes: link('Ver auditoria', 'auditoria'),
         corpo: H`<p class="perfis-texto">Toda ação de pessoas e IAs fica no log: quem, quando, o que mudou. Nenhum registro pode ser apagado.</p>
           <p class="perfis-texto dx-mt">Assistentes e estagiários atuam com aprovação do advogado.</p>`,
-        rodape: ui.fila([H`<span>${resumoAuditoria}</span>`, link('Ver auditoria', 'auditoria')], { separar: true }),
+        rodape: H`<span>${resumoAuditoria}</span>`,
       }),
     ], { colunas: 2 }),
   ];

@@ -69,6 +69,19 @@ function comExemplo(opcoes) {
     .then((n) => Object.assign(n, { exemplo: guardado }));
 }
 
+// Clica cada link da tela, um por um, e volta: devolve quantos são e os que não levaram ao endereço que mostram.
+async function cadaLink(n) {
+  const LINKS = 'main#tela a[href]', erradas = [];
+  const total = await quantos(n, LINKS);
+  for (let k = 0; k < total; k++) {
+    const alvo = n.pagina.locator(LINKS).nth(k), destino = await alvo.getAttribute('href'), rotulo = (await alvo.innerText()).split('\n')[0];
+    await alvo.click();
+    if (!(await noEndereco(n, destino))) erradas.push(`${rotulo} → ${destino}`);
+    await n.ir('#executiva');
+  }
+  return { total, erradas };
+}
+
 // A ordem da tabela pelas pílulas: confere o critério sem copiar a conta da tela.
 function emOrdem(nomes, porNome, chave) {
   const l = nomes.map((x) => porNome.get(x));
@@ -267,6 +280,9 @@ async function diretoria() {
     await p.locator(ALERTAS).nth(mora).click();
     c.ok(await noEndereco(n, '#faturas'), '#executiva: o alerta de mora abre #faturas');
     await n.ir('#executiva');
+    // e todos os outros, um por um (cartões-link, alertas e os "Abrir …" de cada bloco)
+    const todos = await cadaLink(n);
+    c.ok(todos.total === links.length && !todos.erradas.length, `#executiva: cada link da tela (${todos.total}) abre a tela que promete ${todos.erradas.join(' | ')}`);
     c.igual(await texto(n, 'main#tela h1'), tituloAtual, '#executiva: de volta à tela');
     await imagem(n, 'executiva-901-1500.png');
 
@@ -375,6 +391,8 @@ async function vazio() {
     c.igual(await href(n, '#executiva-faturamento .dx-vazio a'), '#faturas', 'vazio: o gráfico vazio leva a Faturas e cobrança');
     c.igual(await href(n, '#executiva-provisao .dx-vazio a'), '#dre', 'vazio: a provisão vazia leva a Receitas e despesas');
     c.igual(await href(n, '#executiva-produtividade .dx-vazio a'), '#publicacoes', 'vazio: a produtividade vazia leva a Publicações e distribuição');
+    const todos = await cadaLink(n);
+    c.ok(todos.total >= 10 && !todos.erradas.length, `vazio: cada link da tela vazia (${todos.total}) abre a tela que promete ${todos.erradas.join(' | ')}`);
     const tudo = await texto(n, 'main#tela');
     c.ok(!lixo.test(tudo), 'vazio: nenhum NaN, undefined ou null na tela');
     const rel = await n.baixar(() => p.click('[data-a="executiva.exportar"]'));

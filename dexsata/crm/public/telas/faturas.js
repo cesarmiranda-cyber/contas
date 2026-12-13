@@ -27,6 +27,8 @@ DX.css(`
 .faturas-sep p { margin: 0 0 8px; }
 .faturas-sep .dx-lista { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(21, 94, 239, .18); }
 .faturas-det { display: grid; gap: 14px; }
+.faturas-det .dx-fatos b .dx-chip { display: inline-flex; }
+.faturas-gerar .faturas-total { margin: 0; color: #475467; font-size: 13px; }
 .faturas-pix { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: #475467; }
 .faturas-msg textarea { min-height: 260px; font-size: 13.5px; }
 .faturas-contato { display: flex; flex-wrap: wrap; gap: 4px 18px; }
@@ -62,7 +64,7 @@ function subDaFatura(f) {
   if (!f.empresaId && f.cliente) partes.push(f.cliente);
   return DX.juntar(partes, ' · ');
 }
-const quandoFoi = (iso) => (!iso ? '' : iso.slice(0, 10) === DX.hoje() ? `hoje ${fmt.hora(iso)}` : fmt.dataHora(iso));
+const quandoFoi = (iso) => (!iso ? '' : fmt.relativo(iso) === 'Hoje' ? `hoje ${fmt.hora(iso)}` : fmt.dataHora(iso));
 function situacaoChip(f) {
   if (f.situacao === 'vencida') return ui.chip('Vencida', 'vermelho');
   if (f.situacao === 'vence_em_breve') return ui.chip(f.vencimento === painel.hoje ? 'Vence hoje' : 'Vence em breve', 'laranja');
@@ -128,7 +130,7 @@ function barra(d) {
     ${filtro('Mês (competência)', 'mes', d.opcoes.meses.map((m) => ({ valor: m, rotulo: fmt.mes(m) })), f.mes, 'Todos os meses')}
   </div>`;
   const acoes = [
-    d.pode.editar ? ui.botao({ rotulo: d.desatualizadas ? `Atualizar situação (${d.desatualizadas})` : 'Atualizar situação', icone: 'atualizar', pequeno: true, acao: 'faturas.sincronizar',
+    d.pode.editar ? ui.botao({ rotulo: d.desatualizadas ? `Atualizar situação das faturas (${d.desatualizadas})` : 'Atualizar situação das faturas', icone: 'atualizar', pequeno: true, acao: 'faturas.sincronizar',
       titulo: 'Põe cada fatura em aberto na etapa que a data pede (A vencer, Vence em breve, Vencida)' }) : '',
     ui.botao({ rotulo: 'Exportar', icone: 'planilha', pequeno: true, acao: 'faturas.exportar', desabilitado: !d.faturas.length, titulo: 'Baixar as faturas desta lista (CSV para o Excel)' }),
   ].filter(Boolean);
@@ -266,14 +268,16 @@ function reguaDaFatura(f) {
   }), { modo: 'regua' });
 }
 function cobrancaDaFatura(f) {
+  const aberta = f.grupo === 'vencidas' || f.grupo === 'a_vencer';
   if (f.boleto || f.pix) {
     return H`<div class="dx-pilha">
-      <h3>Cobrança no Asaas</h3>
-      ${ui.fila([f.boleto ? ui.botao({ rotulo: 'Abrir boleto', icone: 'externo', pequeno: true, href: f.boleto }) : '', f.pix ? ui.botao({ rotulo: 'Copiar PIX', icone: 'copiar', pequeno: true, acao: 'faturas.pix', dados: { id: f.id } }) : ''])}
+      <h3>Boleto e PIX da fatura</h3>
+      ${ui.fila([f.boleto ? H`<a class="dx-bt pq" href="${f.boleto}" target="_blank" rel="noopener noreferrer">${ui.icone('externo')}<span>Abrir boleto</span></a>` : '', f.pix ? ui.botao({ rotulo: 'Copiar PIX', icone: 'copiar', pequeno: true, acao: 'faturas.pix', dados: { id: f.id } }) : ''])}
       ${f.pix ? H`<p class="faturas-pix">${f.pix}</p>` : ''}
+      ${aberta && !DX.conexao('asaas') ? H`<p class="dx-mt dx-pq">O Asaas não está conectado: o CRM não fica sabendo do pagamento nem atualiza o boleto vencido. Confira no extrato do banco e registre o recebimento aqui.</p>` : ''}
     </div>`;
   }
-  if (f.grupo === 'pagas' || f.grupo === 'canceladas') return '';
+  if (!aberta) return '';
   return ui.naoConectado('asaas', 'Esta fatura não tem boleto nem PIX: está registrada no CRM e aparece no Portal da parceira sem boleto. Combine o pagamento por transferência ou PIX do escritório e registre o recebimento aqui.');
 }
 function detalhe(f, pode) {
@@ -282,9 +286,11 @@ function detalhe(f, pode) {
     ? { rotulo: 'Atraso e encargos', valor: encargosTexto(f), sub: f.encargos ? `total hoje ${fmt.dinheiro(f.encargos.total)}` : 'percentuais a definir em Parâmetros' }
     : null;
   const pago = f.pagoEm ? { rotulo: 'Recebido', valor: fmt.dinheiro(f.valorPago || f.valor), sub: `em ${fmt.data(f.pagoEm)}${f.multa ? ` · multa e juros ${fmt.dinheiro(f.multa)}` : ''}` } : null;
+  // No modo de exemplo o telefone é fictício (pode ser de alguém de verdade): fica só o número, sem o link do WhatsApp.
+  const fone = f.contato && f.contato.whats ? fmt.telefone(f.contato.whats.replace(/^55/, '')) : '';
   const contato = f.contato ? H`<div class="dx-pilha"><h3>Financeiro ${f.contato.para === 'parceira' ? 'da empresa' : 'do cliente'}</h3><div class="faturas-contato">
       <span>${f.contato.email ? H`<a href="${`mailto:${f.contato.email}`}">${f.contato.email}</a>` : H`<span class="dx-mt">sem e-mail no cadastro</span>`}</span>
-      <span>${f.contato.whats ? fmt.telefone(f.contato.whats.replace(/^55/, '')) : H`<span class="dx-mt">sem WhatsApp no cadastro</span>`}</span>
+      <span>${!fone ? H`<span class="dx-mt">sem WhatsApp no cadastro</span>` : DX.eu.demo ? fone : H`<a href="${`https://wa.me/${f.contato.whats}`}" target="_blank" rel="noopener noreferrer">WhatsApp ${fone}</a>`}</span>
     </div></div>` : '';
   const botoes = pode && aberta ? [
     f.regua && f.regua.devido ? ui.botao({ rotulo: `Enviar lembrete ${f.regua.devido}`, icone: 'enviar', acao: 'faturas.lembrete', dados: { id: f.id } }) : '',
@@ -419,11 +425,13 @@ function telaDaGeracao(p) {
     valor: i.situacao === 'ja_gerada' ? `fatura nº ${i.faturaId}` : i.valor ? fmt.dinheiro(i.valor) : '',
   })), { linhas: true })}</div>` : '';
   const venceu = fora.some((i) => i.situacao === 'venceu') ? ui.nota('Para a parceira cujo vencimento já passou, gere a fatura do mês seguinte ou lance uma "Nova fatura" do tipo Pacote mensal com outro vencimento.', 'cinza') : '';
+  const total = gerar.reduce((t, i) => t + i.valor, 0);
   const corpo = gerar.length
     ? H`<form data-f="faturas.gerar.enviar" class="dx-pilha">
         ${ui.campo({ tipo: 'oculto', nome: 'competencia', valor: p.competencia })}
         ${ui.campo({ rotulo: `Parceiras com o pacote de ${fmt.mes(p.competencia)} a faturar`, nome: 'empresas', tipo: 'varios', opcoes, valor: gerar.map((i) => String(i.empresaId)), obrigatorio: true, colunas: 1 })}
-        <div class="dx-modal-pe">${ui.botao({ rotulo: 'Gerar as faturas marcadas', tipo: 'primario', enviar: true })}</div>
+        <p class="faturas-total">Com todas marcadas: ${fmt.plural(gerar.length, 'fatura')} · ${fmt.dinheiro(total)}. Desmarque a parceira que não deve ser faturada agora.</p>
+        <div class="dx-modal-pe">${ui.botao({ rotulo: 'Cancelar', acao: 'faturas.gerar.fechar' })}${ui.botao({ rotulo: 'Gerar as faturas marcadas', tipo: 'primario', enviar: true })}</div>
       </form>`
     : ui.vazio(`Nenhuma parceira com o pacote de ${fmt.mes(p.competencia)} a faturar.`, { titulo: 'Nada a gerar', icone: 'cartao' });
   return H`<div class="dx-pilha faturas-gerar" id="faturas-gerar">
@@ -440,6 +448,7 @@ async function abrirGeracao(competencia) {
 }
 DX.acao('faturas.gerar', ({ competencia }) => abrirGeracao(competencia));
 DX.acao('faturas.gerar.mes', ({ id }) => abrirGeracao(id));
+DX.acao('faturas.gerar.fechar', () => DX.fecharModal());
 DX.form('faturas.gerar.enviar', async (c) => {
   const r = await DX.api('/api/faturas/gerar', { competencia: c.competencia, empresas: [].concat(c.empresas || []) });
   DX.fecharModal();

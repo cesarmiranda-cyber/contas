@@ -18,7 +18,7 @@ DX.css(`
 .executiva-alertas { display: grid; gap: 10px; }
 /* como na página 21: o tom fica na moldura e no título do alerta; a explicação é texto comum */
 .executiva-alertas .dx-ficha.tom .dx-ficha-n { color: var(--tt); }
-.executiva-alertas .dx-ficha.tom p { color: #344054; }
+.executiva-alertas .dx-ficha.tom p { color: var(--tx); }
 /* o pé fica dentro do corpo, depois da tabela: no rodapé do cartão ele subiria por cima da última linha */
 .executiva-pe { display: flex; align-items: flex-start; gap: 10px 20px; margin: 0 -20px; padding: 12px 20px 0; border-top: 1px solid var(--ln2); color: var(--mt); font-size: 12.5px; }
 .executiva-pe > p { flex: 1 1 0; min-width: 0; margin: 0; }

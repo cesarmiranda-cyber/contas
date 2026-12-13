@@ -9,7 +9,7 @@
 //   Recebido ............... do faturado no mês, o que já foi pago (o valor pago; na parcela de acordo, os honorários); % sobre o faturado.
 //   Inadimplência .......... faturas de pacote, orçamento e outras receitas vencidas hoje (D.faturas.situacao) e quantas parceiras devem. Parcela de acordo vencida é conta de terceiros: fica em #acordos.
 //   Resultado do mês ....... faturado − despesas com competência no mês (pagas ou a pagar; canceladas não); margem = resultado ÷ faturado.
-//   Faturamento por linha .. regime de caixa: o recebido em cada um dos 6 meses, pela data do pagamento, por tipo de fatura (sem tipo = outras receitas).
+//   Faturamento por linha .. regime de caixa: o recebido em cada um dos 6 meses, pela data do pagamento (sem ela, a do recebimento), por tipo de fatura (sem tipo = outras receitas).
 //   Provisão 30 dias ....... entradas: receita das faturas em aberto que vencem de hoje a hoje + 30 (as já vencidas ficam na inadimplência);
 //                            saídas: despesas em aberto com pagamento previsto até hoje + 30 (data agendada ou vencimento; as atrasadas entram); saldo = entradas − saídas.
 //   Empresas parceiras ..... casos do funil Indicações de cada parceira, no mês em que foram recebidos (data de envio; sem ela, a de criação — rascunho,
@@ -155,7 +155,8 @@ function calcular({ hoje, mes, aviso, empresas, casos, leads, faturas, despesas,
     if (comp === mes) { faturado += r; if (p) p.faturado += r; }
     if (comp === mesAnterior) faturadoAntes += r;
     if (sit === 'paga' || sit === 'aguardando_repasse') {
-      const i = meses.indexOf(f.pagoEm.slice(0, 7));
+      // parcela de acordo lançada à mão no Bitrix24 pode ter só a data do recebimento
+      const i = meses.indexOf((f.pagoEm || f.recebidoEm).slice(0, 7));
       if (i >= 0) linhas[LINHA_DO_TIPO[f.tipo] || 'outras'][i] += entrou(f);
       if (comp === mes) { recebido += entrou(f); if (p) p.recebido += entrou(f); }
       continue;

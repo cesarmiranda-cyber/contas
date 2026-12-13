@@ -20,6 +20,10 @@ DX.css(`
 .dre-acoes { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
 .dre-desc small { display: block; color: var(--mt); font-size: 12px; font-weight: 400; }
 .dre-lista dl { margin: 0; }
+.dre-lista dd { white-space: normal; }
+.dre-lista dd > span { white-space: nowrap; }
+.dre-notas-pos .dx-g-rn { fill: var(--vd); font-weight: 600; }
+.dre-notas-neg .dx-g-rn { fill: var(--vm); font-weight: 600; }
 .dre-nota-pe { margin: 0; color: var(--mt); font-size: 12.5px; }
 .dre-escolha { display: grid; gap: 10px; }
 .dre-rec-ja { margin: 0; padding-left: 18px; color: var(--mt); font-size: 13px; }
@@ -53,7 +57,12 @@ const umaCasa = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maxim
 const duasCasas = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct1 = (v) => (v === null || v === undefined ? null : `${umaCasa.format(v)}%`);
 const negativo = (v) => (v ? -Math.abs(v) : 0);
-const comSinal = (v) => (v > 0 ? `+${fmt.compacto(v)}` : v < 0 ? `−${fmt.compacto(-v)}` : '0');
+// Nota de cada mês no gráfico (o resultado): curta, para caber sob a coluna mesmo na área estreita — "+22 mil", "−R$ 39".
+const comSinal = (v) => {
+  const a = Math.abs(v), sinal = v > 0 ? '+' : '−';
+  if (a < 0.5) return '0';
+  return sinal + (a >= 999500 ? fmt.compacto(a) : a >= 999.5 ? `${Math.round(a / 1000)} mil` : `R$ ${Math.round(a)}`);
+};
 const noCampo = (v) => (Number.isFinite(v) ? duasCasas.format(v) : '');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 // "[ALÍQUOTA]" e "[validar]" vêm do servidor dentro do texto: aqui só ganham destaque.
@@ -88,7 +97,7 @@ function cabecalho(d) {
   return ui.cabecalho({
     sobre: 'Financeiro e diretoria · visão completa',
     titulo: 'Receitas e despesas · resultado da empresa',
-    sub: `Regime de caixa ${d.rotulo}${d.emCurso ? ` (em curso, até ${fmt.data(d.hoje)})` : ''} · todas as entradas, repasses, impostos e gastos em um só lugar${DX.eu && DX.eu.demo ? ' (valores de exemplo)' : ''}`,
+    sub: `Regime de caixa · ${d.rotulo}${d.emCurso ? ` (em curso, até ${fmt.data(d.hoje)})` : ''} · todas as entradas, repasses, impostos e gastos em um só lugar${DX.eu && DX.eu.demo ? ' (valores de exemplo)' : ''}`,
     acoes: ui.fila([
       ui.botao({ rotulo: 'Exportar DRE (Excel / PDF)', acao: 'dre.exportar', icone: 'baixar' }),
       ui.botao({ rotulo: '+ Lançar despesa ou receita', tipo: 'primario', acao: 'dre.lancar' }),
@@ -154,10 +163,12 @@ function cartaoDre(d) {
 
 // ---------- coluna lateral ----------
 function cartaoMeses(d) {
-  const m = d.meses, algum = m.some((x) => x.entradas || x.saidas);
+  const m = d.meses, mexeu = (x) => !!(x.entradas || x.saidas), algum = m.some(mexeu);
+  const resultados = m.filter(mexeu).map((x) => x.resultado);
+  const tomDasNotas = resultados.every((v) => v >= 0) ? 'dre-notas-pos' : resultados.every((v) => v < 0) ? 'dre-notas-neg' : '';
   const corpo = algum
-    ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => comSinal(x.resultado)),
-      series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })
+    ? H`<div class="${tomDasNotas}">${ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? comSinal(x.resultado) : '')),
+      series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })}</div>`
     : ui.vazio('Nenhuma entrada nem saída paga nestes seis meses. O gráfico aparece com as primeiras faturas recebidas e despesas pagas.', { icone: 'grafico' });
   return ui.cartao({ titulo: 'Entradas × saídas · 6 meses', acoes: H`<span class="dx-mt dx-pq">em R$</span>`, corpo,
     rodape: algum ? H`<p class="dre-nota-pe">Embaixo de cada mês, o resultado (entradas − saídas).</p>` : null });
@@ -178,13 +189,13 @@ function cartaoTrafego(d) {
   if (!t.investido && !t.leads && !t.contratos) {
     return ui.cartao({ titulo, corpo: H`${ui.vazio(`Nenhum gasto com tráfego pago e nenhum lead de tráfego ${doPeriodo(d)}.`, { icone: 'grafico' })}<p class="dre-nota-pe">${provimento}</p>` });
   }
-  const custo = (v, sufixo) => (v === null ? '—' : `${fmt.dinheiro(v)} ${sufixo}`);
+  const custo = (n, v, sufixo) => H`<span>${fmt.numero(n)} · ${v === null ? '—' : fmt.dinheiro(v)}</span> <span>${sufixo}</span>`;
   return ui.cartao({
     titulo,
     corpo: H`<div class="dre-lista">${ui.lista([
       { rotulo: `Investido ${doPeriodo(d)}`, valor: fmt.dinheiro(t.investido), forte: true },
-      { rotulo: 'Leads recebidos', valor: `${fmt.numero(t.leads)} · ${custo(t.porLead, 'por lead')}` },
-      { rotulo: 'Contratos assinados', valor: `${fmt.numero(t.contratos)} · ${custo(t.porContrato, 'por contrato')}` },
+      { rotulo: 'Leads recebidos', valor: custo(t.leads, t.porLead, 'por lead') },
+      { rotulo: 'Contratos assinados', valor: custo(t.contratos, t.porContrato, 'por contrato') },
     ])}</div>`,
     rodape: H`<p class="dre-nota-pe">${provimento}</p>${t.campanhas.length ? ui.botao({ rotulo: 'Ver por campanha', acao: 'dre.campanhas', pequeno: true, tipo: 'texto', icone: 'seta' }) : ''}`,
   });
@@ -213,7 +224,7 @@ function cartaoComparativo(d) {
   if (!c.some((x) => x.receita || x.resultado)) return ui.cartao({ titulo: 'Comparativo', corpo: ui.vazio('Sem entradas nem saídas pagas neste período e nos dois anteriores.', { icone: 'grafico' }) });
   return ui.cartao({ titulo: 'Comparativo', corpo: H`<div class="dre-lista">${ui.lista(c.map((x) => ({
     rotulo: x.rotulo, forte: x.atual,
-    valor: `${fmt.dinheiro(x.receita)} · ${x.resultado < 0 ? 'prejuízo' : 'lucro'} ${fmt.dinheiro(Math.abs(x.resultado))}`,
+    valor: H`<span>${fmt.dinheiro(x.receita)}</span> <span>· ${x.resultado < 0 ? 'prejuízo' : 'lucro'} ${fmt.dinheiro(Math.abs(x.resultado))}</span>`,
   })))}</div>` });
 }
 

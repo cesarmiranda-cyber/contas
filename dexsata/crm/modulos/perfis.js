@@ -158,10 +158,10 @@ function parametros(ctx) {
     const valor = D.param(ctx, chave);
     if (def.tipo === 'sim_nao') {
       const a = AUTOMACOES[chave] || { titulo: def.rotulo, acoes: [] };
-      const ultima = a.acoes.length ? ctx.db.get(`SELECT quando FROM auditoria WHERE quem_id = '0' AND acao IN (${a.acoes.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`, ...a.acoes) : null;
+      const ultima = a.acoes.length ? ctx.db.get(`SELECT MAX(quando) AS quando FROM auditoria WHERE quem_id = '0' AND acao IN (${a.acoes.map(() => '?').join(', ')})`, ...a.acoes) : null;
       automacoes.push({
         chave, titulo: a.titulo, bitrix: a.bitrix || '', crm: a.crm || '', aviso: a.aviso || '', descrita: Object.hasOwn(AUTOMACOES, chave),
-        ligada: valor === true, ultimaGravacao: ultima ? ultima.quando : '',
+        ligada: valor === true, ultimaGravacao: (ultima && ultima.quando) || '',
       });
       continue;
     }
@@ -198,9 +198,13 @@ function detalheDe(texto) {
   const v = objeto(d.vendoComo) ? d.vendoComo : null;
   return {
     pares: Object.entries(d).filter(([k]) => k !== 'vendoComo').slice(0, 30).map(([k, x]) => ({ chave: k.slice(0, 60), valor: curto(x, 600) })),
-    vendoComo: v ? [v.nome, R.PERFIS[v.perfil]].filter((x) => typeof x === 'string' && x).join(' · ').slice(0, 160) : '',
+    // a persona "Diretoria" tem o mesmo nome do perfil: sai uma vez só
+    vendoComo: v ? [...new Set([v.nome, R.PERFIS[v.perfil]].filter((x) => typeof x === 'string' && x))].join(' · ').slice(0, 160) : '',
   };
 }
+// Pelo instante e não só pela ordem de gravação: registro que chega com hora anterior (importado, relógio acertado) entra no
+// lugar dele na lista.
+const MAIS_RECENTE = 'quando DESC, id DESC';
 // Os dias do filtro são de Brasília (UTC−3, sem horário de verão); `quando` está gravado em UTC.
 function filtrosDaAuditoria(q) {
   const de = dataDe(q.get('de'), 'De'), ate = dataDe(q.get('ate'), 'Até');
@@ -221,7 +225,7 @@ function auditoria(ctx) {
   if (!/^[1-9]\d{0,5}$/.test(p)) throw new Erro(400, 'Página: valor inválido.');
   const total = ctx.db.get(`SELECT COUNT(*) AS n FROM auditoria${onde}`, ...valores).n;
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA)), pagina = Math.min(Number(p), paginas);
-  const linhas = ctx.db.all(`SELECT id, quando, quem_id, quem_nome, acao, alvo, detalhe FROM auditoria${onde} ORDER BY id DESC LIMIT ? OFFSET ?`, ...valores, POR_PAGINA, (pagina - 1) * POR_PAGINA);
+  const linhas = ctx.db.all(`SELECT id, quando, quem_id, quem_nome, acao, alvo, detalhe FROM auditoria${onde} ORDER BY ${MAIS_RECENTE} LIMIT ? OFFSET ?`, ...valores, POR_PAGINA, (pagina - 1) * POR_PAGINA);
   return {
     filtros: { ...filtros, pagina }, total, paginas, porPagina: POR_PAGINA, geral: ctx.db.get('SELECT COUNT(*) AS n FROM auditoria').n,
     pessoas: ctx.db.all('SELECT quem_id AS id, quem_nome AS nome FROM auditoria WHERE id IN (SELECT MAX(id) FROM auditoria GROUP BY quem_id) ORDER BY quem_nome COLLATE NOCASE, quem_id'),
@@ -283,7 +287,7 @@ const INTEGRACOES = [
   { id: 'whatsapp', nome: 'WhatsApp e IAs (Caroline e Fernanda)', falta: 'Um número de WhatsApp Business na API oficial e o serviço das IAs ligado a este CRM.',
     aMao: 'As mensagens saem pelo WhatsApp do escritório. Em "IA Caroline", o CRM mostra o texto pronto para copiar e registra o que foi enviado e o que o cliente respondeu.' },
   { id: 'asaas', nome: 'Asaas (boletos e cobrança)', falta: 'A chave da conta do escritório no Asaas.',
-    aMao: 'Os boletos são emitidos no Asaas. Em "Faturas", registram-se a fatura, o pagamento e o comprovante.' },
+    aMao: 'Os boletos são emitidos no próprio Asaas. Em "Faturas e cobrança", registram-se a fatura e o pagamento recebido.' },
   { id: 'diarios', nome: 'Diários de justiça (captura de publicações)', falta: 'A assinatura de um serviço de leitura dos diários, com os nomes e as OABs a monitorar.',
     aMao: 'As publicações são cadastradas à mão em "Publicações", de onde viram prazo.' },
   { id: 'agenda', nome: 'Agenda do Google / Outlook', falta: 'A autorização de cada pessoa para o CRM escrever na agenda dela.',
@@ -309,10 +313,10 @@ module.exports = (app) => {
     if (aba === 'permissoes') {
       // Os dois cartões da página 25 ganham um resumo de verdade; sem o Bitrix24, o mapa (que é do servidor) aparece igual.
       const lidos = await doBitrix(() => termos(ctx));
-      const ultima = ctx.db.get('SELECT quando FROM auditoria ORDER BY id DESC LIMIT 1');
+      const ultima = ctx.db.get('SELECT MAX(quando) AS quando FROM auditoria');
       return {
         aba, ...mapa(), termos: lidos.ok ? { ok: true, ...lidos.dados.resumo } : { ok: false, erro: lidos.erro },
-        auditoria: { total: ctx.db.get('SELECT COUNT(*) AS n FROM auditoria').n, ultima: ultima ? ultima.quando : '' },
+        auditoria: { total: ctx.db.get('SELECT COUNT(*) AS n FROM auditoria').n, ultima: (ultima && ultima.quando) || '' },
       };
     }
     if (aba === 'colaboradores') return { aba, ...(await colaboradores(ctx)) };
@@ -400,7 +404,7 @@ module.exports = (app) => {
     const { onde, valores } = filtrosDaAuditoria(ctx.q);
     const total = ctx.db.get(`SELECT COUNT(*) AS n FROM auditoria${onde}`, ...valores).n;
     if (total > MAX_EXPORTAR) throw new Erro(400, `O filtro tem ${total} registros e a planilha leva até ${MAX_EXPORTAR}. Reduza o período.`);
-    const linhas = ctx.db.all(`SELECT quando, quem_nome, quem_id, acao, alvo, detalhe FROM auditoria${onde} ORDER BY id DESC`, ...valores);
+    const linhas = ctx.db.all(`SELECT quando, quem_nome, quem_id, acao, alvo, detalhe FROM auditoria${onde} ORDER BY ${MAIS_RECENTE}`, ...valores);
     return { arquivo: {
       nome: `auditoria-${ctx.hoje()}.csv`, tipo: 'text/csv; charset=utf-8',
       bytes: csv([['Quando (Brasília)', 'Quem', 'Id de quem', 'Ação', 'Alvo', 'Detalhe'], ...linhas.map((l) => [horaDeBrasilia(l.quando), l.quem_nome, l.quem_id, l.acao, l.alvo, l.detalhe])]),

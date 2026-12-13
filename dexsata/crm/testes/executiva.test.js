@@ -96,6 +96,9 @@ test('o módulo tem uma rota só: GET /api/executiva/painel, da diretoria — na
   assert.deepEqual(rotas.map((r) => [r.metodo, r.caminho, r.regra]), [['GET', C, { perfis: ['diretor'] }]]);
   const antes = foto(a);
   assert.equal((await a.post(C, { mes: '2026-12' })).status, 404);
+  // sem rota POST, nem com nem sem o X-DX um POST chega a algum manipulador
+  assert.equal((await a.post(C, { mes: '2026-12' }, { semXDX: true })).status, 404);
+  assert.equal((await a.post('/api/executiva/exportar', {}, { semXDX: true })).status, 404);
   assert.equal(foto(a), antes);
 });
 
@@ -205,16 +208,18 @@ test('faturamento por linha: regime de caixa, pelo mês do pagamento, em cada um
   fatura(a, { tipo: 'Orçamento', valor: 2500, competencia: '2026-09', vence: '2026-09-20', pagoEm: '2026-09-15' });
   fatura(a, { tipo: '', valor: 300, competencia: '2026-10', vence: '2026-10-10', pagoEm: '2026-10-10', empresa: null });   // sem tipo: outras receitas
   fatura(a, { tipo: ACORDO, valor: 10000, honorarios: 3000, competencia: '2026-11', vence: '2026-11-20', pagoEm: '2026-11-20', etapa: 'Recebida · aguardando repasse' });
+  // parcela lançada à mão no Bitrix24, só com a data do recebimento: vale o mês dela
+  a.f.novo('Faturas', 'Recebida · aguardando repasse', { TITLE: 'Parcela à mão', OPPORTUNITY: 2000, CURRENCY_ID: 'BRL', FATTIPO: ACORDO, HONOR: 600, COMPET: '2026-10', VENCE: '2026-10-05', RECEBEM: '2026-10-06' });
   fatura(a, { valor: 7000, competencia: '2026-06', vence: '2026-06-10', pagoEm: '2026-06-10' });                    // antes da janela de 6 meses
   fatura(a, { valor: 4000, vence: '2026-12-28' });                                                                  // em aberto não é caixa
   const p = await painel(a);
   assert.deepEqual(p.faturamento.linhas.map((l) => [l.id, l.nome, l.valores]), [
-    ['pacote', 'Pacote mensal', [0, 0, 0, 0, 0, 14160]], ['honorarios', 'Honorários trabalhistas', [0, 0, 0, 0, 3000, 0]],
+    ['pacote', 'Pacote mensal', [0, 0, 0, 0, 0, 14160]], ['honorarios', 'Honorários trabalhistas', [0, 0, 0, 600, 3000, 0]],
     ['orcamento', 'Orçamentos e defesas', [0, 0, 2500, 0, 0, 0]], ['outras', 'Outras receitas', [0, 0, 0, 300, 0, 0]],
   ]);
-  assert.deepEqual(p.faturamento.totais, [0, 0, 2500, 300, 3000, 14160]);
+  assert.deepEqual(p.faturamento.totais, [0, 0, 2500, 900, 3000, 14160]);
   // com outro período a janela anda junto
-  assert.deepEqual((await painel(a, '?mes=2026-11')).faturamento.totais, [7000, 0, 0, 2500, 300, 3000]);
+  assert.deepEqual((await painel(a, '?mes=2026-11')).faturamento.totais, [7000, 0, 0, 2500, 900, 3000]);
 });
 
 test('provisão de 30 dias: o que vence de hoje a hoje + 30, despesas atrasadas incluídas, por grupo da página', async (t) => {

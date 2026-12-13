@@ -155,7 +155,9 @@ async function colaboradores(n) {
   let linha = m.db.get("SELECT nome, perfil, ativo FROM colaboradores WHERE bitrix_id = '921'");
   c.igual(linha, { nome: 'Marina Duarte', perfil: 'advogado', ativo: 1 }, '#perfis/colaboradores: a linha gravada no banco do exemplo, com o nome do Bitrix24');
   let a = ultimaAuditoria(m);
-  c.ok(a.acao === 'perfis.conceder' && a.alvo === 'colaborador:921' && a.quem_id === '901' && a.detalhe.para === 'advogado', '#perfis/colaboradores: "perfis.conceder" na auditoria, em nome da diretoria');
+  // Na auditoria fica a pessoa de verdade da sessão (aqui, a identidade de desenvolvimento), com a persona em "vendoComo".
+  c.ok(a.acao === 'perfis.conceder' && a.alvo === 'colaborador:921' && a.quem_id === '1' && a.detalhe.vendoComo && a.detalhe.vendoComo.persona === '901' && a.detalhe.para === 'advogado',
+    `#perfis/colaboradores: "perfis.conceder" na auditoria, em nome de quem está na sessão, vendo como a Diretoria (veio ${JSON.stringify(a)})`);
   com = await linhas(n, 'Quem tem acesso');
   c.ok(com.some((l) => l.celulas[0].startsWith('Marina Duarte') && l.celulas[1] === 'Advogado(a)'), '#perfis/colaboradores: Marina passa a "Quem tem acesso", como Advogado(a)');
   c.igual((await kpis(n))['Sem perfil'], '1', '#perfis/colaboradores: "Sem perfil" cai para 1');
@@ -348,8 +350,8 @@ async function auditoria(n) {
   c.igual(l.length, 50, '#perfis/auditoria: 50 registros por página');
   let pe = await texto(n, 'main#tela .dx-cartao-pe');
   c.ok(pe.includes(`1 a 50 de ${total.toLocaleString('pt-BR')} registros · página 1 de ${paginas}`), `#perfis/auditoria: rodapé com a contagem (veio ${pe})`);
-  c.ok(l[0].celulas[1].startsWith('Diretoria') && l[0].celulas[2].startsWith('Parâmetros · definir'), '#perfis/auditoria: o mais recente primeiro (o que a diretoria acabou de fazer)');
-  c.ok(l[0].celulas[1].includes('vendo como Diretoria'), '#perfis/auditoria: o registro feito no exemplo diz como quem a diretoria estava vendo');
+  c.ok(l[0].celulas[1].startsWith('Desenvolvimento') && l[0].celulas[2].startsWith('Parâmetros · definir'), `#perfis/auditoria: o mais recente primeiro (o que a sessão acabou de fazer; veio ${l[0].celulas.join(' | ')})`);
+  c.ok(/vendo como Diretoria$/.test(l[0].celulas[1]), `#perfis/auditoria: o registro feito no exemplo diz como quem a pessoa estava vendo, sem repetir o nome do perfil (veio ${l[0].celulas[1]})`);
   await imagem(n, 'perfis-auditoria-1500.png');
 
   // detalhe do registro
@@ -522,7 +524,9 @@ async function diretoria() {
     await estrutura(n);
     await consultas(n);
     await conexoes(n);
-    const problemas = await n.problemas([/GET \/api\/perfis\/painel\?aba=auditoria&de=2026-02-31/]);
+    // As recusas provocadas acima: 400 (último diretor bloqueado e rebaixado, vencimento antes do aceite, data impossível no
+    // filtro, CNPJ com dígito errado), 404 (CEP que não existe) e 502 (BrasilAPI fora do ar). O navegador registra cada uma.
+    const problemas = await n.problemas([/the server responded with a status of (400|404|502)\b/]);
     c.ok(!problemas.length, `exemplo: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }

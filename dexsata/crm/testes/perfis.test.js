@@ -452,6 +452,17 @@ test('auditoria: do mais novo para o mais antigo, com filtro de período (dia de
   assert.deepEqual([alem.filtros.pagina, alem.linhas.length], [3, 20], 'página além do fim vira a última');
 });
 
+test('auditoria: a ordem é pelo instante — registro gravado depois, com hora anterior, entra no lugar dele (lista, planilha e "a última")', async (t) => {
+  const a = await cena(t);
+  registro(a, { quando: '2026-12-12T10:00:00.000Z', acao: 'prazos.criar' });
+  registro(a, { quando: '2026-12-12T12:00:00.000Z', acao: 'prazos.cumprir' });
+  registro(a, { quando: '2026-12-12T11:00:00.000Z', acao: 'prazos.ciencia' });
+  assert.deepEqual((await painel(a, 'auditoria')).linhas.map((l) => l.acao), ['prazos.cumprir', 'prazos.ciencia', 'prazos.criar']);
+  assert.equal((await painel(a, 'permissoes')).auditoria.ultima, '2026-12-12T12:00:00.000Z');
+  const planilha = (await a.get('/api/perfis/auditoria-exportar')).bytes.toString('utf8').slice(1).split('\r\n');
+  assert.deepEqual(planilha.slice(1, 4).map((l) => l.split(';')[3]), ['"prazos.cumprir"', '"prazos.ciencia"', '"prazos.criar"']);
+});
+
 test('auditoria: filtro inválido é 400; a leitura não grava nada (nem um registro de quem consultou)', async (t) => {
   const a = await cena(t);
   registro(a);
@@ -473,7 +484,11 @@ test('auditoria: o detalhe vai em pares de texto, com "vendo como" à parte; o q
   registro(a, { detalhe: 'texto solto da v0.1.0' });
   registro(a, { detalhe: JSON.stringify({ longo: 'x'.repeat(5000) }) });
   registro(a, { detalhe: '[1,2]', acao: 'acao sem ponto' });
-  const d = await painel(a, 'auditoria'), [lista, longo, solto, completo] = d.linhas;
+  registro(a, { detalhe: JSON.stringify({ chave: 'multa_pct', vendoComo: { persona: '901', nome: 'Diretoria', perfil: 'diretor' } }) });
+  registro(a, { detalhe: JSON.stringify({ vendoComo: { perfil: 'advogado' } }) });
+  const d = await painel(a, 'auditoria'), [comoPerfil, diretoria, lista, longo, solto, completo] = d.linhas;
+  assert.deepEqual([diretoria.vendoComo, diretoria.pares], ['Diretoria', [{ chave: 'chave', valor: 'multa_pct' }]], 'persona com o nome do perfil sai uma vez só');
+  assert.deepEqual([comoPerfil.vendoComo, comoPerfil.pares], ['Advogado(a)', []], '"ver como" sem persona: só o perfil');
   assert.deepEqual(completo.pares, [{ chave: 'nome', valor: 'Ana <b>Prado</b>' }, { chave: 'de', valor: '—' }, { chave: 'para', valor: 'advogado' }, { chave: 'auto', valor: 'sim' }, { chave: 'lista', valor: '[1,2]' }]);
   assert.equal(completo.vendoComo, 'Dra. Beatriz Lopes · Advogado(a)');
   assert.deepEqual(solto.pares, [{ chave: 'detalhe', valor: 'texto solto da v0.1.0' }]);
@@ -670,15 +685,18 @@ test('conexoes: o Bitrix24 é sondado de verdade; as demais dizem o que falta e 
 });
 
 // ---------- desempenho ----------
-test('abrir cada aba custa um número fixo de chamadas ao Bitrix24: dobrar pessoas, parceiras e registros não aumenta nenhuma', async (t) => {
+test('abrir cada aba custa um número fixo de chamadas ao Bitrix24: dobrar negócios, pessoas, parceiras e registros não aumenta nenhuma', async (t) => {
   const a = await cena(t);
   const custo = async (aba) => { a.f.bx.limparCache(); const antes = a.f.chamadas.length; await painel(a, aba); return a.f.chamadas.length - antes; };
   const abas = ['permissoes', 'colaboradores', 'termos', 'parametros', 'auditoria', 'estrutura', 'consultas', 'conexoes'];
+  const negocios = (n) => { for (let i = 0; i < n; i++) a.f.novo('Indicações', 'Aguardando distribuição', { TITLE: `Caso ${i}`, COMPANY_ID: a.empresas['Revisa Mais Consultoria'] }); };
+  negocios(10);
   for (let i = 0; i < 6; i++) parceira(a, `Parceira ${i}`, '2026-06-01', '2027-06-01');
   for (let i = 0; i < 20; i++) registro(a);
   const antes = {};
   for (const aba of abas) antes[aba] = await custo(aba);
   // o dobro de tudo (ainda numa página só do Bitrix24: paginação é outro assunto)
+  negocios(10);
   for (let i = 0; i < 8; i++) parceira(a, `Outra parceira ${i}`, '2026-06-01', '2027-06-01');
   for (let i = 0; i < 11; i++) { a.f.usuario({ id: String(700 + i), nome: `Pessoa ${i}` }); a.db.ins('colaboradores', { bitrix_id: String(700 + i), nome: `Pessoa ${i}`, perfil: 'advogado', ativo: 1, criado_em: AGORA, criado_por: 'teste' }); }
   for (let i = 0; i < 20; i++) registro(a);
