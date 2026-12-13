@@ -28,6 +28,7 @@ const TIPOS_ANEXO = {
   pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', doc: 'application/msword', xls: 'application/vnd.ms-excel',
   csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', zip: 'application/zip',
+  ics: 'text/calendar; charset=utf-8',        // agenda (.ics): com esse tipo o celular e o Outlook abrem direto no calendário
 };
 const T = {
   generico: 'Não foi possível concluir. Tente de novo.',
@@ -429,9 +430,11 @@ function criarApp(opcoes = {}) {
     await bx.dic();
     return true;
   }, 60000);
+  // Só pergunta se existe algum: um negócio de cada funil, só com o ID (o cliente junta CATEGORY_ID e STAGE_ID), em vez de
+  // uma página de negócios completos.
   const sondaVazio = sonda('Bitrix24 sem resposta (contagem de casos)', async () => {
     if (!bx || typeof bx.negocios !== 'function') return false;
-    for (const funil of ['Indicações', 'Trabalhista']) if ((await bx.negocios(funil, {}, { max: 1, quieto: true })).length) return false;
+    for (const funil of ['Indicações', 'Trabalhista']) if ((await bx.negocios(funil, {}, { max: 1, quieto: true, select: ['ID'] })).length) return false;
     return true;
   }, 300000);
 

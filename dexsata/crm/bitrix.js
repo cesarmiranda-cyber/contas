@@ -357,10 +357,21 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
 
   // ---------- negócios ----------
-  async function negocios(funil, filtro = {}, { ordem, max = 3000, quieto = false } = {}) {
-    const cat = categoria(funil), seguro = filtroSeguro(filtro, 'negocios', 'negocio');
+  // select: só para consulta barata (a sonda "existe algum?", uma contagem): os campos brutos pedidos, mais ID, CATEGORY_ID e
+  // STAGE_ID, que vêm sempre (é pelo CATEGORY_ID que o funil é conferido). Sem select vem tudo ('*' e 'UF_*'). Negócio com
+  // select parcial não passa pelos mapeadores do domínio (D.caso, D.fatura…): os campos que faltam sairiam vazios, sem erro.
+  const SEMPRE = ['ID', 'CATEGORY_ID', 'STAGE_ID'], CAMPO_BRUTO = /^(\*|UF_\*|[A-Z][A-Z0-9_]*)$/;
+  function selecao(select) {
+    if (select === undefined) return ['*', 'UF_*'];
+    if (!Array.isArray(select) || select.some((c) => typeof c !== 'string' || !CAMPO_BRUTO.test(c))) {
+      throw new Error(`negocios: select é uma lista de campos brutos do Bitrix24 (ID, TITLE, UF_CRM_DX_…); veio ${mostra(select)}.`);
+    }
+    return [...new Set([...SEMPRE, ...select])];
+  }
+  async function negocios(funil, filtro = {}, { ordem, max = 3000, quieto = false, select } = {}) {
+    const cat = categoria(funil), seguro = filtroSeguro(filtro, 'negocios', 'negocio'), sel = selecao(select);
     if (!seguro) return [];
-    const l = await todos('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: ['*', 'UF_*'], order: ordem || { ID: 'DESC' } }, max, quieto === true);
+    const l = await todos('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: sel, order: ordem || { ID: 'DESC' } }, max, quieto === true);
     return l.filter((d) => Number(d.CATEGORY_ID) === cat);
   }
   // Sem `funil`, vale qualquer um dos 7 funis do projeto — nunca um negócio de fora deles.
@@ -429,23 +440,47 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     for (const c of paginas.flat()) if (pedidos.has(Number(c.ID))) mapa.set(c.ID, contatoDe(c));
     return mapa;
   }
-  // Sem CPF completo não se procura nada: filtro vazio no Bitrix24 devolveria um contato qualquer.
-  async function contatoPorDoc(cpf) {
-    const d = digitos(cpf);
-    if (d.length !== 11) return null;
-    const comPontos = `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+  // Pelo documento do cliente: CPF (11 dígitos) ou CNPJ (14, o do cliente pessoa jurídica), que ficam no mesmo campo do contato.
+  // Procura as duas grafias que o campo pode ter (só dígitos, ou com a pontuação de quem digitou no Bitrix24) e confere os
+  // dígitos no que voltou. Sem documento completo não se procura nada: filtro vazio no Bitrix24 devolveria um contato qualquer.
+  async function contatoPorDoc(doc) {
+    const d = digitos(doc);
+    const comPontos = d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`
+      : d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : '';
+    if (!comPontos) return null;
     const l = await todos('crm.contact.list', { filter: { [CPF]: [d, comPontos] }, select: SEL_CONTATO, order: { ID: 'ASC' } }, 50);
     const c = l.find((x) => digitos(x[CPF]) === d);
     return c ? contatoDe(c) : null;
   }
-  async function criarContato({ nome, cpf, telefone, email } = {}) {
+  // Telefone e e-mail no formato que o Bitrix24 grava; num contato que já existe, o item entra como mais um (os que estão lá
+  // ficam). Vazio não grava nada. O consentimento (LGPD) passa por campos(), com o acerto de fuso de lá: instante com fuso, ou
+  // 'AAAA-MM-DDTHH:MM' de Brasília; valor que não é data e hora é erro de quem chamou.
+  async function dadosDoContato({ telefone, email, lgpdEm }) {
+    const fields = {};
+    if (digitos(telefone)) fields.PHONE = [{ VALUE: digitos(telefone), VALUE_TYPE: 'MOBILE' }];
+    if (String(email ?? '').trim()) fields.EMAIL = [{ VALUE: String(email).trim(), VALUE_TYPE: 'WORK' }];
+    if (lgpdEm !== undefined) Object.assign(fields, await campos({ LGPDEM: lgpdEm }, 'contato'));
+    return fields;
+  }
+  async function criarContato({ nome, cpf, telefone, email, lgpdEm } = {}) {
     const partes = String(nome ?? '').trim().split(/\s+/).filter(Boolean);
     if (!partes.length) throw new Erro(400, 'Informe o nome do cliente.');
     const fields = { NAME: partes[0], LAST_NAME: partes.slice(1).join(' '), OPENED: 'Y' };
     if (digitos(cpf)) fields[CPF] = digitos(cpf);
-    if (digitos(telefone)) fields.PHONE = [{ VALUE: digitos(telefone), VALUE_TYPE: 'MOBILE' }];
-    if (String(email ?? '').trim()) fields.EMAIL = [{ VALUE: String(email).trim(), VALUE_TYPE: 'WORK' }];
+    // Contato novo: consentimento vazio é só "ainda não deu".
+    Object.assign(fields, await dadosDoContato({ telefone, email, lgpdEm: lgpdEm === null || lgpdEm === '' ? undefined : lgpdEm }));
     return Number((await pedir('crm.contact.add', { fields })).result);
+  }
+  // Grava só o que vier, de { telefone, email, lgpdEm } (lgpdEm '' ou null apaga o consentimento). Sem nada a gravar, não pede
+  // nada ao Bitrix24. Contato que não existe (ou id que não presta) é 404; chave fora dessas três é erro de quem chamou.
+  const MUDAVEIS_DO_CONTATO = ['telefone', 'email', 'lgpdEm'];
+  async function mudarContato(id, c) {
+    const n = exigeId(id);
+    if (!objeto(c)) throw new Error('mudarContato: os campos são um objeto { telefone, email, lgpdEm }.');
+    const estranho = Object.keys(c).find((k) => !MUDAVEIS_DO_CONTATO.includes(k));
+    if (estranho !== undefined) throw new Error(`mudarContato: campo desconhecido "${String(estranho).slice(0, 40)}" (aceitos: ${MUDAVEIS_DO_CONTATO.join(', ')}).`);
+    const fields = await dadosDoContato(c);
+    if (Object.keys(fields).length) await noRegistro('crm.contact.update', { id: n, fields });
   }
 
   const empresaDe = (m, d) => ({
@@ -645,7 +680,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     conectado: !!ligacao, dx, limparCache,
     chamar, todos, dic, campos, etapa, nomeEtapa, lista, nomeLista,
     negocios, negocio, criarNegocio, mudarNegocio, moverNegocio, apagarNegocio,
-    usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, empresas, empresa, criarEmpresa, mudarEmpresa,
+    usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, empresas, empresa, criarEmpresa, mudarEmpresa,
     comentarios, comentar,
     filhos, subpasta, enviar, baixar, dentroDe, apagarArquivo, pasta,
     criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa,

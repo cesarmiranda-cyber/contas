@@ -939,12 +939,12 @@ test('transição: dado inválido é 400 e nada é gravado', async (t) => {
 test('transição: o texto digitado sai sem marcas de direção, e só com caracteres invisíveis é texto vazio (o leitor do domínio)', async (t) => {
   const c = await cena(t);
   const id = c.novoCaso({ etapa: 'Com o advogado · conferência', advogado: BEATRIZ });
-  const INVISIVEIS = '​⁦⁩‮‬ㅤ⠀­';
+  const INVISIVEIS = '\u200B\u2066\u2069\u202E\u202C\u3164\u2800\u00AD';
   assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: INVISIVEIS.repeat(3) }), 'Motivo: preencha.');
   assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: ` ${INVISIVEIS}\n\t ` }), 'Motivo: preencha.');
-  assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: '‮ab‬​'.repeat(4) }), 'Motivo: escreva pelo menos 10 caracteres.', 'o mínimo conta só o que se lê');
+  assert.equal(await c.recusa(400, BEATRIZ, 'transicao', id, 'reprovar', { motivo: '\u202Eab\u202C\u200B'.repeat(4) }), 'Motivo: escreva pelo menos 10 caracteres.', 'o mínimo conta só o que se lê');
   // a marca que inverte a direção do texto (U+202E e companhia) sai antes de gravar: no Bitrix24, no histórico e para a parceira
-  const r = await c.transita(BEATRIZ, id, 'reprovar', { motivo: 'Documentos ‮ilegíveis‬ e contrato ⁦sem⁩ assinatura.' }, 'Reprovada');
+  const r = await c.transita(BEATRIZ, id, 'reprovar', { motivo: 'Documentos \u202Eilegíveis\u202C e contrato \u2066sem\u2069 assinatura.' }, 'Reprovada');
   const limpo = 'Documentos ilegíveis e contrato sem assinatura.';
   assert.equal(r.campos[dx('MOTENC')], limpo);
   assert.equal(r.auditada.detalhe.motivo, limpo);

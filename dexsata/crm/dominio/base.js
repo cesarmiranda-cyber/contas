@@ -153,7 +153,8 @@ function reais(v, nome, opcional = false) {
 
 // ---------- pacote de arquivos (ZIP) ----------
 // zip(arquivos, quando) → Buffer: ZIP sem compressão (PDF já vem comprimido), com os nomes em UTF-8 (bit 11) e sem pastas.
-// arquivos: [{ nome, bytes (Buffer) }]. O nome passa pela limpeza de nomeArquivo (e perde as marcas de direção); o repetido,
+// arquivos: [{ nome, bytes (Buffer) }]. O nome passa pela mesma limpeza de nomeArquivo (sem barras, dois-pontos e caracteres de
+// controle: nada sai da pasta ao descompactar) e perde as marcas de direção; vazio, "." ou ".." vira "arquivo"; o repetido,
 // sem diferenciar maiúsculas, vira "nome (2).ext". A data e a hora de cada arquivo são as de Brasília no instante `quando`
 // (o ISO de ctx.agora()). Lista ou instante inválido é engano de quem programa (Error simples).
 const RELOGIO_BR = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });

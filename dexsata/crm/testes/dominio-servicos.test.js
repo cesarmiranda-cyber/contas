@@ -1156,7 +1156,7 @@ test('historico.doCaso com o negócio já lido (o d de D.casoPorId): não relê 
 test('historico.registrar: texto só com caracteres invisíveis é texto vazio, e nada sem algo para ler sai para a parceira', async (t) => {
   const c = await cena(t);
   const caso = c.novoCaso();
-  const INVISIVEIS = '​⁦⁩‮ㅤ⠀­ᅟ';
+  const INVISIVEIS = '\u200B\u2066\u2069\u202E\u3164\u2800\u00AD\u115F';
   for (const paraParceira of [false, true]) {
     await c.recusa(() => S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: INVISIVEIS, texto: 'Mensagem com conteúdo.', paraParceira }), 400, 'Título: preencha.');
     await c.recusa(() => S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: ` ${INVISIVEIS}\n `, paraParceira }), 400, 'Título: preencha.');
@@ -1168,7 +1168,7 @@ test('historico.registrar: texto só com caracteres invisíveis é texto vazio, 
   assert.equal(c.eventos(caso).at(-1).titulo, 'Documentos recebidos');
   assert.ok(!c.eventos(caso).at(-1).texto, 'o texto invisível não é gravado');
   // as marcas que mudam a direção do texto saem do que se grava e do que a parceira lê
-  await S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: 'Recado ‮invertido‬', texto: 'Pagamento ⁦confirmado⁩ hoje.', paraParceira: true });
+  await S.historico.registrar(c.coord, { casoId: caso, tipo: 'parceira', titulo: 'Recado \u202Einvertido\u202C', texto: 'Pagamento \u2066confirmado\u2069 hoje.', paraParceira: true });
   assert.equal(c.comentariosDe(caso).at(-1), `${B.MARCA_DEXSATA} Pagamento confirmado hoje.`);
   parte(c.eventos(caso).at(-1), { titulo: 'Recado invertido', texto: 'Pagamento confirmado hoje.' });
   assert.deepEqual((await c.observacoes(caso)).at(-1), { de: 'dexsata', texto: 'Pagamento confirmado hoje.' });

@@ -1354,6 +1354,28 @@ test('anexo: { arquivo: { nome, tipo, bytes } } sai como download, com nome sane
   assert.match((await baixar('emoji')).nome, /^prazo 🙂 . solto\.pdf$/u);
 });
 
+test('anexo: a agenda (.ics) sai como text/calendar, pelo tipo pedido ou pela extensão — é o que o celular e o Outlook abrem direto', async (t) => {
+  const ICS = Buffer.from('BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//DEXSATA//CRM//PT-BR\r\nEND:VCALENDAR\r\n', 'utf8');
+  const ARQUIVOS = {
+    pedido: { nome: 'agenda-dexsata-2026-12-12.ics', tipo: 'text/calendar; charset=utf-8', bytes: ICS },      // como a rota de prazos pede
+    semCharset: { nome: 'agenda', tipo: 'TEXT/CALENDAR', bytes: ICS },
+    extensao: { nome: 'Agenda da semana.ICS', bytes: ICS },
+    disfarce: { nome: 'agenda.ics', tipo: 'text/html', bytes: Buffer.from('<script>alert(1)</script>') },
+  };
+  const a = await subir(t, { modulosExtras: { anexo: (app) => {
+    app.get('/api/anexo/agenda', { livre: true }, (ctx) => ({ arquivo: ARQUIVOS[ctx.q.get('qual')] }));
+  } } });
+  for (const qual of Object.keys(ARQUIVOS)) {
+    const r = await a.get(`/api/anexo/agenda?qual=${qual}`, { usuario: 905 });
+    assert.equal(r.status, 200, qual);
+    conferirSeguranca(r, `agenda ${qual}`);
+    assert.equal(r.cabecalhos['content-type'], 'text/calendar; charset=utf-8', `${qual}: tipo de calendário`);
+    assert.match(r.cabecalhos['content-disposition'], /^attachment; /, `${qual}: sempre como download`);
+    assert.ok(r.bytes.equals(ARQUIVOS[qual].bytes), `${qual}: os bytes chegam iguais`);
+  }
+  assert.match((await a.get('/api/anexo/agenda?qual=pedido', { usuario: 905 })).cabecalhos['content-disposition'], /filename="agenda-dexsata-2026-12-12\.ics"/);
+});
+
 // ---------- estáticos ----------
 
 const MARCA_DE_FORA = 'CONTEUDO-DE-FORA-DA-PASTA-PUBLICA';
@@ -2177,7 +2199,8 @@ test('/api/eu: vazio — nenhum negócio em Indicações nem em Trabalhista; con
   const a = await subir(t, { bitrix: bx, relogio });
   const vazio = async (o) => { const r = await a.get('/api/eu', o); assert.equal(r.status, 200); return r.corpo.vazio; };
   assert.equal(await vazio(), true);
-  assert.deepEqual(consultasDeCasos(bx), [['negocios', 'Indicações', {}, { max: 1, quieto: true }], ['negocios', 'Trabalhista', {}, { max: 1, quieto: true }]], 'pergunta barata: um negócio de cada funil');
+  assert.deepEqual(consultasDeCasos(bx), [['negocios', 'Indicações', {}, { max: 1, quieto: true, select: ['ID'] }], ['negocios', 'Trabalhista', {}, { max: 1, quieto: true, select: ['ID'] }]],
+    'pergunta barata: um negócio de cada funil, só com o ID');
   assert.equal(await vazio({ usuario: 905 }), true);
   // Chegou o primeiro caso: por até 5 minutos a conta guardada ainda vale.
   bx.casos['Indicações'] = [{ id: 1 }];

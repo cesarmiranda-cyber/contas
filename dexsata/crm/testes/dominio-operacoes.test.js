@@ -1910,7 +1910,7 @@ test('avisos: entrada inválida é 400 e não grava nada; o texto passa pelo lei
   for (const alvo of [undefined, null, '', 'todos', 'Equipe', 'abc', -1, 0, 905.5, [BEATRIZ], { id: BEATRIZ }, 999999, 950]) {
     assert.equal(await c.recusa(400, DIRETOR, 'avisos.criar', { ...bom, alvo }), PARA, JSON.stringify(alvo));
   }
-  for (const [texto, erro] of [[undefined, 'Aviso: preencha.'], ['', 'Aviso: preencha.'], ['   \n ', 'Aviso: preencha.'], ['​⁦⁩‮ㅤ⠀', 'Aviso: preencha.'],
+  for (const [texto, erro] of [[undefined, 'Aviso: preencha.'], ['', 'Aviso: preencha.'], ['   \n ', 'Aviso: preencha.'], ['\u200B\u2066\u2069\u202E\u3164\u2800', 'Aviso: preencha.'],
     ['x'.repeat(501), 'Aviso: no máximo 500 caracteres.'], [7, 'Aviso: texto inválido.'], [['aviso'], 'Aviso: texto inválido.']]) {
     assert.equal(await c.recusa(400, DIRETOR, 'avisos.criar', { ...bom, texto }), erro, JSON.stringify(texto));
   }
@@ -1921,7 +1921,7 @@ test('avisos: entrada inválida é 400 e não grava nada; o texto passa pelo lei
 
   // no limite, passa; marca de direção e caractere de controle saem do texto
   assert.ok(await c.ok(DIRETOR, 'avisos.criar', { alvo: BEATRIZ, texto: 'x'.repeat(500) }));
-  const id = await c.ok(DIRETOR, 'avisos.criar', { alvo: 'equipe', texto: 'Prazo ‮urgente‬ no ⁦TJRS⁩\u0007.' });
+  const id = await c.ok(DIRETOR, 'avisos.criar', { alvo: 'equipe', texto: 'Prazo \u202Eurgente\u202C no \u2066TJRS\u2069\u0007.' });
   assert.equal(c.linhas('avisos', 'id = ?', id)[0].texto, 'Prazo urgente no TJRS.');
 
   // síncronos: dentro do tx de quem chama, o aviso entra ou sai junto com o resto

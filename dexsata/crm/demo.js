@@ -52,6 +52,11 @@ const Banco = require('./banco');
 const Falso = require('./bitrix-falso');
 const IDS = require('../bitrix/ids.json');
 const { nomeArquivo, MARCA_DEXSATA, MARCA_PARCEIRA } = require('./dominio/base');
+// Teses que passam por orçamento: a lista do domínio (a mesma do Portal), para o exemplo nunca se separar dela.
+const { COM_ORCAMENTO } = require('./dominio');
+// A mensagem que a transição anuencia-nao deixa para a parceira (crm/dominio/casos.js): o NÃO não encerra o pedido, que fica
+// pendente até o cliente esclarecer ou a parceira pedir o cancelamento. demo.test.js confere que é o texto que D.transicao grava.
+const MSG_ANUENCIA_NAO = 'O cliente respondeu NÃO ao pedido de anuência. Sem a concordância dele a indicação não segue para o advogado. O pedido fica pendente: converse com o cliente e, se ele concordar, avise por aqui para registrarmos a anuência; se a indicação não for seguir, peça o cancelamento por aqui.';
 
 const PERSONAS = Object.freeze([
   { id: '901', nome: 'Diretoria', perfil: 'diretor', cargo: 'Diretoria' },
@@ -195,8 +200,6 @@ const ARQUIVO_DO_ITEM = {
   rescisao: 'Termo de rescisão', fgts: 'Extrato do FGTS', holerites: 'Holerite', provas: 'Conversas de WhatsApp', contrato_honorarios: 'Contrato de honorários', ata_reuniao: 'Ata da reunião',
 };
 const PROCEDIMENTO = { 'Revisão de veículos': 'Financiamento veicular', 'Revisão de empréstimos': 'Empréstimo', 'Revisão de imóveis': 'Financiamento imobiliário' };
-// Teses que passam por orçamento: a mesma lista do domínio e do Portal.
-const COM_ORCAMENTO = ['Revisão de imóveis', 'Agronegócio', 'Exibição de documentos', 'Defesa da empresa'];
 const RM = 'Revisa Mais Consultoria', CJ = 'Crédito Justo Assessoria', AD = 'Agro Direito Consultoria', PR = 'Ponte Revisional', NR = 'Nova Revisão Ltda.', BC = 'Bom Crédito Assessoria';
 const VEI = 'Revisão de veículos', EMP = 'Revisão de empréstimos', IMO = 'Revisão de imóveis', AGRO = 'Agronegócio', EXI = 'Exibição de documentos', BUSCA = 'Busca e apreensão', DEF = 'Defesa da empresa';
 // Quem usa o Portal em cada parceira. O Portal grava "Nome <e-mail>" em quem enviou e só o nome nas conversas.
@@ -865,7 +868,7 @@ function indicacoes(s, v) {
   paraParceira(s, dev2.id, '910', fim(dev2, 3, '15:40'), 'A pasta foi devolvida para complementação de documentos.\nOrientação do advogado: A procuração está sem assinatura e o comprovante de residência tem mais de 90 dias.\nDepois de anexar o que falta, envie os documentos de novo pelo Portal.');
   for (const r of c.reprovadas) paraParceira(s, r.id, r.advogado, fim(r, 3, '16:10'), `A indicação foi reprovada pelo escritório. Motivo: ${s.f.negocios.get(r.id).UF_CRM_DX_MOTENC}`);
   for (const o of [...c.orcar, ...c.aprovadas, ...c.recusados]) paraParceira(s, o.id, '902', fim(o, o.defesa ? 1 : 2, '11:30'), `O orçamento deste caso está disponível: ${reais(o.orcamento.valor)}. Aprove ou recuse o orçamento no Portal para o caso seguir.`);
-  for (const n of c.naos) paraParceira(s, n.id, '903', fim(n, 1, '18:30'), 'O cliente respondeu NÃO ao pedido de anuência. Sem a concordância dele a indicação não segue para o advogado e foi encerrada. Se o cliente mudar de ideia, envie uma nova indicação pelo Portal.');
+  for (const n of c.naos) paraParceira(s, n.id, '903', fim(n, 1, '18:30'), MSG_ANUENCIA_NAO);
   daParceira(s, c.bruna.id, daCasa(RM), fim(c.bruna, 1, '10:05'), 'A cliente tem urgência: o banco marcou o leilão do imóvel. Conseguem passar o orçamento ainda hoje?');
   notaInterna(s, c.bruna.id, '903', fim(c.bruna, 1, '10:40'), 'Pedi prioridade ao Carlos na precificação: há leilão do imóvel marcado.');
   notaInterna(s, v.otavio.id, '903', s.jaHoje('08:50'), 'O cliente ligou duas vezes hoje cedo. Conferência da pasta com prioridade.');
@@ -1159,6 +1162,8 @@ function financeiro(s, v) {
   // Valores por vencimento, do mais antigo (seis meses atrás) ao do ciclo atual (o da página 22).
   const folha = [66000, 67500, 69000, 71000, 73500, 76200, 78400], prolabore = [12000, 12000, 12000, 12000, 14000, 14000, 14000], asaas = [38.9, 41.2, 44.75, 49.8, 58.3, 71.64];
   const aluguel = [6500, 6500, 6500, 6800, 6800, 6800], sistemas = [4300, 4300, 4600, 4600, 4900, 4900], contabilidade = [2000, 2000, 2000, 2200, 2200, 2200], energia = [1180, 1240, 1410, 1290, 1220, 1350];
+  // energia[i] é o total da categoria "Energia e telefonia" no mês: a conta de luz e a da internet, que é fixa (a mesma do ciclo atual).
+  const internet = 420;
   const trafego = [[['Meta Ads · Rescisão', 3500], ['Google Ads · Horas extras', 2500]], [['Meta Ads · Rescisão', 3600], ['Google Ads · Horas extras', 2900]], [['Meta Ads · Rescisão', 3800], ['Google Ads · Horas extras', 3400]],
     [['Meta Ads · Rescisão', 3600], ['Google Ads · Horas extras', 2600], ['Meta Ads · FGTS', 1800]], [['Meta Ads · Rescisão', 3700], ['Google Ads · Horas extras', 3000], ['Meta Ads · Assédio', 2100]],
     [['Meta Ads · Rescisão', 3800], ['Google Ads · Horas extras', 3200], ['Meta Ads · FGTS', 2500]]];
@@ -1187,7 +1192,9 @@ function financeiro(s, v) {
     despesa({ titulo: 'Aluguel e condomínio da sede', valor: aluguel[i], categoria: 'Aluguel e condomínio', favorecido: 'Imobiliária Moinhos Ltda.', vence: atras(dia(-6)), origem: 'Contrato de locação', pago: atras(dia(-6)) });
     despesa({ titulo: 'Sistemas (Bitrix24, assinatura digital e jurídico)', valor: sistemas[i], categoria: 'Sistemas', favorecido: 'Diversos fornecedores', vence: atras(dia(8)), origem: 'Assinaturas mensais', pago: atras(dia(8)) });
     despesa({ titulo: 'Honorários contábeis', valor: contabilidade[i], categoria: 'Contabilidade', favorecido: 'Contábil Farroupilha Ltda.', vence: atras(dia(4)), origem: 'Contrato mensal', pago: atras(dia(4)) });
-    despesa({ titulo: 'Energia elétrica e telefonia', valor: energia[i], categoria: 'Energia e telefonia', favorecido: 'CEEE Equatorial e operadora', vence: atras(dia(6)), origem: 'Contas de consumo', pago: atras(dia(6)) });
+    // Luz e internet em contas separadas, com os títulos, favorecidos e vencimentos do ciclo atual: a prévia das recorrentes reconhece as duas.
+    despesa({ titulo: 'Energia elétrica', valor: energia[i] - internet, categoria: 'Energia e telefonia', favorecido: 'CEEE Equatorial', vence: atras(dia(6)), origem: 'Conta de consumo', pago: atras(dia(6)) });
+    despesa({ titulo: 'Internet e telefonia', valor: internet, categoria: 'Energia e telefonia', favorecido: 'Operadora Sul Telecom', vence: atras(dia(-2)), origem: 'Conta de consumo', pago: atras(dia(-2)) });
     for (const [campanha, valor] of trafego[i]) despesa({ titulo: `Tráfego pago · ${campanha}`, valor, categoria: 'Tráfego pago', favorecido: campanha.split(' · ')[0], recorrencia: 'Por campanha', vence: atras(dia(-4)), origem: `Campanha ${campanha}`, pago: atras(dia(-4)) });
     despesa({ titulo: outras[i][0], valor: outras[i][2], categoria: 'Outras', favorecido: outras[i][1], recorrencia: 'Não repete', vence: atras(dia(-9)), origem: 'Lançamento manual', pago: atras(dia(-9)) });
   }
@@ -1199,7 +1206,7 @@ function financeiro(s, v) {
   despesa({ titulo: 'Sistemas (Bitrix24, assinatura digital e jurídico)', valor: 4900, categoria: 'Sistemas', favorecido: 'Diversos fornecedores', vence: dia(8), origem: 'Assinaturas mensais' });
   despesa({ titulo: 'Honorários contábeis', valor: 2200, categoria: 'Contabilidade', favorecido: 'Contábil Farroupilha Ltda.', vence: dia(4), origem: 'Contrato mensal', agendada: dia(4) });
   despesa({ titulo: 'Energia elétrica', valor: 930, categoria: 'Energia e telefonia', favorecido: 'CEEE Equatorial', vence: dia(6), origem: 'Conta de consumo' });
-  despesa({ titulo: 'Internet e telefonia', valor: 420, categoria: 'Energia e telefonia', favorecido: 'Operadora Sul Telecom', vence: dia(-2), origem: 'Conta de consumo' });
+  despesa({ titulo: 'Internet e telefonia', valor: internet, categoria: 'Energia e telefonia', favorecido: 'Operadora Sul Telecom', vence: dia(-2), origem: 'Conta de consumo' });
   despesa({ titulo: 'Manutenção do ar-condicionado', valor: 1250, categoria: 'Outras', favorecido: 'Clima Frio Serviços Ltda.', recorrencia: 'Não repete', vence: dia(-5), origem: 'Lançamento manual' });
   despesa({ titulo: 'Seguro do escritório', valor: 890, categoria: 'Outras', favorecido: 'Seguradora Farol S.A.', recorrencia: 'Não repete', vence: dia(7), origem: 'Apólice anual', agendada: dia(7) });
   despesa({ titulo: 'Curso de atualização em direito bancário', valor: 1800, categoria: 'Outras', favorecido: 'Escola Superior da Advocacia', recorrencia: 'Não repete', vence: dia(10), origem: 'Lançamento manual', cancelada: true });
@@ -1647,7 +1654,10 @@ async function criar({ relogio = () => new Date(), extensoes, pasta } = {}) {
       banco(s, v);
       acervo(s);
     });
-    const publico = { f: s.f, db: s.db, bx: s.bx, relogio, hoje: s.hoje, dia: s.dia, util: s.util, P: s.P, empresas: s.empresas, casos: s.casos };
+    // Os ajudantes de hora são os da base: as(d, hh:mm), em(d, hh:mm) (algo que já aconteceu), jaHoje(hh:mm) (hoje, nunca no
+    // futuro) e ha(minutos) — a extensão não reescreve a regra do "já aconteceu hoje".
+    const publico = { f: s.f, db: s.db, bx: s.bx, relogio, hoje: s.hoje, dia: s.dia, util: s.util, P: s.P, empresas: s.empresas, casos: s.casos,
+      as: s.as, em: s.em, jaHoje: s.jaHoje, ha: s.ha };
     const falhas = await rodarExtensoes(publico, pasta || path.join(__dirname, 'demo'), extensoes);
     s.bx.limparCache();
     return { bx: s.bx, db: s.db, f: s.f, personas: PERSONAS.map((p) => ({ ...p })), falhas };

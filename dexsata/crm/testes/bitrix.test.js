@@ -62,7 +62,7 @@ describe('sem webhook', () => {
   });
   test('a interface do contrato está toda lá, com ou sem conexão', () => {
     const contrato = ['chamar', 'todos', 'dic', 'dx', 'campos', 'limparCache', 'etapa', 'nomeEtapa', 'lista', 'nomeLista', 'negocios', 'negocio', 'criarNegocio', 'mudarNegocio', 'moverNegocio', 'apagarNegocio',
-      'usuarios', 'nomeUsuario', 'contatos', 'contatoPorDoc', 'criarContato', 'empresas', 'empresa', 'criarEmpresa', 'mudarEmpresa', 'comentarios', 'comentar',
+      'usuarios', 'nomeUsuario', 'contatos', 'contatoPorDoc', 'criarContato', 'mudarContato', 'empresas', 'empresa', 'criarEmpresa', 'mudarEmpresa', 'comentarios', 'comentar',
       'filhos', 'subpasta', 'enviar', 'baixar', 'dentroDe', 'apagarArquivo', 'pasta', 'criarTarefa', 'mudarTarefa', 'concluirTarefa', 'apagarTarefa'];
     for (const bx of [Bitrix.criar(''), Falso.criar().bx]) for (const nome of contrato) assert.equal(typeof bx[nome], 'function', nome);
     assert.equal(Falso.criar().bx.conectado, true);
@@ -390,6 +390,34 @@ describe('negócios', () => {
     await recusa(() => f.bx.negocios('Funil inventado'), null, /Funil desconhecido/);
     for (const ruim of [null, 'x', ['a'], 7]) await recusa(() => f.bx.negocios('Indicações', ruim), null, /filtro é um objeto/);
   });
+  test('negocios com select: consulta barata — os campos pedidos, mais ID, CATEGORY_ID e STAGE_ID; select que não presta é erro de quem chamou', async () => {
+    const f = Falso.criar();
+    const a = f.novo('Indicações', 'Rascunho', { TITLE: 'Caso A', ADVOGADO: '905', NUMERO: 'SOL-2026-0001', RESUMO: 'Resumo longo do caso A.' });
+    f.novo('Indicações', 'Aguardando distribuição', { TITLE: 'Caso B', ADVOGADO: '907' });
+    const lead = f.novo('Trabalhista', 'Novo lead', { TITLE: 'Lead' });
+    const IND = String(IDS.funis['Indicações']);
+    f.chamadas.length = 0;
+    // a sonda "existe algum?": um negócio só, com o ID — o cliente junta CATEGORY_ID (é por ele que confere o funil) e STAGE_ID
+    const sonda = await comLog(() => f.bx.negocios('Indicações', {}, { max: 1, quieto: true, select: ['ID'] }));
+    assert.equal(sonda.valor.length, 1);
+    assert.deepEqual(Object.keys(sonda.valor[0]).sort(), ['CATEGORY_ID', 'ID', 'STAGE_ID'], 'nada de negócio completo');
+    assert.equal(sonda.linhas.length, 0);
+    assert.deepEqual(pedidos(f, 'crm.deal.list').map((c) => c.params.select), [['ID', 'CATEGORY_ID', 'STAGE_ID']]);
+    // campos padrão e do projeto pelo nome bruto; repetido não se repete; filtro, ordem e funil continuam valendo
+    const l = await f.bx.negocios('Indicações', { [dx('ADVOGADO')]: '905' }, { select: ['TITLE', dx('NUMERO'), 'ID', 'TITLE'] });
+    assert.deepEqual(l, [{ ID: String(a), TITLE: 'Caso A', CATEGORY_ID: IND, STAGE_ID: f.etapa('Indicações', 'Rascunho'), [dx('NUMERO')]: 'SOL-2026-0001' }]);
+    assert.deepEqual(pedidos(f, 'crm.deal.list').at(-1).params.select, ['ID', 'CATEGORY_ID', 'STAGE_ID', 'TITLE', dx('NUMERO')]);
+    assert.deepEqual((await f.bx.negocios('Indicações', {}, { select: [], ordem: { ID: 'ASC' } })).map((d) => d.ID), [String(a), String(a + 1)], 'lista vazia: só os três de sempre');
+    assert.deepEqual(await f.bx.negocios('Trabalhista', { CATEGORY_ID: IND }, { select: ['ID'] }), [{ ID: String(lead), CATEGORY_ID: String(IDS.funis.Trabalhista), STAGE_ID: f.etapa('Trabalhista', 'Novo lead') }]);
+    assert.deepEqual(await f.bx.negocios('Indicações', { ID: [] }, { select: ['ID'] }), [], 'filtro que não casa nada continua sem pedido');
+    // sem select, como sempre: tudo, para os mapeadores do domínio
+    const tudo = await f.bx.negocios('Indicações', { ID: a });
+    assert.deepEqual(pedidos(f, 'crm.deal.list').at(-1).params.select, ['*', 'UF_*']);
+    assert.equal(tudo[0][dx('RESUMO')], 'Resumo longo do caso A.');
+    const antes = f.chamadas.length;
+    for (const ruim of ['ID', [''], ['id'], [7], [null], ['TITLE, UF_*'], { ID: true }, null]) await recusa(() => f.bx.negocios('Indicações', {}, { select: ruim }), null, /select é uma lista de campos brutos/);
+    assert.equal(f.chamadas.length, antes, 'select que não presta nem sai');
+  });
   test('filtro: as armadilhas do Bitrix24 não passam caladas', async () => {
     const f = Falso.criar();
     const a = f.novo('Indicações', 'Rascunho', { TITLE: 'Com advogado', ADVOGADO: '905', ENVEM: '2026-12-10T14:30:15Z', LIMPROT: '2026-12-20' });
@@ -597,6 +625,80 @@ describe('pessoas', () => {
     assert.deepEqual([so.NAME, so.LAST_NAME || '', so[CPF], so.PHONE, so.EMAIL], ['Rui', '', '', undefined, undefined]);
     for (const sem of [{}, { nome: '' }, { nome: '   ' }, undefined]) await recusa(() => f.bx.criarContato(sem), 400, 'Informe o nome do cliente.');
     assert.equal(f.contatos.size, 2);
+  });
+  test('contatoPorDoc também acha o cliente pessoa jurídica pelo CNPJ, no mesmo campo, nas duas grafias', async () => {
+    const f = Falso.criar();
+    const loja = f.contato({ nome: 'Loja Estrela Móveis Ltda', cpf: '11.444.777/0001-61' });                // o ajudante guarda só os dígitos
+    const padaria = await f.bx.chamar('crm.contact.add', { fields: { NAME: 'Padaria', LAST_NAME: 'Pão Quente Ltda', [CPF]: '11.222.333/0001-81',
+      PHONE: [{ VALUE: '5133334444', VALUE_TYPE: 'WORK' }] } });                                           // gravado com a pontuação, como alguém digitaria no Bitrix24
+    f.contato({ nome: 'Ana Silva', cpf: '12345678909' });
+    f.chamadas.length = 0;
+    assert.equal((await f.bx.contatoPorDoc('11444777000161')).id, loja);
+    assert.equal((await f.bx.contatoPorDoc('11.444.777/0001-61')).nome, 'Loja Estrela Móveis Ltda');
+    assert.deepEqual(await f.bx.contatoPorDoc('11222333000181'), { id: padaria, nome: 'Padaria Pão Quente Ltda', cpf: '11222333000181', telefone: '5133334444', email: '', lgpdEm: '' });
+    assert.deepEqual(pedidos(f, 'crm.contact.list').at(-1).params.filter, { [CPF]: ['11222333000181', '11.222.333/0001-81'] }, 'as duas grafias num pedido só');
+    assert.equal(await f.bx.contatoPorDoc('11.222.333/0001-82'), null);
+    assert.equal(pedidos(f, 'crm.contact.list').length, 4, 'uma busca por documento');
+    // o que volta é conferido dígito a dígito: resposta com outro documento não passa por este cliente
+    const estranho = Bitrix.criar(Falso.BASE, async () => resposta(200, { result: [{ ID: '5', NAME: 'Outro', [CPF]: '11.222.333/0001-99' }, { ID: '6', NAME: 'Sem documento', [CPF]: null }] }));
+    assert.equal(await estranho.contatoPorDoc('11222333000181'), null);
+    assert.equal(await estranho.contatoPorDoc('12345678909'), null);
+    const antes = f.chamadas.length;
+    for (const incompleto of ['1122233300018', '112223330001811', '11.222.333/0001', '11222333000181000']) assert.equal(await f.bx.contatoPorDoc(incompleto), null);
+    assert.equal(f.chamadas.length, antes, 'documento que não tem 11 nem 14 dígitos não vira filtro');
+  });
+  test('criarContato grava o consentimento (LGPD) com o acerto de fuso de campos(); valor que não é data e hora é erro de quem chamou', async () => {
+    const f = Falso.criar();
+    const ana = await f.bx.criarContato({ nome: 'Ana Maria', cpf: '12345678909', telefone: '51999990000', lgpdEm: '2026-12-12T14:30:00Z' });
+    assert.equal(pedidos(f, 'crm.contact.add').at(-1).params.fields[dx('LGPDEM')], '2026-12-12T11:30:00-03:00', 'sai com o fuso de Brasília escrito');
+    assert.equal(new Date((await f.bx.contatos([ana])).get(ana).lgpdEm).toISOString(), '2026-12-12T14:30:00.000Z', 'o instante é o mesmo');
+    // 'AAAA-MM-DDTHH:MM' sem fuso é a hora de Brasília, como em campos()
+    const rui = await f.bx.criarContato({ nome: 'Rui', lgpdEm: '2026-12-12T09:12' });
+    assert.equal(new Date((await f.bx.contatos([rui])).get(rui).lgpdEm).toISOString(), '2026-12-12T12:12:00.000Z');
+    // sem consentimento (ou vazio): o campo nem vai
+    for (const sem of [undefined, null, '']) {
+      const id = await f.bx.criarContato({ nome: 'Sem consentimento', lgpdEm: sem });
+      assert.equal(dx('LGPDEM') in pedidos(f, 'crm.contact.add').at(-1).params.fields, false, String(sem));
+      assert.equal((await f.bx.contatos([id])).get(id).lgpdEm, '');
+    }
+    const antes = f.contatos.size;
+    for (const ruim of ['ontem', '2026-12-12', 1734000000000, true]) await recusa(() => f.bx.criarContato({ nome: 'Ana', lgpdEm: ruim }), null, /LGPDEM \(data e hora\)/);
+    assert.equal(f.contatos.size, antes, 'consentimento que não presta não cria o contato');
+  });
+  test('mudarContato grava só o que vier: telefone e e-mail entram como mais um, o consentimento com o fuso de campos(); 404 para quem não existe', async () => {
+    const f = Falso.criar();
+    const id = f.contato({ nome: 'Rui Souza', cpf: '98765432100', email: 'rui@antigo.invalid' });
+    f.chamadas.length = 0;
+    await f.bx.mudarContato(id, { telefone: '(51) 98888-7777', lgpdEm: '2026-12-12T09:12' });
+    assert.deepEqual(pedidos(f, 'crm.contact.update').map((c) => c.params), [{ id, fields: { PHONE: [{ VALUE: '51988887777', VALUE_TYPE: 'MOBILE' }], [dx('LGPDEM')]: '2026-12-12T09:12:00-03:00' } }]);
+    const lido = (await f.bx.contatos([id])).get(id);
+    assert.deepEqual({ ...lido, lgpdEm: new Date(lido.lgpdEm).toISOString() }, { id, nome: 'Rui Souza', cpf: '98765432100', telefone: '51988887777', email: 'rui@antigo.invalid', lgpdEm: '2026-12-12T12:12:00.000Z' });
+    // o e-mail que já estava fica: o novo entra como mais um (id em texto também serve)
+    await f.bx.mudarContato(String(id), { email: ' rui@novo.invalid ' });
+    assert.deepEqual(f.contatos.get(id).EMAIL.map((x) => [x.VALUE, x.VALUE_TYPE]), [['rui@antigo.invalid', 'WORK'], ['rui@novo.invalid', 'WORK']]);
+    assert.deepEqual([f.contatos.get(id).NAME, f.contatos.get(id)[CPF]], ['Rui', '98765432100'], 'o resto do contato não muda');
+    // vazio não grava nada; sem nada a gravar, nem pede
+    const antes = f.chamadas.length;
+    await f.bx.mudarContato(id, {});
+    await f.bx.mudarContato(id, { telefone: '', email: '   ', lgpdEm: undefined });
+    assert.equal(f.chamadas.length, antes);
+    // '' ou null no consentimento apaga
+    await f.bx.mudarContato(id, { lgpdEm: null });
+    assert.equal((await f.bx.contatos([id])).get(id).lgpdEm, '');
+    // contato que não existe e id que não presta: 404 (o que não presta nem sai)
+    await recusa(() => f.bx.mudarContato(999999, { telefone: '51988887777' }), 404, SUMIU);
+    const depois = f.chamadas.length;
+    for (const ruim of [0, -1, 'abc', null, undefined]) await recusa(() => f.bx.mudarContato(ruim, { telefone: '51988887777' }), 404, SUMIU);
+    assert.equal(f.chamadas.length, depois);
+    // erro de quem chamou: chave fora das três, campos que não são objeto, consentimento que não é data e hora — nada é gravado
+    await recusa(() => f.bx.mudarContato(id, { telefone: '51977776666', nome: 'Outro' }), null, /campo desconhecido "nome"/);
+    for (const ruim of ['telefone', null, ['51977776666']]) await recusa(() => f.bx.mudarContato(id, ruim), null, /objeto \{ telefone, email, lgpdEm \}/);
+    await recusa(() => f.bx.mudarContato(id, { telefone: '51977776666', lgpdEm: 'ontem' }), null, /LGPDEM \(data e hora\)/);
+    assert.equal(f.chamadas.length, depois);
+    assert.equal(f.contatos.get(id).PHONE.length, 1);
+    // Bitrix24 fora do ar não é "contato não existe"
+    f.falhar('crm.contact.update', 1);
+    await recusa(() => f.bx.mudarContato(id, { telefone: '51977776666' }), 502, FORA);
   });
   test('empresas e empresa: registro já convertido', async () => {
     const f = Falso.criar();

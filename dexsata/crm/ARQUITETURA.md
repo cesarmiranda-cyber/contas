@@ -219,9 +219,20 @@ D.MARCA_DEXSATA  D.MARCA_PARCEIRA  D.FUNIS (nomes)  D.CATEGORIAS_DRIVE
 D.pdf(nome, base64, maxBytes=10MB) → { nome, base64 }    // valida .pdf, base64, %PDF-, tamanho; Erro 400/413
 D.word(nome, base64, maxBytes=10MB)                       // .docx (assinatura PK)
 
+// leitores do que a pessoa digita (recusa = Erro 400 com a mensagem para ela) e o pacote ZIP
+D.texto(v, nome, { min = 0, max = 2000, linha = false }) → texto limpo     // sem controle e sem marcas de direção (U+202A–U+202E, U+2066–U+2069); o mínimo conta só o que se lê;
+    // só invisível = vazio: obrigatório → "<nome>: preencha.", opcional → ''; passou do máximo → "<nome>: no máximo N caracteres." (recusa, não corte)
+D.oQueSeLe(t) → só o que se lê do texto (letras, números, pontuação e símbolos)
+D.reais(v, nome, opcional = false) → número em reais, com centavos (null quando opcional e vazio)
+    // 1234.56 | "1234.56" | "3.000,00" | "3000,5" | "R$ 3.000": milhar com ponto só em grupos de 3, vírgula decimal até 2 casas, ponto decimal só com 1 ou 2 casas;
+    // zero, negativo, acima de 1 bilhão ou formato estranho → "<nome>: valor inválido."; vazio obrigatório → "<nome>: informe o valor."
+D.cnj(v, nome = 'Número do processo') → '0000000-00.0000.0.00.0000'      // com ou sem pontuação na entrada; dígitos verificadores conferidos
+D.zip(arquivos, quando) → Buffer    // arquivos [{ nome, bytes }]; ZIP sem compressão, nomes em UTF-8 (bit 11), nome repetido (sem diferenciar maiúsculas) vira
+    // "nome (2).ext"; nome limpo como D.nomeArquivo (sem barras: nada sai da pasta); data e hora de cada arquivo = as de Brasília no instante `quando` (ctx.agora())
+
 // leitura já mapeada. c = contexto de nomes carregado em lote
 await D.contexto(ctx, negociosBrutos) → c
-D.caso(c, d) → { id, funil:'Indicações'|'Trabalhista', numero, titulo, tese, defesa, trabalhista, origem, etapa, etapaTipo, urgente, resumo,
+D.caso(c, d) → { id, funil:'Indicações'|'Trabalhista', numero, titulo, tese, defesa, trabalhista, origem, etapa, etapaTipo, movidoEm /* quando entrou na etapa de agora: MOVED_TIME em ISO; '' sem valor */, urgente, resumo,
   empresaId, empresa, contatoId, cliente, cpf, cpfMascarado, telefone, email, advogadoId, advogado, comercialId, comercial,
   criadoEm, enviadoEm, enviadoPor, anuencia:{resposta, em, msg1Em, lembretes}, distribuidoEm, aceiteEm, limiteProtocolo, protocoladoEm,
   processo, tribunal, parteContraria, fase, faseDetalhe, faseEm, ultimaMovimentacao, valorCausa, resultado, motivoEncerramento,
@@ -230,7 +241,8 @@ D.caso(c, d) → { id, funil:'Indicações'|'Trabalhista', numero, titulo, tese,
   docs:{total, resolvidos}, pastaId }
 D.checklist(c, d) → [{ n, item, nome, situacao, arquivos, justificativa, modelo, multiplo }]
 D.diligencia(c, d)  D.publicacao(c, d)  D.chamado(c, d)  D.fatura(c, d)  D.despesa(c, d)     // ver campos em bitrix/campos.json
-await D.casos(ctx, { funil, filtro, modulo }) → lista mapeada, respeitando `proprios` do módulo
+await D.casos(ctx, { funil, filtro, modulo, max, checklist }) → lista mapeada, respeitando `proprios` do módulo
+    // checklist: true → cada caso leva também `checklist` (o de D.checklist(c, d)), sem leitura a mais
 await D.casoPorId(ctx, id, { modulo }) → { d, caso }     // 404 também quando é `proprios` e não é dele
 await D.transicao(ctx, id, acao, dados) → { etapa }
 
@@ -245,7 +257,9 @@ D.prazos.nivelDe(tipo) → 'N1'|'N2'|'N3'            // regras.TIPOS_PRAZO
 
 // histórico do caso: grava em `eventos` e, como cópia, um comentário interno no Bitrix24 (com a marca, se paraParceira)
 await D.historico.registrar(ctx, { casoId, prazoId, tipo, titulo, texto, paraParceira })   // tipo: prazo|cliente|parceira|coordenador|processo|documento|anotacao|sistema
-await D.historico.doCaso(ctx, casoId) → [{ quando, tipo, titulo, texto, quem }] (eventos + conversa da parceira + datas do negócio), do mais antigo ao mais novo
+await D.historico.doCaso(ctx, casoId, { funil, negocio }) → [{ quando, tipo, titulo, texto, quem }] (eventos + conversa da parceira + datas do negócio), do mais antigo ao mais novo
+    // negocio: o negócio bruto já lido (o `d` de D.casoPorId) — o caso não é relido; tem de ser o deste caso (outro = Error), e quem vê continua conferido
+    // paraParceira: a mensagem (o texto; sem texto, o título) sem nada para ler não sai → 400
 
 // tempo de trabalho
 D.tempo.registrar(ctx, { categoria:'peca'|'conferencia'|'ia'|'audiencia'|'reuniao', prazoId, minutos })
@@ -260,8 +274,9 @@ await D.acervo.baixar(ctx, classe, id) → { nome, bytes }      await D.acervo.e
 
 // parâmetros do escritório (tabela config). Sem valor definido → null
 D.param(ctx, chave)     D.definirParam(ctx, chave, valor)     D.PARAMS  // { chave: { rotulo, tipo:'inteiro'|'percentual'|'sim_nao', padrao } }
+D.paramDefinido(ctx, chave) → true quando há valor gravado que vale (o que D.param devolve é ele); false quando D.param cai no padrão. Chave desconhecida = Error
 ```
-Parâmetros: `dias_protocolo` (padrão 5), `dias_protocolo_trab`, `dias_andamento`, `parado_dias` (60), `anuencia_aviso_h` (72), `fatura_aviso_dias` (3), `multa_pct`, `juros_dia_pct`, `aliquota_pct`, `honorarios_pct` (30), `rem_advogada_pct` (20), `rem_comercial_pct` (10), `repasse_dias` (5), e as automações `auto_distribuir`, `auto_andamento`, `auto_faturas_etapa`.
+Parâmetros: `dias_protocolo` (padrão 5), `dias_protocolo_trab`, `dias_andamento`, `parado_dias` (60), `anuencia_aviso_h` (72), `fatura_aviso_dias` (3), `multa_pct`, `juros_dia_pct`, `aliquota_pct`, `honorarios_pct` (30), `rem_advogada_pct` (20), `rem_comercial_pct` (10), `repasse_dias` (5), e as automações `auto_distribuir`, `auto_andamento` (só o prazo "Dar andamento" dos processos parados), `auto_faturas_etapa` e `auto_followups` (a agenda dos follow-ups do funil trabalhista).
 `D.param` devolve o valor gravado, ou o padrão, ou `null` quando não há nenhum dos dois. **Toda automação nasce desligada** (`não`): o que grava sozinho no Bitrix24 só roda depois que a diretoria liga em Parâmetros. No modo de exemplo elas vêm ligadas, como no documento.
 
 ### Operações compartilhadas (`crm/dominio/operacoes.js`) — o que mais de uma tela faz
@@ -292,7 +307,8 @@ await D.chamados.resolver(ctx, id) → 'Resolvido'              await D.chamados
 
 // Consultas ao supervisor (tabelas consultas e consulta_msgs)
 D.consultas.abrir(ctx, { prazoId, casoId, assunto, texto }) → id        // quem tem 'prazos' em proprios ou total
-D.consultas.listar(ctx, { status }) → [{ …, mensagens: [{ autor_id, autor_nome, texto, quando }] }]   // advogado: só as dele; coord_tecnico e diretor: todas
+D.consultas.listar(ctx, { status, prazoId, casoId, autorId }) → [{ …, mensagens: [{ autor_id, autor_nome, texto, quando }] }]   // advogado: só as dele; coord_tecnico e diretor: todas
+    // os filtros vão no SQL; com `proprios` o autor é sempre quem pede (autorId de outra pessoa → []); filtro de nome desconhecido = Error
 D.consultas.responder(ctx, id, texto)     // coord_tecnico ou diretor → 'respondida'; quando o autor escreve de novo → 'aguardando'
 D.consultas.validar(ctx, id)              // coord_tecnico ou diretor → 'validada' (fechada)
 
@@ -303,7 +319,9 @@ await D.revisao.pedirAjuste(ctx, prazoId, { nota })                         // n
 await D.revisao.arquivo(ctx, prazoId) → { nome, bytes }
 
 // Follow-ups do comercial (tabela followups)
-D.followups.criar(ctx, { casoId, quando, oque, detalhe, responsavelId, canal }) → id        // módulo 'leads' com edição
+D.followups.criar(ctx, { casoId, quando, oque, detalhe, responsavelId, canal }, { caso: d }) → id        // módulo 'leads' com edição
+    // com `proprios` (advogado), só em caso que o banco já liga a quem pede (prazo, follow-up, conversa assumida) — ou no caso conferido: a opção { caso: d }
+    // (d = o negócio bruto que o módulo leu com await D.casoPorId, nunca dado do navegador) vale se d é este caso e quem pede é o dono dele no Bitrix24
 D.followups.listar(ctx, { status, responsavelId, de, ate, casoId }) → linhas + situacao ('atrasado' | 'hoje' | 'futuro' | 'feito' | 'cancelado')
 D.followups.concluir(ctx, id, { nota })      D.followups.adiar(ctx, id, { quando, motivo })      D.followups.cancelar(ctx, id, { motivo })
 
@@ -320,9 +338,21 @@ await D.despesas.pagar(ctx, id, { pagoEm, valorPago, comprovante })      await D
     // quem: faturas → módulo 'faturas' total (diretor, financeiro); despesas → módulo 'dre' total
 
 // Conversas das IAs (tabelas ia_conversas e ia_mensagens): ponto de encaixe do WhatsApp. Sem a integração, no modo real não existe conversa nenhuma.
-D.ia.listar(ctx, { ia, estado, casoId }) → [{ …, ultima }]        D.ia.conversa(ctx, id) → { …, mensagens }
-D.ia.assumir(ctx, id) → 'humano'        D.ia.devolver(ctx, id) → 'ativa'        D.ia.responder(ctx, id, texto)   // só quem assumiu
-    // quem: diretor, coord_adm, coord_tecnico; advogado e comercial nas conversas dos casos deles
+D.ia.listar(ctx, { ia, estado, casoId }, { caso: d }) → [{ …, ultima }]        D.ia.conversa(ctx, id, { caso: d }) → { …, mensagens }
+D.ia.assumir(ctx, id, { caso: d }) → 'humano'        D.ia.devolver(ctx, id, { caso: d }) → 'ativa'        D.ia.responder(ctx, id, texto, { caso: d })   // só quem assumiu
+    // quem: diretor, coord_adm, coord_tecnico; advogado e comercial nas conversas dos casos deles: assumida por ele, caso com prazo dele ou, na IA Fernanda,
+    // com follow-up dele. A opção { caso: d } (como em followups.criar; síncrona, sem ela nada muda) põe também as conversas do caso conferido, se ele é o dono
+    // (advogado pelo UF_CRM_DX_ADVOGADO, comercial pelo UF_CRM_DX_COMERCIAL). Negócio de outro caso, de outro dono ou de outro funil: vale a regra de sempre.
+
+// Comprovantes do financeiro (Drive em DEXSATA/Financeiro/Comprovantes + tabela anexos)
+await D.anexos.baixar(ctx, 'comprovante_repasse' | 'comprovante_despesa', negocioId, { modulo }) → { nome, bytes }   // sem a opção: faturas:ver / dre:ver
+    // { modulo: 'acordos' } com comprovante_repasse: acordos:ver no lugar de faturas:ver, e a fatura tem de ser parcela de acordo (FATTIPO) de um caso que
+    // D.casoPorId(ctx, caso, { modulo: 'acordos' }) mostra a quem pede (com `proprios`, só o dono); fora disso 404. Outro módulo = Error
+
+// Avisos de prioridade (tabela avisos): síncronos, cabem no ctx.db.tx de quem chama. Quem pode avisar e ver é decidido pela rota do módulo.
+D.avisos.criar(ctx, { alvo: 'equipe' | idDoColaborador, texto }) → id    // colaborador ativo; texto 1 a 500 (D.texto); autor = a sessão; auditoria avisos.criar (alvo aviso:<id>)
+D.avisos.listar(ctx, { alvo, max }) → [linha + alvo_nome]   // ativos, do mais novo ao mais antigo: com alvo, os da equipe e os dele (alvo = String(ctx.u.id)); sem alvo, todos
+D.avisos.encerrar(ctx, id) → 'encerrado'    // 404 "Aviso não encontrado." · 409 "Este aviso já foi encerrado." · auditoria avisos.encerrar
 ```
 
 ## 6. Banco do app (`crm/banco.js`) — esquema completo
