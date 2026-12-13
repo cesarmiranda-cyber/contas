@@ -945,6 +945,12 @@ test('follow-up: quem só lê não agenda; advogado cuida só da própria agenda
   await c.recusa(403, COORD_ADM, 'followups.concluir', daLucia, {});
   await c.recusa(403, FINANCEIRO, 'followups.criar', dados);
   await c.recusa(403, FINANCEIRO, 'followups.listar');
+  // perfil antes da entrada: quem não edita ouve 403 mesmo mandando dado errado
+  for (const usuario of [COORD_ADM, FINANCEIRO]) {
+    await c.recusa(403, usuario, 'followups.concluir', daLucia, { nota: 'x'.repeat(1001) });
+    await c.recusa(403, usuario, 'followups.adiar', daLucia, { quando: 'amanhã', motivo: '' });
+    await c.recusa(403, usuario, 'followups.cancelar', daLucia, { motivo: '' });
+  }
 
   const daBeatriz = await c.ok(BEATRIZ, 'followups.criar', dados);
   assert.equal(c.linhas('followups', 'id = ?', daBeatriz)[0].responsavel_id, String(BEATRIZ));
@@ -1007,6 +1013,9 @@ test('fatura: orçamento de um caso vai para a parceira do caso; receita avulsa 
   assert.equal((await c.portal.faturas(c.RM)).length, 1);
 
   await c.recusa(400, FINANCEIRO, 'faturas.criar', { casoId: caso.id, empresaId: c.CJ, tipo: 'Orçamento', titulo: 'Orçamento trocado', valor: 100, vence: '2026-12-30' });   // o caso é de outra parceira
+  // caso de cliente direto não vira fatura de parceira: ela leria no Portal o nome do cliente e o valor de um caso que não é dela
+  assert.match(await c.recusa(400, FINANCEIRO, 'faturas.criar', { casoId: direto.id, empresaId: c.CJ, tipo: 'Orçamento', titulo: 'Honorários iniciais', valor: 900, vence: '2026-12-30' }), /não é de parceira/);
+  assert.deepEqual(await c.portal.faturas(c.CJ), []);
 });
 
 test('fatura: parcela de acordo fica ligada ao caso, nunca à parceira — e não aparece no Portal', async (t) => {
@@ -1490,6 +1499,7 @@ test('IA: diretoria e coordenações veem todas; advogado e comercial só as dos
   await c.recusa(404, BEATRIZ, 'ia.responder', b, 'Resposta em conversa de caso alheio.');
   for (const op of ['listar', 'conversa', 'assumir', 'devolver']) await c.recusa(403, FINANCEIRO, `ia.${op}`, a);
   await c.recusa(403, FINANCEIRO, 'ia.responder', a, 'Resposta do financeiro.');
+  for (const ruim of ['', 'x'.repeat(4001), { texto: 'objeto' }]) await c.recusa(403, FINANCEIRO, 'ia.responder', a, ruim);   // perfil antes da entrada
   for (const ruim of [{ ia: 'clara' }, { estado: 'pausada' }, { casoId: 'x' }]) await c.recusa(400, DIRETOR, 'ia.listar', ruim);
   for (const ruim of ['abc', 0, 999999]) await c.recusa(404, DIRETOR, 'ia.conversa', ruim);
   assert.equal(await c.ok(COMERCIAL, 'ia.assumir', d), 'humano');

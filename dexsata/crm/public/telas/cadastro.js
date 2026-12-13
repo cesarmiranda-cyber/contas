@@ -91,7 +91,8 @@ function botoes(st) {
   ], { fim: true });
 }
 function depois(st) {
-  const parceira = parceiraDe(st.parceiraId), d = destino(st);
+  // A parceira escolhida numa tese de indicação fica no campo escondido quando se troca de tese: só vale para as de indicação.
+  const parceira = daIndicacao(st) ? parceiraDe(st.parceiraId) : null, d = destino(st);
   const indicacao = !parceira
     ? 'com a anuência já registrada, vai para “Aguardando distribuição” e segue para contrato e documentos, sem parceira.'
     : d === 'precificacao'

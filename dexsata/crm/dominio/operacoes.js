@@ -24,6 +24,9 @@
 // - diligencias.cancelar e chamados.cancelar: o motivo fica no histórico do caso e na auditoria; para a parceira vai só
 //   "Diligência cancelada pela DEXSATA." / "Chamado cancelado pela DEXSATA.". O que ela deve saber vai antes, por
 //   diligencias.comentar ou chamados.responder.
+// - faturas.criar com empresaId e caso sem parceira (cliente direto) → 400 "Empresa: o caso não é de parceira.".
+// - Ordem das recusas: perfil (403), entrada (400), dono (404), estado (409) — também em ia.responder e em
+//   followups.concluir, adiar e cancelar.
 const R = require('../../lib/regras');
 const IDS = require('../../bitrix/ids.json');
 const CAMPOS = require('../../bitrix/campos.json');
@@ -766,6 +769,7 @@ const followups = {
   },
 
   concluir(ctx, id, p) {
+    nivelDosLeads(ctx, 'editar');                  // perfil antes da entrada (403, não 400); mudarFollowup confere o dono
     const nota = texto(corpo(p).nota, 'Nota', { max: 1000 });
     return mudarFollowup(ctx, id, (l) => ({
       campos: { status: 'feito', feito_em: ctx.agora(), feito_por: ctx.u.nome, ...(nota ? { detalhe: maisDetalhe(l.detalhe, `Conclusão: ${nota}`) } : {}) },
@@ -774,6 +778,7 @@ const followups = {
   },
 
   adiar(ctx, id, p) {
+    nivelDosLeads(ctx, 'editar');
     p = corpo(p);
     const quando = quandoDe(p.quando, 'Quando'), motivo = texto(p.motivo, 'Motivo', { min: 5, max: 500 });
     if (diaDe(quando) < ctx.hoje()) throw new Erro(400, 'Quando: a data já passou.');
@@ -787,6 +792,7 @@ const followups = {
   },
 
   cancelar(ctx, id, p) {
+    nivelDosLeads(ctx, 'editar');
     const motivo = texto(corpo(p).motivo, 'Motivo', { min: 5, max: 500 });
     return mudarFollowup(ctx, id, (l) => ({
       campos: { status: 'cancelado', feito_em: ctx.agora(), feito_por: ctx.u.nome, detalhe: maisDetalhe(l.detalhe, `Cancelado: ${motivo}`) },
@@ -907,6 +913,8 @@ const faturas = {
     // Parcela de acordo é do cliente: fica ligada ao caso e nunca à parceira (a parceira não vê parcela no Portal).
     const doCaso = caso && !acordo ? inteiro(caso.COMPANY_ID) : 0;
     if (pedida && doCaso && pedida !== doCaso) throw new Erro(400, 'Empresa: o caso é de outra parceira.');
+    // A parceira lê no Portal toda fatura com o COMPANY_ID dela: a de caso sem parceira (cliente direto) iria parar com ela.
+    if (pedida && caso && !doCaso) throw new Erro(400, 'Empresa: o caso não é de parceira.');
     if (pedida && !doCaso && !(await bx.empresa(pedida))) throw new Erro(400, 'Empresa: parceira não encontrada.');
     const empresaId = pedida || doCaso, honorarios = acordo ? honorariosDe(ctx, p.honorarios, valor, caso) : '';
     const etapa = etapaDaFatura(vence, ctx.hoje(), avisoDias(ctx));
@@ -1179,8 +1187,8 @@ const ia = {
   },
 
   responder(ctx, id, mensagem) {
+    alcanceDaIa(ctx);                               // perfil antes da entrada, como nas outras operações: 403, não 400
     const db = ctx.db, escrito = texto(mensagem, 'Mensagem', { min: 1, max: 4000 });
-    alcanceDaIa(ctx);
     return db.tx(() => {
       const c = conversaDaIa(ctx, id);
       if (c.estado !== 'humano') throw new Erro(409, 'Assuma a conversa antes de responder.');
