@@ -160,10 +160,10 @@ function lembrete(passo, f, hoje, encargos) {
   const atualizado = encargos ? ` Com a multa de ${reais(encargos.multa)} e os juros de ${reais(encargos.jurosDia)} por dia de atraso, o valor atualizado hoje é ${reais(encargos.total)}.` : '';
   const comprovante = 'Se o pagamento já foi feito, responda a esta mensagem com o comprovante, para darmos baixa.';
   const corpo = {
-    'D-3': `Lembramos que ${fatura} vence em ${br(f.vence)}.${onde}`,
+    'D-3': `Lembramos que ${fatura}, vence em ${br(f.vence)}.${onde}`,
     D0: `Hoje (${br(f.vence)}) vence ${fatura}.${onde}`,
-    'D+3': `${fatura.replace(/^a/, 'A')} venceu em ${br(f.vence)} e consta em aberto há ${dias} dias.${atualizado} Pedimos a gentileza de regularizar o pagamento.`,
-    'D+10': `${fatura.replace(/^a/, 'A')} venceu em ${br(f.vence)} e segue em aberto há ${dias} dias.${atualizado} Pedimos a regularização com urgência${parceira ? ': sem ela, o acesso ao Portal do Parceiro pode ser suspenso' : ''}.`,
+    'D+3': `${fatura.replace(/^a/, 'A')}, venceu em ${br(f.vence)} e consta em aberto há ${dias} dias.${atualizado} Pedimos a gentileza de regularizar o pagamento.`,
+    'D+10': `${fatura.replace(/^a/, 'A')}, venceu em ${br(f.vence)} e segue em aberto há ${dias} dias.${atualizado} Pedimos a regularização com urgência${parceira ? ': sem ela, o acesso ao Portal do Parceiro pode ser suspenso' : ''}.`,
   }[passo];
   const fecho = passo === 'D-3' || passo === 'D0' ? 'Se o pagamento já foi feito, por favor desconsidere esta mensagem. Em caso de dúvida, é só responder.' : comprovante;
   const texto = [ola, corpo, pagar, fecho, 'Equipe financeira DEXSATA'].filter(Boolean).join('\n\n');
