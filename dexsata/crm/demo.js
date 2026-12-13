@@ -1319,7 +1319,7 @@ function banco(s, v) {
   // Parâmetros: os valores que o documento mostra. Onde ele mostra colchetes ([DIAS], [N], [MULTA], [JUROS]) fica sem valor.
   // As automações ficam ligadas no exemplo.
   const parametros = { dias_protocolo: 5, parado_dias: 60, anuencia_aviso_h: 72, fatura_aviso_dias: 3, aliquota_pct: 6, honorarios_pct: 30, rem_advogada_pct: 20, rem_comercial_pct: 10, repasse_dias: 5,
-    auto_distribuir: true, auto_andamento: true, auto_faturas_etapa: true };
+    auto_distribuir: true, auto_andamento: true, auto_faturas_etapa: true, auto_followups: true };
   for (const [k, valor] of Object.entries(parametros)) db.ins('config', { k, v: JSON.stringify(valor) });
 
   // ----- prazos da vitrine (ids 1 a 4, nesta ordem) -----

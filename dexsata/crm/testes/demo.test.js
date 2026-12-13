@@ -450,6 +450,28 @@ test('os outros funis: diligências, publicações, chamados, faturas e despesas
   assert.ok(new Set(trafego.map((d) => d[dx('DESPORIG')])).size >= 3, 'campanhas diferentes');
 });
 
+test('energia e telefonia: luz e internet em contas separadas em todo mês, como no ciclo atual, sem mudar o total da categoria', async (t) => {
+  const e = await exemplo(t), dic = await e.bx.dic();
+  const nome = (codigo, d) => (new Map(dic.listas[codigo].map((i) => [String(i.id), i.nome]))).get(String(d[dx(codigo)])) || '';
+  const CONTAS = { 'Energia elétrica': 'CEEE Equatorial', 'Internet e telefonia': 'Operadora Sul Telecom' };
+  const vivas = e.doFunil('Despesas').filter((d) => e.etapa(d).nome !== 'Cancelada'), porMes = {};
+  for (const d of vivas.filter((x) => nome('DESPCAT', x) === 'Energia e telefonia')) {
+    assert.equal(CONTAS[d.TITLE], d[dx('FAVOREC')], `${titulo(d)}: título e favorecido das contas do ciclo atual (${d[dx('FAVOREC')]})`);
+    assert.equal(nome('RECORR', d), 'Mensal', titulo(d));
+    (porMes[d[dx('COMPET')]] = porMes[d[dx('COMPET')]] || []).push(d);
+  }
+  const meses = Object.keys(porMes).sort();
+  const mesAntes = (n) => { const t = Number(e.hoje.slice(0, 4)) * 12 + Number(e.hoje.slice(5, 7)) - 1 - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+  assert.deepEqual(meses, [6, 5, 4, 3, 2, 1, 0].map(mesAntes), 'seis meses passados e o atual');
+  for (const mes of meses) assert.deepEqual(porMes[mes].map((d) => d.TITLE).sort(), ['Energia elétrica', 'Internet e telefonia'], `${mes}: uma conta de cada`);
+  assert.deepEqual(meses.map((mes) => porMes[mes].reduce((s, d) => s + Number(d.OPPORTUNITY), 0)), [1180, 1240, 1410, 1290, 1220, 1350, 1350], 'o total da categoria em cada mês');
+  // A prévia das recorrentes compara título, categoria e favorecido: as contas do mês passado já têm as suas no mês atual.
+  const chave = (d) => [d.TITLE, nome('DESPCAT', d), d[dx('FAVOREC')]].join('|');
+  const atuais = new Set(porMes[meses[6]].map(chave));
+  for (const d of porMes[meses[5]]) assert.ok(atuais.has(chave(d)), `${titulo(d)}: a conta do mês passado tem a sua neste mês`);
+  assert.ok(!vivas.some((d) => /Energia elétrica e telefonia/.test(d.TITLE)), 'a conta antiga, que juntava as duas, não existe mais');
+});
+
 test('conversa com a parceira e anotações internas: as marcas que o Portal lê', async (t) => {
   const e = await exemplo(t), comentarios = [...e.f.comentarios.values()];
   const { MARCA_DEXSATA, MARCA_PARCEIRA } = require('../dominio/base');
@@ -469,7 +491,7 @@ test('config: os valores que o documento mostra, sem valor onde ele mostra colch
     honorarios_pct: config.honorarios_pct, rem_advogada_pct: config.rem_advogada_pct, rem_comercial_pct: config.rem_comercial_pct, repasse_dias: config.repasse_dias },
   { dias_protocolo: 5, parado_dias: 60, anuencia_aviso_h: 72, fatura_aviso_dias: 3, honorarios_pct: 30, rem_advogada_pct: 20, rem_comercial_pct: 10, repasse_dias: 5 });
   for (const k of ['dias_protocolo_trab', 'dias_andamento', 'multa_pct', 'juros_dia_pct']) assert.ok(!Object.hasOwn(config, k), `${k} fica sem valor (colchetes no documento)`);
-  for (const k of ['auto_distribuir', 'auto_andamento', 'auto_faturas_etapa']) assert.equal(config[k], true, `${k} ligada`);
+  for (const k of ['auto_distribuir', 'auto_andamento', 'auto_faturas_etapa', 'auto_followups']) assert.equal(config[k], true, `${k} ligada`);
   if (D && D.PARAMS) for (const k of Object.keys(config)) assert.ok(Object.hasOwn(D.PARAMS, k), `parâmetro desconhecido do domínio: ${k}`);
 });
 
@@ -781,6 +803,36 @@ test('as extensões de crm/demo rodam sem falha em cima da base e não desfazem 
   for (const l of r.db.all('SELECT id, caso_id FROM prazos')) assert.ok(r.f.negocios.has(Number(l.caso_id)), `prazo ${l.id}: caso ${l.caso_id}`);
 });
 
+test('extensões recebem os ajudantes de hora da base (as, em, jaHoje, ha): o que "já aconteceu hoje" nunca fica no futuro, sem cada uma reescrever a regra', async (t) => {
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'dx-demo-'));
+  t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(pasta, 'horas.js'), `'use strict';
+module.exports = (s) => {
+  const faltam = ['as', 'em', 'jaHoje', 'ha'].filter((k) => typeof s[k] !== 'function');
+  if (faltam.length) throw new Error('faltou no estado: ' + faltam.join(', '));
+  s.db.ins('avisos', { autor_id: '902', autor_nome: s.P['902'].nome, alvo: 'equipe', ativo: 1, criado_em: s.jaHoje('09:30'), texto: JSON.stringify({
+    as: s.as(s.dia(-1), '10:15'), em: [s.em(s.dia(-2), '08:00'), s.em(s.hoje, '23:50')], jaHoje: [s.jaHoje('00:10'), s.jaHoje('09:30'), s.jaHoje('23:50')], ha: s.ha(90),
+  }) });
+};`);
+  const ler = async (quando) => {
+    const r = await Demo.criar({ relogio: () => new Date(quando), pasta });
+    t.after(() => r.db.fechar());
+    assert.deepEqual(r.falhas, []);
+    return JSON.parse(r.db.get("SELECT texto FROM avisos WHERE autor_id = '902' AND texto LIKE '{%' ORDER BY id DESC").texto);
+  };
+  // À tarde (16h em Brasília): o que passou é a hora pedida; o que ainda não chegou fica em "agora".
+  assert.deepEqual(await ler('2026-12-14T19:00:00.000Z'), {
+    as: '2026-12-13T13:15:00.000Z', em: ['2026-12-12T11:00:00.000Z', '2026-12-14T19:00:00.000Z'],
+    jaHoje: ['2026-12-14T03:10:00.000Z', '2026-12-14T12:30:00.000Z', '2026-12-14T19:00:00.000Z'], ha: '2026-12-14T17:30:00.000Z',
+  });
+  // De manhã (9h em Brasília): o dia até as 14h05 é espremido, na mesma ordem, entre a meia-noite e agora.
+  const cedo = await ler('2026-12-14T12:00:00.000Z'), agora = Date.parse('2026-12-14T12:00:00.000Z'), meiaNoite = Date.parse('2026-12-14T03:00:00.000Z');
+  const [h0010, h0930, h2350] = cedo.jaHoje.map(Date.parse);
+  assert.ok(meiaNoite < h0010 && h0010 < h0930 && h0930 < h2350 && h2350 === agora, `jaHoje de manhã: ${cedo.jaHoje.join(', ')}`);
+  assert.equal(cedo.em[1], cedo.jaHoje[2], 'em() de hoje é jaHoje()');
+  assert.deepEqual([cedo.as, cedo.em[0], cedo.ha], ['2026-12-13T13:15:00.000Z', '2026-12-12T11:00:00.000Z', '2026-12-14T10:30:00.000Z']);
+});
+
 // ---------- o CRM de verdade em modo de exemplo ----------
 test('o CRM montado com a fábrica real abre o modo de exemplo e responde /api/eu com cada persona', async (t) => {
   const a = await montar({ modulos: [], relogio: () => new Date(SEGUNDA) });
@@ -935,4 +987,40 @@ test('domínio: no modo de exemplo os serviços de leitura respondem e as rotina
   for (const x of indice) assert.ok(x.indice >= 0.6 && x.indice <= 1.2 && x.n2 + x.n3 >= 5 && x.minIndireto.total > 0, `índice de ${x.nome}: ${x.indice}`);
   assert.ok(indice.find((x) => x.advogadoId === '905').indice > indice.find((x) => x.advogadoId === '910').indice, 'a Dra. Beatriz rende mais do que o Dr. Rodrigo, como no documento');
   for (const classe of D.acervo.CLASSES) assert.ok((await D.acervo.listar(beatriz, classe)).length >= 15, `acervo: ${classe}`);
+});
+
+test('domínio: as teses que passam por orçamento no exemplo são as de D.COM_ORCAMENTO — todas elas, e nenhuma outra', { skip: SEM_DOMINIO }, async (t) => {
+  const e = await exemplo(t), dic = await e.bx.dic();
+  const nome = (codigo, d) => (new Map(dic.listas[codigo].map((i) => [String(i.id), i.nome]))).get(String(d[dx(codigo)])) || '';
+  const ETAPAS_DO_ORCAMENTO = ['Aguardando precificação', 'Orçamento para aprovar', 'Orçamento recusado'];
+  const comOrcamento = new Set();
+  for (const d of e.doFunil('Indicações')) {
+    const tese = nome('TESE', d), situacao = nome('ORCSIT', d), passou = dinheiro(d[dx('ORCVALOR')]) > 0 || ETAPAS_DO_ORCAMENTO.includes(e.etapa(d).nome);
+    assert.ok(tese && situacao, `${titulo(d)}: tese "${tese}", orçamento "${situacao}"`);
+    assert.equal(situacao !== 'Não se aplica', D.COM_ORCAMENTO.includes(tese), `${titulo(d)}: tese "${tese}" com orçamento "${situacao}"`);
+    if (passou) { assert.ok(D.COM_ORCAMENTO.includes(tese), `${titulo(d)}: "${tese}" passou por orçamento (${e.etapa(d).nome}) sem ser tese com orçamento`); comOrcamento.add(tese); }
+  }
+  assert.deepEqual([...comOrcamento].sort(), [...D.COM_ORCAMENTO].sort(), 'toda tese com orçamento do domínio aparece orçada no exemplo');
+});
+
+test('domínio: a mensagem do exemplo para a parceira em "Cliente respondeu NÃO" é a que a transição anuencia-nao grava', { skip: SEM_DOMINIO }, async (t) => {
+  // A transição de verdade, no Bitrix24 de mentira do CRM: a mensagem que ela grava é a referência.
+  const a = await montar({ modulos: [], relogio: () => new Date(SEGUNDA), modulosExtras: {
+    tanuencia: (app) => { app.post('/api/tanuencia/nao', { livre: true }, async (ctx) => D.transicao(ctx, ctx.corpo.id, 'anuencia-nao', {})); },
+  } });
+  t.after(() => a.fechar());
+  const { MARCA_DEXSATA } = require('../dominio/base');
+  const id = a.f.novo('Indicações', 'Aguardando anuência do cliente', { TITLE: 'Cliente do teste — anuência', TESE: 'Revisão de veículos', COMPANY_ID: a.empresas['Revisa Mais Consultoria'], ANURESP: 'Sem resposta' });
+  const r = await a.post('/api/tanuencia/nao', { id }, { usuario: 903 });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const gravadas = [...a.f.comentarios.values()].filter((c) => Number(c.ENTITY_ID) === Number(id) && c.COMMENT.startsWith(`${MARCA_DEXSATA} `)).map((c) => c.COMMENT);
+  assert.equal(gravadas.length, 1, 'a transição deixa uma mensagem para a parceira');
+  assert.match(gravadas[0], /fica pendente/, 'o NÃO não encerra o pedido');
+  // No exemplo: cada caso em "Cliente respondeu NÃO" com parceira tem exatamente essa mensagem.
+  const e = await exemplo(t), naos = e.naEtapa('Indicações', 'Cliente respondeu NÃO').filter((d) => Number(d.COMPANY_ID));
+  assert.ok(naos.length >= 1, 'há caso em "Cliente respondeu NÃO" no exemplo');
+  for (const d of naos) {
+    const doCaso = [...e.f.comentarios.values()].filter((c) => Number(c.ENTITY_ID) === Number(d.ID) && c.COMMENT.startsWith(`${MARCA_DEXSATA} `)).map((c) => c.COMMENT);
+    assert.deepEqual(doCaso, gravadas, `${titulo(d)}: a mensagem para a parceira`);
+  }
 });

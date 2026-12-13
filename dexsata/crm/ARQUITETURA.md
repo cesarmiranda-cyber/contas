@@ -61,7 +61,7 @@ app.servidor   // http.Server ainda sem escutar
 app.db         // banco real
 app.fechar()
 ```
-`node crm/server.js` escuta em `PORT` (padrão 3000). `GET /saude` → `{ ok: true, versao }` sem identidade.
+`node crm/server.js` escuta em `PORT` (padrão 3000). `/saude` → `{ ok: true, versao }` sem identidade e **em qualquer método** (GET, POST, HEAD, PUT, DELETE, OPTIONS…), como na v0.1.0 e no Portal: é por ele que a hospedagem confere se o app está de pé, e a conferência não pode receber 405. Vale só o caminho exato, com ou sem consulta (`/saude?de=monitor`); `/saude/`, `/Saude` e afins são endereços comuns (404 no GET; 405 fora de GET e POST).
 
 ### Rotas dos módulos
 Arquivo `crm/modulos/prazos.js` só pode registrar caminhos `/api/prazos/...` (o núcleo recusa outro prefixo e caminho repetido, na partida).
@@ -101,6 +101,9 @@ ctx.exige(m, acao)   lança Erro 403
 ctx.auditar(acao, alvo, detalhe)       ctx.agora() ISO   ·   ctx.hoje() 'AAAA-MM-DD' de Brasília   ·   ctx.ip
 ```
 Retorno: objeto → JSON 200. Arquivo: `return { arquivo: { nome, tipo, bytes } }` (o núcleo manda como anexo). Erro: `throw new Erro(status, 'mensagem para a pessoa')`.
+- Manipulador que termina sem devolver nada (`undefined`) responde `{}`: fez o que tinha de fazer, e a casca trata `null` como resposta inesperada. `null` devolvido às claras sai como `null`.
+- `arquivo` só é anexo quando `bytes` é Buffer (ou Uint8Array); `{ arquivo: { id, nome, tamanho } }` sem bytes é resposta JSON comum.
+- O `Content-Type` do anexo sai de uma lista fechada (`TIPOS_ANEXO` em `crm/server.js`), pelo `tipo` pedido quando ele está na lista, senão pela extensão do nome: `pdf`, `docx`, `xlsx`, `doc`, `xls`, `csv`, `txt`, `png`, `jpg`/`jpeg`, `zip` e `ics` (`text/calendar; charset=utf-8`: o celular e o Outlook abrem a agenda direto no calendário). Fora da lista vai como `application/octet-stream` — nada de HTML ou SVG servido pelo endereço do CRM.
 
 ### Identidade
 Vem do Gateway do Vibe (não dá para forjar): `x-vibe-user-id` (número do usuário no Bitrix24), `x-vibe-user-name-encoded`, `x-vibe-user-role` (`ADMIN`/`MEMBER`). Perfil na tabela `colaboradores`; administrador do Bitrix24 sem perfil entra como `diretor`. Sem perfil, bloqueado (`ativo = 0`) ou id que não é só dígitos (o Gateway manda `net_…`, `share:…`, `vibe:…` para visitante sem usuário no Bitrix24) → 403.
@@ -111,7 +114,7 @@ Só para quem é `diretor` de verdade (ou administrador):
 O banco e o Bitrix de exemplo são refeitos quando o dia muda (datas do exemplo são relativas a hoje).
 
 ### Estáticos e cabeçalhos
-`GET /` → `index.html` com `<!--TELAS-->` trocado pelas `<script src="/telas/x.js">` de todos os arquivos de `public/telas`. Servidos também `/base.css`, `/base.js`, `/telas/*.js`, `/icone.svg`. Tudo com `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e
+`GET /` → `index.html` com `<!--TELAS-->` trocado pelas `<script src="/telas/x.js">` de todos os arquivos de `public/telas`; `GET /index.html` entrega a mesma casca (a v0.1.0 abria nos dois endereços, e quem guardou o antigo continua entrando). Servidos também `/base.css`, `/base.js`, `/telas/*.js`, `/icone.svg`. Tudo com `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e
 `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com`
 (o CRM abre dentro do Bitrix24, em moldura). Sem `script` embutido no HTML.
 
@@ -138,7 +141,9 @@ bx.limparCache()
 await bx.etapa(funil, nome) → STAGE_ID          await bx.nomeEtapa(funil, stageId) → { nome, tipo }
 await bx.lista(campo, nome) → id                await bx.nomeLista(campo, id) → nome   (campo curto: 'TESE')
 // negócios — funil: 'Indicações' | 'Trabalhista' | 'Diligências da parceira' | 'Publicações' | 'Chamados' | 'Faturas' | 'Despesas'
-await bx.negocios(funil, filtro={}, {ordem, max})   // sempre com CATEGORY_ID do funil; select ['*','UF_*']
+await bx.negocios(funil, filtro={}, {ordem, max, quieto, select})   // sempre com CATEGORY_ID do funil; select ['*','UF_*']
+                                          // select: só os campos brutos pedidos (mais ID, CATEGORY_ID e STAGE_ID), para consulta barata
+                                          // ("existe algum?"); o resultado parcial não passa pelos mapeadores do domínio. quieto: o corte em max não vai para o log
 await bx.negocio(id, funil)                         // bruto; 404 se não existe ou é de outro funil
 await bx.criarNegocio(funil, etapaNome, campos) → id
 await bx.mudarNegocio(id, campos)                   await bx.moverNegocio(id, funil, etapaNome, campos={})
@@ -146,7 +151,9 @@ await bx.apagarNegocio(id)
 // pessoas
 await bx.usuarios() → [{ id:'11', nome, cargo, ativo }]   (5 min)        await bx.nomeUsuario(id) → string
 await bx.contatos(ids) → Map(id → { id, nome, cpf(dígitos), telefone, email, lgpdEm })
-await bx.contatoPorDoc(cpf) → contato | null        await bx.criarContato({ nome, cpf, telefone, email }) → id
+await bx.contatoPorDoc(doc) → contato | null        // CPF (11 dígitos) ou CNPJ (14), com ou sem pontuação; outro tamanho → null sem pedido
+await bx.criarContato({ nome, cpf, telefone, email, lgpdEm }) → id   // lgpdEm: consentimento, com o acerto de fuso de bx.campos
+await bx.mudarContato(id, { telefone, email, lgpdEm })   // grava só o que vier; telefone e e-mail entram como mais um; lgpdEm '' ou null apaga; 404 se não existe
 await bx.empresas(filtro={}) → [{ id, nome, tipo, codigo, cnpj, pacote, diaVenc, finEmail, finWhats, sitPortal, termosEm, termosVenc }]
 await bx.empresa(id) → idem | null                  await bx.criarEmpresa({ nome, cnpj, tipo }) → id       await bx.mudarEmpresa(id, campos)
 // linha do tempo do negócio
@@ -295,14 +302,21 @@ await D.diligencias.decidir(ctx, id, { decisao: 'validar' | 'recusar', orientaca
     // recusar: volta para 'Em andamento', DECISAO 'Recusado', ORIENT = orientacao (≥ 10 caracteres), RECUSAS + 1, e a orientação vai como mensagem para a parceira.
 await D.diligencias.prorrogar(ctx, id, { vence, resposta })   // em 'Novo · dar ciência' ou 'Em andamento': muda VENCE (nunca além de PRZFATAL), limpa MAISPRAZO (o pedido de mais prazo da parceira) e responde a ela
 await D.diligencias.cancelar(ctx, id, { motivo }) → 'Cancelado'
+    // o motivo é interno: vai só para o histórico do caso e a auditoria. A parceira recebe só "Diligência cancelada pela DEXSATA."
+    // (o que ela precisa saber vai antes, por diligencias.comentar). Diligência já encerrada → 409
 await D.diligencias.comentar(ctx, id, texto)                   // mensagem para a parceira na conversa da diligência
+    // se a mesma mensagem já é a última da conversa (só contam as mensagens com marca; anotação interna no meio não conta) → 409 "Esta mensagem já foi enviada à parceira."
 await D.diligencias.arquivo(ctx, id, n) → { nome, bytes }     // item n entregue pela parceira; o id do arquivo sai do registro, nunca do navegador
 
 // Chamados da parceira (funil 25): ela abre no Portal; a DEXSATA responde aqui.
 await D.chamados.listar(ctx, { etapas, casoId, empresaId }) → [chamado mapeado]
 await D.chamados.obter(ctx, id) → { chamado, conversa: [{ de: 'parceira' | 'dexsata', quem, texto, quando }] }
 await D.chamados.responder(ctx, id, texto) → 'Respondido'     // grava RESP1EM na primeira resposta e RESPPOR; a resposta vai com a marca, para a parceira ler
+    // a resposta sai antes da mudança de etapa. Se a etapa não muda, a parceira já tem a resposta: o erro (mesmo status) diz isso, e a auditoria leva semEtapa: true.
+    // A mesma resposta como última mensagem da conversa (só as com marca contam): chamado já em 'Respondido' → 409 "Esta resposta já foi enviada à parceira.";
+    // ainda em 'Aberto' (a nova tentativa depois daquela falha) não sai de novo — só a etapa muda, e a auditoria leva jaEnviada (id do comentário) no lugar de comentario
 await D.chamados.resolver(ctx, id) → 'Resolvido'              await D.chamados.cancelar(ctx, id, { motivo }) → 'Cancelado'
+    // cancelar: o motivo é interno (histórico do caso e auditoria); a parceira recebe só "Chamado cancelado pela DEXSATA.". Chamado já encerrado → 409
     // quem: diretor, coord_tecnico, coord_adm; financeiro só nos de destino 'Financeiro'; advogado só nos chamados ligados a casos dele
 
 // Consultas ao supervisor (tabelas consultas e consulta_msgs)
@@ -372,19 +386,23 @@ prazos(id PK, caso_id INT, funil TEXT, cliente, processo, parceira, tese,       
   reagendamentos INT, publicacao_id INT, tarefa_id INT, minutos INT, criado_por, criado_em)
 eventos(id PK, caso_id INT, prazo_id INT, quando, quem_id, quem_nome, tipo, titulo, texto)         -- só inclusão
 consultas(id PK, prazo_id INT, caso_id INT, autor_id, autor_nome, assunto, status /*aguardando respondida validada*/, criado_em, fechado_em)
-consulta_msgs(id PK, consulta_id INT, autor_id, autor_nome, texto, quando)
+consulta_msgs(id PK, consulta_id INT NOT NULL REFERENCES consultas(id), autor_id, autor_nome, texto, quando)
 avisos(id PK, autor_id, autor_nome, alvo /*'equipe' ou id do usuário*/, texto, ativo INT, criado_em)
 agenda(id PK, usuario_id, data, hora, titulo, detalhe, tipo /*compromisso audiencia reuniao*/, duracao_min INT, caso_id INT, criado_em)
 followups(id PK, caso_id INT, cliente, quando /*ISO ou data*/, oque, detalhe, responsavel_id, responsavel_nome, canal, auto INT,
   status /*aberto feito cancelado*/, feito_em, feito_por, criado_em)
-providencias(chave TEXT PK, feito_em, feito_por_id, feito_por_nome, nota)                          -- agenda diária da coordenação administrativa
+providencias(chave TEXT PK /*'<tipo>:<id>:<dia>'*/, feito_em, feito_por_id, feito_por_nome, nota)  -- só a marca de "feito" da agenda diária da coordenação administrativa
 tempos(id PK, usuario_id, data, categoria, prazo_id INT, minutos INT)
 anexos(id PK, tipo /*comprovante_despesa comprovante_repasse*/, negocio_id INT, arquivo_id INT, nome, tamanho INT, criado_em, criado_por)  -- arquivos do financeiro guardados no Drive (DEXSATA/Financeiro/Comprovantes/AAAA-MM)
 ia_conversas(id PK, caso_id INT, ia /*caroline fernanda*/, cliente, telefone, estado /*ativa aguarda_humano humano encerrada*/,
   aguarda_desde, assumida_por_id, assumida_por_nome, assumida_em, atualizado_em)
-ia_mensagens(id PK, conversa_id INT, de /*ia cliente humano sistema*/, texto, quando)
+ia_mensagens(id PK, conversa_id INT NOT NULL REFERENCES ia_conversas(id), de /*ia cliente humano sistema*/, texto, quando)
 ```
 `ia_conversas`/`ia_mensagens` são o ponto de encaixe do WhatsApp: no modo real ficam vazias até a integração existir.
+
+Chaves estrangeiras: o banco abre com `PRAGMA foreign_keys = ON` (e também `busy_timeout = 5000` e `recursive_triggers = ON`; em arquivo, `journal_mode = WAL`). Por isso o pai entra antes do filho: mensagem sem consulta (`consulta_msgs.consulta_id`) ou sem conversa (`ia_mensagens.conversa_id`) dá erro `FOREIGN KEY` (e sem o id, `NOT NULL`), e consulta ou conversa que já tem mensagem não se apaga. Grave a consulta (ou a conversa) e a primeira mensagem no mesmo `ctx.db.tx`, a mensagem depois.
+
+`providencias`: a agenda diária de providências da coordenação administrativa (módulo `anuencias`, tela `#anuencias`) **não fica gravada** — é recalculada dos dados (Bitrix24 e banco) a cada abertura, e cada item tem uma chave estável `'<tipo>:<id>:<dia>'`: tipo `anuencia`, `documentos`, `diligencia`, `followup`, `parcela`, `fatura`, `chamado`, `repasse` ou `termos`; id do registro (o negócio, o follow-up ou a empresa parceira; no `repasse`, que junta os clientes de um dia, o próprio dia em `AAAAMMDD`); dia = o vencimento do item (`AAAA-MM-DD`). Só a marca de feito é gravada: uma linha por item marcado (quem, quando e a nota); reabrir o item apaga a linha. A chave só é aceita se o item está na agenda de agora (crm/modulos/anuencias.js: cabeçalho e a expressão `CHAVE`).
 
 ## 7. Navegador (`public/base.js`) — objeto global `DX`
 
@@ -524,7 +542,9 @@ const m = await Demo.criar({ relogio });   // → { bx, db, f, personas } — Bi
 //   extensão que lança exceção é pulada (console.error) e entra em m.falhas = [{ arquivo, erro }] — o exemplo abre mesmo assim; demo.test.js exige falhas vazio
 //   Demo.criar({ relogio, extensoes }) — extensoes: lista de nomes (sem ".js") para rodar só essas (os testes de um módulo usam a sua); padrão: todas
 //   Demo.VITRINE = { prazoId, casoId, casoTrabId, … } — ids dos itens que o PDF mostra abertos (páginas 12, 13 e 19)
-//   s = { f, db, bx, relogio, hoje /*'AAAA-MM-DD'*/, dia(n) /*hoje + n dias*/, util(n) /*hoje + n dias úteis*/, P /*personas por id*/, empresas /*nome → id*/, casos /*número → id*/ }
+//   s = { f, db, bx, relogio, hoje /*'AAAA-MM-DD'*/, dia(n) /*hoje + n dias*/, util(n) /*hoje + n dias úteis*/, P /*personas por id*/, empresas /*nome → id*/, casos /*número → id*/,
+//         as(d, 'HH:MM') /*instante ISO do dia d nessa hora de Brasília*/, jaHoje('HH:MM') /*hoje nessa hora, nunca no futuro: antes das 14h05 o dia é espremido até agora, na mesma ordem*/,
+//         em(d, 'HH:MM') /*algo que já aconteceu: dia passado → as(); hoje → jaHoje()*/, ha(minutos) /*agora menos n minutos*/ }
 
 // crm/testes/apoio.js
 const { montar } = require('./apoio');
@@ -572,6 +592,6 @@ Cliente do Bitrix24 (conferido contra o portal real)
 - `D.historico.doCaso` devolve, além dos seis campos, `prazoId` e `paraParceira`. `D.tempo.indice` exige `desempenho: ver` (advogado recebe 403) e traz também `real`, `reagendadosPct` e `minIndireto`.
 - Evento gravado junto com uma data do negócio: use o tipo do marco, para o histórico mostrar o fato uma vez só — MSG1EM, ANUEM, CONTENVEM, CONTASSEM = `cliente`; ENVEM, ORCEM = `parceira`; DISTEM = `coordenador` (Indicações) ou `documento` (Trabalhista); ACEITEEM = `documento`; PROTEM, FASEEM = `processo`; CAPTEM = `sistema`.
 - Caso sem empresa parceira (cadastro manual): `anuencia-nao` e `reprovar` não geram mensagem; `devolver-pasta` e `precificar` devolvem um aviso, porque dessas etapas só a parceira tira o caso, pelo Portal.
-- Dados de exemplo: o elenco e os casos-vitrine estão no bloco de comentário do topo de `crm/demo.js` (leia só esse bloco: o arquivo tem 166 KB) e `Demo.VITRINE` traz os ids. São 384 negócios nos 7 funis (toda etapa com 2 ou mais), 129 clientes, 6 parceiras, 119 prazos, 19 follow-ups, 103 faturas, 98 despesas, acervo com 24 jurisprudências e 21 modelos. A tabela `providencias` nasce vazia. As extensões (`crm/demo/<m>.js`) juntas não podem levar a criação a mais de meio segundo.
+- Dados de exemplo: o elenco e os casos-vitrine estão no bloco de comentário do topo de `crm/demo.js` (leia só esse bloco: o arquivo tem 166 KB) e `Demo.VITRINE` traz os ids. São 390 negócios nos 7 funis (toda etapa com 2 ou mais), 129 clientes, 6 parceiras, 119 prazos, 19 follow-ups, 103 faturas, 104 despesas, acervo com 24 jurisprudências e 21 modelos. A tabela `providencias` nasce vazia. As extensões (`crm/demo/<m>.js`) juntas não podem levar a criação a mais de meio segundo.
 - Módulo pronto e revisado, para servir de referência de estilo e de estrutura: `crm/modulos/ia.js`, `crm/public/telas/ia.js`, `crm/testes/ia.test.js`, `crm/testes/ia.navegador.js` e `crm/demo/ia.js`.
 
