@@ -8,6 +8,9 @@
 const H = DX.H, ui = DX.ui, fmt = DX.fmt;
 
 DX.css(`
+/* como na página 21: o gráfico e a provisão terminam na mesma altura */
+.executiva-topo > .dx-duas { align-items: stretch; }
+.executiva-topo > .dx-duas > .dx-pilha { align-content: stretch; }
 .executiva-grupos { display: grid; gap: 3px; margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--ln); color: var(--mt); font-size: 12.5px; line-height: 1.4; }
 .executiva-saldo { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ln); }
 .executiva-elo { margin: 14px 0 0; font-size: 13px; }
@@ -91,13 +94,13 @@ function indicadores(d) {
 function cartaoFaturamento(d) {
   const f = d.faturamento, titulo = 'Faturamento por linha · últimos 6 meses';
   if (!f.totais.some((v) => v > 0)) {
-    return ui.cartao({ titulo, corpo: ui.vazio('O gráfico mostra, mês a mês, o que entrou em cada linha de receita: pacote mensal, honorários trabalhistas e orçamentos e defesas. Aparece quando a primeira fatura for marcada como paga em Faturas e cobrança.',
+    return ui.cartao({ id: 'executiva-faturamento', titulo, corpo: ui.vazio('O gráfico mostra, mês a mês, o que entrou em cada linha de receita: pacote mensal, honorários trabalhistas e orçamentos e defesas. Aparece quando a primeira fatura for marcada como paga em Faturas e cobrança.',
       { icone: 'grafico', acoes: ui.botao({ rotulo: 'Abrir faturas e cobrança', href: DX.rota('faturas'), pequeno: true }) }) });
   }
   // "Outras receitas" não está na página 21: só entra na legenda quando existe
   const series = f.linhas.filter((l) => l.id !== 'outras' || l.valores.some((v) => v > 0)).map((l) => ({ nome: l.nome, tom: TOM_DA_LINHA[l.id], valores: l.valores }));
   const ultimo = d.meses.length - 1;
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-faturamento',
     titulo,
     sub: 'Regime de caixa: o que entrou em cada mês, pela data do pagamento.',
     corpo: H`${ui.colunas({
@@ -110,14 +113,14 @@ function cartaoFaturamento(d) {
 function cartaoProvisao(d) {
   const p = d.provisao, titulo = `Provisão · próximos ${p.dias} dias`;
   if (!p.entradasN && !p.saidasN) {
-    return ui.cartao({ titulo, corpo: ui.vazio(`Aqui entram as faturas em aberto que vencem nos próximos ${p.dias} dias (entradas previstas) e as despesas a pagar no mesmo período (saídas previstas), com o saldo projetado. Aparece quando houver fatura lançada em Faturas e cobrança ou despesa lançada em Receitas e despesas.`, { icone: 'dinheiro' }) });
+    return ui.cartao({ id: 'executiva-provisao', titulo, corpo: ui.vazio(`Aqui entram as faturas em aberto que vencem nos próximos ${p.dias} dias (entradas previstas) e as despesas a pagar no mesmo período (saídas previstas), com o saldo projetado. Aparece quando houver fatura lançada em Faturas e cobrança ou despesa lançada em Receitas e despesas.`, { icone: 'dinheiro' }) });
   }
   const g = Object.fromEntries(p.grupos.map((x) => [x.id, x]));
   // como na página: um grupo por linha; tráfego e aluguel dividem a mesma
   const linha = (...ids) => ids.filter((id) => g[id] && g[id].valor > 0).map((id, k) => `${k ? g[id].nome.toLowerCase() : g[id].nome} · ${reais(g[id].valor)}`).join(' · ');
   const linhas = [linha('folha'), linha('remuneracoes'), linha('impostos'), linha('trafego', 'aluguel'), linha('outros')].filter(Boolean);
   if (p.atrasadas > 0) linhas.push(`Já vencidas e ainda não pagas (incluídas) · ${reais(p.atrasadas)}`);
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-provisao',
     titulo,
     corpo: H`${ui.lista([
       { rotulo: 'Entradas previstas', valor: reais(p.entradas), tom: 'verde' },
@@ -164,8 +167,8 @@ function cartaoParceiras(d) {
   return ui.cartao({
     titulo,
     acoes: ui.pilulas(ORDENS, ordem, 'executiva.ordem', { rotulo: 'Ordenar as parceiras' }),
-    corpo: H`${tabela}<div class="executiva-pe">${d.semParceira
-      ? H`<p>Fora da tabela: ${fmt.plural(d.semParceira, 'indicação recebida', 'indicações recebidas')} no mês sem empresa parceira (cadastro manual). ${d.semParceira === 1 ? 'Ela entra' : 'Elas entram'} no funil das indicações.</p>` : ''}${exportar('parceiras')}</div>`,
+    corpo: H`${tabela}<div class="executiva-pe"><p>${d.semParceira
+      ? `Fora da tabela: ${fmt.plural(d.semParceira, 'indicação recebida', 'indicações recebidas')} no mês sem empresa parceira (cadastro manual). ${d.semParceira === 1 ? 'Ela entra' : 'Elas entram'} no funil das indicações. ` : ''}<a href="${DX.rota('pastas')}">Abrir pastas dos clientes</a> · <a href="${DX.rota('faturas')}">faturas e cobrança</a></p>${exportar('parceiras')}</div>`,
   });
 }
 
@@ -200,7 +203,7 @@ function textoDoAlerta(x) {
 const destinoDoAlerta = (x) => (x.fatos.mora ? DX.rota('faturas') : x.fatos.termos ? DX.rota('perfis', 'termos') : DX.rota('pastas'));
 
 function cartaoAlertas(d) {
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-alertas',
     titulo: 'Alertas comerciais',
     corpo: d.alertas.length
       ? H`<div class="executiva-alertas">${d.alertas.map((x) => ui.ficha({ titulo: tituloDoAlerta(x), texto: textoDoAlerta(x), tom: x.tom, href: destinoDoAlerta(x) }))}</div>`
@@ -211,14 +214,14 @@ function cartaoAlertas(d) {
 function cartaoConcentracao(d) {
   const c = d.concentracao, titulo = 'Concentração da receita';
   if (!c.partes.length) {
-    return ui.cartao({ titulo, corpo: ui.vazio(`A barra mostra quanto do faturamento do mês vem de cada parceira e avisa quando uma só passa de ${fmt.pct(c.limite)}. Aparece quando houver fatura de parceira com competência no mês.`, { icone: 'grafico' }) });
+    return ui.cartao({ id: 'executiva-concentracao', titulo, corpo: ui.vazio(`A barra mostra quanto do faturamento do mês vem de cada parceira e avisa quando uma só passa de ${fmt.pct(c.limite)}. Aparece quando houver fatura de parceira com competência no mês.`, { icone: 'grafico' }) });
   }
   // como na página: as três maiores em azul e o resto junto, em cinza
   const partes = c.partes.slice(0, 3).map((p, k) => ({ rotulo: p.nome, valor: p.valor, tom: TONS_DA_BARRA[k] })), resto = c.partes.slice(3);
   if (resto.length) partes.push({ rotulo: resto.length === 1 ? resto[0].nome : `Outras ${resto.length} parceiras`, valor: resto.reduce((s, p) => s + p.valor, 0), tom: 'prata' });
   const frase = c.duasMaiores === null ? `Todo o faturamento das parceiras no mês vem de uma só: ${c.maior.nome}.`
     : `As 2 maiores parceiras somam ${fmt.pct(c.duasMaiores)} do faturamento do mês.`;
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-concentracao',
     titulo,
     corpo: H`<div class="executiva-conc">${ui.barra(partes, { legenda: false, formato: 'dinheiro' })}
       <p>${frase}</p>
@@ -236,11 +239,11 @@ const semMovimento = (l) => !(l.n1 || l.n2 || l.n3 || l.minLiquido || l.minIndir
 function cartaoProdutividade(d) {
   const p = d.produtividade, h = p.hoje, titulo = `Produtividade por complexidade · ${p.dias} dias úteis`;
   if (p.linhas.every(semMovimento) && !h.prazos) {
-    return ui.cartao({ titulo, corpo: ui.vazio('A tabela compara, por advogado, as horas-padrão dos prazos cumpridos (N1, N2 e N3) com as horas líquidas lançadas na peça, e mostra tempo indireto, atrasados e reagendamentos. Aparece quando os advogados cumprirem prazos e lançarem o tempo em Meus prazos.',
+    return ui.cartao({ id: 'executiva-produtividade', titulo, corpo: ui.vazio('A tabela compara, por advogado, as horas-padrão dos prazos cumpridos (N1, N2 e N3) com as horas líquidas lançadas na peça, e mostra tempo indireto, atrasados e reagendamentos. Aparece quando os advogados cumprirem prazos e lançarem o tempo em Meus prazos.',
       { icone: 'relogio', acoes: ui.botao({ rotulo: 'Abrir publicações e distribuição', href: DX.rota('publicacoes'), pequeno: true }) }) });
   }
   const pd = p.padrao;
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-produtividade',
     titulo,
     acoes: H`<span class="executiva-hoje">hoje: ${fmt.plural(h.prazos, 'prazo')} · ${fmt.plural(h.concluidos, 'concluído')} · ${fmt.plural(h.atrasados, 'atrasado')}</span>`,
     corpo: H`${ui.tabela({
@@ -265,9 +268,9 @@ function cartaoProdutividade(d) {
 function cartaoFunil(d) {
   const titulo = `Funil das indicações · ${periodo(d)}`;
   if (!d.funil.some((e) => e.valor > 0)) {
-    return ui.cartao({ titulo, corpo: ui.vazio('Mostra quantas indicações foram recebidas no mês e quantas chegaram ao SIM do cliente, ao aceite do advogado e ao protocolo. Aparece com a primeira indicação enviada pelo Portal ou cadastrada à mão.', { icone: 'filtro' }) });
+    return ui.cartao({ id: 'executiva-funil', titulo, corpo: ui.vazio('Mostra quantas indicações foram recebidas no mês e quantas chegaram ao SIM do cliente, ao aceite do advogado e ao protocolo. Aparece com a primeira indicação enviada pelo Portal ou cadastrada à mão.', { icone: 'filtro' }) });
   }
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-funil',
     titulo,
     corpo: H`${ui.barras(d.funil.map((e) => ({ rotulo: e.rotulo, valor: e.valor, texto: e.pct === null ? fmt.numero(e.valor) : `${fmt.numero(e.valor)} · ${fmt.pct(e.pct)}` })), { degrade: true })}${elo([DX.rota('pastas'), 'Abrir pastas dos clientes'])}`,
   });
@@ -277,10 +280,10 @@ function cartaoTrabalhista(d) {
   const t = d.trabalhista, a = t.acordos, titulo = `Tese trabalhista · ${periodo(d)}`;
   const elos = elo([DX.rota('funil'), 'Abrir funil trabalhista'], [DX.rota('acordos'), 'acordos e repasses']);
   if (!t.leads && !t.contratos && !t.ativos && !t.protocoladas && !a.parcelas && !t.trafego) {
-    return ui.cartao({ titulo, corpo: H`${ui.vazio(`Leads do tráfego pago, contratos assinados, custo por contrato e os acordos a receber em ${a.dias} dias. Aparece quando chegar o primeiro lead ao funil trabalhista.`, { icone: 'balanca' })}${elos}` });
+    return ui.cartao({ id: 'executiva-trabalhista', titulo, corpo: H`${ui.vazio(`Leads do tráfego pago, contratos assinados, custo por contrato e os acordos a receber em ${a.dias} dias. Aparece quando chegar o primeiro lead ao funil trabalhista.`, { icone: 'balanca' })}${elos}` });
   }
   const outros = t.leads - t.leadsTrafego;
-  return ui.cartao({
+  return ui.cartao({ id: 'executiva-trabalhista',
     titulo,
     corpo: H`${ui.lista([
       { rotulo: 'Leads do tráfego pago', valor: fmt.numero(t.leadsTrafego), sub: outros > 0 ? `mais ${fmt.plural(outros, 'lead')} de outras origens` : null },
@@ -417,7 +420,7 @@ DX.tela('executiva', {
     }
     painel = d;
     return H`${topo(d)}${avisoDoPeriodo(d)}${indicadores(d)}
-      ${ui.duas([cartaoFaturamento(d)], [cartaoProvisao(d)])}
+      <div class="executiva-topo">${ui.duas([cartaoFaturamento(d)], [cartaoProvisao(d)])}</div>
       <div class="executiva-par">${ui.duas([H`<div id="executiva-parceiras">${cartaoParceiras(d)}</div>`], [cartaoAlertas(d), cartaoConcentracao(d)], { estreita: true })}</div>
       <div class="executiva-par">${ui.duas([cartaoProdutividade(d)], [cartaoFunil(d), cartaoTrabalhista(d)], { estreita: true })}</div>`;
   },

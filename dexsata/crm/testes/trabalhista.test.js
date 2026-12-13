@@ -1,0 +1,675 @@
+'use strict';
+// Módulo "trabalhista" (crm/modulos/trabalhista.js): #trabalhista (casos do funil Trabalhista) e #trabalhista/<id>/<seção>
+// (Pasta do cliente trabalhista, página 19). Quem entra em cada rota, o que cada perfil vê, a validação da entrada, o caminho
+// feliz de cada ação conferido no Bitrix24 de mentira e no banco, cada recusa sem gravar nada, as regras do negócio
+// (checklist no formato do Portal, prazo de protocolo, caso encerrado, acordo de quem é dono) e a conta de chamadas.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const zlib = require('node:zlib');
+const { montar, USUARIOS } = require('./apoio');
+const R = require('../../lib/regras');
+
+const AGORA = '2026-12-14T15:00:00.000Z';        // segunda-feira, 12h em Brasília
+const HOJE = '2026-12-14';
+const HORA = 3600000;
+const FUNIL = 'Trabalhista', CATEGORIA = 'Documentos do cliente';
+const DIRETOR = 901, COORD_TEC = 902, COORD_ADM = 903, FINANCEIRO = 904, BEATRIZ = 905, COMERCIAL = 906, RENATA = 907, SEM_PERFIL = 999;
+const ITENS = R.checklist('trabalhista').map((i) => i.item);
+const CNJ = '0020417-18.2026.5.04.0004';
+const dx = (c) => `UF_CRM_DX_${c}`;
+const ha = (horas) => new Date(Date.parse(AGORA) - horas * HORA).toISOString();
+const pdf = (texto = 'documento') => Buffer.from(`%PDF-1.4\n% ${texto}\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n`, 'latin1');
+const PDF64 = pdf().toString('base64');
+
+async function cena(t, opcoes = {}) {
+  const a = await montar({ modulos: ['trabalhista'], relogio: () => new Date(AGORA), ...opcoes });
+  t.after(() => a.fechar());
+  return a;
+}
+const parametro = (a, k, v) => a.db.run('INSERT OR REPLACE INTO config (k, v) VALUES (?, ?)', k, JSON.stringify(v));
+
+// Checklist trabalhista como o Portal grava, com tudo enviado menos os itens em `faltam` (sem arquivo no Drive).
+const checklistDe = (faltam = []) => JSON.stringify(Object.fromEntries(ITENS.filter((i) => !faltam.includes(i)).map((i) => [i, { situacao: 'enviado', arquivos: [], justificativa: '' }])));
+let seq = 0;
+// Um caso do funil Trabalhista; por padrão, a pasta acabou de chegar à Dra. Renata.
+function caso(a, o = {}) {
+  const { etapa = 'Pasta com a advogada', cliente = 'Marcos A. Silva', cpf, advogado = RENATA, comercial = COMERCIAL, faltam = [], ...campos } = o;
+  const n = ++seq;
+  return a.f.novo(FUNIL, etapa, {
+    TITLE: `${cliente} — Reclamação trabalhista`, CONTACT_ID: a.f.contato({ nome: cliente, cpf: cpf || String(31000000000 + n), telefone: '51999990000' }),
+    NUMERO: `TRB-2026-${String(n).padStart(4, '0')}`, DATE_CREATE: ha(300 - n), TESE: 'Trabalhista', ORIGEM: 'Lead de tráfego', CAMPANHA: 'Meta Ads · Rescisão',
+    TIPOPED: ['Rescisão', 'FGTS'], VINCULO: 'Auxiliar de logística · CTPS assinada', PERIODO: '03/2023 a 10/2026', RECLAMADA: 'Transportes Alfa Ltda.',
+    CHECKLIST: checklistDe(faltam), ...(advogado ? { ADVOGADO: String(advogado), ASSIGNED_BY_ID: advogado } : {}), ...(comercial ? { COMERCIAL: String(comercial) } : {}),
+    ...campos,
+  });
+}
+function conversa(a, casoId, o = {}) {
+  const { estado = 'aguarda_humano', assumidaPor, mensagens = [['ia', 'Olá! Sou a Fernanda.', 3], ['cliente', 'Quero falar com a advogada', 2]] } = o;
+  const quem = assumidaPor ? USUARIOS.find((u) => u.id === String(assumidaPor)) : null;
+  const id = a.db.ins('ia_conversas', {
+    caso_id: casoId, ia: 'fernanda', cliente: 'Marcos A. Silva', telefone: '5551999990000', estado, aguarda_desde: estado === 'aguarda_humano' ? ha(2) : null,
+    assumida_por_id: quem ? quem.id : null, assumida_por_nome: quem ? quem.nome : null, assumida_em: quem ? ha(1) : null, atualizado_em: ha(1),
+  });
+  for (const [de, texto, horas] of mensagens) a.db.ins('ia_mensagens', { conversa_id: id, de, texto, quando: ha(horas) });
+  return id;
+}
+const prazoDe = (a, casoId, advogado = RENATA) => a.db.ins('prazos', {
+  caso_id: casoId, funil: FUNIL, cliente: 'Marcos A. Silva', tipo: 'Manifestação', nivel: 'N2', prioridade: 'P2', auto: 0, advogado_id: String(advogado),
+  advogado_nome: USUARIOS.find((u) => u.id === String(advogado)).nome, inicio: HOJE, data_interna: '2026-12-18', data_fatal: '2026-12-22', status: 'aberto', criado_em: AGORA,
+});
+// Parcela no funil Faturas, ligada ao caso.
+const parcela = (a, casoId, o = {}) => a.f.novo('Faturas', o.etapa || 'A vencer', {
+  TITLE: `Parcela ${o.parcela || '1/2'}`, OPPORTUNITY: o.valor || 3000, CURRENCY_ID: 'BRL', FATTIPO: o.tipo || 'Parcela de acordo', CASO: casoId,
+  PARCELA: o.parcela || '1/2', VENCE: o.vence || '2026-12-20', HONOR: 900,
+});
+
+// O que uma recusa (ou uma leitura) não pode mexer: o Bitrix24 de mentira e as tabelas que o módulo alcança.
+const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|complete|uploadfile|addsubfolder)$/.test(c.metodo)).length;
+const foto = (a) => JSON.stringify({
+  bitrix: escritas(a), arquivos: a.f.arquivos.size,
+  eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n, auditoria: a.db.get('SELECT COUNT(*) AS n FROM auditoria').n,
+  prazos: a.db.get('SELECT COUNT(*) AS n FROM prazos').n, mensagens: a.db.get('SELECT COUNT(*) AS n FROM ia_mensagens').n,
+  conversas: a.db.all('SELECT id, estado, assumida_por_id FROM ia_conversas ORDER BY id'),
+});
+const bruto = (a, id) => a.f.negocios.get(id);
+const etapaDe = (a, id) => bruto(a, id).STAGE_ID;
+const checklistGravado = (a, id) => JSON.parse(bruto(a, id)[dx('CHECKLIST')] || '{}');
+const eventosDe = (a, id) => a.db.all('SELECT tipo, titulo, texto, quem_id FROM eventos WHERE caso_id = ? ORDER BY id', id);
+const auditoriaDe = (a, acao) => a.db.all('SELECT quem_id, alvo, detalhe FROM auditoria WHERE acao = ? ORDER BY id', acao);
+const pastaDe = (a, id, usuario = RENATA) => a.get(`/api/trabalhista/pasta?id=${id}`, { usuario });
+
+const GETS = (id) => [`/api/trabalhista/lista`, `/api/trabalhista/pasta?id=${id}`, `/api/trabalhista/doc?id=${id}&item=ctps&n=0`, `/api/trabalhista/docs-zip?id=${id}`, `/api/trabalhista/arquivo?id=${id}&arquivo=1`];
+const POSTS = (id, conversaId = 1) => [
+  ['/api/trabalhista/acao', { id, acao: 'devolver-comercial', dados: { motivo: 'Falta o extrato do FGTS atualizado.' } }],
+  ['/api/trabalhista/qualificacao', { id, pedidos: ['Rescisão'], vinculo: 'Motorista · CTPS assinada', periodo: '01/2024 a 11/2026', reclamada: 'Outra Ltda.' }],
+  ['/api/trabalhista/reuniao', { id, quando: '2026-12-20T14:30' }],
+  ['/api/trabalhista/doc-enviar', { id, item: 'ctps', arquivo: { nome: 'ctps.pdf', base64: PDF64 } }],
+  ['/api/trabalhista/doc-situacao', { id, item: 'rescisao', situacao: 'nao_aplica', justificativa: 'Pediu demissão: não há termo de rescisão.' }],
+  ['/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-12-18' }],
+  ['/api/trabalhista/ia-assumir', { id, conversa: conversaId }], ['/api/trabalhista/ia-devolver', { id, conversa: conversaId }],
+  ['/api/trabalhista/ia-responder', { id, conversa: conversaId, texto: 'Bom dia!' }],
+];
+
+// ---------- quem entra ----------
+
+test('as rotas declaram a regra do módulo "leads": ler para quem vê, mudar para quem edita; conversa da IA para quem vê', async (t) => {
+  const a = await cena(t);
+  const regras = Object.fromEntries(a.app.rotas.filter((r) => r.caminho.startsWith('/api/trabalhista/')).map((r) => [`${r.metodo} ${r.caminho}`, r.regra]));
+  const ver = { modulo: 'leads', acao: 'ver' }, editar = { modulo: 'leads', acao: 'editar' };
+  const esperado = {
+    'GET /api/trabalhista/lista': ver, 'GET /api/trabalhista/pasta': ver, 'GET /api/trabalhista/doc': ver, 'GET /api/trabalhista/docs-zip': ver, 'GET /api/trabalhista/arquivo': ver,
+    'POST /api/trabalhista/acao': editar, 'POST /api/trabalhista/qualificacao': editar, 'POST /api/trabalhista/reuniao': editar, 'POST /api/trabalhista/doc-enviar': editar,
+    'POST /api/trabalhista/doc-situacao': editar, 'POST /api/trabalhista/prazo-novo': editar,
+    'POST /api/trabalhista/ia-assumir': { modulo: 'leads', acao: 'ver' }, 'POST /api/trabalhista/ia-devolver': { modulo: 'leads', acao: 'ver' }, 'POST /api/trabalhista/ia-responder': { modulo: 'leads', acao: 'ver' },
+  };
+  assert.deepEqual(Object.keys(regras).sort(), Object.keys(esperado).sort());
+  for (const [chave, regra] of Object.entries(esperado)) assert.deepEqual({ modulo: regras[chave].modulo, acao: regras[chave].acao || 'ver' }, regra, chave);
+});
+
+test('sem perfil no CRM e financeiro (sem acesso a leads) não entram em rota nenhuma, e nada é gravado', async (t) => {
+  const a = await cena(t);
+  const id = caso(a), c = conversa(a, id);
+  const antes = foto(a);
+  for (const usuario of [SEM_PERFIL, FINANCEIRO]) {
+    for (const caminho of GETS(id)) assert.equal((await a.get(caminho, { usuario })).status, 403, `${usuario} ${caminho}`);
+    for (const [caminho, corpo] of POSTS(id, c)) assert.equal((await a.post(caminho, corpo, { usuario })).status, 403, `${usuario} ${caminho}`);
+  }
+  assert.equal(foto(a), antes);
+});
+
+test('coordenação administrativa consulta a pasta, mas não muda nada nela', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const antes = foto(a);
+  assert.equal((await a.get('/api/trabalhista/lista', { usuario: COORD_ADM })).status, 200);
+  const p = await pastaDe(a, id, COORD_ADM);
+  assert.equal(p.status, 200);
+  assert.deepEqual(p.corpo.pode.acoes, []);
+  assert.equal(p.corpo.pode.editar, false);
+  for (const [caminho, corpo] of POSTS(id).filter(([c]) => !c.includes('/ia-'))) assert.equal((await a.post(caminho, corpo, { usuario: COORD_ADM })).status, 403, caminho);
+  assert.equal(foto(a), antes);
+});
+
+test('advogado só alcança os casos dele: a lista traz só os dele e o caso de outra advogada responde 404 em tudo, sem gravar', async (t) => {
+  const a = await cena(t);
+  const meu = caso(a, { cliente: 'Ana Renata Cliente' }), dela = caso(a, { cliente: 'Bruno Beatriz Cliente', advogado: BEATRIZ });
+  const c = conversa(a, dela);
+  const lista = await a.get('/api/trabalhista/lista', { usuario: RENATA });
+  assert.equal(lista.status, 200);
+  assert.equal(lista.corpo.proprios, true);
+  assert.deepEqual(lista.corpo.casos.map((x) => x.id), [meu]);
+  const antes = foto(a);
+  for (const caminho of GETS(dela).slice(1)) assert.equal((await a.get(caminho, { usuario: RENATA })).status, 404, caminho);
+  for (const [caminho, corpo] of POSTS(dela, c)) assert.equal((await a.post(caminho, corpo, { usuario: RENATA })).status, 404, caminho);
+  assert.equal(foto(a), antes);
+  // a diretoria e o comercial veem os dois
+  for (const usuario of [DIRETOR, COMERCIAL]) assert.equal((await a.get('/api/trabalhista/lista', { usuario })).corpo.total, 2, String(usuario));
+});
+
+test('caso de outro funil não abre aqui (404), e POST sem o cabeçalho X-DX é recusado sem gravar', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const indicacao = a.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: 'Outro — revisão', NUMERO: 'SOL-2026-0001', ADVOGADO: String(RENATA), COMPANY_ID: a.empresas['Revisa Mais Consultoria'] });
+  assert.equal((await pastaDe(a, indicacao, DIRETOR)).status, 404);
+  const antes = foto(a);
+  for (const [caminho, corpo] of POSTS(id)) assert.equal((await a.post(caminho, corpo, { usuario: RENATA, semXDX: true })).status, 403, caminho);
+  assert.equal(foto(a), antes);
+});
+
+// ---------- validação ----------
+
+test('entrada inválida volta 400 com a mensagem do campo, antes de qualquer gravação', async (t) => {
+  const a = await cena(t);
+  const id = caso(a), c = conversa(a, id);
+  prazoDe(a, id);
+  const antes = foto(a);
+  const gets = ['/api/trabalhista/pasta?id=abc', '/api/trabalhista/pasta?id=0', '/api/trabalhista/pasta?id=-3', '/api/trabalhista/pasta?id=1e3', '/api/trabalhista/pasta',
+    '/api/trabalhista/lista?etapa=Inventada', `/api/trabalhista/lista?busca=${'x'.repeat(81)}`, `/api/trabalhista/doc?id=${id}&item=inventado&n=0`, `/api/trabalhista/doc?id=${id}&item=ctps&n=x`,
+    `/api/trabalhista/arquivo?id=${id}&arquivo=abc`];
+  for (const caminho of gets) assert.equal((await a.get(caminho, { usuario: RENATA })).status, 400, caminho);
+  const posts = [
+    ['/api/trabalhista/acao', { id: 'x', acao: 'devolver-comercial', dados: { motivo: 'Falta o extrato do FGTS.' } }, 'Caso'],
+    ['/api/trabalhista/acao', { id, acao: 'qualificar', dados: {} }, 'Ação'],
+    ['/api/trabalhista/acao', { id, acao: 'devolver-comercial', dados: { motivo: 12345678901 } }, 'inválidos'],
+    ['/api/trabalhista/acao', { id, acao: 'devolver-comercial', dados: { motivo: 'curto' } }, 'Motivo'],
+    ['/api/trabalhista/acao', { id, acao: 'conferir-iniciar', dados: { limite: '2026-02-30' } }, 'Limite'],
+    ['/api/trabalhista/acao', { id, acao: 'protocolar', dados: { processo: '123', tribunal: 'TRT4' } }, ''],
+    ['/api/trabalhista/acao', { id, acao: 'movimentar', dados: { fase: 'Fase inventada' } }, 'Fase'],
+    ['/api/trabalhista/acao', { id, acao: 'encerrar', dados: { exito: 'sim', motivo: 'Acordo homologado em audiência.' } }, 'Resultado'],
+    ['/api/trabalhista/acao', { id, acao: 'encerrar', dados: { exito: false, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' } }, 'Resultado'],
+    ['/api/trabalhista/qualificacao', { id, pedidos: 'Rescisão' }, 'Tipos de pedido'],
+    ['/api/trabalhista/qualificacao', { id, pedidos: ['Pedido inventado'] }, 'Tipos de pedido'],
+    ['/api/trabalhista/qualificacao', { id, pedidos: [], vinculo: 'x'.repeat(161) }, 'Vínculo'],
+    ['/api/trabalhista/qualificacao', { id, pedidos: [], reclamada: { nome: 'x' } }, 'Reclamada'],
+    ['/api/trabalhista/reuniao', { id, quando: '2026-12-20' }, 'Reunião'],
+    ['/api/trabalhista/reuniao', { id, quando: '2026-12-20T25:00' }, 'Reunião'],
+    ['/api/trabalhista/doc-enviar', { id, item: 'inventado', arquivo: { nome: 'a.pdf', base64: PDF64 } }, 'Documento'],
+    ['/api/trabalhista/doc-enviar', { id, item: 'ctps', arquivo: { nome: 'ctps.txt', base64: Buffer.from('texto').toString('base64') } }, ''],
+    ['/api/trabalhista/doc-enviar', { id, item: 'ctps', arquivo: { nome: 'ctps.pdf', base64: Buffer.from('não é PDF').toString('base64') } }, ''],
+    ['/api/trabalhista/doc-situacao', { id, item: 'ctps', situacao: 'enviado' }, 'Situação'],
+    ['/api/trabalhista/doc-situacao', { id, item: 'ctps', situacao: 'nao_aplica', justificativa: 'curta' }, 'Justificativa'],
+    ['/api/trabalhista/prazo-novo', { id, tipo: 'Inventado', dataInterna: '2026-12-18' }, 'Tipo'],
+    ['/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-13-01' }, 'Data interna'],
+    ['/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-12-18', prioridade: 'P9' }, 'Prioridade'],
+    ['/api/trabalhista/ia-responder', { id, conversa: c, texto: '   ' }, 'Resposta'],
+    ['/api/trabalhista/ia-assumir', { id, conversa: 'abc' }, 'Conversa'],
+  ];
+  for (const [caminho, corpo, trecho] of posts) {
+    const r = await a.post(caminho, corpo, { usuario: RENATA });
+    assert.equal(r.status, 400, `${caminho} ${JSON.stringify(corpo).slice(0, 90)}`);
+    assert.ok(String(r.corpo.erro).includes(trecho), `${caminho}: ${r.corpo.erro}`);
+  }
+  assert.equal(foto(a), antes);
+});
+
+// ---------- leitura ----------
+
+test('a pasta traz numa chamada o que a página 19 mostra: caso, etiquetas, checklist sem id de arquivo, conversa, histórico e o que cada perfil pode', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { cliente: 'Marcos Antônio Silva', cpf: '52998224725', CONTASSEM: ha(24 * 4), CONTENVEM: ha(24 * 5), REUNIAOEM: ha(24 * 3) });
+  conversa(a, id, { estado: 'encerrada' });
+  a.db.ins('eventos', { caso_id: id, quando: ha(30), quem_id: String(COMERCIAL), quem_nome: 'Lúcia Andrade', tipo: 'cliente', titulo: 'Contrato assinado digitalmente', texto: '' });
+  const r = await pastaDe(a, id);
+  assert.equal(r.status, 200);
+  const p = r.corpo;
+  assert.equal(p.caso.cliente, 'Marcos Antônio Silva');
+  assert.equal(p.caso.cpfMascarado, '***.982.247-**');
+  assert.equal(p.caso.etapa, 'Pasta com a advogada');
+  assert.equal(p.caso.fase, 'Pendente de distribuição');
+  assert.deepEqual(p.caso.trab.pedidos, ['Rescisão', 'FGTS']);
+  assert.equal(p.caso.trab.reclamada, 'Transportes Alfa Ltda.');
+  assert.deepEqual(p.pode.acoes.sort(), ['conferir-iniciar', 'devolver-comercial', 'protocolar']);
+  assert.equal(p.pode.editar, true);
+  assert.equal(p.pode.novoPrazo, true);
+  assert.equal(p.pode.escolherAdvogado, false);
+  assert.equal(p.parametros.diasProtocoloTrab, null, 'sem o parâmetro definido, a tela pede a data limite');
+  assert.equal(p.checklist.length, 9);
+  assert.deepEqual(p.docs, { total: 9, resolvidos: 9 });
+  assert.ok(p.checklist.every((i) => i.arquivos.every((x) => !('id' in x))), 'o id do arquivo no Drive não vai ao navegador');
+  assert.equal(p.conversa.estado, 'encerrada');
+  assert.equal(p.conversa.mensagens.length, 2);
+  assert.equal(p.conversa.pode.assumir, false);
+  assert.match(p.conversa.motivo, /encerrou/);
+  assert.equal(p.historico[p.historico.length - 1].titulo, 'Contrato assinado digitalmente');
+  assert.ok(p.historico.some((h) => h.titulo === 'Contrato assinado'), 'o que está nos campos do caso também conta a história');
+  assert.deepEqual(p.prazos, []);
+  assert.deepEqual(p.opcoes.pedidos, ['Rescisão', 'Horas extras', 'FGTS', 'Insalubridade', 'Assédio', 'Vínculo sem registro', 'Outro']);
+  assert.deepEqual(p.opcoes.fases, Object.values(R.FASES_TRAB));
+  // o comercial vê, mas as ações da pasta são da advogada; não cria prazo (prazos: ver)
+  const com = (await pastaDe(a, id, COMERCIAL)).corpo;
+  assert.deepEqual(com.pode.acoes, []);
+  assert.equal(com.pode.novoPrazo, false);
+  assert.equal(com.pode.acervo, false);
+  // a coordenação técnica escolhe para quem é o prazo
+  const coord = (await pastaDe(a, id, COORD_TEC)).corpo;
+  assert.equal(coord.pode.escolherAdvogado, true);
+  assert.ok(coord.opcoes.advogados.some((x) => x.id === String(RENATA)));
+});
+
+test('a lista filtra por etapa e busca sem acento por nome, número, reclamada ou pelos dígitos do CPF, na ordem do funil', async (t) => {
+  const a = await cena(t);
+  const marcos = caso(a, { cliente: 'Marcos Antônio Silva', cpf: '52998224725' });
+  const julia = caso(a, { cliente: 'Júlia Prates', etapa: 'Protocolada · processo ativo', RECLAMADA: 'Frigorífico Boa Vista Ltda.', FASEDET: 'Audiência inicial' });
+  const lead = caso(a, { cliente: 'Carla Nunes', etapa: 'Novo lead', advogado: null });
+  const ids = async (q) => (await a.get(`/api/trabalhista/lista${q}`, { usuario: COMERCIAL })).corpo.casos.map((c) => c.id);
+  assert.deepEqual(await ids(''), [lead, marcos, julia], 'na ordem das etapas do funil');
+  assert.deepEqual(await ids(`?busca=${encodeURIComponent('antonio')}`), [marcos]);
+  assert.deepEqual(await ids(`?busca=${encodeURIComponent('FRIGORIFICO')}`), [julia]);
+  assert.deepEqual(await ids('?busca=982.247'), [marcos]);
+  assert.deepEqual(await ids(`?etapa=${encodeURIComponent('Protocolada · processo ativo')}`), [julia]);
+  const r = (await a.get('/api/trabalhista/lista?busca=silva', { usuario: COMERCIAL })).corpo;
+  assert.equal(r.total, 3);
+  assert.equal(r.encontrados, 1);
+  assert.equal(r.etapas.find((e) => e.nome === 'Pasta com a advogada').total, 1);
+  const linha = (await a.get('/api/trabalhista/lista', { usuario: COMERCIAL })).corpo.casos.find((c) => c.id === julia);
+  assert.equal(linha.fase, 'Audiência inicial');
+  assert.deepEqual(linha.docs, { total: 9, resolvidos: 9 });
+});
+
+// ---------- transições da página ----------
+
+test('"Devolver ao comercial": a pasta volta a Documentos pendentes e o motivo fica no histórico; o comercial não faz isso', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const antes = foto(a);
+  const recusa = await a.post('/api/trabalhista/acao', { id, acao: 'devolver-comercial', dados: { motivo: 'Falta o extrato do FGTS atualizado.' } }, { usuario: COMERCIAL });
+  assert.equal(recusa.status, 403);
+  assert.equal(foto(a), antes);
+  const r = await a.post('/api/trabalhista/acao', { id, acao: 'devolver-comercial', dados: { motivo: 'Falta o extrato do FGTS atualizado.' } }, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.etapa, 'Documentos pendentes');
+  assert.equal(etapaDe(a, id), a.f.etapa(FUNIL, 'Documentos pendentes'));
+  assert.deepEqual(eventosDe(a, id).map((e) => [e.titulo, e.texto, e.quem_id]), [['Pasta devolvida ao comercial', 'Falta o extrato do FGTS atualizado.', String(RENATA)]]);
+  // fora de "Pasta com a advogada" a ação não existe mais
+  const depois = foto(a);
+  assert.equal((await a.post('/api/trabalhista/acao', { id, acao: 'devolver-comercial', dados: { motivo: 'Falta o extrato do FGTS atualizado.' } }, { usuario: RENATA })).status, 409);
+  assert.equal(foto(a), depois);
+});
+
+test('"Conferir e iniciar prazo de protocolo" sem o parâmetro definido: pede a data limite e cria o prazo da petição inicial', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const antes = foto(a);
+  for (const dados of [{}, { limite: '2026-12-10' }]) {
+    const r = await a.post('/api/trabalhista/acao', { id, acao: 'conferir-iniciar', dados }, { usuario: RENATA });
+    assert.equal(r.status, 400, JSON.stringify(dados));
+    assert.match(r.corpo.erro, /Limite de protocolo/);
+  }
+  assert.equal(foto(a), antes);
+  const r = await a.post('/api/trabalhista/acao', { id, acao: 'conferir-iniciar', dados: { limite: '2026-12-21' } }, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.etapa, 'Pasta com a advogada');
+  assert.equal(bruto(a, id)[dx('LIMPROT')].slice(0, 10), '2026-12-21');
+  assert.ok(bruto(a, id)[dx('ACEITEEM')]);
+  const prazos = a.db.all('SELECT tipo, funil, advogado_id, data_interna FROM prazos WHERE caso_id = ?', id);
+  assert.deepEqual(prazos, [{ tipo: 'Petição inicial', funil: FUNIL, advogado_id: String(RENATA), data_interna: '2026-12-21' }]);
+  assert.ok(eventosDe(a, id).some((e) => e.titulo === 'Pasta conferida e aceita'));
+  const p = (await pastaDe(a, id)).corpo;
+  assert.ok(!p.pode.acoes.includes('conferir-iniciar'), 'conferida uma vez, o botão sai');
+  assert.equal(p.caso.limiteProtocolo, '2026-12-21');
+  assert.equal(p.prazos.length, 1);
+  const depois = foto(a);
+  assert.equal((await a.post('/api/trabalhista/acao', { id, acao: 'conferir-iniciar', dados: { limite: '2026-12-22' } }, { usuario: RENATA })).status, 409);
+  assert.equal(foto(a), depois);
+});
+
+test('"Conferir e iniciar" com o parâmetro definido: o limite é o de Parâmetros, em dias úteis, e a pasta já mostra a data', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  parametro(a, 'dias_protocolo_trab', 5);
+  const esperado = R.somaUteis(HOJE, 5);
+  const p = (await pastaDe(a, id)).corpo;
+  assert.equal(p.parametros.diasProtocoloTrab, 5);
+  assert.equal(p.parametros.limiteCalculado, esperado);
+  const r = await a.post('/api/trabalhista/acao', { id, acao: 'conferir-iniciar', dados: {} }, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(bruto(a, id)[dx('LIMPROT')].slice(0, 10), esperado);
+});
+
+test('protocolar, movimentar a fase e encerrar com acordo: cada passo grava no Bitrix24 e no histórico; o caso encerrado não aceita mudança', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const passo = async (acao, dados) => {
+    const r = await a.post('/api/trabalhista/acao', { id, acao, dados }, { usuario: RENATA });
+    assert.equal(r.status, 200, `${acao}: ${JSON.stringify(r.corpo)}`);
+    return r.corpo;
+  };
+  assert.equal((await passo('protocolar', { processo: CNJ.replace(/\D/g, ''), tribunal: '4ª Vara do Trabalho de Porto Alegre · TRT4' })).etapa, 'Protocolada · processo ativo');
+  assert.equal(bruto(a, id)[dx('PROCESSO')], CNJ);
+  assert.equal(bruto(a, id)[dx('FASEDET')], 'Distribuído');
+  await passo('movimentar', { fase: 'Audiência inicial', detalhe: 'Audiência marcada para 10/02.' });
+  assert.equal(bruto(a, id)[dx('FASEDET')], 'Audiência inicial');
+  assert.equal((await pastaDe(a, id)).corpo.caso.fase, 'Audiência inicial');
+  assert.equal((await passo('encerrar', { exito: true, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' })).etapa, 'Encerrada com êxito ou acordo');
+  assert.equal(etapaDe(a, id), a.f.etapa(FUNIL, 'Encerrada com êxito ou acordo'));
+  assert.deepEqual(eventosDe(a, id).map((e) => e.titulo), ['Petição inicial protocolada', 'Fase do processo: Audiência inicial', 'Caso encerrado: acordo']);
+  // encerrado: pasta só de leitura, e cada mudança recusada sem gravar
+  const p = (await pastaDe(a, id)).corpo;
+  assert.equal(p.pode.editar, false);
+  assert.deepEqual(p.pode.acoes, []);
+  const antes = foto(a);
+  for (const [caminho, corpo] of POSTS(id).slice(1, 6)) assert.equal((await a.post(caminho, corpo, { usuario: RENATA })).status, 409, caminho);
+  assert.equal(foto(a), antes);
+});
+
+test('encerrar sem êxito vai para "Encerrada sem êxito"', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { etapa: 'Protocolada · processo ativo', PROCESSO: CNJ, FASEDET: 'Sentenciado' });
+  const r = await a.post('/api/trabalhista/acao', { id, acao: 'encerrar', dados: { exito: false, motivo: 'Improcedência transitada em julgado.' } }, { usuario: COORD_TEC });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(etapaDe(a, id), a.f.etapa(FUNIL, 'Encerrada sem êxito'));
+  assert.equal((await pastaDe(a, id, COORD_TEC)).corpo.caso.resultado, 'Sem êxito');
+});
+
+// ---------- qualificação e reunião ----------
+
+test('qualificação à mão: grava pedidos, vínculo, período e reclamada no Bitrix24 e registra no histórico; sem mudança, não grava', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const corpo = { id, pedidos: ['Horas extras', 'Assédio', 'Horas extras'], vinculo: '  Motorista · CTPS   assinada ', periodo: '01/2024 a 11/2026', reclamada: 'Viação Sul Ltda.' };
+  const r = await a.post('/api/trabalhista/qualificacao', corpo, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.mudou, true);
+  const c = (await pastaDe(a, id)).corpo.caso.trab;
+  assert.deepEqual(c.pedidos, ['Horas extras', 'Assédio']);
+  assert.equal(c.vinculo, 'Motorista · CTPS assinada');
+  assert.equal(c.periodo, '01/2024 a 11/2026');
+  assert.equal(c.reclamada, 'Viação Sul Ltda.');
+  const ev = eventosDe(a, id);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].titulo, 'Dados da qualificação atualizados');
+  assert.equal(ev[0].tipo, 'cliente');
+  assert.match(ev[0].texto, /Reclamada: Viação Sul Ltda\./);
+  assert.equal(auditoriaDe(a, 'trabalhista.qualificacao').length, 1);
+  const antes = foto(a);
+  const igual = await a.post('/api/trabalhista/qualificacao', { ...corpo, vinculo: 'Motorista · CTPS assinada', pedidos: ['Horas extras', 'Assédio'] }, { usuario: RENATA });
+  assert.equal(igual.corpo.mudou, false);
+  assert.equal(foto(a), antes);
+});
+
+test('reunião: o dia e a hora digitados valem em Brasília; marcar e remarcar ficam no histórico', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  assert.equal((await a.post('/api/trabalhista/reuniao', { id, quando: '2026-12-20T14:30' }, { usuario: COMERCIAL })).status, 200);
+  assert.equal(Date.parse((await pastaDe(a, id)).corpo.caso.trab.reuniaoEm), Date.parse('2026-12-20T14:30:00-03:00'));
+  assert.equal((await a.post('/api/trabalhista/reuniao', { id, quando: '2026-12-22T09:00' }, { usuario: COMERCIAL })).status, 200);
+  assert.deepEqual(eventosDe(a, id).map((e) => [e.titulo, e.texto]), [['Reunião marcada', '20/12/2026 às 14:30'], ['Reunião remarcada', '22/12/2026 às 09:00']]);
+  assert.equal(auditoriaDe(a, 'trabalhista.reuniao').length, 2);
+});
+
+// ---------- documentos ----------
+
+test('anexar ao checklist: o PDF vai para "Documentos do cliente" e o item é gravado no mesmo JSON do Portal (um item troca, vários acumulam)', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { faltam: ['ctps', 'holerites'] });
+  const enviar = (item, nome, texto) => a.post('/api/trabalhista/doc-enviar', { id, item, arquivo: { nome, base64: pdf(texto).toString('base64') } }, { usuario: RENATA });
+  let r = await enviar('ctps', 'CTPS digital.pdf', 'ctps 1');
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const ck = checklistGravado(a, id);
+  assert.deepEqual(Object.keys(ck.ctps).sort(), ['arquivos', 'justificativa', 'situacao']);
+  assert.equal(ck.ctps.situacao, 'enviado');
+  assert.equal(ck.ctps.justificativa, '');
+  assert.equal(ck.ctps.arquivos.length, 1);
+  assert.deepEqual(Object.keys(ck.ctps.arquivos[0]).sort(), ['em', 'id', 'nome', 'tamanho']);
+  const guardado = a.f.arquivos.get(ck.ctps.arquivos[0].id);
+  assert.equal(guardado.NAME, '03 - CTPS digital.pdf', 'nome com o número do item, como o Portal grava');
+  assert.equal(a.f.pastas.get(Number(guardado.PARENT_ID)).NAME, CATEGORIA);
+  assert.equal(Number(a.f.pastas.get(Number(guardado.PARENT_ID)).PARENT_ID), Number(bruto(a, id)[dx('PASTA')]));
+  assert.ok(ck.rg_cpf, 'os outros itens continuam como estavam');
+  // item de um arquivo só: o novo PDF toma o lugar; holerites acumulam
+  r = await enviar('ctps', 'CTPS nova.pdf', 'ctps 2');
+  assert.equal(checklistGravado(a, id).ctps.arquivos.length, 1);
+  assert.equal(checklistGravado(a, id).ctps.arquivos[0].nome, '03 - CTPS nova.pdf');
+  await enviar('holerites', 'holerite 1.pdf', 'h1');
+  await enviar('holerites', 'holerite 2.pdf', 'h2');
+  assert.deepEqual(checklistGravado(a, id).holerites.arquivos.map((x) => x.nome), ['06 - holerite 1.pdf', '06 - holerite 2.pdf']);
+  assert.deepEqual((await pastaDe(a, id)).corpo.docs, { total: 9, resolvidos: 9 });
+  assert.equal(eventosDe(a, id).filter((e) => e.titulo === 'Documento anexado').length, 4);
+  assert.equal(auditoriaDe(a, 'trabalhista.checklist').length, 4);
+});
+
+test('item com vários arquivos tem teto: passou dele, a recusa é explícita e nada é gravado', async (t) => {
+  const a = await cena(t);
+  const cheio = { holerites: { situacao: 'enviado', arquivos: Array.from({ length: 36 }, (_, k) => ({ id: 900000 + k, nome: `06 - holerite ${k}.pdf`, tamanho: 10, em: ha(5) })), justificativa: '' } };
+  const id = caso(a, { CHECKLIST: JSON.stringify(cheio) });
+  const antes = foto(a);
+  const r = await a.post('/api/trabalhista/doc-enviar', { id, item: 'holerites', arquivo: { nome: 'mais um.pdf', base64: PDF64 } }, { usuario: RENATA });
+  assert.equal(r.status, 409);
+  assert.match(r.corpo.erro, /36 arquivos/);
+  assert.equal(foto(a), antes);
+});
+
+test('"não se aplica" exige justificativa e tira os arquivos do item; "desfazer" volta a pendente; item enviado não volta a pendente', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const r = await a.post('/api/trabalhista/doc-situacao', { id, item: 'rescisao', situacao: 'nao_aplica', justificativa: 'Pediu demissão: não há termo de rescisão.' }, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.deepEqual(checklistGravado(a, id).rescisao, { situacao: 'nao_aplica', arquivos: [], justificativa: 'Pediu demissão: não há termo de rescisão.' });
+  const antes = foto(a);
+  assert.equal((await a.post('/api/trabalhista/doc-situacao', { id, item: 'ctps', situacao: 'pendente' }, { usuario: RENATA })).status, 409);
+  assert.equal(foto(a), antes);
+  assert.equal((await a.post('/api/trabalhista/doc-situacao', { id, item: 'rescisao', situacao: 'pendente' }, { usuario: RENATA })).status, 200);
+  assert.equal(checklistGravado(a, id).rescisao, undefined, 'pendente não fica gravado, como no Portal');
+  assert.deepEqual((await pastaDe(a, id)).corpo.docs, { total: 9, resolvidos: 8 });
+  assert.deepEqual(eventosDe(a, id).map((e) => e.titulo), ['Documento marcado como "não se aplica"', 'Documento voltou a pendente']);
+});
+
+test('baixar: o PDF do item, todos num .zip e outro arquivo da pasta, sempre conferindo o caso; arquivo de outro caso é 404', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { faltam: ['ctps', 'holerites'] }), outro = caso(a, { faltam: ['ctps'] });
+  const conteudos = { ctps: pdf('ctps'), h1: pdf('holerite 1'), h2: pdf('holerite 2') };
+  const enviar = (casoId, item, nome, bytes) => a.post('/api/trabalhista/doc-enviar', { id: casoId, item, arquivo: { nome, base64: bytes.toString('base64') } }, { usuario: RENATA });
+  await enviar(id, 'ctps', 'ctps.pdf', conteudos.ctps);
+  await enviar(id, 'holerites', 'holerite.pdf', conteudos.h1);
+  await enviar(id, 'holerites', 'holerite.pdf', conteudos.h2);
+  await enviar(outro, 'ctps', 'ctps do outro.pdf', pdf('outro'));
+  const antes = foto(a);
+  const um = await a.get(`/api/trabalhista/doc?id=${id}&item=holerites&n=1`, { usuario: RENATA });
+  assert.equal(um.status, 200);
+  assert.match(um.cabecalhos['content-type'], /application\/pdf/);
+  assert.deepEqual(um.bytes, conteudos.h2);
+  assert.equal((await a.get(`/api/trabalhista/doc?id=${id}&item=holerites&n=2`, { usuario: RENATA })).status, 404);
+  assert.equal((await a.get(`/api/trabalhista/doc?id=${id}&item=rg_cpf&n=0`, { usuario: RENATA })).status, 404, 'item sem arquivo no Drive');
+  // .zip com os três PDFs, nomes únicos e o conteúdo íntegro (CRC conferido)
+  const z = await a.get(`/api/trabalhista/docs-zip?id=${id}`, { usuario: RENATA });
+  assert.equal(z.status, 200);
+  assert.match(z.cabecalhos['content-type'], /application\/zip/);
+  const entradas = lerZip(z.bytes);
+  assert.equal(entradas.length, 3);
+  assert.equal(new Set(entradas.map((e) => e.nome)).size, 3);
+  assert.ok(entradas.every((e) => e.crcOk));
+  assert.deepEqual(entradas.map((e) => e.dados.toString('latin1')).sort(), [conteudos.ctps, conteudos.h1, conteudos.h2].map((b) => b.toString('latin1')).sort());
+  // outro arquivo: o da pasta do caso desce; o de outro caso, não
+  const arqOutro = checklistGravado(a, outro).ctps.arquivos[0].id;
+  assert.equal((await a.get(`/api/trabalhista/arquivo?id=${id}&arquivo=${arqOutro}`, { usuario: RENATA })).status, 404);
+  const proto = a.f.arquivo(a.f.pasta(Number(bruto(a, id)[dx('PASTA')]), 'Protocolos'), 'protocolo.pdf', pdf('protocolo'));
+  const p = (await pastaDe(a, id)).corpo;
+  assert.deepEqual(p.outrosArquivos.map((g) => [g.categoria, g.arquivos.map((x) => x.nome)]), [['Protocolos', ['protocolo.pdf']]]);
+  const baixado = await a.get(`/api/trabalhista/arquivo?id=${id}&arquivo=${proto}`, { usuario: RENATA });
+  assert.equal(baixado.status, 200);
+  assert.deepEqual(baixado.bytes, pdf('protocolo'));
+  assert.equal(escritas(a), JSON.parse(antes).bitrix, 'baixar não grava nada');
+});
+
+test('"Baixar todos" sem nenhum PDF anexado responde 404 com a explicação', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const r = await a.get(`/api/trabalhista/docs-zip?id=${id}`, { usuario: RENATA });
+  assert.equal(r.status, 404);
+  assert.match(r.corpo.erro, /Nenhum documento/);
+});
+
+// ---------- prazos ----------
+
+test('novo prazo: a advogada cria para si no funil Trabalhista; para outra pessoa, não; o comercial não cria; a coordenação escolhe quem', async (t) => {
+  const a = await cena(t);
+  const id = caso(a);
+  const r = await a.post('/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-12-18', dataFatal: '2026-12-21', prioridade: 'P1' }, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const linha = a.db.get('SELECT caso_id, funil, tipo, prioridade, advogado_id, data_interna, data_fatal FROM prazos WHERE id = ?', r.corpo.id);
+  assert.deepEqual(linha, { caso_id: id, funil: FUNIL, tipo: 'Manifestação', prioridade: 'P1', advogado_id: String(RENATA), data_interna: '2026-12-18', data_fatal: '2026-12-21' });
+  const antes = foto(a);
+  assert.equal((await a.post('/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-12-18', advogadoId: BEATRIZ }, { usuario: RENATA })).status, 403);
+  assert.equal((await a.post('/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-12-18' }, { usuario: COMERCIAL })).status, 403);
+  assert.equal(foto(a), antes);
+  const c = await a.post('/api/trabalhista/prazo-novo', { id, tipo: 'Audiência', dataInterna: '2026-12-17', advogadoId: String(BEATRIZ) }, { usuario: COORD_TEC });
+  assert.equal(c.status, 200, JSON.stringify(c.corpo));
+  assert.equal(a.db.get('SELECT advogado_id FROM prazos WHERE id = ?', c.corpo.id).advogado_id, String(BEATRIZ));
+  assert.equal((await pastaDe(a, id)).corpo.prazos.length, 1, 'prazos: o advogado só vê os dele, também na pasta');
+  assert.equal((await pastaDe(a, id, COORD_TEC)).corpo.prazos.length, 2);
+});
+
+// ---------- conversa da IA Fernanda ----------
+
+test('conversa da IA Fernanda: a advogada vê a conversa do caso; assume e responde quando a fila a liga a ela (prazo no caso)', async (t) => {
+  const a = await cena(t);
+  const id = caso(a), c = conversa(a, id);
+  let p = (await pastaDe(a, id)).corpo;
+  assert.equal(p.conversa.id, c);
+  assert.equal(p.conversa.mensagens.length, 2);
+  assert.equal(p.conversa.pode.assumir, false);
+  assert.match(p.conversa.motivo, /fila de conversas/);
+  const antes = foto(a);
+  assert.equal((await a.post('/api/trabalhista/ia-assumir', { id, conversa: c }, { usuario: RENATA })).status, 404);
+  assert.equal(foto(a), antes);
+  prazoDe(a, id);
+  p = (await pastaDe(a, id)).corpo;
+  assert.equal(p.conversa.pode.assumir, true);
+  const r = await a.post('/api/trabalhista/ia-assumir', { id, conversa: c }, { usuario: RENATA });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.estado, 'humano');
+  assert.equal(a.db.get('SELECT assumida_por_id FROM ia_conversas WHERE id = ?', c).assumida_por_id, String(RENATA));
+  const resp = await a.post('/api/trabalhista/ia-responder', { id, conversa: c, texto: 'Bom dia, Marcos! Aqui é a Dra. Renata.' }, { usuario: RENATA });
+  assert.equal(resp.status, 200, JSON.stringify(resp.corpo));
+  assert.equal(a.db.get('SELECT de, texto FROM ia_mensagens WHERE id = ?', resp.corpo.mensagem).de, 'humano');
+  p = (await pastaDe(a, id)).corpo;
+  assert.equal(p.conversa.minha, true);
+  assert.equal(p.conversa.pode.responder, true);
+  assert.equal((await a.post('/api/trabalhista/ia-devolver', { id, conversa: c }, { usuario: RENATA })).corpo.estado, 'ativa');
+  assert.ok(eventosDe(a, id).some((e) => e.titulo === 'Conversa da IA Fernanda assumida (IA em pausa)'));
+});
+
+test('conversa de outro caso não é alcançada por esta pasta (404), nem pela coordenação', async (t) => {
+  const a = await cena(t);
+  const id = caso(a), outro = caso(a), c = conversa(a, outro);
+  const antes = foto(a);
+  const r = await a.post('/api/trabalhista/ia-assumir', { id, conversa: c }, { usuario: COORD_TEC });
+  assert.equal(r.status, 404);
+  assert.match(r.corpo.erro, /nesta pasta/);
+  assert.equal(foto(a), antes);
+  assert.equal((await a.post('/api/trabalhista/ia-assumir', { id: outro, conversa: c }, { usuario: COORD_TEC })).status, 200);
+});
+
+// ---------- acordo ----------
+
+test('acordo e repasses: só as parcelas de acordo do caso, em ordem de vencimento; quem não é dono do caso não vê o acordo', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { etapa: 'Protocolada · processo ativo', PROCESSO: CNJ, FASEDET: 'Acordo', ACVALOR: 12000, ACPARC: 2, ACPERC: 30 });
+  const semComercial = caso(a, { etapa: 'Protocolada · processo ativo', comercial: DIRETOR, ACVALOR: 5000, ACPARC: 1, ACPERC: 30 });
+  parcela(a, id, { parcela: '2/2', vence: '2027-01-20' });
+  parcela(a, id, { parcela: '1/2', vence: '2026-12-10', etapa: 'Vencida' });
+  parcela(a, id, { tipo: 'Orçamento', parcela: '1/1' });
+  parcela(a, caso(a), { parcela: '1/1' });
+  const p = (await pastaDe(a, id)).corpo;
+  assert.equal(p.acordo.valor, 12000);
+  assert.equal(p.acordo.parcelas, 2);
+  assert.deepEqual(p.acordo.parcelasLancadas.map((x) => [x.parcela, x.situacao]), [['1/2', 'vencida'], ['2/2', 'a_vencer']]);
+  assert.equal((await pastaDe(a, semComercial, COMERCIAL)).corpo.acordo, null, 'acordos: o comercial só vê os dele');
+  assert.equal((await pastaDe(a, semComercial, DIRETOR)).corpo.acordo.valor, 5000);
+});
+
+// ---------- modo real vazio e modo de exemplo ----------
+
+test('sem nenhum caso no Bitrix24, a lista responde vazia (a tela mostra o estado vazio), e a pasta inexistente é 404', async (t) => {
+  const a = await cena(t);
+  const r = await a.get('/api/trabalhista/lista', { usuario: RENATA });
+  assert.equal(r.status, 200);
+  assert.equal(r.corpo.total, 0);
+  assert.deepEqual(r.corpo.casos, []);
+  assert.ok(r.corpo.etapas.length >= 10);
+  assert.equal((await pastaDe(a, 99999, DIRETOR)).status, 404);
+});
+
+test('modo de exemplo: a vitrine da página 19 abre para a Dra. Renata e para o comercial; outra advogada recebe 404', async (t) => {
+  const Demo = require('../demo');
+  const a = await cena(t, { relogio: undefined, demo: { criar: (o) => Demo.criar({ ...o, extensoes: ['trabalhista'] }) } });
+  const id = Demo.VITRINE.casoTrabId;
+  const como = (persona, caminho) => a.get(caminho, { usuario: DIRETOR, demo: true, persona });
+  const r = await como(RENATA, `/api/trabalhista/pasta?id=${id}`);
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const p = r.corpo;
+  assert.equal(p.caso.etapa, 'Pasta com a advogada');
+  assert.equal(p.caso.advogado, 'Dra. Renata Moura');
+  assert.equal(p.caso.comercial, 'Lúcia Andrade');
+  assert.deepEqual(p.docs, { total: 9, resolvidos: 9 });
+  assert.equal(p.checklist.find((i) => i.item === 'holerites').arquivos.length, 12);
+  assert.ok(p.conversa && p.conversa.mensagens.length >= 4);
+  assert.ok(p.historico.length >= 6);
+  assert.ok(p.pode.acoes.includes('conferir-iniciar') && p.pode.acoes.includes('devolver-comercial'));
+  assert.ok((await como(RENATA, '/api/trabalhista/lista')).corpo.casos.some((c) => c.id === id));
+  assert.equal((await como(BEATRIZ, `/api/trabalhista/pasta?id=${id}`)).status, 404);
+  const com = await como(COMERCIAL, `/api/trabalhista/pasta?id=${id}`);
+  assert.equal(com.status, 200);
+  assert.deepEqual(com.corpo.pode.acoes, []);
+  const zip = await como(RENATA, `/api/trabalhista/docs-zip?id=${id}`);
+  assert.equal(zip.status, 200);
+  assert.equal(lerZip(zip.bytes).length, 20);
+});
+
+// ---------- desempenho ----------
+
+test('rápida: com o dobro de casos, a lista e a pasta fazem o mesmo número de chamadas ao Bitrix24', async (t) => {
+  const a = await cena(t);
+  const alvo = caso(a, { etapa: 'Protocolada · processo ativo', PROCESSO: CNJ, FASEDET: 'Acordo', ACVALOR: 9000, ACPARC: 3, ACPERC: 30 });
+  conversa(a, alvo);
+  let n = 0;
+  const semear = () => {
+    for (let i = 0; i < 6; i++) {
+      n += 1;
+      const outro = caso(a, { cliente: `Cliente ${n} da Silva`, advogado: i % 2 ? BEATRIZ : RENATA, etapa: i % 3 ? 'Pasta com a advogada' : 'Documentos pendentes' });
+      prazoDe(a, outro, i % 2 ? BEATRIZ : RENATA);
+      prazoDe(a, alvo);
+      parcela(a, alvo, { parcela: `${n}/12` });
+      a.db.ins('eventos', { caso_id: alvo, quando: ha(n), quem_id: String(RENATA), quem_nome: 'Dra. Renata Moura', tipo: 'processo', titulo: 'Registro', texto: `Registro ${n}` });
+    }
+  };
+  const ROTAS = [['lista', '/api/trabalhista/lista'], ['busca', '/api/trabalhista/lista?busca=silva'], ['pasta', `/api/trabalhista/pasta?id=${alvo}`]];
+  const medir = async () => {
+    const conta = {};
+    for (const usuario of [DIRETOR, RENATA]) {
+      for (const [nome, caminho] of ROTAS) {
+        const antes = a.f.chamadas.length, r = await a.get(caminho, { usuario });
+        assert.equal(r.status, 200, `${usuario} ${caminho}`);
+        conta[`${usuario} ${nome}`] = a.f.chamadas.length - antes;
+      }
+    }
+    return conta;
+  };
+  semear();
+  await medir();                                   // aquece o que o cliente do Bitrix24 guarda (dicionário, usuários)
+  const antes = await medir();
+  semear();
+  const depois = await medir();
+  assert.deepEqual(depois, antes);
+  assert.ok(antes[`${DIRETOR} lista`] <= 4, `lista: ${antes[`${DIRETOR} lista`]} chamadas`);
+  assert.ok(antes[`${RENATA} pasta`] <= 8, `pasta: ${antes[`${RENATA} pasta`]} chamadas`);
+});
+
+// Lê o .zip gerado (sem compressão): nome, dados e o CRC conferido.
+function lerZip(buf) {
+  const fim = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(fim >= 0, 'fim do diretório central');
+  const total = buf.readUInt16LE(fim + 10), inicio = buf.readUInt32LE(fim + 16);
+  const lidas = [];
+  let pos = inicio;
+  for (let k = 0; k < total; k++) {
+    assert.equal(buf.readUInt32LE(pos), 0x02014b50);
+    const crc = buf.readUInt32LE(pos + 16), tamanho = buf.readUInt32LE(pos + 20), nomeTam = buf.readUInt16LE(pos + 28), local = buf.readUInt32LE(pos + 42);
+    const nome = buf.subarray(pos + 46, pos + 46 + nomeTam).toString('utf8');
+    assert.equal(buf.readUInt32LE(local), 0x04034b50);
+    const dados = buf.subarray(local + 30 + buf.readUInt16LE(local + 26), local + 30 + buf.readUInt16LE(local + 26) + tamanho);
+    lidas.push({ nome, dados, crcOk: (zlib.crc32(dados) >>> 0) === crc });
+    pos += 46 + nomeTam;
+  }
+  return lidas;
+}

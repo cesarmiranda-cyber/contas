@@ -335,7 +335,11 @@ const PRINCIPAL = {
 };
 function botoesDaLinha(f) {
   const [rotulo, acao] = PRINCIPAL[f.tipo] || PRINCIPAL.contato;
-  return H`<div class="funil-botoes">${ui.botao({ rotulo, acao, dados: { id: f.id }, pequeno: true })}${ui.botao({ icone: 'relogio', titulo: 'Adiar', acao: 'funil.fu.adiar', dados: { id: f.id }, pequeno: true, tipo: 'texto' })}${ui.botao({ icone: 'fechar', titulo: 'Cancelar follow-up', acao: 'funil.fu.cancelar', dados: { id: f.id }, pequeno: true, tipo: 'texto' })}</div>`;
+  // a conferência se faz na pasta, onde a advogada dá o aceite; feita, ela marca aqui como feito
+  const principal = f.tipo === 'conferir' && f.caso
+    ? ui.botao({ rotulo: 'Abrir a pasta', href: DX.rota('trabalhista', f.casoId), pequeno: true })
+    : ui.botao({ rotulo, acao, dados: { id: f.id }, pequeno: true });
+  return H`<div class="funil-botoes">${principal}${ui.botao({ icone: 'relogio', titulo: 'Adiar', acao: 'funil.fu.adiar', dados: { id: f.id }, pequeno: true, tipo: 'texto' })}${ui.botao({ icone: 'fechar', titulo: 'Cancelar follow-up', acao: 'funil.fu.cancelar', dados: { id: f.id }, pequeno: true, tipo: 'texto' })}</div>`;
 }
 
 function cartaoDaAgenda(d) {

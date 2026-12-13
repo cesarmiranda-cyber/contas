@@ -408,6 +408,8 @@ async function advogada() {
     await n.ir('#followup');
     c.igual(await quantos(n, '[data-a="funil.escopo"]'), 0, 'advogada: a agenda é só a dela, sem "Meus/Todos"');
     c.ok(await comTexto(n, '.funil-agenda', 'Conferir a pasta e dar o aceite'), 'advogada: o follow-up dela aparece');
+    const abrir = p.locator('.funil-agenda tr', { hasText: 'Conferir a pasta e dar o aceite' }).locator('.funil-botoes a', { hasText: 'Abrir a pasta' });
+    c.ok((await abrir.count()) === 1 && (await abrir.getAttribute('href')).startsWith('#trabalhista/'), 'advogada: "Conferir a pasta" abre a pasta do caso, onde ela dá o aceite');
     await p.click('[data-a="funil.fu.novo"]');
     await comTexto(n, '.dx-modal h2', 'Novo follow-up');
     c.igual(await p.locator('.dx-modal select[name="responsavelId"] option').allInnerTexts(), ['Dra. Renata Moura (advocacia)'], 'advogada: só agenda para ela mesma');

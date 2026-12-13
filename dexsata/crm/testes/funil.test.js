@@ -332,6 +332,12 @@ test('advogada agenda follow-up no caso dela, só para ela mesma', async (t) => 
   assert.equal(foto(a), antes);
   const g = await agenda(a, RENATA);
   assert.deepEqual(g.responsaveis.map((p) => p.id), [String(RENATA)]);
+  // caso dela no Bitrix24, mas sem prazo nem follow-up dela no banco: a operação recusa, e a mensagem diz por quê
+  const semVinculo = lead(a, 'Assinado · reunião', { advogado: RENATA, faltam: ['ctps'] });
+  const r2 = await a.post('/api/funil/followup-novo', { ...base, casoId: semVinculo }, { usuario: RENATA });
+  assert.equal(r2.status, 409, JSON.stringify(r2.corpo));
+  assert.match(r2.corpo.erro, /peça à comercial ou à coordenação/);
+  assert.equal(foto(a), antes);
 });
 
 // ---------- follow-ups ----------
@@ -567,6 +573,8 @@ test('rotina: documentos a cada 2 dias úteis com a lista do que falta; pasta co
   await a.rotina('funil.followups');
   l = followupsDe(a, id);
   assert.deepEqual(l.at(-1).oque, 'Enviar pasta à advogada');
+  // automático, mas quem envia a pasta é gente: a linha oferece "Enviar pasta", não o lembrete do WhatsApp
+  assert.deepEqual((await agenda(a, COMERCIAL)).itens.filter((f) => f.casoId === id).map((f) => [f.auto, f.tipo, f.caso.enviarPasta]), [[true, 'pasta', true]]);
   await a.rotina('funil.followups');
   assert.equal(followupsDe(a, id).length, 3);
 
@@ -578,6 +586,7 @@ test('rotina: documentos a cada 2 dias úteis com a lista do que falta; pasta co
   assert.deepEqual(l.at(-1).oque, 'Conferir a pasta e dar o aceite');
   assert.equal(l.at(-1).responsavel_id, String(RENATA));
   assert.equal(l.filter((f) => f.oque === 'Conferir a pasta e dar o aceite').length, 1);
+  assert.deepEqual((await agenda(a, RENATA)).itens.map((f) => [f.casoId, f.auto, f.tipo]), [[id, true, 'conferir']]);
 });
 
 test('rotina: lead novo recebe o primeiro contato; parado 5 dias sem nada em aberto, a última tentativa', async (t) => {

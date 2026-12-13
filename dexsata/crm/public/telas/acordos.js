@@ -1,0 +1,476 @@
+/*
+ * CRM DEXSATA — módulo "acordos": #acordos (Acordos, repasses e remuneração, página 20 do layout).
+ * #acordos?mes=AAAA-MM troca o mês do calendário e da remuneração; #acordos?caso=<id> mostra as parcelas de um acordo;
+ * #acordos?filtro=atrasadas abre o calendário só com as parcelas em atraso. Só fala com /api/acordos/….
+ */
+(function () {
+'use strict';
+const H = DX.H, ui = DX.ui, fmt = DX.fmt;
+
+DX.css(`
+.acordos-mes { display: inline-flex; align-items: center; gap: 2px; }
+.acordos-mes > b { min-width: 128px; padding: 0 4px; color: var(--nv); font-size: 13.5px; text-align: center; }
+.acordos-sub { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.35; }
+.acordos-fica { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 700; }
+.acordos-texto { margin: 0; line-height: 1.5; }
+.acordos-regras { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.acordos-regras > li { margin: 0; line-height: 1.45; }
+.acordos-secao { margin: 2px 0 -2px; color: var(--nv); font-size: 13px; font-weight: 700; }
+.acordos-fichas { display: grid; gap: 8px; }
+.acordos-anexo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.acordos-quem { white-space: nowrap; }
+@container tela (max-width: 980px) {
+  .acordos-mes > b { min-width: 0; }
+  .acordos-quem { white-space: normal; }
+}
+`);
+
+let d = null;            // o painel aberto (resposta de /api/acordos/painel)
+let filtro = '';         // pílula do calendário
+let anexo = null;        // comprovante escolhido no modal do repasse
+let pendente = null;     // parcela do modal do repasse
+
+const FILTROS = [
+  { id: '', rotulo: 'Todas' }, { id: 'atrasadas', rotulo: 'Atrasadas', tom: 'vermelho' },
+  { id: 'receber', rotulo: 'A receber', tom: 'laranja' }, { id: 'recebidas', rotulo: 'Recebidas', tom: 'verde' },
+];
+const ABERTAS = ['a_vencer', 'vence_em_breve', 'vencida'], RECEBIDAS = ['aguardando_repasse', 'paga'];
+const NO_FILTRO = {
+  '': () => true,
+  atrasadas: (p) => p.situacao === 'vencida',
+  receber: (p) => p.situacao === 'a_vencer' || p.situacao === 'vence_em_breve',
+  recebidas: (p) => RECEBIDAS.includes(p.situacao),
+};
+const SITUACAO_DO_ACORDO = {
+  atrasado: ['Parcela em atraso', 'vermelho'], repasse: ['Repasse pendente', 'laranja'], em_dia: ['Em dia', 'azul'],
+  faltam_parcelas: ['Parcelas não lançadas', 'cinza'], quitado: ['Quitado', 'verde'],
+};
+
+// ---------- formatos ----------
+const pctTxt = (v) => (typeof v === 'number' && Number.isFinite(v) ? fmt.pct(v, Number.isInteger(v) ? 0 : Number.isInteger(v * 10) ? 1 : 2) : '—');
+// Parâmetro que o escritório ainda não gravou em Parâmetros: vale o padrão, entre colchetes, como no documento.
+const param = (texto, definido) => (definido ? texto : `[${texto}]`);
+const reais = (v) => fmt.dinheiro(v);
+const redondo = (v) => fmt.dinheiro(v, Number.isInteger(v) ? 0 : 2);
+const emReais = (v) => fmt.dinheiro(v).replace(/^R\$\s*/, '');          // valor inicial de campo de dinheiro ("2.100,00")
+const nomeDoMes = (mes) => (d && mes.slice(0, 4) === d.hoje.slice(0, 4) ? fmt.mes(mes).replace(/ de \d{4}$/, '') : fmt.mes(mes));
+const acordoTxt = (a) => (a && a.valor ? `${redondo(a.valor)} · ${a.parcelas === 1 ? 'à vista' : `${a.parcelas}x`}` : '—');
+const dias = (n) => fmt.plural(n, 'dia');
+const dataCompleta = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : '');
+
+function chipDaParcela(p) {
+  if (p.situacao === 'vencida') return ui.chip(`Atrasada ${dias(p.diasAtraso)}`, 'vermelho');
+  if (RECEBIDAS.includes(p.situacao)) return ui.chip(`Recebida ${fmt.data(p.recebidoEm)}`, 'verde');
+  return ui.chip('A receber', 'laranja');
+}
+function situacaoDoRepasse(p) {
+  if (p.repasseEm) return H`<small class="acordos-sub dx-mt">repassado ${fmt.data(p.repasseEm)}</small>`;
+  if (p.repasseAtrasado) return H`<small class="acordos-sub t-vermelho dx-cor">repasse atrasado ${dias(p.repasseAtrasado)}</small>`;
+  if (p.prazoRepasse) return H`<small class="acordos-sub dx-mt">repassar até ${fmt.data(p.prazoRepasse)}</small>`;
+  return '';
+}
+const todas = () => {
+  const m = new Map();
+  for (const p of [...d.calendario, ...d.repasses.pendentes, ...d.repasses.feitos, ...(d.foco ? d.foco.parcelas : [])]) m.set(String(p.id), p);
+  return m;
+};
+function fecharModais() {
+  for (let i = 0; i < 10 && document.querySelector('.dx-modal-fundo'); i++) DX.fecharModal();
+}
+async function depois(texto) {
+  fecharModais();
+  DX.aviso(texto);
+  await DX.recarregar();
+}
+
+// ---------- topo ----------
+function cabecalho() {
+  const acoes = [];
+  if (!d.foco) {
+    acoes.push(H`<span class="acordos-mes">${ui.botao({ rotulo: `‹ ${fmt.mesCurto(d.mesAnterior)}`, titulo: `Ver ${fmt.mes(d.mesAnterior)}`, href: DX.rota('acordos', { mes: d.mesAnterior }), tipo: 'texto', pequeno: true })}<b>${fmt.mes(d.mes)}</b>${ui.botao({ rotulo: `${fmt.mesCurto(d.mesSeguinte)} ›`, titulo: `Ver ${fmt.mes(d.mesSeguinte)}`, href: DX.rota('acordos', { mes: d.mesSeguinte }), tipo: 'texto', pequeno: true })}</span>`);
+    if (d.mes !== d.mesAtual) acoes.push(ui.botao({ rotulo: 'Mês atual', href: DX.rota('acordos'), tipo: 'texto', pequeno: true }));
+  }
+  acoes.push(ui.botao({ rotulo: 'Exportar (Excel)', icone: 'planilha', acao: 'acordos.exportar' }));
+  if (d.pode.registrar) acoes.push(ui.botao({ rotulo: '+ Registrar acordo', tipo: 'primario', acao: 'acordos.registrar', dados: d.foco && d.foco.podeRegistrar ? { caso: d.foco.caso.id } : {} }));
+  return ui.cabecalho({
+    sobre: d.proprios ? 'Tese trabalhista · os seus casos' : 'Tese trabalhista · financeiro, diretor e coordenadores',
+    titulo: 'Acordos, repasses e remuneração',
+    sub: 'Parcelas recebidas das reclamadas, repasse mensal aos clientes e remuneração sobre os honorários',
+    acoes: ui.fila(acoes),
+  });
+}
+
+function indicadores() {
+  const k = d.indicadores, P = d.parametros, mes = nomeDoMes(d.mes);
+  const cliente = P.honorariosPct === null ? null : 100 - P.honorariosPct;
+  const prazo = P.repasseDias === null ? '' : `até ${param(P.repasseDias, P.repasseDefinido)} ${P.repasseDias === 1 ? 'dia' : 'dias'} após receber`;
+  return ui.kpis([
+    { rotulo: 'Acordos ativos', valor: fmt.numero(k.acordosAtivos), acao: d.foco ? null : 'acordos.verLista' },
+    { rotulo: `A receber em ${mes}`, valor: reais(k.aReceber), sub: 'das reclamadas' },
+    { rotulo: 'Repasse aos clientes', valor: reais(k.repasse), sub: DX.juntar([cliente === null ? '' : param(pctTxt(cliente), P.honorariosDefinido), prazo], ' · ') },
+    { rotulo: 'Honorários do mês', valor: reais(k.honorarios), sub: P.honorariosPct === null ? 'do recebido' : `${param(pctTxt(P.honorariosPct), P.honorariosDefinido)} do recebido`, tom: 'verde', realce: 'forte' },
+    { rotulo: 'Parcelas atrasadas', valor: fmt.numero(k.atrasadas), tom: k.atrasadas ? 'vermelho' : 'verde', realce: k.atrasadas > 0, acao: k.atrasadas ? 'acordos.atrasadas' : null },
+  ]);
+}
+
+// ---------- calendário ----------
+function colunasDasParcelas(comCaso) {
+  return [
+    comCaso && { rotulo: 'Cliente', celula: (p) => H`<b>${p.cliente || p.numero}</b>` },
+    comCaso && { rotulo: 'Reclamada', celula: (p) => p.reclamada || '—' },
+    comCaso && { rotulo: 'Acordo', celula: (p) => acordoTxt(p.acordo) },
+    { rotulo: 'Vencimento · parcela', celula: (p) => `${fmt.data(p.vence)} · ${p.parcela}` },
+    { rotulo: 'Valor', celula: (p) => H`<span class="dx-num">${reais(p.valor)}</span>` },
+    { rotulo: 'Repasse ao cliente', celula: (p) => H`<span class="dx-num">${reais(p.repasse)}</span>${situacaoDoRepasse(p)}` },
+    { rotulo: 'Honorários', celula: (p) => H`<span class="dx-num">${reais(p.honorarios)}</span>` },
+    { rotulo: 'Situação', celula: chipDaParcela },
+  ].filter(Boolean);
+}
+const linhaDaParcela = (p) => ({ acao: 'acordos.parcela', dados: { id: p.id } });
+
+function vazioDoCalendario() {
+  const mes = nomeDoMes(d.mes);
+  if (d.calendario.length) {
+    const textos = { atrasadas: `Nenhuma parcela em atraso no calendário de ${mes}.`, receber: `Nenhuma parcela a receber em ${mes}.`, recebidas: `Nenhuma parcela de ${mes} foi recebida ainda.` };
+    return ui.vazio(textos[filtro] || 'Nenhuma parcela neste filtro.', { acoes: ui.botao({ rotulo: 'Ver todas', acao: 'acordos.filtro', dados: { id: '' }, pequeno: true }) });
+  }
+  return ui.vazio(`Nenhuma parcela de acordo vence em ${mes}. As parcelas aparecem aqui quando um acordo é registrado no caso trabalhista (botão “+ Registrar acordo”): cada parcela entra no mês do seu vencimento.`,
+    { titulo: 'Sem parcelas neste mês', icone: 'calendario' });
+}
+function cartaoCalendario() {
+  const lista = d.calendario.filter(NO_FILTRO[filtro] || NO_FILTRO['']);
+  const quantas = (id) => d.calendario.filter(NO_FILTRO[id]).length;
+  return ui.cartao({
+    titulo: `Calendário de parcelas · ${nomeDoMes(d.mes)}`,
+    sub: d.mes === d.mesAtual && d.calendario.some((p) => p.vence.slice(0, 7) < d.mes) ? 'Inclui as parcelas de meses anteriores que seguem em atraso.' : '',
+    acoes: ui.pilulas(FILTROS.map((x) => ({ ...x, selo: x.id && quantas(x.id) ? quantas(x.id) : null })), filtro, 'acordos.filtro'),
+    corpo: lista.length ? ui.tabela({ colunas: colunasDasParcelas(true), linhas: lista, linha: linhaDaParcela, altura: false }) : vazioDoCalendario(),
+  });
+}
+
+// ---------- um acordo (?caso=) ----------
+function cartaoFoco() {
+  const f = d.foco, k = f.caso, a = f.acordo;
+  const links = ui.fila([
+    ui.botao({ rotulo: 'Voltar ao calendário', icone: 'calendario', href: DX.rota('acordos'), tipo: 'texto', pequeno: true }),
+    DX.nivel('leads') ? ui.botao({ rotulo: 'Abrir a pasta trabalhista', icone: 'pasta', href: DX.rota('trabalhista', k.id), tipo: 'texto', pequeno: true }) : null,
+  ]);
+  const titulo = `Parcelas do acordo · ${k.cliente || k.numero}`;
+  const sub = DX.juntar([k.numero, k.reclamada, a ? `${acordoTxt(a)} · honorários de ${pctTxt(a.perc)}` : '', k.advogado], ' · ');
+  if (!a) {
+    const texto = f.podeRegistrar
+      ? 'Este caso ainda não tem acordo registrado. Registre o valor, o número de parcelas e o primeiro vencimento: as parcelas entram em Faturas e cobrança e aparecem aqui.'
+      : k.etapa === 'Protocolada · processo ativo'
+        ? 'Este caso ainda não tem acordo registrado. A diretoria ou o financeiro registra o acordo quando ele é fechado.'
+        : `Este caso não tem acordo registrado. O acordo é registrado no caso com o processo ativo (“Protocolada · processo ativo”); este está em “${k.etapa}”.`;
+    return ui.cartao({ titulo, sub, acoes: links, corpo: ui.vazio(texto, { titulo: 'Sem acordo', icone: 'dinheiro', acoes: f.podeRegistrar ? ui.botao({ rotulo: '+ Registrar acordo', tipo: 'primario', acao: 'acordos.registrar', dados: { caso: k.id } }) : null }) });
+  }
+  return ui.cartao({
+    titulo, sub, acoes: links,
+    corpo: ui.pilha([
+      ui.fatos([
+        { rotulo: 'Acordo', valor: reais(a.valor), sub: `${fmt.plural(a.parcelas, 'parcela')} · honorários de ${pctTxt(a.perc)}` },
+        { rotulo: 'Recebidas', valor: `${a.recebidas} de ${a.parcelas}`, sub: a.lancadas !== a.parcelas ? `${fmt.plural(a.lancadas, 'parcela lançada', 'parcelas lançadas')} em Faturas` : 'todas lançadas em Faturas' },
+        { rotulo: 'Próxima parcela', valor: a.proxima ? fmt.data(a.proxima.vence) : '—', sub: a.proxima ? `${a.proxima.parcela} · ${reais(a.proxima.valor)}` : 'nenhuma em aberto' },
+        { rotulo: 'Situação', valor: (SITUACAO_DO_ACORDO[a.situacao] || ['—'])[0] },
+      ]),
+      f.parcelas.length ? ui.tabela({ colunas: colunasDasParcelas(false), linhas: f.parcelas, linha: linhaDaParcela, altura: false })
+        : ui.vazio('Nenhuma parcela deste acordo foi lançada em Faturas e cobrança.'),
+    ]),
+  });
+}
+
+// ---------- remuneração ----------
+function celulaDaDespesa(l) {
+  if (l.despesa) return ui.chip(`Lançada · ${l.despesa.etapa}`, l.despesa.etapa === 'Paga' ? 'verde' : 'azul');
+  if (d.pode.lancar && l.valor > 0) return ui.botao({ rotulo: 'Lançar como despesa', acao: 'acordos.lancar', dados: { papel: l.papel, pessoa: l.pessoaId }, pequeno: true });
+  return H`<span class="dx-mt dx-pq">não lançada</span>`;
+}
+function cartaoRemuneracao() {
+  const r = d.remuneracao, P = d.parametros, mes = nomeDoMes(d.mes);
+  const titulo = `Remuneração sobre os honorários · ${mes}`;
+  const sub = 'Base: honorários das parcelas recebidas no mês, sem descontar impostos e custos (a diretoria define se o “lucro” desconta).';
+  if (!r.linhas.length) {
+    const regra = `${pctTxt(P.remAdvogadaPct)} dos honorários para a advogada do caso e ${pctTxt(P.remComercialPct)} para o comercial`;
+    const texto = d.proprios
+      ? `Nenhuma parcela de acordo de caso seu foi recebida em ${mes}. A sua remuneração aparece aqui quando uma parcela é recebida: ${regra}.`
+      : `Nenhuma parcela de acordo foi recebida em ${mes}. A remuneração aparece aqui quando uma parcela é recebida: ${regra}.`;
+    return ui.cartao({ titulo, sub, corpo: ui.vazio(texto, { icone: 'dinheiro' }) });
+  }
+  const validar = r.linhas.some((l) => l.validar);
+  const comDespesa = d.pode.lancar || r.linhas.some((l) => l.despesa);
+  const colunas = [
+    { rotulo: 'Quem', celula: (l) => H`<span class="acordos-quem"><b>${l.nome}</b> · ${l.rotulo}</span>` },
+    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${pctTxt(l.pct)} dos honorários recebidos`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
+    { rotulo: 'Base', celula: (l) => H`<span class="dx-num">${reais(l.base)}</span>` },
+    { rotulo: 'Valor', celula: (l) => H`<b class="dx-num">${reais(l.valor)}</b>` },
+    comDespesa && { rotulo: 'Despesa', celula: celulaDaDespesa },
+  ].filter(Boolean);
+  const parametros = DX.eu && DX.eu.perfil === 'diretor' ? H` ${ui.botao({ rotulo: 'Abrir Parâmetros', href: DX.rota('perfis', 'parametros'), tipo: 'texto', pequeno: true })}` : '';
+  return ui.cartao({
+    titulo, sub,
+    corpo: ui.pilha([
+      ui.tabela({ colunas, linhas: r.linhas, altura: false }),
+      validar ? ui.nota(H`Percentual a validar pela diretoria em Parâmetros.${parametros}`, 'laranja') : null,
+    ]),
+    rodape: r.escritorio === null ? null : H`<div class="acordos-fica t-verde dx-cor"><span>Fica no escritório</span><span class="dx-num">${reais(r.escritorio)}</span></div>`,
+  });
+}
+
+// ---------- atenção e repasses ----------
+function fichaDoRepasse(p) {
+  return ui.ficha({
+    titulo: p.cliente || p.numero,
+    texto: `Parcela ${p.parcela} · ${reais(p.repasse)} · recebida ${fmt.data(p.recebidoEm)}`,
+    rodape: p.repasseAtrasado ? `Repasse atrasado ${dias(p.repasseAtrasado)} (prazo: ${fmt.data(p.prazoRepasse)})` : p.prazoRepasse ? `Repassar até ${fmt.data(p.prazoRepasse)}` : '',
+    tom: p.repasseAtrasado ? 'vermelho' : null,
+    acoes: d.pode.repassar ? ui.botao({ rotulo: 'Registrar repasse', acao: 'acordos.repasse', dados: { id: p.id }, pequeno: true }) : null,
+  });
+}
+function cartaoAtencao() {
+  const P = d.parametros, atrasados = d.repasses.pendentes.filter((p) => p.repasseAtrasado > 0);
+  const prazo = P.repasseDias === null ? 'do prazo de repasse' : `de ${param(P.repasseDias, P.repasseDefinido)} ${P.repasseDias === 1 ? 'dia' : 'dias'} do recebimento`;
+  return ui.cartao({
+    titulo: 'Atenção · OAB', tom: 'laranja',
+    corpo: ui.pilha([
+      H`<p class="acordos-texto">Pagar a quem não é advogado um percentual dos honorários pode ser visto como partilha de honorários (Estatuto da OAB, art. 34, III). Validar o modelo do comercial com o jurídico antes de usar.</p>`,
+      atrasados.length
+        ? H`<p class="acordos-texto"><b>${atrasados.length === 1 ? 'Um repasse ao cliente passou' : `${atrasados.length} repasses aos clientes passaram`} ${prazo}:</b></p><div class="acordos-fichas">${atrasados.map(fichaDoRepasse)}</div>`
+        : H`<p class="acordos-texto dx-mt">Nenhum repasse aos clientes passou ${prazo}.</p>`,
+    ]),
+  });
+}
+function cartaoRepasses() {
+  const { pendentes, feitos } = d.repasses, mes = nomeDoMes(d.mes);
+  const emDia = pendentes.filter((p) => !p.repasseAtrasado);
+  const feito = (p) => ui.ficha({
+    titulo: p.cliente || p.numero,
+    texto: `Parcela ${p.parcela} · ${reais(p.repasse)} · repassado ${fmt.data(p.repasseEm)}`,
+    acoes: p.comprovante ? ui.botao({ rotulo: 'Comprovante', icone: 'baixar', acao: 'acordos.comprovante', dados: { id: p.id }, pequeno: true }) : H`<span class="dx-mt dx-pq">sem comprovante no CRM</span>`,
+  });
+  const atrasados = pendentes.length - emDia.length;
+  return ui.cartao({
+    titulo: 'Repasses aos clientes',
+    corpo: ui.pilha([
+      H`<ul class="acordos-regras">
+        <li>Feitos da conta de terceiros, com o comprovante em PDF guardado no Drive do escritório (Financeiro › Comprovantes).</li>
+        <li>${ui.naoConectado('whatsapp', 'A IA ainda não avisa o cliente quando o repasse é feito: por enquanto, avise o cliente à mão.')}</li>
+        <li>${d.pode.avisar ? 'Parcela atrasada: abra a parcela no calendário e use “Avisar a advogada”, para ela pedir a execução do acordo.' : 'Parcela atrasada: a diretoria ou o financeiro avisa a advogada do caso, para ela pedir a execução do acordo.'}</li>
+      </ul>`,
+      H`<p class="acordos-secao">Aguardando repasse</p>`,
+      emDia.length ? H`<div class="acordos-fichas">${emDia.map(fichaDoRepasse)}</div>${atrasados ? H`<p class="dx-mt dx-pq acordos-texto">Mais ${atrasados} fora do prazo, em “Atenção · OAB”.</p>` : ''}`
+        : atrasados ? H`<p class="dx-mt dx-pq acordos-texto">Só os ${atrasados === 1 ? 'que está' : `${atrasados} que estão`} fora do prazo, em “Atenção · OAB”.</p>`
+          : ui.vazio('Nenhuma parcela recebida aguardando repasse. Quando o recebimento de uma parcela é registrado, a parte do cliente aparece aqui até o repasse ser feito.'),
+      H`<p class="acordos-secao">Feitos em ${mes}</p>`,
+      feitos.length ? H`<div class="acordos-fichas">${feitos.map(feito)}</div>` : ui.vazio(`Nenhum repasse feito em ${mes}. Cada repasse registrado, com o comprovante, aparece aqui.`),
+    ]),
+  });
+}
+
+// ---------- acordos ----------
+function cartaoAcordos() {
+  const colunas = [
+    { rotulo: 'Cliente', celula: (a) => H`<b>${a.cliente || a.numero}</b><small class="acordos-sub dx-mt">${a.numero}</small>` },
+    { rotulo: 'Reclamada', celula: (a) => a.reclamada || '—' },
+    { rotulo: 'Acordo', celula: (a) => acordoTxt(a) },
+    { rotulo: 'Recebidas', celula: (a) => H`${a.recebidas}/${a.parcelas}${ui.progresso(a.recebidas, a.parcelas || 1, a.situacao === 'atrasado' ? 'vermelho' : 'verde')}` },
+    { rotulo: 'Honorários', celula: (a) => pctTxt(a.perc) },
+    { rotulo: 'Próxima parcela', celula: (a) => (a.proxima ? H`${fmt.data(a.proxima.vence)} · ${a.proxima.parcela}<small class="acordos-sub dx-mt">${reais(a.proxima.valor)}</small>` : '—') },
+    { rotulo: 'Situação', celula: (a) => { const s = SITUACAO_DO_ACORDO[a.situacao] || ['—', 'cinza']; return ui.chip(s[0], s[1]); } },
+  ];
+  return H`<div id="acordos-lista">${ui.cartao({
+    titulo: 'Acordos',
+    sub: 'Casos trabalhistas com acordo: valor, parcelas recebidas, honorários e próxima parcela. Clique para ver as parcelas.',
+    corpo: d.acordos.length ? ui.tabela({ colunas, linhas: d.acordos, linha: (a) => ({ acao: 'acordos.caso', dados: { id: a.casoId } }), altura: false })
+      : ui.vazio(d.proprios
+        ? 'Nenhum caso seu tem acordo registrado. Quando a diretoria ou o financeiro registra o acordo de um caso seu, ele aparece aqui com as parcelas.'
+        : 'Nenhum acordo registrado. Os acordos aparecem aqui quando são registrados no caso trabalhista com processo ativo (botão “+ Registrar acordo”).', { icone: 'dinheiro' }),
+  })}</div>`;
+}
+
+function tela() {
+  return ui.pilha([
+    cabecalho(),
+    indicadores(),
+    d.foco ? cartaoFoco() : H`<div id="acordos-calendario">${cartaoCalendario()}</div>`,
+    ui.duas([cartaoRemuneracao()], [cartaoAtencao(), cartaoRepasses()]),
+    d.foco ? null : cartaoAcordos(),
+  ]);
+}
+
+DX.tela('acordos', {
+  titulo: 'Acordos, repasses e remuneração',
+  abrir: async ({ q }) => {
+    const caso = /^[1-9]\d{0,14}$/.test(String(q.caso || '')) ? q.caso : '';
+    const mes = /^\d{4}-\d{2}$/.test(String(q.mes || '')) ? q.mes : '';
+    d = await DX.api(DX.url('/api/acordos/painel', { mes, caso }));
+    filtro = Object.prototype.hasOwnProperty.call(NO_FILTRO, String(q.filtro || '')) ? String(q.filtro || '') : '';
+    if (d.foco) DX.titulo(`${d.foco.caso.cliente || d.foco.caso.numero} · Acordos`);
+    return tela();
+  },
+});
+
+// ---------- ações ----------
+DX.acao('acordos.filtro', ({ id }) => {
+  filtro = Object.prototype.hasOwnProperty.call(NO_FILTRO, String(id || '')) ? String(id || '') : '';
+  if (document.querySelector('#acordos-calendario')) DX.montar('#acordos-calendario', cartaoCalendario());
+  else DX.ir(DX.rota('acordos', { filtro }));
+});
+DX.acao('acordos.caso', ({ id }) => DX.ir(DX.rota('acordos', { caso: id })));
+// O indicador de atrasadas abre o calendário do mês corrente, que é o que junta as atrasadas de todos os meses.
+DX.acao('acordos.atrasadas', () => {
+  if (d.foco || d.mes !== d.mesAtual || !document.querySelector('#acordos-calendario')) { DX.ir(DX.rota('acordos', { filtro: 'atrasadas' })); return; }
+  filtro = 'atrasadas';
+  DX.montar('#acordos-calendario', cartaoCalendario());
+  document.querySelector('#acordos-calendario').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+DX.acao('acordos.verLista', () => {
+  const lista = document.querySelector('#acordos-lista');
+  if (lista) lista.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+DX.acao('acordos.parcela', ({ id }) => {
+  const p = todas().get(String(id));
+  if (!p) return;
+  const aberta = ABERTAS.includes(p.situacao);
+  const botoes = [];
+  if (aberta && d.pode.receber) botoes.push(ui.botao({ rotulo: 'Registrar recebimento', tipo: 'primario', icone: 'dinheiro', acao: 'acordos.receber', dados: { id: p.id } }));
+  if (p.situacao === 'vencida' && d.pode.avisar && p.advogadoId) {
+    botoes.push(ui.botao({ rotulo: 'Avisar a advogada', icone: 'sino', acao: 'acordos.avisar', dados: { id: p.id },
+      confirma: `Avisar ${p.advogado || 'a advogada do caso'} que a parcela ${p.parcela} está em atraso há ${dias(p.diasAtraso)}, para pedir a execução do acordo? O aviso aparece em “Meus prazos” e no histórico do caso.` }));
+  }
+  if (p.situacao === 'aguardando_repasse' && d.pode.repassar) botoes.push(ui.botao({ rotulo: 'Registrar repasse ao cliente', tipo: 'primario', icone: 'enviar', acao: 'acordos.repasse', dados: { id: p.id } }));
+  if (p.comprovante) botoes.push(ui.botao({ rotulo: 'Baixar comprovante', icone: 'baixar', acao: 'acordos.comprovante', dados: { id: p.id } }));
+  if (!d.foco || d.foco.caso.id !== p.casoId) botoes.push(ui.botao({ rotulo: 'Ver as parcelas do acordo', icone: 'seta', tipo: 'texto', acao: 'acordos.caso', dados: { id: p.casoId } }));
+  const linhas = [
+    p.recebidoEm ? `Recebida em ${fmt.data(p.recebidoEm)}${p.valorPago && p.valorPago !== p.valor ? `, ${reais(p.valorPago)}` : ''}.` : '',
+    p.repasseEm ? `Repassada ao cliente em ${fmt.data(p.repasseEm)}${p.comprovante ? ', com comprovante' : ''}.` : '',
+    p.prazoRepasse && !p.repasseEm ? `Repasse até ${fmt.data(p.prazoRepasse)}${p.repasseAtrasado ? ` (atrasado ${dias(p.repasseAtrasado)})` : ''}.` : '',
+    p.avisadaEm ? `Advogada avisada do atraso em ${fmt.dataHora(p.avisadaEm)}.` : '',
+  ].filter(Boolean);
+  DX.modal(`Parcela ${p.parcela} · ${p.cliente || p.numero}`, ui.pilha([
+    H`<p class="dx-mt acordos-texto">${DX.juntar([p.numero, p.reclamada, p.advogado], ' · ')}</p>`,
+    ui.fatos([
+      { rotulo: 'Vencimento', valor: fmt.data(p.vence), sub: `acordo de ${acordoTxt(p.acordo)}` },
+      { rotulo: 'Valor', valor: reais(p.valor) },
+      { rotulo: 'Honorários', valor: reais(p.honorarios), sub: p.acordo && p.acordo.perc ? pctTxt(p.acordo.perc) : '' },
+      { rotulo: 'Repasse ao cliente', valor: reais(p.repasse) },
+    ]),
+    ui.fila([chipDaParcela(p)]),
+    linhas.length ? H`<ul class="acordos-regras">${linhas.map((t) => H`<li>${t}</li>`)}</ul>` : null,
+    botoes.length ? ui.fila(botoes) : H`<p class="dx-mt dx-pq acordos-texto">Só a diretoria e o financeiro registram recebimentos e repasses.</p>`,
+  ]), { largura: 'media' });
+});
+
+DX.acao('acordos.receber', async ({ id }) => {
+  const p = todas().get(String(id));
+  if (!p) return;
+  let feito = null;
+  await DX.perguntar(`Registrar recebimento · parcela ${p.parcela}`, [
+    { nome: 'pagoEm', rotulo: 'Recebido em', tipo: 'data', obrigatorio: true, valor: d.hoje, max: d.hoje },
+    { nome: 'valorPago', rotulo: 'Valor recebido', tipo: 'dinheiro', obrigatorio: true, valor: emReais(p.valor) },
+  ], {
+    botao: 'Registrar recebimento',
+    texto: `${p.cliente || p.numero} · ${p.reclamada || 'reclamada'} · vencimento ${fmt.data(p.vence)}. Os honorários (${reais(p.honorarios)}) ficam no escritório; o restante aguarda o repasse ao cliente.`,
+    enviar: async (v) => { feito = await DX.api('/api/acordos/receber', { id: p.id, pagoEm: v.pagoEm, valorPago: v.valorPago }); },
+  });
+  if (feito) await depois(feito.etapa === 'Paga' ? 'Recebimento registrado. A parcela foi encerrada.' : 'Recebimento registrado. A parcela aguarda o repasse ao cliente.');
+});
+
+DX.acao('acordos.avisar', async ({ id }) => {
+  const r = await DX.api('/api/acordos/avisar', { id });
+  await depois((r.avisos && r.avisos[0]) || 'Advogada avisada.');
+});
+
+function mostrarAnexo() {
+  DX.montar('#acordos-anexo', anexo
+    ? H`${ui.chip(`${anexo.nome} · ${fmt.tamanho(anexo.tamanho)}`, 'verde')}${ui.botao({ rotulo: 'Trocar o PDF', acao: 'acordos.anexar', tipo: 'texto', pequeno: true })}`
+    : H`${ui.botao({ rotulo: 'Escolher o PDF', icone: 'anexo', acao: 'acordos.anexar', pequeno: true })}<span class="dx-mt dx-pq">Nenhum arquivo escolhido.</span>`);
+}
+DX.acao('acordos.repasse', ({ id }) => {
+  const p = todas().get(String(id));
+  if (!p) return;
+  pendente = p;
+  anexo = null;
+  DX.modal(`Registrar repasse ao cliente · parcela ${p.parcela}`, H`<form data-f="acordos.repassar" class="dx-pilha">
+    <p class="dx-mt acordos-texto">${p.cliente || p.numero} · recebida em ${fmt.data(p.recebidoEm)} (${reais(p.valorPago || p.valor)}).${p.prazoRepasse ? ` Repasse até ${fmt.data(p.prazoRepasse)}.` : ''}</p>
+    ${ui.campos([
+      { nome: 'repasseEm', rotulo: 'Repasse feito em', tipo: 'data', obrigatorio: true, valor: d.hoje, min: p.recebidoEm || null, max: d.hoje },
+      { nome: 'valor', rotulo: 'Valor repassado', tipo: 'dinheiro', obrigatorio: true, valor: emReais(p.repasse) },
+    ], { colunas: 2 })}
+    <div class="dx-campo"><span class="dx-rotulo">Comprovante da transferência (PDF)</span><div class="acordos-anexo" id="acordos-anexo"></div></div>
+    ${ui.nota('O comprovante fica no Drive do escritório (Financeiro › Comprovantes) e a parcela é encerrada como paga.')}
+    ${ui.fila([ui.botao({ rotulo: 'Registrar repasse', tipo: 'primario', enviar: true })], { fim: true })}
+  </form>`, { largura: 'media' });
+  mostrarAnexo();
+});
+DX.acao('acordos.anexar', async () => {
+  const a = await DX.arquivo({ aceitar: '.pdf', maxMB: 10 });
+  if (!a) return;
+  anexo = a;
+  mostrarAnexo();
+});
+DX.form('acordos.repassar', async (c) => {
+  if (!pendente) return;
+  if (!anexo) { DX.aviso('Anexe o comprovante do repasse em PDF.', true); return; }
+  await DX.api('/api/acordos/repassar', { id: pendente.id, repasseEm: c.repasseEm, valor: c.valor, comprovante: { nome: anexo.nome, base64: anexo.base64 } });
+  pendente = null;
+  anexo = null;
+  await depois('Repasse registrado, com o comprovante.');
+});
+
+DX.acao('acordos.comprovante', async ({ id }) => {
+  await DX.baixar(DX.url('/api/acordos/comprovante', { id }));
+});
+
+DX.acao('acordos.registrar', ({ caso }) => {
+  const P = d.parametros;
+  const opcoes = d.casosSemAcordo.map((k) => ({ valor: String(k.id), rotulo: DX.juntar([k.cliente || k.numero, k.reclamada, k.numero], ' · ') }));
+  if (!opcoes.length) {
+    DX.modal('Registrar acordo', ui.vazio('Nenhum caso pode receber acordo agora. O acordo é registrado no caso trabalhista com o processo ativo (“Protocolada · processo ativo”) que ainda não tem acordo nem parcelas lançadas.', { titulo: 'Sem caso para registrar', icone: 'dinheiro' }), { largura: 'media' });
+    return;
+  }
+  DX.modal('Registrar acordo', H`<form data-f="acordos.registrar" class="dx-pilha">
+    ${ui.campos([
+      { nome: 'casoId', rotulo: 'Caso trabalhista', tipo: 'selecao', opcoes, obrigatorio: true, valor: caso ? String(caso) : '', largo: true },
+      { nome: 'valor', rotulo: 'Valor total do acordo', tipo: 'dinheiro', obrigatorio: true },
+      { nome: 'parcelas', rotulo: 'Número de parcelas', tipo: 'numero', obrigatorio: true, min: 1, max: 120, passo: 1, valor: 1 },
+      { nome: 'primeiroVencimento', rotulo: 'Primeiro vencimento', tipo: 'data', obrigatorio: true },
+      { nome: 'honorariosPct', rotulo: 'Honorários do escritório (%)', tipo: 'numero', obrigatorio: true, min: 0.01, max: 100, passo: 0.01, valor: P.honorariosPct === null ? '' : P.honorariosPct,
+        ajuda: P.honorariosDefinido ? 'Padrão do escritório, em Parâmetros.' : 'Padrão sugerido; a diretoria ainda não gravou o percentual em Parâmetros.' },
+    ], { colunas: 2 })}
+    ${ui.nota('As parcelas vencem todo mês no mesmo dia do primeiro vencimento. Cada uma vira uma fatura “Parcela de acordo” em Faturas e cobrança, com os honorários do escritório e a parte do cliente.')}
+    ${ui.fila([ui.botao({ rotulo: 'Registrar acordo', tipo: 'primario', enviar: true })], { fim: true })}
+  </form>`, { largura: 'media' });
+});
+DX.form('acordos.registrar', async (c) => {
+  const r = await DX.api('/api/acordos/registrar', { casoId: c.casoId, valor: c.valor, parcelas: c.parcelas, primeiroVencimento: c.primeiroVencimento, honorariosPct: c.honorariosPct });
+  fecharModais();
+  DX.aviso([`Acordo registrado: ${fmt.plural(r.parcelas.length, 'parcela lançada', 'parcelas lançadas')} em Faturas.`, ...(r.avisos || [])].join(' '));
+  const destino = DX.rota('acordos', { caso: c.casoId });
+  if (location.hash === destino) await DX.recarregar(); else DX.ir(destino);
+});
+
+DX.acao('acordos.lancar', async ({ papel, pessoa }) => {
+  const l = d.remuneracao.linhas.find((x) => x.papel === papel && x.pessoaId === String(pessoa));
+  if (!l) return;
+  let feito = null;
+  await DX.perguntar('Lançar remuneração como despesa', [
+    { nome: 'vence', rotulo: 'Pagar em', tipo: 'data', obrigatorio: true, min: d.hoje, ajuda: 'Dia previsto para o pagamento; a despesa entra em Receitas e despesas.' },
+  ], {
+    botao: 'Lançar despesa',
+    texto: `${l.nome} · ${l.rotulo}: ${reais(l.valor)} (${pctTxt(l.pct)} de ${reais(l.base)} em honorários recebidos em ${fmt.mes(d.mes)}), na categoria “Remuneração sobre honorários”.`,
+    enviar: async (v) => { feito = await DX.api('/api/acordos/remuneracao', { mes: d.mes, papel: l.papel, pessoaId: l.pessoaId, vence: v.vence }); },
+  });
+  if (feito) await depois(`Remuneração lançada como despesa: ${reais(feito.valor)}.`);
+});
+
+DX.acao('acordos.exportar', () => {
+  const lista = d.foco ? d.foco.parcelas : d.calendario.filter(NO_FILTRO[filtro] || NO_FILTRO['']);
+  const nomes = { a_vencer: 'A receber', vence_em_breve: 'A receber', vencida: 'Atrasada', aguardando_repasse: 'Recebida · aguardando repasse', paga: 'Recebida · repassada' };
+  DX.csv(d.foco ? `acordo-${d.foco.caso.id}.csv` : `acordos-${d.mes}.csv`,
+    ['Cliente', 'Caso', 'Reclamada', 'Advogada', 'Acordo', 'Parcelas do acordo', 'Parcela', 'Vencimento', 'Valor', 'Honorários', 'Repasse ao cliente', 'Situação', 'Dias de atraso', 'Recebida em', 'Repasse até', 'Repassada em'],
+    lista.map((p) => [p.cliente, p.numero, p.reclamada, p.advogado, p.acordo ? p.acordo.valor : '', p.acordo ? p.acordo.parcelas : '', p.parcela, dataCompleta(p.vence), p.valor, p.honorarios, p.repasse,
+      nomes[p.situacao] || p.situacao, p.diasAtraso || '', dataCompleta(p.recebidoEm), dataCompleta(p.prazoRepasse), dataCompleta(p.repasseEm)]));
+});
+})();

@@ -26,6 +26,8 @@ DX.css(`
 .perfis-auto .dx-chave input:focus-visible + .dx-chave-t { outline-color: var(--az); }
 .perfis-auto h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; color: var(--nv); font-size: 14.5px; }
 .perfis-auto p { margin: 4px 0 0; color: #475467; }
+.perfis-auto .perfis-aviso { display: flex; align-items: flex-start; gap: 6px; color: #9a4a07; }
+.perfis-aviso .dx-ic { flex: none; width: 15px; height: 15px; margin-top: 2px; }
 .perfis-filtros { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; align-items: end; }
 .perfis-filtros > .dx-fila { grid-column: 1 / -1; }
 .perfis-corte { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 46ch; color: #475467; font-size: 12.5px; overflow-wrap: anywhere; }
@@ -241,11 +243,13 @@ function telaParametros(d) {
     })),
     ui.cartao({
       titulo: 'Automações',
-      sub: 'Nascem desligadas. Ligada, cada uma passa a gravar sozinha no Bitrix24 exatamente o que está descrito. Rodam enquanto o CRM está em uso, nunca no modo de exemplo, e tudo o que gravam fica na auditoria em nome de "Automação".',
+      sub: 'Nascem desligadas. Ligada, cada uma passa a gravar sozinha exatamente o que está descrito abaixo. Rodam enquanto o servidor do CRM está no ar, nunca no modo de exemplo, e o que gravam fica na auditoria em nome de "Automação".',
       corpo: d.automacoes.length ? H`<div class="perfis-autos">${d.automacoes.map((a) => H`<div class="perfis-auto">
         <label class="dx-chave"><input type="checkbox" data-a="perfis.automacao"${DX.attrs({ 'data-chave': a.chave, checked: a.ligada, disabled: !d.podeDefinir, 'aria-label': a.titulo })}><span class="dx-chave-t"></span></label>
         <div><h3>${a.titulo}${a.ligada ? ui.chip('ligada', 'verde') : ui.chip('desligada')}</h3>
-          <p><b>O que ela grava sozinha:</b> ${a.grava || 'não há descrição para esta automação.'}</p>
+          ${a.descrita ? H`<p><b>O que grava sozinha no Bitrix24:</b> ${a.bitrix || 'nada.'}</p>${a.crm ? H`<p><b>No CRM:</b> ${a.crm}</p>` : ''}`
+            : H`<p>O CRM ainda não descreve o que esta automação grava: não a ligue sem conferir.</p>`}
+          ${a.aviso ? H`<p class="perfis-aviso">${ui.icone('alerta')}<span>${a.aviso}</span></p>` : ''}
           <p class="dx-pq">${a.ultimaGravacao ? `Última gravação registrada na auditoria: ${fmt.dataHora(a.ultimaGravacao)}.` : 'Nenhuma gravação desta automação na auditoria até agora.'}</p></div>
       </div>`)}</div>` : ui.vazio('Nenhuma automação cadastrada no CRM.'),
     }),
@@ -269,7 +273,8 @@ DX.acao('perfis.automacao', async ({ chave, marcado }, el) => {
   const a = (dados.automacoes || []).find((x) => x.chave === chave);
   const desfazer = () => { el.checked = !marcado; };
   if (!a) return desfazer();
-  const texto = marcado ? `Ligar esta automação? ${a.grava}` : 'Desligar esta automação? O CRM deixa de gravar isso sozinho; o que já foi gravado fica como está.';
+  const texto = marcado ? `Ligar esta automação? No Bitrix24: ${a.bitrix || 'nada.'}${a.crm ? ` No CRM: ${a.crm}` : ''}`
+    : 'Desligar esta automação? O CRM deixa de gravar isso sozinho; o que já foi gravado fica como está.';
   if (!(await DX.confirmar(texto, { titulo: a.titulo, botao: marcado ? 'Ligar' : 'Desligar' }))) return desfazer();
   try { await DX.api('/api/perfis/parametro', { chave: a.chave, valor: !!marcado }); } catch (e) { desfazer(); throw e; }
   DX.aviso(marcado ? 'Automação ligada.' : 'Automação desligada.');

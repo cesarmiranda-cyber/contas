@@ -1,7 +1,7 @@
 'use strict';
 // Dados de exemplo do módulo "perfis": duas pessoas do Bitrix24 ainda sem perfil no CRM (a aba Colaboradores tem a quem dar
 // perfil) e a auditoria do que o exemplo "já fez" — perfis concedidos, parâmetros definidos, prazos criados, cientes e
-// cumpridos —, tirada das linhas que crm/demo.js gravou. Não cria nem muda negócio nenhum.
+// cumpridos, follow-ups agendados —, tirada das linhas que crm/demo.js gravou. Não cria nem muda negócio nenhum.
 const D = require('../dominio');
 
 const SEM_PERFIL = [
@@ -38,6 +38,10 @@ module.exports = async (s) => {
     });
     anotar(p.ciencia_em, adv, 'prazos.ciencia', alvo, null);
     anotar(p.cumprido_em, adv, 'prazos.cumprir', alvo, p.protocolo_arquivo ? { protocolo: p.protocolo_arquivo, nome: p.protocolo_nome } : { semProtocolo: p.sem_protocolo || '' });
+  }
+  // Follow-ups: os das regras do funil trabalhista quem agendou foi a Automação; os outros, quem é responsável por eles.
+  for (const u of db.all('SELECT id, caso_id, quando, responsavel_id, auto, criado_em FROM followups ORDER BY id')) {
+    anotar(u.criado_em, u.auto ? AUTOMACAO : P[u.responsavel_id], 'followups.criar', `followup:${u.id}`, { casoId: u.caso_id, quando: u.quando, responsavelId: u.responsavel_id });
   }
 
   // A auditoria só cresce: entra na ordem em que as coisas aconteceram.

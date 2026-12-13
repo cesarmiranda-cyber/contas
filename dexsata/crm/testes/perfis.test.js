@@ -372,8 +372,13 @@ test('parametros: todos os de D.PARAMS, com rótulo, explicação e valor (ou nu
   }
   assert.deepEqual(itens.filter((i) => i.valor === null).map((i) => i.chave).sort(), ['aliquota_pct', 'dias_andamento', 'dias_protocolo_trab', 'juros_dia_pct', 'multa_pct']);
   assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, ''], ['auto_faturas_etapa', false, '']]);
-  for (const x of d.automacoes) assert.match(x.grava, /etapa|prazo/, x.chave);
-  assert.match(d.automacoes[2].grava, /Nenhum outro campo é alterado/);
+  for (const x of d.automacoes) { assert.equal(x.descrita, true, x.chave); assert.ok(x.crm.length > 20, x.chave); }
+  // O que cada uma grava no Bitrix24 é dito com todas as letras; a que só grava no CRM diz que lá não grava nada.
+  assert.match(d.automacoes[0].bitrix, /"Com o advogado · conferência".*"Advogado responsável" e "Distribuído em"/);
+  assert.equal(d.automacoes[1].bitrix, '');
+  assert.match(d.automacoes[1].crm, /Agenda de follow-up/);
+  assert.match(d.automacoes[1].aviso, /"Dar andamento".*ainda não é criado sozinho/);
+  assert.match(d.automacoes[2].bitrix, /muda só a etapa.*Nenhum outro campo é alterado/);
 });
 
 test('definir parâmetro: grava pela regra do domínio e audita; vazio volta ao padrão; valor inválido e chave desconhecida não gravam', async (t) => {
@@ -406,8 +411,9 @@ test('automação: liga e desliga pela mesma rota; a última gravação mostrada
   registro(a, { quando: '2026-12-13T10:00:00.000Z', quem_id: '0', quem_nome: 'Automação', acao: 'faturas.sincronizarEtapas', alvo: null, detalhe: '{"mudaram":3}' });
   registro(a, { quando: '2026-12-14T09:00:00.000Z', quem_id: '904', quem_nome: 'Setor financeiro', acao: 'faturas.sincronizarEtapas', alvo: null });   // pessoa, não a automação
   registro(a, { quando: '2026-12-14T10:00:00.000Z', quem_id: '902', quem_nome: 'Carlos Mendes', acao: 'prazos.criar' });
+  registro(a, { quando: '2026-12-14T11:00:00.000Z', quem_id: '0', quem_nome: 'Automação', acao: 'followups.criar', alvo: 'followup:3' });
   let d = await painel(a, 'parametros');
-  assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, ''], ['auto_faturas_etapa', true, '2026-12-13T10:00:00.000Z']]);
+  assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, '2026-12-14T11:00:00.000Z'], ['auto_faturas_etapa', true, '2026-12-13T10:00:00.000Z']]);
   assert.deepEqual((await a.post('/api/perfis/parametro', { chave: 'auto_faturas_etapa', valor: false })).corpo, { ok: true, valor: false });
   d = await painel(a, 'parametros');
   assert.equal(d.automacoes[2].ligada, false);
@@ -701,12 +707,16 @@ test('modo de exemplo: colaboradores, termos, parâmetros e auditoria são os do
   assert.deepEqual(termos.resumo, { total: 6, emDia: 3, vencendo: 1, vencido: 1, nunca: 1 });
   const p = await painel(a, 'parametros', o);
   assert.ok(p.automacoes.every((x) => x.ligada), 'no exemplo as automações vêm ligadas, como no documento');
-  assert.ok(p.automacoes.find((x) => x.chave === 'auto_andamento').ultimaGravacao, 'o prazo "Dar andamento" que a automação criou no exemplo');
+  assert.ok(p.automacoes.find((x) => x.chave === 'auto_andamento').ultimaGravacao, 'os follow-ups que a automação agendou no exemplo');
   const aud = await painel(a, 'auditoria', o);
   assert.ok(aud.total > 100 && aud.paginas > 2 && aud.linhas.length === 50);
-  assert.ok(aud.pessoas.some((x) => x.nome === 'Automação') && aud.acoes.some((x) => x.id === 'perfis.conceder'));
+  assert.ok(aud.pessoas.some((x) => x.nome === 'Automação') && aud.acoes.some((x) => x.id === 'perfis.conceder') && aud.acoes.some((x) => x.id === 'followups.criar'));
   // todo registro do exemplo aponta para algo que existe nele
   for (const l of exemplo.db.all("SELECT alvo FROM auditoria WHERE alvo LIKE 'prazo:%'")) assert.ok(exemplo.db.get('SELECT 1 AS ok FROM prazos WHERE id = ?', Number(l.alvo.slice(6))), l.alvo);
+  for (const l of exemplo.db.all("SELECT alvo, quem_id FROM auditoria WHERE alvo LIKE 'followup:%'")) {
+    const f = exemplo.db.get('SELECT auto FROM followups WHERE id = ?', Number(l.alvo.slice(9)));
+    assert.ok(f && (l.quem_id === '0') === !!f.auto, l.alvo);
+  }
 
   // a persona da diretoria é "você" no exemplo: as regras valem para ela
   assert.equal((await a.post('/api/perfis/bloquear', { id: '901' }, o)).status, 400);

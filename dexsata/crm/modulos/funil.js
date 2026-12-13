@@ -239,10 +239,13 @@ async function painel(ctx) {
 }
 
 // ---------- #followup ----------
+// O botão principal da linha. "Automático" é só o lembrete que a IA mandaria no WhatsApp: as regras da pasta são de gente.
 function tipoDoFollowup(f) {
+  const oque = f.oque || '';
+  if (/^enviar (a )?pasta/i.test(oque)) return 'pasta';
+  if (/^conferir a pasta/i.test(oque)) return 'conferir';
   if (f.auto) return 'automatico';
-  if (/^enviar (a )?pasta/i.test(f.oque || '')) return 'pasta';
-  if (/^reuni/i.test(f.oque || '') || f.canal === 'Videochamada') return 'reuniao';
+  if (/^reuni/i.test(oque) || f.canal === 'Videochamada') return 'reuniao';
   return 'contato';
 }
 
@@ -400,8 +403,14 @@ module.exports = (app) => {
     const responsavelId = opcional(b.responsavelId) ? String(ctx.u.id) : String(idDe(b.responsavelId, 'Responsável'));
     if (!colaboradores(ctx, QUEM_AGENDA).some((c) => c.id === responsavelId)) throw new Erro(400, 'Responsável: escolha um colaborador do comercial, da advocacia ou da coordenação.');
     const { caso } = await D.casoPorId(ctx, casoId, { modulo: MODULO, funil: FUNIL });
-    const id = D.followups.criar(ctx, { casoId, cliente: caso.cliente || caso.titulo, quando, oque, detalhe, canal, responsavelId });
-    return { ok: true, id };
+    try {
+      return { ok: true, id: D.followups.criar(ctx, { casoId, cliente: caso.cliente || caso.titulo, quando, oque, detalhe, canal, responsavelId }) };
+    } catch (e) {
+      // O caso é dela no Bitrix24 (conferido acima), mas a operação só aceita caso que o banco já liga a ela: "não encontrado"
+      // aqui confundiria quem está vendo o caso na tela.
+      if (e && e.status === 404 && ctx.proprios(MODULO)) throw new Erro(409, 'Este caso ainda não tem prazo nem follow-up seu no CRM, e por isso você não agenda nele: peça à comercial ou à coordenação que agende para você.');
+      throw e;
+    }
   });
   app.post('/api/funil/followup-concluir', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Follow-up'), nota = textoDe(ctx.corpo.nota, 'Nota', { max: 1000 });

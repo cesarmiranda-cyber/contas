@@ -130,20 +130,25 @@ const SOBRE = {
   rem_comercial_pct: { grupo: 2, unidade: '%', explicacao: 'Percentual usado no cálculo da remuneração do comercial.' },
   repasse_dias: { grupo: 2, unidade: 'dias', explicacao: 'Prazo para repassar ao cliente a parcela de acordo depois de recebida.' },
 };
-// O que cada automação passa a gravar sozinha, pelas operações do domínio que a rotina dela chama; `acoes` são as ações que
-// essas operações deixam na auditoria em nome da Automação (é por elas que a tela mostra a última gravação de cada uma).
+// O que cada automação passa a gravar sozinha, tirado das rotinas que leem a chave (publicacoes.distribuir lê auto_distribuir;
+// funil.followups lê auto_andamento; a das faturas chama D.faturas.sincronizarEtapas). `bitrix` vazio = não grava nada no
+// Bitrix24. `acoes` são as ações que essas rotinas deixam na auditoria em nome da Automação (daí a última gravação de cada uma).
 const AUTOMACOES = {
   auto_distribuir: {
     titulo: 'Distribuir sozinho as pastas novas', acoes: ['casos.distribuir'],
-    grava: 'Em cada negócio do funil Indicações que fica em "Aguardando distribuição" sem ninguém distribuir: escolhe o advogado ativo de menor carga, muda a etapa para "Com o advogado · conferência", preenche "Advogado responsável" e "Distribuído em", troca o responsável do negócio e deixa o comentário "Pasta distribuída" na linha do tempo.',
+    bitrix: 'Em dia útil, a partir das 7h, cada pasta do funil Indicações que está em "Aguardando distribuição" desde antes de hoje vai para o advogado ativo de menor carga: o negócio passa para a etapa "Com o advogado · conferência", com "Advogado responsável" e "Distribuído em" preenchidos e o advogado como responsável, e ganha na linha do tempo os comentários internos "Pasta distribuída" e "Distribuição automática".',
+    crm: 'Os mesmos fatos no histórico do caso e na auditoria.',
   },
   auto_andamento: {
-    titulo: 'Criar o prazo "Dar andamento" nos processos parados', acoes: ['prazos.criar'],
-    grava: 'Para cada processo ativo sem movimentação há mais dias do que o parâmetro acima: cria o prazo "Dar andamento" para o advogado do caso, cria a tarefa desse prazo no Bitrix24 e deixa o comentário "Prazo criado" na linha do tempo do negócio.',
+    titulo: 'Criar sozinho o prazo "Dar andamento" nos processos parados', acoes: ['followups.criar'],
+    bitrix: '',
+    crm: 'Hoje esta chave liga as regras da Agenda de follow-up do funil trabalhista: o CRM agenda sozinho "Primeiro contato" para o lead novo, "Cobrar assinatura" 24h e 72h depois do contrato enviado, "Cobrar documentos" a cada 2 dias úteis, "Enviar pasta à advogada" com o checklist completo, "Conferir a pasta e dar o aceite" para a advogada e "Última tentativa de contato" depois de 5 dias sem resposta. Fica na agenda, no histórico do caso e na auditoria.',
+    aviso: 'O prazo "Dar andamento" dos processos parados ainda não é criado sozinho: a coordenação cria à mão, em Publicações e distribuição.',
   },
   auto_faturas_etapa: {
-    titulo: 'Mudar a etapa das faturas pela data', acoes: ['faturas.sincronizarEtapas'],
-    grava: 'Em cada fatura aberta do funil Faturas: muda só a etapa, entre "A vencer", "Vence em breve" e "Vencida", conforme a data de vencimento. Nenhum outro campo é alterado.',
+    titulo: 'Mudar sozinho a etapa das faturas pela data', acoes: ['faturas.sincronizarEtapas'],
+    bitrix: 'Em cada fatura aberta do funil Faturas muda só a etapa — "A vencer", "Vence em breve" ou "Vencida" —, conforme a data de vencimento e os dias de aviso definidos acima. Nenhum outro campo é alterado e nenhum comentário é feito.',
+    crm: 'Uma linha na auditoria a cada vez que alguma fatura muda de etapa, com quantas mudaram.',
   },
 };
 function parametros(ctx) {
@@ -152,9 +157,12 @@ function parametros(ctx) {
   for (const [chave, def] of Object.entries(D.PARAMS)) {
     const valor = D.param(ctx, chave);
     if (def.tipo === 'sim_nao') {
-      const a = AUTOMACOES[chave] || { titulo: def.rotulo, grava: '', acoes: [] };
+      const a = AUTOMACOES[chave] || { titulo: def.rotulo, acoes: [] };
       const ultima = a.acoes.length ? ctx.db.get(`SELECT quando FROM auditoria WHERE quem_id = '0' AND acao IN (${a.acoes.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`, ...a.acoes) : null;
-      automacoes.push({ chave, titulo: a.titulo, grava: a.grava, ligada: valor === true, ultimaGravacao: ultima ? ultima.quando : '' });
+      automacoes.push({
+        chave, titulo: a.titulo, bitrix: a.bitrix || '', crm: a.crm || '', aviso: a.aviso || '', descrita: Object.hasOwn(AUTOMACOES, chave),
+        ligada: valor === true, ultimaGravacao: ultima ? ultima.quando : '',
+      });
       continue;
     }
     const s = SOBRE[chave] || { grupo: GRUPOS.length - 1, unidade: def.tipo === 'percentual' ? '%' : '', explicacao: '' };
@@ -279,7 +287,7 @@ const INTEGRACOES = [
   { id: 'diarios', nome: 'Diários de justiça (captura de publicações)', falta: 'A assinatura de um serviço de leitura dos diários, com os nomes e as OABs a monitorar.',
     aMao: 'As publicações são cadastradas à mão em "Publicações", de onde viram prazo.' },
   { id: 'agenda', nome: 'Agenda do Google / Outlook', falta: 'A autorização de cada pessoa para o CRM escrever na agenda dela.',
-    aMao: 'Cada prazo vira uma tarefa do Bitrix24 para o advogado, com a data interna; quem usa agenda externa copia de lá.' },
+    aMao: 'Cada prazo vira uma tarefa do Bitrix24 para o advogado, com a data interna. Em "Meus prazos", "Sincronizar com Google/Outlook" baixa a agenda das próximas semanas (.ics) para importar no calendário; importar de novo atualiza.' },
   { id: 'ia', nome: 'IA de minutas', falta: 'A contratação de um serviço de IA e a chave dele.',
     aMao: 'As peças são escritas a partir dos modelos e das jurisprudências do acervo.' },
 ];
