@@ -192,6 +192,8 @@ async function diretoria() {
     c.ok(d.parceiras.every((x) => lp.some((l) => l[0] === x.nome)) && !lixo.test(plano(lp)), '#executiva: o CSV das parceiras tem cada parceira e nenhum valor quebrado');
     c.igual(lp.find((l) => l[0] === devedora.nome)[lp[0].indexOf('Em aberto')], String(devedora.emAberto).replace('.', ','), `#executiva: o em aberto de ${devedora.nome} no CSV`);
     c.igual(await p.locator('#executiva-parceiras .executiva-pe a').evaluateAll((l) => l.map((a) => a.getAttribute('href'))), ['#pastas', '#faturas'], '#executiva: a tabela leva a Pastas dos clientes e a Faturas');
+    const pe = await texto(n, '#executiva-parceiras .executiva-pe');
+    c.ok(!pe.includes('Nenhuma parceira enviou indicação') && (d.semParceira ? pe.includes(`Fora da tabela: ${await fmt(n, 'plural', d.semParceira, 'indicação recebida', 'indicações recebidas')}`) : true), '#executiva: o pé da tabela fala das indicações sem parceira, não de tabela vazia');
 
     // ----- alertas comerciais -----
     c.igual(await texto(n, '#executiva-alertas h2'), 'Alertas comerciais', '#executiva: título dos alertas');
@@ -366,6 +368,7 @@ async function vazio() {
     for (const [s, t] of vazios) c.ok((await texto(n, `${s} .dx-vazio`)).includes(t), `vazio: ${s} explica o que vai aparecer ali`);
     c.igual(await quantos(n, '#executiva-faturamento svg.dx-g-svg'), 0, 'vazio: nenhum gráfico sem número');
     c.igual(await quantos(n, PARCEIRAS), d.parceiras.length, 'vazio: as parceiras cadastradas aparecem zeradas');
+    c.ok((await texto(n, '#executiva-parceiras .executiva-pe')).includes('os números se preenchem quando elas enviarem indicações pelo Portal do Parceiro'), 'vazio: a tabela zerada diz o que vai preenchê-la');
     c.ok((await textos(n, `${PARCEIRAS} td:nth-child(7)`)).every((x) => x === '—'), 'vazio: variação sem base vira "—"');
     c.igual(await href(n, '#executiva-faturamento .dx-vazio a'), '#faturas', 'vazio: o gráfico vazio leva a Faturas e cobrança');
     c.igual(await href(n, '#executiva-produtividade .dx-vazio a'), '#publicacoes', 'vazio: a produtividade vazia leva a Publicações e distribuição');

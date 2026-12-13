@@ -164,10 +164,12 @@ function cartaoParceiras(d) {
     linhas: ordenadas(d), altura: false,
     linha: (p) => ({ acao: 'executiva.parceira', dados: { id: p.id } }),
   });
+  // parceiras cadastradas que ainda não operaram: a tabela zerada diz o que vai preenchê-la
+  const parado = d.parceiras.every((p) => !p.totalGeral && !p.faturado && !p.emAberto);
   return ui.cartao({
     titulo,
     acoes: ui.pilulas(ORDENS, ordem, 'executiva.ordem', { rotulo: 'Ordenar as parceiras' }),
-    corpo: H`${tabela}<div class="executiva-pe"><p>${d.semParceira
+    corpo: H`${tabela}<div class="executiva-pe"><p>${parado ? 'Nenhuma parceira enviou indicação nem tem fatura no mês ainda: os números se preenchem quando elas enviarem indicações pelo Portal do Parceiro e as faturas forem lançadas em Faturas e cobrança. ' : ''}${d.semParceira
       ? `Fora da tabela: ${fmt.plural(d.semParceira, 'indicação recebida', 'indicações recebidas')} no mês sem empresa parceira (cadastro manual). ${d.semParceira === 1 ? 'Ela entra' : 'Elas entram'} no funil das indicações. ` : ''}<a href="${DX.rota('pastas')}">Abrir pastas dos clientes</a> · <a href="${DX.rota('faturas')}">faturas e cobrança</a></p>${exportar('parceiras')}</div>`,
   });
 }
