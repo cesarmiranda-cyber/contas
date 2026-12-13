@@ -259,16 +259,19 @@ test('ações: corpo torto é recusado antes de qualquer gravação', async (t) 
 
 // ---------- a lista ----------
 
-test('lista: uma linha por pasta, da mais nova para a mais antiga, com o CPF mascarado, e sem as pastas trabalhistas', async (t) => {
+test('lista: uma linha por pasta, as em andamento primeiro e da mais nova para a mais antiga, com o CPF mascarado, e sem as pastas trabalhistas', async (t) => {
   const a = await cena(t);
   const contato = a.f.contato({ nome: 'Ana Carolina Prado', cpf: '552.640.118-93' });
   const ana = pasta(a, { contato, cliente: 'Ana Carolina Prado', PROCESSO: CNJ, URGENTE: true, CHECKLIST: JSON.stringify({ procuracao: { situacao: 'enviado', arquivos: [{ id: 5, nome: 'p.pdf', tamanho: 10, em: AGORA }], justificativa: '' } }) });
   const nova = pasta(a, { cliente: 'João P. Lima', empresa: CJ, etapa: 'Aguardando distribuição', advogado: 0, tese: 'Revisão de empréstimos', LIMPROT: '2026-12-21' });
   pasta(a, { funil: 'Trabalhista', etapa: 'Novo lead', cliente: 'Pedro Trabalhista' });
+  // mais novas que as outras, mas uma terminou (vai para o fim) e a outra está pendente de esclarecimento (fica entre as em andamento)
+  const encerrada = pasta(a, { cliente: 'Edson R. Farias', etapa: 'Encerrada com êxito' });
+  const recusada = pasta(a, { cliente: 'Maria A. Souza', etapa: 'Cliente respondeu NÃO', advogado: 0 });
   const r = await a.get('/api/pastas/lista', { usuario: COORD_ADM });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.corpo.itens.map((i) => i.id), [nova, ana]);
-  const linha = r.corpo.itens[1];
+  assert.deepEqual(r.corpo.itens.map((i) => i.id), [recusada, nova, ana, encerrada]);
+  const linha = r.corpo.itens.find((i) => i.id === ana);
   assert.deepEqual(Object.keys(linha).sort(), ['advogado', 'cliente', 'cpf', 'docs', 'entrada', 'etapa', 'etapaTipo', 'id', 'limiteProtocolo', 'numero', 'parceira', 'processo', 'tese', 'titulo', 'urgente']);
   assert.equal(linha.cliente, 'Ana Carolina Prado');
   assert.equal(linha.cpf, '***.640.118-**');
@@ -278,7 +281,7 @@ test('lista: uma linha por pasta, da mais nova para a mais antiga, com o CPF mas
   assert.equal(linha.urgente, true);
   assert.equal(linha.etapa, 'Protocolada · processo ativo');
   assert.equal(linha.docs.resolvidos, 1);
-  assert.equal(r.corpo.itens[0].limiteProtocolo, '2026-12-21');
+  assert.equal(r.corpo.itens.find((i) => i.id === nova).limiteProtocolo, '2026-12-21');
   assert.ok(!JSON.stringify(r.corpo).includes('55264011893'), 'o CPF inteiro não pode ir para a lista');
   assert.equal(r.corpo.cortado, false);
   assert.deepEqual(r.corpo.opcoes.parceiras.map((p) => p.nome).sort(), [CJ, RM].sort());
@@ -633,7 +636,7 @@ test('arquivo da diligência: o documento que a parceira entregou sai pelo núme
 
 // ---------- as ações da pasta (D.transicao) ----------
 
-test('anuência registrada à mão: SIM segue para a distribuição (ou para a precificação, se a tese tem orçamento); NÃO encerra', async (t) => {
+test('anuência registrada à mão: SIM segue para a distribuição (ou para a precificação, se a tese tem orçamento); NÃO deixa o pedido pendente', async (t) => {
   const a = await cena(t);
   const nova = (extra = {}) => pasta(a, { etapa: 'Aguardando anuência do cliente', advogado: 0, ANURESP: 'Sem resposta', ...extra });
   const simples = nova(), comOrcamento = nova({ tese: 'Agronegócio' }), recusada = nova();

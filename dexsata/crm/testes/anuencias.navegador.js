@@ -1,0 +1,480 @@
+'use strict';
+// Roteiro de navegador do módulo "anuencias": #anuencias (Anuências, documentos e cobranças, página 15 do layout).
+// Modo de exemplo como coordenação administrativa (903) e diretoria (901); o CRM sem dados (Bitrix24 de mentira) como 903;
+// e o financeiro (904), que não entra. Cada pílula, caixa de marcar, botão, link e formulário é exercitado, e o que a tela
+// grava é conferido no Bitrix24 de mentira e no banco do exemplo.
+//   node crm/testes/anuencias.navegador.js            ANUENCIAS_IMAGENS=/pasta guarda imagens das telas
+const path = require('node:path');
+const { abrir, conferidor } = require('./navegador');
+const Demo = require('../demo');
+const B = require('../dominio/base');
+
+const MODULOS = ['anuencias'];
+const IMAGENS = process.env.ANUENCIAS_IMAGENS || '';
+const TITULO_AVISO = 'Aviso à parceira: cliente sem anuência', TITULO_DOCS = 'Cobrança à parceira: documentos pendentes';
+const c = conferidor();
+
+const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
+// Cada aviso conta uma vez: o mesmo texto de uma ação anterior ainda na tela não vale pela ação seguinte.
+const avisou = (n, trecho) => esperar(n, (t) => {
+  const a = Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).find((x) => !x.dataset.visto && x.textContent.includes(t));
+  if (a) a.dataset.visto = '1';
+  return !!a;
+}, trecho);
+const comTexto = (n, seletor, trecho) => esperar(n, ([s, t]) => { const e = document.querySelector(s); return !!e && e.innerText.includes(t); }, [seletor, trecho]);
+const semModal = (n) => esperar(n, () => !document.querySelector('.dx-modal'));
+const texto = (n, seletor) => n.pagina.locator(seletor).first().innerText().catch(() => '');
+const quantos = (n, seletor) => n.pagina.locator(seletor).count();
+const semTransbordo = (n) => n.pagina.evaluate(() => { const t = document.getElementById('tela'); return t.scrollWidth <= t.clientWidth + 1; });
+const imagem = async (n, nome) => { if (IMAGENS) await n.imagem(path.join(IMAGENS, nome)); };
+const api = (n, caminho) => n.pagina.evaluate((cm) => window.DX.api(cm), caminho);
+const AGENDA = '#anuencias-agenda tbody tr';
+// O chip da coluna "Quando", pela mesma regra da tela: os dados do exemplo andam com a data de hoje.
+function rotuloQuando(vence, hoje) {
+  const d = Math.round((Date.parse(`${vence}T12:00:00Z`) - Date.parse(`${hoje}T12:00:00Z`)) / 864e5);
+  return d < 0 ? 'Atrasada' : d === 0 ? 'Vence hoje' : d === 1 ? 'Amanhã' : `Em ${d} dias`;
+}
+const linha = (n, trecho) => n.pagina.locator(AGENDA, { hasText: trecho }).first();
+// O modal de cima é o único fundo sem "inert" (a casca trava os de baixo).
+const MODAL = '.dx-modal-fundo:not([inert]) .dx-modal';
+const comModal = (n, titulo) => comTexto(n, `${MODAL} .dx-modal-cab h2`, titulo);
+const enviarModal = (n) => n.pagina.click(`${MODAL} button[type=submit]`);
+const cancelarModal = (n) => n.pagina.click(`${MODAL} [data-dx-nao]`);
+const fecharModal = (n) => n.pagina.click(`${MODAL} .dx-modal-x`);
+const confirmar = async (n) => { await n.pagina.waitForSelector(`${MODAL} [data-dx-sim]`, { timeout: 10000 }); await n.pagina.click(`${MODAL} [data-dx-sim]`); };
+
+// O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
+function comExemplo(opcoes) {
+  const guardado = {};
+  return abrir({ modulos: MODULOS, ...opcoes, montar: { demo: { criar: async (o) => Object.assign(guardado, await Demo.criar({ ...o, extensoes: MODULOS })) } } })
+    .then((n) => Object.assign(n, { exemplo: guardado }));
+}
+const eventos = (m, casoId, titulo) => m.db.all('SELECT titulo, texto, quem_nome FROM eventos WHERE caso_id = ? AND titulo = ? ORDER BY id', casoId, titulo);
+const comentarios = (m, id) => [...m.f.comentarios.values()].filter((x) => Number(x.ENTITY_ID) === Number(id)).map((x) => x.COMMENT);
+const etapaNoBitrix = (m, funil, id, nome) => m.f.negocios.get(id).STAGE_ID === m.f.etapa(funil, nome);
+async function noWhatsApp(n, seletor) {
+  const [popup] = await Promise.all([n.pagina.waitForEvent('popup', { timeout: 10000 }), n.pagina.click(seletor)]);
+  const url = popup.url();
+  await popup.close();
+  return url;
+}
+async function copiou(n, campo) {
+  await n.pagina.click(`${MODAL} [data-a="anuencias.copiar"]`);
+  const ok = await avisou(n, 'Texto copiado.');
+  const area = await n.pagina.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+  const valor = await n.pagina.locator(`#${campo}`).inputValue();
+  return ok && area === valor && valor.length > 20;
+}
+
+async function coordenacao() {
+  const n = await comExemplo({ persona: 903, rota: '#anuencias' });
+  try {
+    const p = n.pagina, m = n.exemplo;
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await p.context().route(/^https:\/\/wa\.me\//, (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<title>WhatsApp</title>' }));
+    // O e-mail abriria o programa de e-mail: o roteiro guarda o endereço montado e não segue o link.
+    await p.evaluate(() => window.addEventListener('click', (e) => { const a = e.target instanceof Element && e.target.closest('a[href^="mailto:"]'); if (a) { e.preventDefault(); window.__mailto = a.getAttribute('href'); } }));
+    let d = await api(n, '/api/anuencias/painel');
+    const hoje = d.hoje;
+
+    // ----- cabeçalho e indicadores -----
+    c.igual(await texto(n, 'main#tela h1'), 'Anuências, documentos e cobranças', 'título da tela');
+    c.igual(await texto(n, '.dx-cab-sobre'), 'Coordenação administrativa · financeiro somente leitura', 'linha de cima do cabeçalho (página 15)');
+    const kpis = await p.locator('.dx-kpi').allInnerTexts();
+    const rotulos = ['Indicações sem anuência', 'Contratos sem assinatura', 'Pastas trabalhistas incompletas', 'Parcelas de acordo atrasadas', 'Parceiras em débito'];
+    const valores = ['semAnuencia', 'contratosSemAssinatura', 'pastasIncompletas', 'parcelasAtrasadas', 'parceirasEmDebito'].map((k) => String(d.indicadores[k]));
+    c.igual(kpis.map((k) => k.replace(/\s+/g, ' ').trim()).join(' | '), rotulos.map((r, i) => `${r} ${valores[i]}`).join(' | '), 'os cinco indicadores, com os números do painel');
+    c.ok(Object.values(d.indicadores).every((v) => v > 0), 'no exemplo todos os indicadores têm número');
+    c.ok(await p.locator('.dx-kpi').nth(0).evaluate((e) => e.classList.contains('t-laranja') && !e.classList.contains('realce')), 'indicações sem anuência em laranja, sem moldura (página 15)');
+    c.ok(await p.locator('.dx-kpi').nth(3).evaluate((e) => e.classList.contains('t-vermelho') && e.classList.contains('realce')), 'parcelas atrasadas em vermelho, com moldura');
+    c.ok(await p.locator('.dx-kpi').nth(4).evaluate((e) => e.classList.contains('t-vermelho') && e.classList.contains('realce')), 'parceiras em débito em vermelho, com moldura');
+
+    // ----- agenda -----
+    const k = d.agenda.contagem;
+    c.igual(await texto(n, '#anuencias-agenda h2'), 'Agenda diária de providências', 'título da agenda');
+    c.igual(await texto(n, '#anuencias-agenda .dx-sub'), 'Ordenada pelo vencimento. Marcar como feito registra no histórico do cliente.', 'subtítulo da agenda (página 15)');
+    c.igual((await p.locator('#anuencias-agenda .anuencias-chips .dx-chip').allInnerTexts()).join(' | '), `${k.hoje} hoje | ${k.amanha} amanhã | ${k.depois} depois`, 'chips de hoje, amanhã e depois');
+    c.igual((await p.locator('#anuencias-agenda thead th').allInnerTexts()).map((t) => t.trim()).join(' | '), 'Feita | Quando | Providência | Origem | Ação', 'colunas da agenda');
+    c.igual(await quantos(n, AGENDA), d.agenda.itens.length, `a agenda tem as ${d.agenda.itens.length} providências do painel`);
+    c.igual(await quantos(n, `${AGENDA} input.anuencias-caixa:checked`), k.feitas, 'a providência já feita (extensão do exemplo) vem marcada');
+    c.ok((await texto(n, `${AGENDA}:has(input:checked)`)).includes('Feita por Patrícia Rocha'), 'a feita diz quem marcou');
+    const ordem = d.agenda.itens.map((i) => i.vence);
+    c.ok(ordem.every((v, i) => !i || ordem[i - 1] <= v), 'a agenda vem ordenada pelo vencimento');
+    const joao = d.anuencias.find((a) => a.cliente === 'João P. Lima');
+    const itemJoao = d.agenda.itens.find((i) => i.tipo === 'anuencia' && i.acao.id === joao.id);
+    c.ok(!!itemJoao, 'a indicação de João P. Lima (72h sem anuência) está na agenda');
+    c.ok((await linha(n, 'Indicação sem anuência').innerText()).includes(`Indicação sem anuência há ${joao.horas}h · João P. Lima`), 'linha da anuência como na página 15');
+    c.ok((await linha(n, 'Indicação sem anuência').innerText()).includes(rotuloQuando(itemJoao.vence, hoje)), `a anuência de João: "${rotuloQuando(itemJoao.vence, hoje)}"`);
+    c.ok((await p.locator(AGENDA).first().innerText()).includes(rotuloQuando(d.agenda.itens[0].vence, hoje)), 'o que vence primeiro vem no topo, com o chip do vencimento');
+    c.ok(await semTransbordo(n), 'nada transborda a 1500 px');
+    await imagem(n, 'anuencias-903-1500.png');
+
+    // ----- pílulas Hoje / Mês -----
+    await p.click('[data-a="anuencias.periodo"][data-id="mes"]');
+    await n.pronto();
+    const mes = await api(n, '/api/anuencias/painel?periodo=mes');
+    c.ok((await p.evaluate(() => location.hash)).includes('periodo=mes'), '"Mês" fica no endereço');
+    c.igual(await p.locator('[data-a="anuencias.periodo"][data-id="mes"]').getAttribute('aria-pressed'), 'true', 'a pílula "Mês" fica marcada');
+    c.ok(await comTexto(n, '#anuencias-agenda .dx-sub', 'Próximos 30 dias'), 'no mês, o subtítulo diz o período');
+    c.igual(await quantos(n, AGENDA), mes.agenda.itens.length, 'no mês, a agenda tem as providências dos próximos 30 dias');
+    c.ok(mes.agenda.itens.length >= d.agenda.itens.length, 'o mês tem pelo menos as providências de hoje');
+    await p.click('[data-a="anuencias.periodo"][data-id="hoje"]');
+    await n.pronto();
+    c.ok(!(await p.evaluate(() => location.hash)).includes('periodo'), '"Hoje" limpa o endereço');
+    c.igual(await quantos(n, AGENDA), d.agenda.itens.length, '"Hoje" volta à agenda do dia');
+
+    // ----- marcar e desmarcar uma providência -----
+    const caixaJoao = `${AGENDA} input[data-chave="${itemJoao.chave}"]`;
+    await p.click(caixaJoao);
+    c.ok(await avisou(n, 'Providência marcada como feita.'), 'marcar avisa');
+    await n.pronto();
+    const marca = m.db.get('SELECT * FROM providencias WHERE chave = ?', itemJoao.chave);
+    c.ok(!!marca && marca.feito_por_nome === 'Patrícia Rocha', 'a marca fica no banco com quem marcou');
+    c.ok(eventos(m, joao.id, `Providência feita: ${itemJoao.titulo}`).length === 1, 'marcar registra no histórico do cliente');
+    c.ok(await p.locator(caixaJoao).isChecked(), 'a caixa fica marcada depois de recarregar');
+    c.ok((await linha(n, 'Indicação sem anuência').innerText()).includes('Feita por Patrícia Rocha'), 'a linha diz quem fez');
+    await p.click(caixaJoao);
+    c.ok(await comModal(n, 'Confirmar'), 'desmarcar pede confirmação');
+    await cancelarModal(n);
+    await semModal(n);
+    c.ok(await p.locator(caixaJoao).isChecked() && !!m.db.get('SELECT 1 AS ok FROM providencias WHERE chave = ?', itemJoao.chave), 'cancelar mantém a providência feita');
+    await p.click(caixaJoao);
+    await confirmar(n);
+    c.ok(await avisou(n, 'Providência reaberta.'), 'reabrir avisa');
+    await n.pronto();
+    c.ok(!m.db.get('SELECT 1 AS ok FROM providencias WHERE chave = ?', itemJoao.chave) && !(await p.locator(caixaJoao).isChecked()), 'reabrir apaga a marca');
+    c.ok(eventos(m, joao.id, `Providência reaberta: ${itemJoao.titulo}`).length === 1, 'reabrir também fica no histórico');
+
+    // ----- "Avisar parceira" (anuência) -----
+    await linha(n, 'Indicação sem anuência').locator('[data-a="anuencias.agir"]').click();
+    c.ok(await comModal(n, 'Avisar parceira'), '"Avisar parceira" abre a mensagem');
+    c.ok((await p.locator(`${MODAL} textarea`).inputValue()).includes('João P. Lima'), 'a mensagem já vem com o nome do cliente');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Mensagem enviada à parceira pelo Portal.'), 'aviso à parceira enviado');
+    await n.pronto();
+    c.ok(comentarios(m, joao.id).some((x) => x.startsWith(B.MARCA_DEXSATA) && x.includes('João P. Lima')), 'o aviso chega à conversa do pedido no Portal (comentário com a marca)');
+    c.igual(eventos(m, joao.id, TITULO_AVISO).length, 1, 'o aviso fica no histórico com o título que #ia também lê');
+
+    // ----- "Cobrar parceira" (documentos e diligência) -----
+    d = await api(n, '/api/anuencias/painel');
+    const docCaso = d.agenda.itens.find((i) => i.tipo === 'documentos'), docDil = d.agenda.itens.find((i) => i.tipo === 'diligencia');
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${docCaso.chave}"]`);
+    c.ok(await comModal(n, 'Cobrar documentos da parceira'), '"Cobrar parceira" abre a mensagem');
+    await p.fill(`${MODAL} textarea`, 'curto');
+    await enviarModal(n);
+    c.ok(await comTexto(n, MODAL, 'pelo menos 10'), 'mensagem curta é recusada na tela');
+    await p.fill(`${MODAL} textarea`, 'Olá! Ainda faltam os documentos deste pedido. Por favor, enviem pelo Portal do Parceiro.');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Mensagem enviada à parceira pelo Portal.'), 'cobrança de documentos enviada');
+    await n.pronto();
+    c.igual(eventos(m, docCaso.acao.id, TITULO_DOCS).length, 1, 'a cobrança de documentos fica no histórico do pedido');
+    c.ok(comentarios(m, docCaso.acao.id).some((x) => x.includes('Ainda faltam os documentos')), 'a cobrança chega ao Portal');
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${docDil.chave}"]`);
+    c.ok(await comModal(n, 'Cobrar documentos da parceira'), 'a diligência também se cobra da parceira');
+    c.ok((await p.locator(`${MODAL} textarea`).inputValue()).includes('diligência'), 'a mensagem fala da diligência');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Mensagem enviada à parceira pelo Portal.'), 'cobrança da diligência enviada');
+    await n.pronto();
+    c.ok(eventos(m, docDil.acao.id, TITULO_DOCS).length >= 1, 'a cobrança da diligência fica no histórico do caso dela');
+
+    // ----- "Avisar advogada" (parcela) e "Cobrar comercial" (follow-up) -----
+    const parcela = d.agenda.itens.find((i) => i.tipo === 'parcela'), daParcela = d.cobrancas.find((f) => f.id === parcela.acao.id);
+    const avisosAntes = m.db.get('SELECT COUNT(*) AS n FROM avisos').n;
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${parcela.chave}"]`);
+    c.ok(await comModal(n, `Avisar ${daParcela.advogado}`), `"${parcela.acao.rotulo}" abre o aviso para ${daParcela.advogado}`);
+    await enviarModal(n);
+    c.ok(await avisou(n, `Aviso enviado a ${daParcela.advogado}.`), 'aviso à advogada enviado');
+    await n.pronto();
+    c.ok(!!m.db.get('SELECT 1 AS ok FROM avisos WHERE alvo = ? AND texto LIKE ?', String(daParcela.advogadoId), 'Parcela de acordo%'), 'o aviso fica para a advogada do caso');
+    const fup = d.agenda.itens.find((i) => i.tipo === 'followup');
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${fup.chave}"]`);
+    c.ok(await comModal(n, 'Cobrar comercial'), '"Cobrar comercial" abre o aviso');
+    await enviarModal(n);
+    const doFup = d.followups.find((l) => l.id === fup.acao.id);
+    c.ok(await avisou(n, `Aviso enviado a ${doFup.responsavel}.`), 'aviso ao comercial enviado');
+    await n.pronto();
+    c.ok(!!m.db.get("SELECT 1 AS ok FROM avisos WHERE alvo = ? AND texto LIKE 'Follow-up atrasado%'", String(doFup.responsavelId)), 'o aviso fica para o comercial responsável');
+    c.igual(m.db.get('SELECT COUNT(*) AS n FROM avisos').n, avisosAntes + 2, 'um aviso por envio');
+
+    // ----- "Conferir lista" (repasse) -----
+    const repasse = d.agenda.itens.find((i) => i.tipo === 'repasse');
+    c.igual(await linha(n, repasse.titulo).locator('a.dx-bt').getAttribute('href'), '#acordos', '"Conferir lista" leva a Acordos e repasses');
+    await linha(n, repasse.titulo).locator('a.dx-bt').click();
+    c.ok(await esperar(n, () => location.hash === '#acordos'), '"Conferir lista" abre #acordos');
+    await n.ir('#anuencias');
+
+    // ----- "Cobrar ou suspender" (fatura) -----
+    const fat = d.agenda.itens.find((i) => i.tipo === 'fatura');
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${fat.chave}"]`);
+    c.ok(await comModal(n, 'Cobrar ou suspender'), '"Cobrar ou suspender" abre a cobrança');
+    const corpoFat = await texto(n, MODAL);
+    c.ok(corpoFat.includes('Asaas') && corpoFat.includes('não conectado'), 'a cobrança diz que o Asaas não está conectado');
+    c.ok(corpoFat.includes('[MULTA]') && corpoFat.includes('[JUROS]'), 'sem multa e juros nos parâmetros, ficam os colchetes do layout');
+    c.ok(await copiou(n, 'anuencias-cobranca-texto'), '"Copiar texto" põe a mensagem de cobrança na área de transferência');
+    c.ok((await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`)).startsWith('https://wa.me/?text=Ol'), 'WhatsApp do financeiro abre com o texto (exemplo: sem destinatário)');
+    await p.click(`${MODAL} [data-a="anuencias.email"]`);
+    c.ok(String(await p.evaluate(() => window.__mailto)).startsWith('mailto:?subject=Fatura'), 'e-mail do financeiro monta assunto e texto (exemplo: sem destinatário)');
+    c.igual(await p.locator(`${MODAL} .dx-nota a`).getAttribute('href'), '#faturas', 'suspender aponta para Faturas e cobrança');
+    await p.click(`${MODAL} [data-a="anuencias.marcarNota"]`);
+    c.ok(await avisou(n, 'Providência marcada como feita.'), '"Marquei como cobrada" marca a providência');
+    await n.pronto();
+    c.igual((m.db.get('SELECT nota FROM providencias WHERE chave = ?', fat.chave) || {}).nota, 'Cobrança enviada à parceira por fora do CRM.', 'a marca guarda que a cobrança foi por fora do CRM');
+
+    // ----- "Pedir novo aceite" (termos) -----
+    const termos = d.agenda.itens.filter((i) => i.tipo === 'termos'), aceitar = termos.find((i) => !i.feito), feito = termos.find((i) => i.feito);
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${aceitar.chave}"]`);
+    c.ok(await comModal(n, 'Pedir novo aceite'), '"Pedir novo aceite" abre o pedido');
+    c.ok((await p.locator('#anuencias-termos-texto').inputValue()).includes(aceitar.empresa.nome), 'o texto do pedido traz a parceira');
+    c.ok(await copiou(n, 'anuencias-termos-texto'), '"Copiar texto" do pedido de aceite');
+    c.ok((await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`)).startsWith('https://wa.me/?text='), 'WhatsApp do pedido de aceite');
+    await p.click(`${MODAL} [data-a="anuencias.marcarNota"]`);
+    c.ok(await avisou(n, 'Providência marcada como feita.'), '"Marquei como pedido" marca a providência');
+    await n.pronto();
+    c.ok(!!m.db.get('SELECT 1 AS ok FROM providencias WHERE chave = ?', aceitar.chave), 'o pedido de aceite fica marcado');
+    if (feito) {
+      await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${feito.chave}"]`);
+      c.ok(await comTexto(n, MODAL, 'já marcada como feita'), 'termos já pedidos: o modal diz quem marcou e não oferece marcar de novo');
+      c.igual(await quantos(n, `${MODAL} [data-a="anuencias.marcarNota"]`), 0, 'sem botão de marcar na providência feita');
+      await fecharModal(n);
+    }
+
+    // ----- "Responder" (chamado) e resolver -----
+    const ch = d.agenda.itens.find((i) => i.tipo === 'chamado');
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${ch.chave}"]`);
+    c.ok(await comModal(n, 'Chamado CH-'), '"Responder" abre o chamado');
+    c.ok(await quantos(n, `${MODAL} .dx-msg:not(.de-data)`) >= 1, 'o chamado mostra a conversa com a parceira');
+    await enviarModal(n);
+    c.ok(await comTexto(n, MODAL, 'Preencha este campo'), 'resposta vazia é recusada na tela');
+    await p.fill(`${MODAL} textarea[name="texto"]`, 'Pode mandar uma indicação para cada contrato.');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Resposta enviada à parceira pelo Portal.'), 'resposta enviada');
+    await n.pronto();
+    c.ok(etapaNoBitrix(m, 'Chamados', ch.acao.id, 'Respondido'), 'o chamado fica "Respondido" no Bitrix24');
+    c.ok(comentarios(m, ch.acao.id).some((x) => x.includes('uma indicação para cada contrato')), 'a resposta chega à parceira');
+    d = await api(n, '/api/anuencias/painel');
+    const outro = d.chamados.find((h) => h.etapa === 'Aberto');
+    await p.locator('#anuencias-chamados [data-a="anuencias.chamado"]', { hasText: outro.numero }).click();
+    c.ok(await comModal(n, `Chamado ${outro.numero}`), 'o chamado também abre pela lista');
+    await p.click(`${MODAL} [data-a="anuencias.resolver"]`);
+    await confirmar(n);
+    c.ok(await avisou(n, 'Chamado marcado como resolvido.'), '"Marcar como resolvido" avisa');
+    await n.pronto();
+    c.ok(etapaNoBitrix(m, 'Chamados', outro.id, 'Resolvido'), 'o chamado fica "Resolvido" no Bitrix24');
+
+    // ----- Anuências pendentes: reenviar a mensagem 1, registrar resposta, NÃO -----
+    const lembretes = Number(m.f.negocios.get(joao.id)['UF_CRM_DX_LEMBRETES']) || 0;
+    await p.locator('#anuencias-anuencias [data-a="anuencias.anuencia"]', { hasText: 'João P. Lima' }).click();
+    c.ok(await comModal(n, 'Anuência · João P. Lima'), 'o cliente da lista abre a anuência');
+    c.ok((await texto(n, MODAL)).includes('Parceira avisada'), 'a anuência diz se a parceira foi avisada');
+    await p.click(`${MODAL} [data-a="anuencias.mensagem"]`);
+    c.ok(await comModal(n, 'Reenviar mensagem 1'), '"Reenviar mensagem" abre a mensagem 1');
+    const msg = await p.locator('#anuencias-msg-texto').inputValue();
+    c.ok(msg.startsWith('Olá, João! Tudo bem?') && msg.includes('Crédito Justo Assessoria'), 'a mensagem 1 vem com os nomes do cliente e da parceira (página 24)');
+    c.ok((await texto(n, MODAL)).includes('não conectado'), 'a mensagem diz que o WhatsApp não está conectado');
+    c.ok(await copiou(n, 'anuencias-msg-texto'), '"Copiar texto" da mensagem 1');
+    c.ok((await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`)).startsWith('https://wa.me/?text=Ol%C3%A1%2C%20Jo%C3%A3o'), '"Abrir no WhatsApp" leva o texto (exemplo: sem destinatário)');
+    await p.click(`${MODAL} [data-a="anuencias.enviada"]`);
+    await confirmar(n);
+    c.ok(await avisou(n, `Envio registrado como lembrete ${lembretes + 1}.`), '"Marquei como enviada" registra o lembrete');
+    await n.pronto();
+    c.igual(Number(m.f.negocios.get(joao.id)['UF_CRM_DX_LEMBRETES']), lembretes + 1, 'LEMBRETES soma 1 no Bitrix24');
+    c.ok(eventos(m, joao.id, `Mensagem 1 reenviada ao cliente (lembrete ${lembretes + 1}, envio manual)`).length === 1, 'o histórico diz que foi envio manual');
+
+    const bruno = d.anuencias.find((a) => a.cliente === 'Bruno C. Viana');
+    await p.locator('#anuencias-anuencias [data-a="anuencias.anuencia"]', { hasText: 'Bruno C. Viana' }).click();
+    await p.click(`${MODAL} [data-a="anuencias.resposta"]`);
+    c.ok(await comModal(n, 'Registrar resposta do cliente'), '"Registrar resposta" abre o formulário');
+    c.igual(await quantos(n, `${MODAL} input[name="resposta"]`), 2, 'SIM e NÃO para quem ainda não respondeu');
+    await p.check(`${MODAL} input[name="resposta"][value="sim"]`);
+    await p.fill(`${MODAL} textarea[name="como"]`, 'curto');
+    await enviarModal(n);
+    c.ok(await comTexto(n, MODAL, 'pelo menos 10'), 'no SIM, "como respondeu" curto é recusado');
+    await p.fill(`${MODAL} textarea[name="como"]`, 'Respondeu "1" no WhatsApp do escritório às 9h12.');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Anuência registrada'), 'SIM registrado');
+    await n.pronto();
+    c.ok(!etapaNoBitrix(m, 'Indicações', bruno.id, 'Aguardando anuência do cliente'), 'o pedido de Bruno sai de "Aguardando anuência"');
+    c.ok(!(await texto(n, '#anuencias-anuencias')).includes('Bruno C. Viana'), 'Bruno sai das anuências pendentes');
+
+    const lia = d.anuencias.find((a) => a.cliente === 'Lia S. Prates');
+    await p.locator('#anuencias-anuencias [data-a="anuencias.anuencia"]', { hasText: 'Lia S. Prates' }).click();
+    c.ok(await comModal(n, 'Anuência · Lia S. Prates'), 'a resposta NÃO também abre');
+    c.igual(await quantos(n, `${MODAL} [data-a="anuencias.mensagem"]`), 0, 'quem respondeu NÃO não recebe a mensagem 1 de novo');
+    await p.click(`${MODAL} [data-a="anuencias.avisar"]`);
+    c.ok(await comModal(n, 'Avisar parceira'), 'o NÃO pode ser levado à parceira');
+    c.ok((await p.locator(`${MODAL} textarea`).inputValue()).includes('respondeu NÃO'), 'a mensagem fala do NÃO');
+    const antesLia = comentarios(m, lia.id).length;
+    await cancelarModal(n);
+    await semModal(n);
+    c.igual(comentarios(m, lia.id).length, antesLia, 'cancelar não envia nada');
+    await p.locator('#anuencias-anuencias [data-a="anuencias.anuencia"]', { hasText: 'Lia S. Prates' }).click();
+    await p.click(`${MODAL} [data-a="anuencias.resposta"]`);
+    c.igual(await quantos(n, `${MODAL} input[name="resposta"]`), 1, 'depois do NÃO, só o SIM pode ser registrado');
+    await cancelarModal(n);
+    await semModal(n);
+
+    await p.locator('#anuencias-anuencias [data-a="anuencias.anuencia"]', { hasText: 'João P. Lima' }).click();
+    await p.click(`${MODAL} [data-a="anuencias.resposta"]`);
+    await p.check(`${MODAL} input[name="resposta"][value="nao"]`);
+    await p.fill(`${MODAL} textarea[name="como"]`, 'Respondeu "2" no WhatsApp do escritório.');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Resposta NÃO registrada.'), 'NÃO registrado');
+    await n.pronto();
+    c.ok(etapaNoBitrix(m, 'Indicações', joao.id, 'Cliente respondeu NÃO'), 'o pedido de João vai para "Cliente respondeu NÃO"');
+    c.ok((await p.locator('#anuencias-anuencias .dx-lista > div', { hasText: 'João P. Lima' }).innerText()).includes('respondeu NÃO'), 'na lista, João passa a "respondeu NÃO"');
+    c.ok(!(await texto(n, '#anuencias-agenda')).includes('Indicação sem anuência'), 'quem respondeu NÃO sai da agenda (o aviso à parceira é feito pela lista)');
+
+    // ----- as outras listas -----
+    await p.locator('#anuencias-followups [data-a="anuencias.followup"]').first().click();
+    c.ok(await comModal(n, 'Cobrar comercial'), 'o follow-up da lista abre a cobrança');
+    await cancelarModal(n);
+    await semModal(n);
+    const cobs = d.cobrancas, deParceira = cobs.find((f) => !f.parcelaDeAcordo), deAcordo = cobs.find((f) => f.parcelaDeAcordo);
+    await p.click(`#anuencias-cobrancas [data-a="anuencias.cobranca"][data-id="${deParceira.id}"]`);
+    c.ok(await comModal(n, 'Cobrar ou suspender'), 'a fatura da parceira abre a cobrança');
+    await fecharModal(n);
+    await semModal(n);
+    await p.click(`#anuencias-cobrancas [data-a="anuencias.cobranca"][data-id="${deAcordo.id}"]`);
+    c.ok(await comModal(n, `Avisar ${deAcordo.advogado}`), 'a parcela de acordo abre o aviso ao advogado');
+    await cancelarModal(n);
+    await semModal(n);
+    c.ok((await texto(n, '#anuencias-cobrancas')).includes('[MULTA]'), 'a lista de cobranças mostra o colchete da multa');
+    c.igual(await p.locator('#anuencias-cobrancas .dx-cartao-acoes a').getAttribute('href'), '#faturas', 'atalho para Faturas e cobrança');
+    await p.locator('#anuencias-cobrancas .dx-cartao-acoes a').click();
+    c.ok(await esperar(n, () => location.hash === '#faturas'), 'o atalho abre #faturas');
+    await n.ir('#anuencias');
+    await p.locator('#anuencias-documentos [data-a="anuencias.documento"]').first().click();
+    c.ok(await comModal(n, 'Cobrar documentos da parceira'), 'o documento da lista abre a cobrança à parceira');
+    await cancelarModal(n);
+    await semModal(n);
+    const respondido = (await api(n, '/api/anuencias/painel')).chamados.find((h) => h.etapa === 'Respondido');
+    await p.click(`#anuencias-chamados [data-a="anuencias.chamado"][data-id="${respondido.id}"]`);
+    c.ok(await comModal(n, `Chamado ${respondido.numero}`), 'o chamado respondido abre com a conversa');
+    await fecharModal(n);
+    await semModal(n);
+
+    // ----- larguras -----
+    for (const px of [1070, 820]) {
+      await n.largura(px);
+      c.ok(await semTransbordo(n), `nada transborda a ${px} px`);
+      await imagem(n, `anuencias-903-${px}.png`);
+    }
+    c.ok(await p.locator('#anuencias-agenda td small.anuencias-origem-curta').first().isVisible(), 'em tela estreita a origem vai para baixo da providência');
+    await n.largura(1500);
+    c.ok(!(await p.locator('#anuencias-agenda td small.anuencias-origem-curta').first().isVisible()), 'em tela larga a origem fica na coluna própria');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `903: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+async function diretoria() {
+  const n = await comExemplo({ persona: 901, rota: '#anuencias' });
+  try {
+    c.igual(await texto(n, 'main#tela h1'), 'Anuências, documentos e cobranças', 'diretoria: abre a tela');
+    c.igual(await texto(n, '.dx-cab-sobre'), 'Diretoria', 'diretoria: sem "financeiro somente leitura"');
+    c.ok(await quantos(n, AGENDA) > 0, 'diretoria: vê a agenda');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `901: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+async function vazio() {
+  const n = await abrir({ real: true, usuario: 903, rota: '#anuencias', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.igual(await texto(n, 'main#tela h1'), 'Anuências, documentos e cobranças', 'sem dados: a tela abre');
+    c.igual((await p.locator('.dx-kpi .dx-kpi-v').allInnerTexts()).join(' '), '0 0 0 0 0', 'sem dados: indicadores zerados');
+    c.ok(await comTexto(n, '#anuencias-agenda', 'Nenhuma providência para hoje, amanhã e depois'), 'sem dados: a agenda explica que está tudo em dia');
+    for (const [id, t] of [['anuencias', 'Nenhuma indicação aguardando'], ['followups', 'Nenhum follow-up atrasado'], ['cobrancas', 'Nenhuma fatura vencida'], ['documentos', 'Nenhum documento parado'], ['chamados', 'Nenhum chamado em aberto']]) {
+      c.ok(await comTexto(n, `#anuencias-${id}`, t), `sem dados: "${t}"`);
+    }
+    await p.click('[data-a="anuencias.periodo"][data-id="mes"]');
+    await n.pronto();
+    c.ok(await comTexto(n, '#anuencias-agenda', 'Nenhuma providência nos próximos 30 dias'), 'sem dados: o mês também explica');
+    c.ok(await semTransbordo(n), 'sem dados: nada transborda');
+    await imagem(n, 'anuencias-real-1500.png');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `real: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+// Fora do exemplo os telefones e e-mails são os do cadastro: os links do WhatsApp e do e-mail levam o destinatário.
+async function realComDados() {
+  const ids = {};
+  const n = await abrir({
+    real: true, usuario: 903, rota: '#anuencias', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      const ha = (horas) => new Date(Date.now() - horas * 36e5).toISOString();
+      ids.caio = t.f.novo('Indicações', 'Aguardando anuência do cliente', {
+        TITLE: 'Caio S. Nunes — Revisão de veículos', CONTACT_ID: t.f.contato({ nome: 'Caio S. Nunes', telefone: '(51) 99876-5432' }),
+        DATE_CREATE: ha(81), ENVEM: ha(81), NUMERO: 'SOL-2026-0991', TESE: 'Revisão de veículos', ANURESP: 'Sem resposta',
+      });
+      ids.zeta = t.f.empresa({ nome: 'Zeta Revisional', FINWHATS: '(11) 98888-7777', FINEMAIL: 'financeiro@zeta.exemplo' });
+      ids.fatura = t.f.novo('Faturas', 'Vencida', {
+        TITLE: 'Pacote mensal · novembro', COMPANY_ID: ids.zeta, OPPORTUNITY: 900, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', VENCE: ha(6 * 24).slice(0, 10),
+      });
+      await pagina.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await pagina.context().route(/^https:\/\/wa\.me\//, (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<title>WhatsApp</title>' }));
+    },
+  });
+  try {
+    const p = n.pagina;
+    await p.evaluate(() => window.addEventListener('click', (e) => { const a = e.target instanceof Element && e.target.closest('a[href^="mailto:"]'); if (a) { e.preventDefault(); window.__mailto = a.getAttribute('href'); } }));
+    c.ok((await texto(n, '#anuencias-agenda')).includes('Indicação sem anuência há 81h · Caio S. Nunes'), 'real: o pedido sem resposta há 81h está na agenda');
+    const enviar = linha(n, 'Caio S. Nunes').locator('[data-a="anuencias.agir"]');
+    c.igual((await enviar.innerText()).trim(), 'Enviar mensagem', 'real: sem parceira para avisar, a ação é enviar a mensagem 1');
+    await enviar.click();
+    c.ok(await comModal(n, 'Enviar mensagem 1'), 'real: "Enviar mensagem" abre a mensagem 1');
+    c.igual(await p.locator(`${MODAL} [data-a="anuencias.whats"]`).getAttribute('data-fone'), '5551998765432', 'real: o telefone do cliente vai para o link, com o 55');
+    const zap = new URL(await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`));
+    c.ok(zap.pathname === '/5551998765432' && (zap.searchParams.get('text') || '').startsWith('Olá, Caio! Tudo bem?'), `real: "Abrir no WhatsApp" leva o número e o texto (veio ${zap.origin}${zap.pathname})`);
+    c.ok((await p.locator('#anuencias-msg-texto').inputValue()).includes('O seu caso chegou ao nosso escritório'), 'real: sem parceira, o texto da mensagem 1 se adapta');
+    await p.click(`${MODAL} [data-a="anuencias.enviada"]`);
+    await confirmar(n);
+    c.ok(await avisou(n, 'Mensagem 1 registrada como enviada.'), 'real: o primeiro envio é registrado');
+    await n.pronto();
+    const bruto = n.f.negocios.get(ids.caio);
+    c.ok(Math.abs(Date.parse(bruto.UF_CRM_DX_MSG1EM) - Date.now()) < 120000 && !Number(bruto.UF_CRM_DX_LEMBRETES), 'real: o primeiro envio grava a hora da mensagem 1 no Bitrix24 e não conta lembrete');
+    c.ok(!!n.db.get("SELECT 1 AS ok FROM eventos WHERE caso_id = ? AND titulo = 'Mensagem 1 enviada ao cliente (envio manual)'", ids.caio), 'real: o histórico diz que o envio foi manual');
+    c.ok(!(await texto(n, '#anuencias-agenda')).includes('Caio S. Nunes') && (await texto(n, '#anuencias-anuencias')).includes('Caio S. Nunes'), 'real: com a mensagem enviada agora, o pedido sai da agenda e segue nas anuências pendentes');
+
+    c.igual((await p.locator('.dx-kpi .dx-kpi-v').allInnerTexts())[4], '1', 'real: a parceira com fatura vencida conta em débito');
+    await linha(n, 'Zeta Revisional').locator('[data-a="anuencias.agir"]').click();
+    c.ok(await comModal(n, 'Cobrar ou suspender'), 'real: "Cobrar ou suspender" abre a cobrança');
+    c.ok(new URL(await noWhatsApp(n, `${MODAL} [data-a="anuencias.whats"]`)).pathname === '/5511988887777', 'real: o WhatsApp do financeiro da parceira vai no link');
+    await p.click(`${MODAL} [data-a="anuencias.email"]`);
+    c.ok(String(await p.evaluate(() => window.__mailto)).startsWith('mailto:financeiro@zeta.exemplo?subject=Fatura%20em%20aberto'), 'real: o e-mail do financeiro da parceira vai no link');
+    await p.click(`${MODAL} [data-a="anuencias.marcarNota"]`);
+    c.ok(await avisou(n, 'Providência marcada como feita.'), 'real: "Marquei como cobrada"');
+    await n.pronto();
+    c.ok((await linha(n, 'Zeta Revisional').innerText()).includes('Feita por Patrícia Rocha'), 'real: a cobrança fica marcada como feita');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `real com dados: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+async function semAcesso() {
+  const n = await abrir({ real: true, usuario: 904, rota: '#anuencias', modulos: MODULOS });
+  try {
+    c.ok(await comTexto(n, 'main#tela', 'não está disponível'), 'financeiro: #anuencias não abre');
+    c.igual(await quantos(n, '#menu a[href="#anuencias"]'), 0, 'financeiro: o item não aparece no menu');
+    c.igual(await quantos(n, '#anuencias-agenda'), 0, 'financeiro: nenhum dado da tela');
+  } finally {
+    await n.fechar();
+  }
+}
+
+(async () => {
+  for (const etapa of [coordenacao, diretoria, vazio, realComDados, semAcesso]) {
+    try { await etapa(); } catch (e) { c.ok(false, `${etapa.name}: ${(e && e.stack) || e}`); }
+  }
+  c.fim();
+})();

@@ -98,7 +98,7 @@ DX.acao('acervo.enviar', async (dados, el) => {
 DX.acao('acervo.apagar', async ({ arquivo }) => {
   const a = l.itens.find((x) => String(x.id) === String(arquivo));
   if (!a) return;
-  if (!(await DX.confirmar(`Apagar “${a.nome}” do acervo? O arquivo vai para a lixeira do Drive e some das sugestões dos prazos.`, { perigo: true, botao: 'Apagar', titulo: 'Apagar do acervo' }))) return;
+  if (!(await DX.confirmar(`Apagar “${a.nome}” do acervo? O arquivo vai para a lixeira do Drive e sai das sugestões dos prazos em até 5 minutos.`, { perigo: true, botao: 'Apagar', titulo: 'Apagar do acervo' }))) return;
   await DX.api('/api/acervo/apagar', { classe: l.classe, arquivo: a.id });
   DX.aviso(`${a.nome} foi para a lixeira do Drive.`);
   await DX.recarregar();

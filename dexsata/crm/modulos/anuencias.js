@@ -247,8 +247,8 @@ function montar(ctx, dados, periodo) {
   for (const g of documentos) {
     const origem = ['Parceira', g.parceira].filter(Boolean).join(' · ');
     const acao = g.empresaId ? { tipo: 'documentos', rotulo: 'Cobrar parceira', id: g.casoId } : null;
-    if (g.tipo === 'caso') incluir('documentos', g.id, R.somaDias(diaDe(g.desde) || hoje, 1), { titulo: `Documentos com a parceira há ${g.dias} ${g.dias === 1 ? 'dia' : 'dias'}`, cliente: g.cliente, origem, casoIds: [g.casoId], acao });
-    else if (g.casoId) incluir('diligencia', g.id, g.vence, { titulo: `Diligência vence: ${g.titulo}`, cliente: g.cliente, origem, casoIds: [g.casoId], acao });
+    if (g.tipo === 'caso') incluir('documentos', g.id, R.somaDias(diaDe(g.desde) || hoje, 1), { titulo: `Documentos com a parceira há ${g.dias} ${g.dias === 1 ? 'dia' : 'dias'}`, cliente: g.cliente || g.numero, origem, casoIds: [g.casoId], acao });
+    else if (g.casoId) incluir('diligencia', g.id, g.vence, { titulo: `Diligência vence: ${g.titulo}`, cliente: g.cliente || g.numero, origem, casoIds: [g.casoId], acao });
   }
   for (const l of followups) {
     incluir('followup', l.id, l.dia, {

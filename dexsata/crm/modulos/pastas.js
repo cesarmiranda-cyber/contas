@@ -247,7 +247,7 @@ const SECAO = {
 
 module.exports = (app) => {
   // A lista de #pastas. Etapa, tese, advogado e parceira são filtrados no Bitrix24; a busca também (nome no título do
-  // negócio, número do caso, número do processo, ou o CPF completo pelo contato). Sem filtro, vêm as mais recentes.
+  // negócio, número do caso, número do processo, ou o CPF completo pelo contato). As em andamento vêm primeiro, das mais novas para as mais antigas.
   app.get('/api/pastas/lista', { modulo: 'indicacoes' }, async (ctx) => {
     const bx = ctx.bx, q = ctx.q, dic = await bx.dic(), proprios = ctx.proprios('indicacoes');
     const etapas = dic.etapas[FUNIL].map((e) => e.nome), teses = (dic.listas.TESE || []).map((i) => i.nome).filter((n) => n !== 'Trabalhista');
@@ -289,7 +289,11 @@ module.exports = (app) => {
       casos = casos.filter((c) => semAcento(`${c.cliente} ${c.titulo} ${c.numero} ${c.processo}`).includes(alvo)
         || (digitos.length >= 4 && `${R.soDigitos(c.numero)} ${R.soDigitos(c.processo)}`.includes(digitos)));
     }
-    casos.sort((a, b) => b.id - a.id);
+    // As em andamento primeiro (é com elas que se trabalha); em cada grupo, da entrada mais recente para a mais antiga.
+    // "Cliente respondeu NÃO" é etapa de perda no funil, mas o pedido fica pendente até o cliente esclarecer (ARQUITETURA, seção 4).
+    const parada = (c) => (c.etapaTipo === 'A' || c.etapa === 'Cliente respondeu NÃO' ? 0 : 1);
+    const entrada = (c) => c.enviadoEm || c.criadoEm || '';
+    casos.sort((a, b) => parada(a) - parada(b) || (entrada(a) < entrada(b) ? 1 : entrada(a) > entrada(b) ? -1 : b.id - a.id));
     return {
       filtros: f, maximo: MAX_LISTA, cortado: achados.some((l) => l.length >= MAX_LISTA),
       opcoes: { etapas, teses, advogados: proprios ? null : advogadosAtivos(ctx), parceiras: parceiras.map((e) => ({ id: e.id, nome: e.nome })) },

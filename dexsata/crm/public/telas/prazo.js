@@ -520,7 +520,9 @@ DX.form('prazo.cumprir', async (c, form) => {
   } else if (anexo) corpo.arquivo = { nome: anexo.nome, base64: anexo.base64 };
   else { DX.aviso('Anexe o comprovante de protocolo (PDF) ou marque que o prazo não exige protocolo.', true); return; }
   if (a.protocolar) {
+    // só o formato; os dígitos verificadores o servidor confere
     if (!c.processo) { DX.erroCampo(form, 'processo', 'Informe o número do processo.'); falta = true; }
+    else if (!/^\d{20}$/.test(String(c.processo).replace(/[\s.-]/g, ''))) { DX.erroCampo(form, 'processo', 'O número CNJ tem 20 dígitos: NNNNNNN-DD.AAAA.J.TR.OOOO.'); falta = true; }
     if (String(c.tribunal || '').length < 2) { DX.erroCampo(form, 'tribunal', 'Informe o tribunal e a vara.'); falta = true; }
     corpo.processo = c.processo;
     corpo.tribunal = c.tribunal;

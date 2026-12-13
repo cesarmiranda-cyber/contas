@@ -16,6 +16,9 @@ DX.css(`
 .pastas-menu .dx-abas-i { min-height: 38px; font-weight: 500; }
 .pastas-menu .dx-abas-i.on { font-weight: 600; }
 .pastas-menu .dx-nselo:not(.tom) { background: none; color: #475467; font-weight: 600; }
+/* o selo com tom (prazo em curso, cliente aguardando) não perde a cor quando a seção está aberta */
+.pastas-menu .dx-abas-i.on .dx-nselo.tom { background: var(--t2); color: var(--tt); }
+.pastas-nw { white-space: nowrap; }
 .pastas-cats { display: grid; gap: 6px; margin: 10px 2px 2px; padding: 12px 10px 2px; border-top: 1px solid var(--ln2); font-size: 12.5px; line-height: 1.35; }
 .pastas-cats b { color: var(--nv); }
 .pastas-cats a { color: #475467; text-decoration: none; }
@@ -88,10 +91,10 @@ function filtrosDaLista(l) {
   const sel = (rotulo, nome, opcoes, valor, vazio) => ui.campo({ rotulo, nome, tipo: 'selecao', opcoes, valor, vazio, atributos: { 'data-a': 'pastas.filtro' } });
   return H`<form data-f="pastas.filtrar" class="pastas-filtros" role="search" novalidate>
     ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: f.busca, max: 80, dica: 'Nome, CPF completo ou número do caso ou do processo' })}
-    ${sel('Etapa', 'etapa', o.etapas || [], f.etapa, 'Todas as etapas')}
-    ${sel('Tese', 'tese', o.teses || [], f.tese, 'Todas as teses')}
-    ${o.advogados ? sel('Advogado', 'advogado', o.advogados.map((a) => ({ valor: a.id, rotulo: a.nome })), f.advogado, 'Todos os advogados') : ''}
-    ${sel('Parceira', 'parceira', (o.parceiras || []).map((e) => ({ valor: String(e.id), rotulo: e.nome })), f.parceira ? String(f.parceira) : '', 'Todas as parceiras')}
+    ${sel('Etapa', 'etapa', o.etapas || [], f.etapa, 'Todas')}
+    ${sel('Tese', 'tese', o.teses || [], f.tese, 'Todas')}
+    ${o.advogados ? sel('Advogado', 'advogado', o.advogados.map((a) => ({ valor: a.id, rotulo: a.nome })), f.advogado, 'Todos') : ''}
+    ${sel('Parceira', 'parceira', (o.parceiras || []).map((e) => ({ valor: String(e.id), rotulo: e.nome })), f.parceira ? String(f.parceira) : '', 'Todas')}
     <div class="pastas-filtros-b">${ui.botao({ rotulo: 'Buscar', tipo: 'primario', icone: 'busca', enviar: true })}${filtrado ? ui.botao({ rotulo: 'Limpar', tipo: 'texto', href: DX.rota('pastas') }) : ''}</div>
   </form>`;
 }
@@ -107,8 +110,8 @@ function tabelaDaLista(l) {
     { titulo: 'Nenhuma pasta ainda', icone: 'pasta' });
   }
   const colunas = [
-    { rotulo: 'Cliente', forte: true, celula: (c) => H`<span class="pastas-cliente">${c.cliente || c.titulo || 'Sem cliente'}${c.urgente ? ui.chip('Urgente', 'vermelho') : ''}</span>`, sub: (c) => DX.juntar([c.numero, c.processo], ' · ') },
-    { rotulo: 'CPF', chave: 'cpf' },
+    { rotulo: 'Cliente', forte: true, celula: (c) => H`<span class="pastas-cliente">${c.cliente || c.titulo || 'Sem cliente'}${c.urgente ? ui.chip('Urgente', 'vermelho') : ''}</span>`, sub: 'numero' },
+    { rotulo: 'CPF', celula: (c) => (c.cpf ? H`<span class="pastas-nw">${c.cpf}</span>` : '') },
     { rotulo: 'Tese', chave: 'tese' },
     { rotulo: 'Etapa', celula: (c) => ui.chip(c.etapa, tomEtapa(c.etapa, c.etapaTipo)) },
     { rotulo: 'Parceira', celula: (c) => c.parceira || 'Cadastro manual' },
@@ -121,7 +124,7 @@ function tabelaDaLista(l) {
 
 function telaLista(l) {
   const proprios = DX.nivel('indicacoes') === 'proprios', n = l.itens.length;
-  const sub = proprios ? 'As pastas dos casos distribuídos a você, da mais recente para a mais antiga.' : 'As pastas das indicações e dos cadastros manuais (funil Indicações), da mais recente para a mais antiga.';
+  const sub = `${proprios ? 'As pastas dos casos distribuídos a você' : 'As pastas das indicações e dos cadastros manuais (funil Indicações)'}: as em andamento primeiro, da entrada mais recente para a mais antiga.`;
   return H`${ui.cabecalho({ sobre: 'Operação', titulo: 'Pastas dos clientes', sub })}
   ${ui.cartao({
     titulo: n ? fmt.plural(n, 'pasta') : 'Pastas',
@@ -302,6 +305,8 @@ function secaoIa() {
 /* ───── Resumo ───── */
 
 const quando = (v) => (v ? fmt.dataHora(v) : '');
+// "Camila Duarte <camila@…>": na ficha basta o nome de quem enviou.
+const enviadoPor = (c) => { const n = String(c.enviadoPor || '').replace(/<[^>]*>/g, '').trim(); return n ? `enviado por ${n}` : null; };
 function secaoResumo() {
   const c = caso(), d = c.defesaDados;
   const dados = ui.cartao({
@@ -309,7 +314,7 @@ function secaoResumo() {
     corpo: ui.pilha([
       ui.fatos([
         { rotulo: 'Número', valor: c.numero }, { rotulo: 'Tese', valor: c.tese }, { rotulo: 'Etapa', valor: c.etapa },
-        { rotulo: 'Origem', valor: c.origem }, { rotulo: 'Parceira', valor: c.parceira || 'Cadastro manual', sub: c.enviadoPor || null },
+        { rotulo: 'Origem', valor: c.origem }, { rotulo: 'Parceira', valor: c.parceira || 'Cadastro manual', sub: enviadoPor(c) },
         { rotulo: 'Advogado', valor: c.advogado || 'A distribuir' }, { rotulo: 'Telefone', valor: c.telefone ? fmt.telefone(c.telefone) : '' },
         { rotulo: 'E-mail', valor: c.email }, { rotulo: 'Urgência', valor: c.urgente ? 'Urgente' : 'Normal' },
       ]),
@@ -352,7 +357,7 @@ function secaoResumo() {
         titulo: DX.juntar([o2.numero, o2.tese], ' · '), texto: H`${ui.chip(o2.etapa, tomEtapa(o2.etapa, o2.etapaTipo))}`, rodape: o2.advogado || 'Sem advogado',
         href: DX.rota(o2.funil === 'Trabalhista' ? 'trabalhista' : 'pasta', o2.id),
       }))}</div>`
-      : ui.vazio(c.cliente ? `Nenhum outro caso de ${c.cliente} que você possa ver. Quando o mesmo cliente tiver outra indicação ou um caso trabalhista, ele aparece aqui.` : 'Caso sem cliente cadastrado: não há outros casos para juntar.', { icone: 'pasta' }),
+      : H`<p class="dx-mt">${c.cliente ? `Nenhum outro caso de ${c.cliente} que você possa ver. Quando o mesmo cliente tiver outra indicação ou um caso trabalhista, ele aparece aqui.` : 'Caso sem cliente cadastrado: não há outros casos para juntar.'}</p>`,
   });
   const lista = acoesDaPasta();
   const acoes = ui.cartao({
@@ -362,7 +367,7 @@ function secaoResumo() {
       ? H`<div class="pastas-acoes">${lista.map((a) => H`<div class="pastas-acao"><p><b>${ACOES[a].rotulo}</b>${ACOES[a].texto}</p>${botaoDaAcao(a, { pequeno: true })}</div>`)}${pode('aceitar-pasta') ? H`<p class="dx-mt dx-pq">Para aceitar, devolver ou reprovar com o checklist ao lado, use ${H`<a href="${DX.rota('pasta', p.id, 'conferir')}">Conferir a pasta</a>`}.</p>` : ''}</div>`
       : H`<p class="dx-mt">Nenhuma ação do seu perfil nesta etapa.</p>`,
   });
-  return ui.pilha([dados, ui.grade([datas, orcamento], { min: 280 }), acoes, outros]);
+  return ui.pilha([dados, acoes, ui.grade([datas, H`<div class="dx-pilha">${orcamento}${outros}</div>`], { min: 300 })]);
 }
 
 /* ───── Prazos e diligências ───── */
@@ -415,7 +420,7 @@ function checklist() {
       { rotulo: 'Documento', celula: (i) => H`${i.nome}${i.arquivos.length ? H`<span class="pastas-arqs">${i.arquivos.map(baixarArquivo)}</span>` : ''}`, sub: (i) => i.justificativa },
       { rotulo: 'Situação', celula: (i) => { const s = SITUACAO_DOC[i.situacao] || SITUACAO_DOC.pendente; return ui.chip(s[0], s[1]); } },
     ],
-    linhas: itens, altura: false,
+    linhas: itens, altura: false, densa: true,
     vazio: 'O checklist desta tese aparece aqui com os documentos que a parceira anexou no Portal.',
   });
 }
