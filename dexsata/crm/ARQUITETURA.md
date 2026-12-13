@@ -403,7 +403,7 @@ Pontos fixos da casca (as ferramentas de teste dependem deles):
 | grupo | item | rota | quem vê |
 |---|---|---|---|
 | OPERAÇÃO | Meus prazos (selo) | `#prazos` | quem tem o módulo `prazos` |
-| | Pastas dos clientes | `#pastas` | `indicacoes` ou `prazos` |
+| | Pastas dos clientes | `#pastas` | `indicacoes` (o comercial tem `prazos` mas não as pastas de Indicações: as rotas exigem `indicacoes`) |
 | | Publicações e distribuição (selo) | `#publicacoes` | diretor, coord_tecnico |
 | | Anuências e documentos | `#anuencias` | diretor, coord_adm |
 | | Cadastro manual | `#cadastro` | diretor, coord_tecnico, coord_adm, comercial |

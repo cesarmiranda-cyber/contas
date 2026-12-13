@@ -27,7 +27,7 @@ const SO = argumento('so');
 // [grupo, rota, rótulo, quem vê]. quem vê: { modulos } = tem nível em algum deles · { perfis } · { todos }.
 const TABELA_7 = [
   ['OPERAÇÃO', 'prazos', 'Meus prazos', { modulos: ['prazos'] }],
-  ['OPERAÇÃO', 'pastas', 'Pastas dos clientes', { modulos: ['indicacoes', 'prazos'] }],
+  ['OPERAÇÃO', 'pastas', 'Pastas dos clientes', { modulos: ['indicacoes'] }],
   ['OPERAÇÃO', 'publicacoes', 'Publicações e distribuição', { perfis: ['diretor', 'coord_tecnico'] }],
   ['OPERAÇÃO', 'anuencias', 'Anuências e documentos', { perfis: ['diretor', 'coord_adm'] }],
   ['OPERAÇÃO', 'cadastro', 'Cadastro manual', { perfis: ['diretor', 'coord_tecnico', 'coord_adm', 'comercial'] }],
@@ -49,7 +49,7 @@ const MENU_ESPERADO = {
   coord_adm: [['OPERAÇÃO', ['prazos', 'pastas', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
   financeiro: [['TESE TRABALHISTA', ['acordos']], ['GESTÃO', ['dre', 'faturas']], ['AUTOMAÇÃO', ['simulacao']]],
   advogado: [['OPERAÇÃO', ['prazos', 'pastas']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
-  comercial: [['OPERAÇÃO', ['prazos', 'pastas', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['simulacao']]],
+  comercial: [['OPERAÇÃO', ['prazos', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['simulacao']]],
 };
 const ROTULO = Object.fromEntries(TABELA_7.map((l) => [l[1], l[2]]));
 const PESSOAS = {

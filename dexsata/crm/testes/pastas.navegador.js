@@ -569,15 +569,15 @@ async function coordenacaoAdministrativa() {
   } finally { await n.fechar(); }
 }
 
-/* ───── comercial: vê o item do menu pelos prazos, mas não entra nas pastas ───── */
+/* ───── comercial: não tem o módulo indicacoes, então o item "Pastas dos clientes" nem aparece no menu ───── */
 
 async function comercial() {
   const n = await comExemplo({ persona: 906, rota: '#pastas' });
   try {
-    c.ok((await texto(n, 'main#tela')).includes('Seu perfil não acessa estas pastas'), 'comercial em #pastas: explica que o perfil não acessa');
-    c.igual(await atributo(n, 'main#tela .dx-vazio a.dx-bt', 'href'), '#trabalhista', 'comercial: atalho para a Pasta trabalhista');
+    c.ok(!(await quantos(n, 'nav#menu a[data-m="pastas"]')), 'comercial: o item "Pastas dos clientes" não aparece no menu');
+    c.ok((await texto(n, 'main#tela')).includes('O seu perfil não tem acesso a'), 'comercial em #pastas: a casca diz que o perfil não acessa');
     await n.ir(`#pasta/${V.casoId}`);
-    c.ok((await texto(n, 'main#tela')).includes('Seu perfil não acessa estas pastas') && !(await quantos(n, 'main#tela .pastas-menu, main#tela .dx-cab-chips')), 'comercial em #pasta: nada da pasta aparece');
+    c.ok((await texto(n, 'main#tela')).includes('O seu perfil não tem acesso a') && !(await quantos(n, 'main#tela .pastas-menu, main#tela .dx-cab-chips')), 'comercial em #pasta: nada da pasta aparece');
     const problemas = await n.problemas([/status of 403/]);
     c.ok(!problemas.length, `comercial: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
