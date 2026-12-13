@@ -36,10 +36,10 @@ DX.css(`
 .trab-ia .trab-ia-pe { display: grid; gap: 8px; padding: 12px 16px 16px; }
 .trab-ia .trab-ia-pe p { margin: 0; color: var(--mt); font-size: 12.5px; line-height: 1.4; }
 .trab-ia .dx-nc, .trab-ia .dx-vazio { margin: 0 16px; }
-.trab-arqs { display: flex; flex-wrap: wrap; gap: 4px 6px; }
-.trab-arqs .dx-bt { max-width: 100%; }
-.trab-arqs .dx-bt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trab-acoes-doc { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.trab-arqs { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.trab-arqs .dx-bt { max-width: 100%; justify-content: flex-start; text-align: left; white-space: normal; }
+.trab-arqs .dx-bt span { overflow-wrap: anywhere; }
+.trab-acoes-doc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .trab-resumo-txt { margin: 0; color: #475467; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
 .trab-drive h3 { margin: 0 0 6px; color: var(--nv); font-size: 13.5px; }
 .trab-drive + .trab-drive { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ln2); }
@@ -120,13 +120,6 @@ async function avisar(r, texto) {
 }
 
 /* ───────────── #trabalhista · lista ───────────── */
-
-function linhaDaLista(c) {
-  return {
-    ...c,
-    clienteH: H`<b>${c.cliente}</b>`,
-  };
-}
 
 function celulaProtocolo(c) {
   if (c.protocoladoEm) return fmt.data(c.protocoladoEm);
@@ -414,10 +407,12 @@ function cartaoChecklist() {
   const tabela = ui.tabela({
     colunas: [
       { rotulo: 'Nº', chave: 'n', largura: 44 },
-      { rotulo: 'Documento', largura: 200, celula: (i) => H`<b>${i.nome}</b>`, sub: (i) => (i.multiplo ? 'pode ter vários arquivos' : '') },
+      { rotulo: 'Documento', largura: 190, celula: (i) => H`<b>${i.nome}</b>`, sub: (i) => (i.multiplo ? 'pode ter vários arquivos' : '') },
       { rotulo: 'Situação', celula: (i) => ui.chip(SITUACAO_DOC[i.situacao][0], SITUACAO_DOC[i.situacao][1]) },
-      { rotulo: 'Arquivos', celula: (i) => (i.arquivos.length ? arquivosDoItem(i) : i.situacao === 'nao_aplica' ? H`<span class="dx-mt dx-pq">${i.justificativa}</span>` : '') },
-      { rotulo: '', alinhar: 'direita', celula: (i) => acoesDoItem(i) },
+      { rotulo: 'Arquivos', celula: (i) => {
+        const arqs = i.arquivos.length ? arquivosDoItem(i) : i.situacao === 'nao_aplica' ? H`<span class="dx-mt dx-pq">${i.justificativa}</span>` : H`<span class="dx-mt dx-pq">Nenhum PDF anexado.</span>`;
+        return H`${arqs}${acoesDoItem(i)}`;
+      } },
     ],
     linhas: p.checklist, altura: false,
   });
@@ -479,7 +474,7 @@ function secaoProcesso() {
     ? ui.nota(H`<b>${c.etapa}</b> · ${c.resultado}${c.motivoEncerramento ? H` — ${c.motivoEncerramento}` : ''}`, c.etapaTipo === 'G' ? 'verde' : 'cinza') : '';
   const semBotao = !botoes.length && c.etapaTipo === 'A'
     ? H`<p class="dx-mt dx-pq">${c.etapa === 'Pasta com a advogada' || c.etapa === 'Protocolada · processo ativo' ? 'O protocolo, as movimentações e o encerramento são registrados pela advogada do caso ou pela coordenação técnica.' : 'O processo começa quando a pasta chega à advogada e ela registra o protocolo.'}</p>` : '';
-  const atual = FASES_ATUAL(c);
+  const atual = p.opcoes.fases.indexOf(c.fase);
   const fases = ui.linhaTempo(p.opcoes.fases.map((f, k) => ({ titulo: f, tom: k === atual ? 'azul' : null, texto: k === atual ? 'fase atual' : '' })), { modo: 'pontos' });
   return {
     centro: [
@@ -488,7 +483,6 @@ function secaoProcesso() {
     ],
   };
 }
-const FASES_ATUAL = (c) => p.opcoes.fases.indexOf(c.fase);
 
 /* ───────────── Acordo e repasses ───────────── */
 
@@ -571,6 +565,7 @@ function naoEncontrada() {
 
 DX.tela('trabalhista', {
   titulo: 'Pasta trabalhista',
+  menu: 'trabalhista',
   abrir: async ({ args, q }) => {
     if (!args.length || args[0] === '') {
       p = null;

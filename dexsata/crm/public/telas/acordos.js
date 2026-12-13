@@ -18,10 +18,12 @@ DX.css(`
 .acordos-secao { margin: 2px 0 -2px; color: var(--nv); font-size: 13px; font-weight: 700; }
 .acordos-fichas { display: grid; gap: 8px; }
 .acordos-anexo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
-.acordos-quem { white-space: nowrap; }
+.acordos-quem, .acordos-valor, .acordos-nome { white-space: nowrap; }
+.acordos-fica > b:first-child { color: var(--nv); }
+.acordos-fica > b:last-child { color: var(--vd); }
 @container tela (max-width: 980px) {
   .acordos-mes > b { min-width: 0; }
-  .acordos-quem { white-space: normal; }
+  .acordos-quem, .acordos-nome { white-space: normal; }
 }
 `);
 
@@ -54,6 +56,9 @@ const reais = (v) => fmt.dinheiro(v);
 const redondo = (v) => fmt.dinheiro(v, Number.isInteger(v) ? 0 : 2);
 const emReais = (v) => fmt.dinheiro(v).replace(/^R\$\s*/, '');          // valor inicial de campo de dinheiro ("2.100,00")
 const nomeDoMes = (mes) => (d && mes.slice(0, 4) === d.hoje.slice(0, 4) ? fmt.mes(mes).replace(/ de \d{4}$/, '') : fmt.mes(mes));
+// "Clínica Vida Ltda." → "Clínica Vida", como a reclamada aparece no calendário da página 20.
+const curta = (r) => String(r || '').replace(/[\s,]+(ltda|s\/?a|s\.a\.?|me|epp|eireli)\.?$/i, '').trim();
+const valor = (v) => H`<span class="acordos-valor dx-num">${reais(v)}</span>`;
 const acordoTxt = (a) => (a && a.valor ? `${redondo(a.valor)} · ${a.parcelas === 1 ? 'à vista' : `${a.parcelas}x`}` : '—');
 const dias = (n) => fmt.plural(n, 'dia');
 const dataCompleta = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : '');
@@ -65,7 +70,7 @@ function chipDaParcela(p) {
 }
 function situacaoDoRepasse(p) {
   if (p.repasseEm) return H`<small class="acordos-sub dx-mt">repassado ${fmt.data(p.repasseEm)}</small>`;
-  if (p.repasseAtrasado) return H`<small class="acordos-sub t-vermelho dx-cor">repasse atrasado ${dias(p.repasseAtrasado)}</small>`;
+  if (p.repasseAtrasado) return H`<small class="acordos-sub t-vermelho dx-cor">atrasado ${dias(p.repasseAtrasado)}</small>`;
   if (p.prazoRepasse) return H`<small class="acordos-sub dx-mt">repassar até ${fmt.data(p.prazoRepasse)}</small>`;
   return '';
 }
@@ -85,12 +90,7 @@ async function depois(texto) {
 
 // ---------- topo ----------
 function cabecalho() {
-  const acoes = [];
-  if (!d.foco) {
-    acoes.push(H`<span class="acordos-mes">${ui.botao({ rotulo: `‹ ${fmt.mesCurto(d.mesAnterior)}`, titulo: `Ver ${fmt.mes(d.mesAnterior)}`, href: DX.rota('acordos', { mes: d.mesAnterior }), tipo: 'texto', pequeno: true })}<b>${fmt.mes(d.mes)}</b>${ui.botao({ rotulo: `${fmt.mesCurto(d.mesSeguinte)} ›`, titulo: `Ver ${fmt.mes(d.mesSeguinte)}`, href: DX.rota('acordos', { mes: d.mesSeguinte }), tipo: 'texto', pequeno: true })}</span>`);
-    if (d.mes !== d.mesAtual) acoes.push(ui.botao({ rotulo: 'Mês atual', href: DX.rota('acordos'), tipo: 'texto', pequeno: true }));
-  }
-  acoes.push(ui.botao({ rotulo: 'Exportar (Excel)', icone: 'planilha', acao: 'acordos.exportar' }));
+  const acoes = [ui.botao({ rotulo: 'Exportar (Excel)', icone: 'planilha', acao: 'acordos.exportar' })];
   if (d.pode.registrar) acoes.push(ui.botao({ rotulo: '+ Registrar acordo', tipo: 'primario', acao: 'acordos.registrar', dados: d.foco && d.foco.podeRegistrar ? { caso: d.foco.caso.id } : {} }));
   return ui.cabecalho({
     sobre: d.proprios ? 'Tese trabalhista · os seus casos' : 'Tese trabalhista · financeiro, diretor e coordenadores',
@@ -116,13 +116,13 @@ function indicadores() {
 // ---------- calendário ----------
 function colunasDasParcelas(comCaso) {
   return [
-    comCaso && { rotulo: 'Cliente', celula: (p) => H`<b>${p.cliente || p.numero}</b>` },
-    comCaso && { rotulo: 'Reclamada', celula: (p) => p.reclamada || '—' },
-    comCaso && { rotulo: 'Acordo', celula: (p) => acordoTxt(p.acordo) },
-    { rotulo: 'Vencimento · parcela', celula: (p) => `${fmt.data(p.vence)} · ${p.parcela}` },
-    { rotulo: 'Valor', celula: (p) => H`<span class="dx-num">${reais(p.valor)}</span>` },
-    { rotulo: 'Repasse ao cliente', celula: (p) => H`<span class="dx-num">${reais(p.repasse)}</span>${situacaoDoRepasse(p)}` },
-    { rotulo: 'Honorários', celula: (p) => H`<span class="dx-num">${reais(p.honorarios)}</span>` },
+    comCaso && { rotulo: 'Cliente', celula: (p) => H`<b class="acordos-nome">${p.cliente || p.numero}</b>` },
+    comCaso && { rotulo: 'Reclamada', celula: (p) => curta(p.reclamada) || '—' },
+    comCaso && { rotulo: 'Acordo', celula: (p) => H`<span class="acordos-valor">${acordoTxt(p.acordo)}</span>` },
+    { rotulo: 'Vencimento · parcela', celula: (p) => H`<span class="acordos-valor">${fmt.data(p.vence)} · ${p.parcela}</span>` },
+    { rotulo: 'Valor', celula: (p) => valor(p.valor) },
+    { rotulo: 'Repasse ao cliente', celula: (p) => H`${valor(p.repasse)}${situacaoDoRepasse(p)}` },
+    { rotulo: 'Honorários', celula: (p) => valor(p.honorarios) },
     { rotulo: 'Situação', celula: chipDaParcela },
   ].filter(Boolean);
 }
@@ -139,11 +139,11 @@ function vazioDoCalendario() {
 }
 function cartaoCalendario() {
   const lista = d.calendario.filter(NO_FILTRO[filtro] || NO_FILTRO['']);
-  const quantas = (id) => d.calendario.filter(NO_FILTRO[id]).length;
+  const mes = H`<span class="acordos-mes">${ui.botao({ rotulo: `‹ ${fmt.mesCurto(d.mesAnterior)}`, titulo: `Ver ${fmt.mes(d.mesAnterior)}`, href: DX.rota('acordos', { mes: d.mesAnterior }), tipo: 'texto', pequeno: true })}${d.mes !== d.mesAtual ? ui.botao({ rotulo: 'Mês atual', href: DX.rota('acordos'), tipo: 'texto', pequeno: true }) : ''}${ui.botao({ rotulo: `${fmt.mesCurto(d.mesSeguinte)} ›`, titulo: `Ver ${fmt.mes(d.mesSeguinte)}`, href: DX.rota('acordos', { mes: d.mesSeguinte }), tipo: 'texto', pequeno: true })}</span>`;
   return ui.cartao({
     titulo: `Calendário de parcelas · ${nomeDoMes(d.mes)}`,
     sub: d.mes === d.mesAtual && d.calendario.some((p) => p.vence.slice(0, 7) < d.mes) ? 'Inclui as parcelas de meses anteriores que seguem em atraso.' : '',
-    acoes: ui.pilulas(FILTROS.map((x) => ({ ...x, selo: x.id && quantas(x.id) ? quantas(x.id) : null })), filtro, 'acordos.filtro'),
+    acoes: ui.fila([mes, ui.pilulas(FILTROS, filtro, 'acordos.filtro')]),
     corpo: lista.length ? ui.tabela({ colunas: colunasDasParcelas(true), linhas: lista, linha: linhaDaParcela, altura: false }) : vazioDoCalendario(),
   });
 }
@@ -181,15 +181,16 @@ function cartaoFoco() {
 }
 
 // ---------- remuneração ----------
-function celulaDaDespesa(l) {
-  if (l.despesa) return ui.chip(`Lançada · ${l.despesa.etapa}`, l.despesa.etapa === 'Paga' ? 'verde' : 'azul');
-  if (d.pode.lancar && l.valor > 0) return ui.botao({ rotulo: 'Lançar como despesa', acao: 'acordos.lancar', dados: { papel: l.papel, pessoa: l.pessoaId }, pequeno: true });
-  return H`<span class="dx-mt dx-pq">não lançada</span>`;
+// Embaixo do valor (a página 20 tem só quatro colunas): a despesa já lançada ou o botão que lança.
+function despesaDaLinha(l) {
+  if (l.despesa) return H`<span class="acordos-sub">${ui.chip(`Despesa lançada · ${l.despesa.etapa}`, l.despesa.etapa === 'Paga' ? 'verde' : 'azul')}</span>`;
+  if (d.pode.lancar && l.valor > 0) return H`<span class="acordos-sub">${ui.botao({ rotulo: 'Lançar como despesa', acao: 'acordos.lancar', dados: { papel: l.papel, pessoa: l.pessoaId }, tipo: 'texto', pequeno: true })}</span>`;
+  return '';
 }
 function cartaoRemuneracao() {
   const r = d.remuneracao, P = d.parametros, mes = nomeDoMes(d.mes);
   const titulo = `Remuneração sobre os honorários · ${mes}`;
-  const sub = 'Base: honorários das parcelas recebidas no mês, sem descontar impostos e custos (a diretoria define se o “lucro” desconta).';
+  const sub = 'Base: honorários das parcelas recebidas no mês. Definir se o “lucro” desconta impostos e custos.';
   if (!r.linhas.length) {
     const regra = `${pctTxt(P.remAdvogadaPct)} dos honorários para a advogada do caso e ${pctTxt(P.remComercialPct)} para o comercial`;
     const texto = d.proprios
@@ -198,14 +199,12 @@ function cartaoRemuneracao() {
     return ui.cartao({ titulo, sub, corpo: ui.vazio(texto, { icone: 'dinheiro' }) });
   }
   const validar = r.linhas.some((l) => l.validar);
-  const comDespesa = d.pode.lancar || r.linhas.some((l) => l.despesa);
   const colunas = [
     { rotulo: 'Quem', celula: (l) => H`<span class="acordos-quem"><b>${l.nome}</b> · ${l.rotulo}</span>` },
-    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${pctTxt(l.pct)} dos honorários recebidos`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
-    { rotulo: 'Base', celula: (l) => H`<span class="dx-num">${reais(l.base)}</span>` },
-    { rotulo: 'Valor', celula: (l) => H`<b class="dx-num">${reais(l.valor)}</b>` },
-    comDespesa && { rotulo: 'Despesa', celula: celulaDaDespesa },
-  ].filter(Boolean);
+    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${pctTxt(l.pct)} dos honorários`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
+    { rotulo: 'Base', alinhar: 'direita', celula: (l) => valor(l.base) },
+    { rotulo: 'Valor', alinhar: 'direita', celula: (l) => H`<b>${valor(l.valor)}</b>${despesaDaLinha(l)}` },
+  ];
   const parametros = DX.eu && DX.eu.perfil === 'diretor' ? H` ${ui.botao({ rotulo: 'Abrir Parâmetros', href: DX.rota('perfis', 'parametros'), tipo: 'texto', pequeno: true })}` : '';
   return ui.cartao({
     titulo, sub,
@@ -213,7 +212,7 @@ function cartaoRemuneracao() {
       ui.tabela({ colunas, linhas: r.linhas, altura: false }),
       validar ? ui.nota(H`Percentual a validar pela diretoria em Parâmetros.${parametros}`, 'laranja') : null,
     ]),
-    rodape: r.escritorio === null ? null : H`<div class="acordos-fica t-verde dx-cor"><span>Fica no escritório</span><span class="dx-num">${reais(r.escritorio)}</span></div>`,
+    rodape: r.escritorio === null ? null : H`<div class="acordos-fica"><b>Fica no escritório</b><b class="acordos-valor dx-num">${reais(r.escritorio)}</b></div>`,
   });
 }
 
@@ -270,12 +269,12 @@ function cartaoRepasses() {
 // ---------- acordos ----------
 function cartaoAcordos() {
   const colunas = [
-    { rotulo: 'Cliente', celula: (a) => H`<b>${a.cliente || a.numero}</b><small class="acordos-sub dx-mt">${a.numero}</small>` },
-    { rotulo: 'Reclamada', celula: (a) => a.reclamada || '—' },
-    { rotulo: 'Acordo', celula: (a) => acordoTxt(a) },
+    { rotulo: 'Cliente', celula: (a) => H`<b class="acordos-nome">${a.cliente || a.numero}</b><small class="acordos-sub dx-mt">${a.numero}</small>` },
+    { rotulo: 'Reclamada', celula: (a) => curta(a.reclamada) || '—' },
+    { rotulo: 'Acordo', celula: (a) => H`<span class="acordos-valor">${acordoTxt(a)}</span>` },
     { rotulo: 'Recebidas', celula: (a) => H`${a.recebidas}/${a.parcelas}${ui.progresso(a.recebidas, a.parcelas || 1, a.situacao === 'atrasado' ? 'vermelho' : 'verde')}` },
     { rotulo: 'Honorários', celula: (a) => pctTxt(a.perc) },
-    { rotulo: 'Próxima parcela', celula: (a) => (a.proxima ? H`${fmt.data(a.proxima.vence)} · ${a.proxima.parcela}<small class="acordos-sub dx-mt">${reais(a.proxima.valor)}</small>` : '—') },
+    { rotulo: 'Próxima parcela', celula: (a) => (a.proxima ? H`<span class="acordos-valor">${fmt.data(a.proxima.vence)} · ${a.proxima.parcela}</span><small class="acordos-sub dx-mt">${reais(a.proxima.valor)}</small>` : '—') },
     { rotulo: 'Situação', celula: (a) => { const s = SITUACAO_DO_ACORDO[a.situacao] || ['—', 'cinza']; return ui.chip(s[0], s[1]); } },
   ];
   return H`<div id="acordos-lista">${ui.cartao({

@@ -34,7 +34,30 @@ const imagem = async (n, nome) => { if (IMAGENS) await n.imagem(path.join(IMAGEN
 const fmt = (n, nome, ...args) => n.pagina.evaluate(([f, a]) => window.DX.fmt[f](...a), [nome, args]);
 const api = (n, caminho) => n.pagina.evaluate((u) => window.DX.api(u), caminho);
 const statusDe = (n, caminho) => n.pagina.evaluate((u) => window.DX.api(u).then(() => 200, (e) => e.status), caminho);
-const linhasDoCsv = (a) => a.bytes.toString('utf8').replace(/^﻿/, '').split(/\r?\n/).filter(Boolean);
+// SVG não tem innerText: o texto dos gráficos se lê pelo textContent.
+const conteudo = (n, seletor) => n.pagina.locator(seletor).first().textContent().catch(() => '');
+const conteudos = (n, seletor) => n.pagina.locator(seletor).allTextContents();
+// CSV do DX.csv: BOM, ";" e toda célula entre aspas.
+function lerCsv(a) {
+  const s = a.bytes.toString('utf8').replace(/^\uFEFF/, ''), linhas = [];
+  let linha = [], campo = '', aspas = false;
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (aspas) { if (ch !== '"') campo += ch; else if (s[k + 1] === '"') { campo += '"'; k++; } else aspas = false; }
+    else if (ch === '"') aspas = true;
+    else if (ch === ';') { linha.push(campo); campo = ''; }
+    else if (ch === '\n') { linha.push(campo); linhas.push(linha); linha = []; campo = ''; }
+    else if (ch !== '\r') campo += ch;
+  }
+  if (campo || linha.length) { linha.push(campo); linhas.push(linha); }
+  return linhas;
+}
+const plano = (linhas) => linhas.map((l) => l.join(';')).join('\n');
+async function ate(condicao, ms = 5000) {
+  const fim = Date.now() + ms;
+  while (!condicao()) { if (Date.now() > fim) return false; await new Promise((ok) => setTimeout(ok, 50)); }
+  return true;
+}
 const lixo = /NaN|undefined|Infinity|\bnull\b|\[object/;
 const escritas = (f) => f.chamadas.filter((x) => /\.(add|update|delete|complete)$/.test(x.metodo)).length;
 const retrato = (m) => JSON.stringify({ bitrix: escritas(m.f), auditoria: m.db.get('SELECT COUNT(*) AS n FROM auditoria').n, eventos: m.db.get('SELECT COUNT(*) AS n FROM eventos').n, config: m.db.get('SELECT COUNT(*) AS n FROM config').n });
@@ -87,8 +110,8 @@ async function diretoria() {
     c.igual(await texto(n, `${F} h2`), 'Faturamento por linha · últimos 6 meses', '#executiva: título do gráfico');
     c.igual(await textos(n, `${F} .dx-leg span`), ['Pacote mensal', 'Honorários trabalhistas', 'Orçamentos e defesas'], '#executiva: legenda com as três linhas de receita da página (sem "Outras receitas" quando não há)');
     const meses = await Promise.all(d.meses.map((x) => fmt(n, 'mesCurto', x)));
-    c.igual(await textos(n, `${F} text.dx-g-rx`), meses, '#executiva: os 6 meses no eixo');
-    c.igual(await texto(n, `${F} text.dx-g-rx.forte`), meses[5], '#executiva: o mês corrente em destaque, como "Dez" na página');
+    c.igual(await conteudos(n, `${F} text.dx-g-rx`), meses, '#executiva: os 6 meses no eixo');
+    c.igual(await conteudo(n, `${F} text.dx-g-rx.forte`), meses[5], '#executiva: o mês corrente em destaque, como "Dez" na página');
     await p.click(`${F} details.dx-g-num summary`);
     c.ok(await esperar(n, (s) => document.querySelector(s).open, `${F} details.dx-g-num`), '#executiva: "Ver números" abre a tabela do gráfico');
     const numeros = await textos(n, `${F} details.dx-g-num tbody tr`);
@@ -148,7 +171,7 @@ async function diretoria() {
     c.ok(await comModal(n), '#executiva: clicar na linha abre o detalhe da parceira');
     c.igual(await texto(n, '.dx-modal h2'), devedora.nome, '#executiva: o detalhe tem o nome da parceira');
     const detalhe = await texto(n, '.dx-modal');
-    c.ok(['Situação do portal', 'Termos de conformidade', 'Indicações no total', 'casos ativos', 'Taxa de aprovação', 'Faturado no mês', 'Recebido', 'Em aberto (vencido)'].every((t) => detalhe.includes(t)), '#executiva: o detalhe traz portal, termos, total, ativos, aprovação, faturado, recebido e em aberto');
+    c.ok(['Situação do portal', 'Termos de conformidade', 'Indicações no total', 'Taxa de aprovação', 'Faturado no mês', 'Recebido', 'Em aberto (vencido)'].every((t) => detalhe.includes(t)), '#executiva: o detalhe traz portal, termos, total, ativos, aprovação, faturado, recebido e em aberto');
     c.ok(detalhe.includes(await fmt(n, 'plural', devedora.ativos, 'caso ativo', 'casos ativos')) && detalhe.includes(await fmt(n, 'dinheiro', devedora.emAberto)), '#executiva: os números do detalhe são os da API');
     c.ok(devedora.taxaAprovacao === null ? detalhe.includes('—') : detalhe.includes(await fmt(n, 'pct', devedora.taxaAprovacao)), '#executiva: a taxa de aprovação no detalhe');
     c.igual(await p.locator('.dx-modal a').evaluateAll((l) => l.map((a) => a.getAttribute('href'))), ['#faturas', '#pastas'], '#executiva: o detalhe leva a Faturas e a Pastas dos clientes');
@@ -163,10 +186,11 @@ async function diretoria() {
 
     const csvParceiras = await n.baixar(() => p.click('[data-a="executiva.exportar.parceiras"]'));
     c.igual(csvParceiras.nome, `parceiras-${d.mes}.csv`, '#executiva: nome do arquivo das parceiras');
-    const lp = linhasDoCsv(csvParceiras);
-    c.ok(lp[0].startsWith('Empresa;Código;Situação do portal;Termos de conformidade;Indicações;Com anuência;Defesas;') && lp[0].includes('Indicações no total;Casos ativos;Taxa de aprovação (%);Faturado no mês;Recebido;Em aberto'), '#executiva: o CSV das parceiras traz as colunas da tela e as do detalhe');
+    const lp = lerCsv(csvParceiras), cab = lp[0].join(';');
+    c.ok(cab.startsWith('Empresa;Código;Situação do portal;Termos de conformidade;Indicações;Com anuência;Defesas;') && cab.includes('Indicações no total;Casos ativos;Taxa de aprovação (%);Faturado no mês;Recebido;Em aberto'), `#executiva: o CSV das parceiras traz as colunas da tela e as do detalhe (${cab})`);
     c.igual(lp.length, d.parceiras.length + 1, '#executiva: o CSV das parceiras tem uma linha por parceira');
-    c.ok(d.parceiras.every((x) => lp.some((l) => l.startsWith(`${x.nome};`))) && !lixo.test(lp.join('\n')), '#executiva: o CSV das parceiras tem cada parceira e nenhum valor quebrado');
+    c.ok(d.parceiras.every((x) => lp.some((l) => l[0] === x.nome)) && !lixo.test(plano(lp)), '#executiva: o CSV das parceiras tem cada parceira e nenhum valor quebrado');
+    c.igual(lp.find((l) => l[0] === devedora.nome)[lp[0].indexOf('Em aberto')], String(devedora.emAberto).replace('.', ','), `#executiva: o em aberto de ${devedora.nome} no CSV`);
     c.igual(await p.locator('#executiva-parceiras .executiva-pe a').evaluateAll((l) => l.map((a) => a.getAttribute('href'))), ['#pastas', '#faturas'], '#executiva: a tabela leva a Pastas dos clientes e a Faturas');
 
     // ----- alertas comerciais -----
@@ -183,7 +207,7 @@ async function diretoria() {
       const destino = x.fatos.mora ? '#faturas' : x.fatos.termos ? '#perfis/termos' : '#pastas';
       c.igual(await p.locator(ALERTAS).nth(k).getAttribute('href'), destino, `#executiva: o alerta ${k + 1} leva à tela onde se age sobre ele`);
     }
-    const mora = d.alertas.findIndex((x) => x.fatos.mora);
+    const mora = d.alertas.findIndex((x) => x.tipo === 'mora');
     c.ok(mora >= 0 && (await p.locator(ALERTAS).nth(mora).innerText()).includes(await dinheiro(d.alertas[mora].fatos.mora.valor)), '#executiva: o alerta de mora diz o valor vencido');
 
     // ----- concentração -----
@@ -207,8 +231,8 @@ async function diretoria() {
     c.igual(await href(n, `${PR} .executiva-pe a`), '#publicacoes', '#executiva: a produtividade leva a Publicações e distribuição');
     const csvProd = await n.baixar(() => p.click('[data-a="executiva.exportar.produtividade"]'));
     c.igual(csvProd.nome, `produtividade-${d.hoje}.csv`, '#executiva: nome do arquivo da produtividade');
-    const lpr = linhasDoCsv(csvProd);
-    c.ok(lpr[0].startsWith('#;Advogado;Prazos N1;Prazos N2;Prazos N3;') && lpr.length === pr.linhas.length + 1 && lpr[1].includes(l0.nome) && !lixo.test(lpr.join('\n')), '#executiva: o CSV da produtividade tem uma linha por advogado');
+    const lpr = lerCsv(csvProd);
+    c.ok(lpr[0].join(';').startsWith('#;Advogado;Prazos N1;Prazos N2;Prazos N3;') && lpr.length === pr.linhas.length + 1 && lpr[1][1] === l0.nome && !lixo.test(plano(lpr)), '#executiva: o CSV da produtividade tem uma linha por advogado');
 
     // ----- funil das indicações e tese trabalhista -----
     const funil = await p.locator('#executiva-funil .dx-barras-l').evaluateAll((l) => l.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
@@ -245,11 +269,11 @@ async function diretoria() {
     // ----- exportar relatório -----
     const rel = await n.baixar(() => p.click('[data-a="executiva.exportar"]'));
     c.igual(rel.nome, `visao-executiva-${d.mes}.csv`, '#executiva: nome do relatório');
-    const lr = linhasDoCsv(rel);
-    c.igual(lr[0], 'Bloco;Item;Valor;Detalhe', '#executiva: cabeçalho do relatório');
-    const blocos = new Set(lr.slice(1).map((l) => l.split(';')[0]));
+    const lr = lerCsv(rel);
+    c.igual(lr[0], ['Bloco', 'Item', 'Valor', 'Detalhe'], '#executiva: cabeçalho do relatório');
+    const blocos = new Set(lr.slice(1).map((l) => l[0]));
     c.ok(['Indicadores', 'Faturamento por linha (caixa)', 'Provisão 30 dias', 'Empresas parceiras', 'Alertas comerciais', 'Concentração da receita', 'Produtividade 30 dias úteis', 'Funil das indicações', 'Tese trabalhista'].every((b) => blocos.has(b)), `#executiva: o relatório tem todos os blocos da tela (${[...blocos].join(', ')})`);
-    c.ok(!lixo.test(lr.join('\n')), '#executiva: o relatório não tem valor quebrado');
+    c.ok(!lixo.test(plano(lr)), '#executiva: o relatório não tem valor quebrado');
 
     // ----- período -----
     await p.click('[data-a="executiva.periodo"]');
@@ -272,7 +296,7 @@ async function diretoria() {
     const dOutro = await api(n, `/api/executiva/painel?mes=${outro}`);
     c.igual(await texto(n, 'main#tela .dx-kpi .dx-kpi-v'), await dinheiro(dOutro.indicadores.faturado.valor), '#executiva: o faturado é o do mês escolhido');
     c.ok((await textos(n, '#executiva-parceiras thead th')).includes(`Total ${(await fmt(n, 'mesCurto', outro)).toLowerCase()}.`), '#executiva: a tabela das parceiras compara o mês escolhido');
-    c.igual(await texto(n, '#executiva-faturamento text.dx-g-rx.forte'), await fmt(n, 'mesCurto', outro), '#executiva: o gráfico termina no mês escolhido');
+    c.igual(await conteudo(n, '#executiva-faturamento text.dx-g-rx.forte'), await fmt(n, 'mesCurto', outro), '#executiva: o gráfico termina no mês escolhido');
     c.igual(await texto(n, '#executiva-funil h2'), `Funil das indicações · ${nomeOutro}`, '#executiva: o funil diz o mês');
     await p.click('main#tela .dx-nota a');
     c.ok(await noEndereco(n, '#executiva'), '#executiva: "Voltar ao mês atual" volta ao endereço sem período');
@@ -283,7 +307,9 @@ async function diretoria() {
     await p.evaluate(() => { location.hash = '#executiva?mes=2020-01'; });
     c.ok(await avisou(n, 'Período: escolha um dos últimos 12 meses.'), '#executiva: mês fora dos últimos 12 no endereço é recusado com a explicação');
     c.ok(await noEndereco(n, '#executiva'), '#executiva: e a tela volta ao mês atual');
+    await n.pronto();
     c.ok(await comTexto(n, 'main#tela h1', await fmt(n, 'mes', d.mes)), '#executiva: com o título do mês atual');
+    c.ok(await esperar(n, () => document.querySelectorAll('main#tela .dx-kpi').length === 4 && !document.querySelector('main#tela .dx-erro-cx')), '#executiva: a tela do mês atual inteira, sem cartão de erro');
 
     // ----- larguras -----
     await n.largura(1070);
@@ -346,9 +372,9 @@ async function vazio() {
     const tudo = await texto(n, 'main#tela');
     c.ok(!lixo.test(tudo), 'vazio: nenhum NaN, undefined ou null na tela');
     const rel = await n.baixar(() => p.click('[data-a="executiva.exportar"]'));
-    c.ok(linhasDoCsv(rel)[0] === 'Bloco;Item;Valor;Detalhe' && !lixo.test(linhasDoCsv(rel).join('\n')), 'vazio: o relatório sai, zerado e sem valor quebrado');
+    c.ok(lerCsv(rel)[0].join(';') === 'Bloco;Item;Valor;Detalhe' && !lixo.test(plano(lerCsv(rel))), 'vazio: o relatório sai, zerado e sem valor quebrado');
     const csv = await n.baixar(() => p.click('[data-a="executiva.exportar.parceiras"]'));
-    c.igual(linhasDoCsv(csv).length, d.parceiras.length + 1, 'vazio: o CSV das parceiras sai com as cadastradas');
+    c.igual(lerCsv(csv).length, d.parceiras.length + 1, 'vazio: o CSV das parceiras sai com as cadastradas');
     await imagem(n, 'executiva-vazio-1500.png');
     const problemas = await n.problemas();
     c.ok(!problemas.length, `vazio: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
@@ -365,7 +391,7 @@ async function foraDoAr() {
     const erro = await texto(n, 'main#tela .dx-erro-cx');
     c.ok(erro.includes('O Bitrix24 não respondeu'), `fora do ar: a tela diz que o Bitrix24 não respondeu (${erro.replace(/\s+/g, ' ')})`);
     c.igual(await quantos(n, 'main#tela .dx-kpi'), 0, 'fora do ar: nenhum indicador pela metade');
-    c.ok(await esperar(n, () => true) && await new Promise((ok) => { const fim = Date.now() + 5000; const ver = () => (n.f.chamadas.filter((x) => x.metodo === 'crm.deal.list').length >= 4 || Date.now() > fim ? ok(true) : setTimeout(ver, 50)); ver(); }), 'fora do ar: as quatro leituras falharam');
+    c.ok(await ate(() => n.f.chamadas.filter((x) => x.metodo === 'crm.deal.list').length >= 4), 'fora do ar: as quatro leituras do painel foram tentadas e falharam');
     await p.click('main#tela .dx-erro-cx [data-a="dx.recarregar"]');
     c.ok(await comTexto(n, 'main#tela h1', 'Visão executiva'), 'fora do ar: "Tentar de novo" carrega a tela quando o Bitrix24 volta');
     c.igual(await quantos(n, 'main#tela .dx-kpi'), 4, 'fora do ar: os indicadores aparecem depois de tentar de novo');

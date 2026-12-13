@@ -26,7 +26,8 @@ const textos = (n, seletor) => n.pagina.$$eval(seletor, (l) => l.map((x) => x.in
 const quantos = (n, seletor) => n.pagina.locator(seletor).count();
 const atributo = (n, seletor, nome) => n.pagina.evaluate(([s, a]) => { const e = document.querySelector(s); return e ? e.getAttribute(a) : null; }, [seletor, nome]);
 const endereco = (n) => n.pagina.evaluate(() => decodeURIComponent(location.hash));
-const semTransbordo = (n) => n.pagina.evaluate(() => { const t = document.getElementById('tela'); return t.scrollWidth <= t.clientWidth + 1; });
+// Nem a tela nem uma tabela rolam de lado (coluna de ações escondida à direita).
+const semTransbordo = (n) => n.pagina.evaluate(() => [document.getElementById('tela'), ...document.querySelectorAll('main#tela .dx-tabela-rol')].every((t) => t.scrollWidth <= t.clientWidth + 1));
 const semLixo = (t) => !/\b(undefined|NaN)\b|\[object /.test(t);
 const imagem = async (n, nome) => { if (IMAGENS) await n.imagem(path.join(IMAGENS, nome)); };
 const api = (n, url) => n.pagina.evaluate((u) => window.DX.api(u), url);
@@ -181,6 +182,9 @@ async function advogada() {
     // ----- documentos -----
     await abrirSecao(n, id, 'documentos', 'Documentos');
     c.igual(await quantos(n, 'main#tela .dx-tabela tbody tr'), 9, 'Documentos: uma linha por item do checklist');
+    await n.largura(1070);
+    c.ok(await semTransbordo(n), 'Documentos: em 1070 px, a tabela cabe inteira (ações à vista)');
+    await n.largura(1500);
     const holerite = await n.baixar(() => p.click(botao('baixar', '[data-item="holerites"][data-n="11"]')));
     c.ok(holerite.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && /Holerite 12/.test(holerite.nome), `Documentos: o 12º holerite desce (${holerite.nome})`);
     const zip2 = await n.baixar(() => p.click(botao('zip')));
