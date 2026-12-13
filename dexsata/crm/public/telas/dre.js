@@ -18,20 +18,24 @@ DX.css(`
 .dre-filtros .dx-campo { min-width: 180px; flex: 0 1 220px; }
 .dre-filtros-b { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .dre-acoes { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.dre-desc { display: block; min-width: 140px; }
 .dre-desc small { display: block; color: var(--mt); font-size: 12px; font-weight: 400; }
+.dre-desc small.dre-rec-curta { display: none; }
 .dre-lista dl { margin: 0; }
-.dre-lista dd { white-space: normal; }
+.dre-lista dd:has(> span) { white-space: normal; }
 .dre-lista dd > span { white-space: nowrap; }
 .dre-notas-pos .dx-g-rn { fill: var(--vd); font-weight: 600; }
 .dre-notas-neg .dx-g-rn { fill: var(--vm); font-weight: 600; }
 .dre-nota-pe { margin: 0; color: var(--mt); font-size: 12.5px; }
-.dre-escolha { display: grid; gap: 10px; }
 .dre-rec-ja { margin: 0; padding-left: 18px; color: var(--mt); font-size: 13px; }
 .dre-rec-ja li { margin: 2px 0; }
 .dre-arquivo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 @container tela (max-width: 1100px) {
   .dre-filtros .dx-campo { flex: 1 1 180px; }
   .dre-filtros-b { margin-left: 0; }
+  /* Na área estreita a recorrência sai da coluna própria e vai para baixo da descrição: a descrição não vira uma palavra por linha. */
+  .dre-lanc .dx-tabela :is(th, td):nth-child(7) { display: none; }
+  .dre-desc small.dre-rec-curta { display: block; }
 }
 `);
 
@@ -55,13 +59,15 @@ const RECORRENCIAS = ['Não repete', 'Mensal', 'Por campanha'];
 // ---------- formatos ----------
 const umaCasa = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const duasCasas = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const umaCasaNoMax = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const pct1 = (v) => (v === null || v === undefined ? null : `${umaCasa.format(v)}%`);
 const negativo = (v) => (v ? -Math.abs(v) : 0);
 // Nota de cada mês no gráfico (o resultado): curta, para caber sob a coluna mesmo na área estreita — "+22 mil", "−R$ 39".
 const comSinal = (v) => {
   const a = Math.abs(v), sinal = v > 0 ? '+' : '−';
   if (a < 0.5) return '0';
-  return sinal + (a >= 999500 ? fmt.compacto(a) : a >= 999.5 ? `${Math.round(a / 1000)} mil` : `R$ ${Math.round(a)}`);
+  const mil = a / 1000;
+  return sinal + (a >= 999500 ? fmt.compacto(a) : a >= 9999.5 ? `${Math.round(mil)} mil` : a >= 999.5 ? `${umaCasaNoMax.format(mil)} mil` : `R$ ${Math.round(a)}`);
 };
 const noCampo = (v) => (Number.isFinite(v) ? duasCasas.format(v) : '');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
@@ -193,7 +199,7 @@ function cartaoTrafego(d) {
   return ui.cartao({
     titulo,
     corpo: H`<div class="dre-lista">${ui.lista([
-      { rotulo: `Investido ${doPeriodo(d)}`, valor: fmt.dinheiro(t.investido), forte: true },
+      { rotulo: `Investido ${doPeriodo(d)}`, valor: fmt.dinheiro(t.investido) },
       { rotulo: 'Leads recebidos', valor: custo(t.leads, t.porLead, 'por lead') },
       { rotulo: 'Contratos assinados', valor: custo(t.contratos, t.porContrato, 'por contrato') },
     ])}</div>`,
@@ -210,9 +216,9 @@ function cartaoTerceiros(d) {
   return ui.cartao({
     titulo, contorno: 'azul',
     corpo: H`<div class="dre-lista">${ui.lista([
-      { rotulo: 'Recebido das reclamadas', valor: fmt.dinheiro(t.recebido), forte: true },
-      { rotulo: 'Repassado aos clientes', valor: fmt.dinheiro(t.repassado), forte: true },
-      { rotulo: 'Honorários (entram na receita)', valor: fmt.dinheiro(t.honorarios), forte: true },
+      { rotulo: 'Recebido das reclamadas', valor: fmt.dinheiro(t.recebido) },
+      { rotulo: 'Repassado aos clientes', valor: fmt.dinheiro(t.repassado) },
+      { rotulo: 'Honorários (entram na receita)', valor: fmt.dinheiro(t.honorarios) },
       { rotulo: 'A repassar hoje', sub: 'recebido menos honorários, ainda com o escritório', valor: fmt.dinheiro(t.aRepassar), tom: t.aRepassar ? 'laranja' : null },
     ])}</div>`,
     rodape: H`<p class="dre-nota-pe">Dinheiro dos clientes não entra como receita.${link}</p>`,
@@ -223,7 +229,7 @@ function cartaoComparativo(d) {
   const c = d.comparativo;
   if (!c.some((x) => x.receita || x.resultado)) return ui.cartao({ titulo: 'Comparativo', corpo: ui.vazio('Sem entradas nem saídas pagas neste período e nos dois anteriores.', { icone: 'grafico' }) });
   return ui.cartao({ titulo: 'Comparativo', corpo: H`<div class="dre-lista">${ui.lista(c.map((x) => ({
-    rotulo: x.rotulo, forte: x.atual,
+    rotulo: x.atual ? H`<b>${x.rotulo}</b>` : x.rotulo,
     valor: H`<span>${fmt.dinheiro(x.receita)}</span> <span>· ${x.resultado < 0 ? 'prejuízo' : 'lucro'} ${fmt.dinheiro(Math.abs(x.resultado))}</span>`,
   })))}</div>` });
 }
@@ -275,7 +281,7 @@ function cartaoLancamentos(d) {
       colunas: [
         { rotulo: 'Data', celula: (i) => fmt.data(i.data) },
         { rotulo: 'Tipo', celula: (i) => (i.tipo === 'entrada' ? ui.chip('Entrada', 'verde') : ui.chip('Saída', 'vermelho')) },
-        { rotulo: 'Descrição', forte: true, celula: (i) => H`<span class="dre-desc">${i.descricao}${i.categoria && !i.descricao.toLowerCase().includes(i.categoria.toLowerCase()) ? H`<small>${i.categoria}</small>` : ''}</span>` },
+        { rotulo: 'Descrição', forte: true, celula: (i) => H`<span class="dre-desc">${i.descricao}${i.categoria && !i.descricao.toLowerCase().includes(i.categoria.toLowerCase()) ? H`<small>${i.categoria}</small>` : ''}${i.recorrencia ? H`<small class="dre-rec-curta">Recorrência: ${i.recorrencia}</small>` : ''}</span>` },
         { rotulo: 'Favorecido / origem', celula: (i) => i.favorecido },
         { rotulo: 'Valor', alinhar: 'direita', forte: true, celula: (i) => fmt.dinheiro(i.valor) },
         { rotulo: 'Situação', celula: (i) => { const [t, tom] = situacaoDe(i); return ui.chip(t, tom); } },
@@ -286,7 +292,7 @@ function cartaoLancamentos(d) {
     });
   }
   return ui.cartao({
-    titulo: 'Lançamentos · entradas e saídas',
+    classe: 'dre-lanc', titulo: 'Lançamentos · entradas e saídas',
     sub: `${maiuscula(fmt.mes(L.mes))}${L.corrente ? ' · com os em aberto de meses anteriores' : ''} · ${fmt.plural(itens.length, 'lançamento')}${filtrado ? ` de ${L.itens.length}` : ''}`,
     acoes: ui.pilulas(GRUPOS, filtro.grupo, 'dre.grupo', { rotulo: 'Tipo de lançamento' }),
     corpo: H`${barra}${corpo}`,

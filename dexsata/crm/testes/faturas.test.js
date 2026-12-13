@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { montar } = require('./apoio');
+const R = require('../../lib/regras');
 const IDS = require('../../bitrix/ids.json');
 
 const AGORA = '2026-12-14T15:00:00.000Z';        // segunda-feira, 12h em Brasília
@@ -97,6 +98,8 @@ test('acesso: sem perfil e perfis sem o módulo recebem 403; a coordenadora admi
   for (const [caminho, corpo] of POSTS) assert.equal((await a.post(caminho, { ...corpo, id }, { usuario: COORD_ADM })).status, 403, `coord_adm ${caminho}`);
   assert.equal(foto(a), antes, 'recusa não grava nada');
   for (const usuario of [DIRETOR, FINANCEIRO]) assert.equal((await painel(a, '', { usuario })).pode.editar, true);
+  // O painel não filtra por dono porque só a parceira tem "proprios" em faturas, e ela não entra no CRM (vê as faturas no Portal).
+  assert.deepEqual(R.INTERNOS.filter((p) => R.nivel(p, 'faturas') === 'proprios'), []);
 });
 
 test('POST sem o cabeçalho X-DX é recusado antes de qualquer gravação', async (t) => {

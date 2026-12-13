@@ -1,0 +1,495 @@
+'use strict';
+// Roteiro de navegador do módulo "dre": #dre (Receitas e despesas · resultado da empresa, página 22).
+// Modo de exemplo como setor financeiro (904) e diretoria (901); o CRM sem dados de exemplo (Bitrix24 de mentira vazio) como
+// financeiro e diretoria; a coordenação técnica (902), sem acesso. Cada botão, pílula, filtro, formulário, download e link
+// da tela é exercitado; o que a tela grava é conferido no Bitrix24 de mentira e no banco.
+//   node crm/testes/dre.navegador.js            DRE_IMAGENS=/pasta guarda imagens das telas pelo caminho
+const path = require('node:path');
+const { abrir, conferidor, pdfMinimo } = require('./navegador');
+const Demo = require('../demo');
+const R = require('../../lib/regras');
+
+const MODULOS = ['dre'];
+const IMAGENS = process.env.DRE_IMAGENS || '';
+const c = conferidor();
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+const HOJE = R.hojeBR(new Date()), ATUAL = HOJE.slice(0, 7);
+const somaMes = (mes, n) => { const t = Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 1 + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+const nomeDoMes = (mes) => MESES[Number(mes.slice(5, 7)) - 1];
+const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const REF = somaMes(ATUAL, -1);                                          // a DRE abre no último mês fechado
+const rotuloDoMes = (mes) => `${nomeDoMes(mes)}/${mes.slice(0, 4)}`;     // "novembro/2026"
+const TRIMESTRE = `${Math.floor((Number(REF.slice(5, 7)) - 1) / 3) + 1}º trimestre/${REF.slice(0, 4)}`;
+const ultimoDia = (mes) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+const dentroDoMes = (n) => { const d = R.somaDias(HOJE, n); return d <= ultimoDia(ATUAL) ? d : ultimoDia(ATUAL); };
+
+const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
+const avisou = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => a.textContent.includes(t)), trecho);
+const comTexto = (n, seletor, trecho) => esperar(n, ([s, t]) => { const e = document.querySelector(s); return !!e && e.innerText.includes(t); }, [seletor, trecho]);
+const comQuantos = (n, seletor, quantos) => esperar(n, ([s, q]) => document.querySelectorAll(s).length === q, [seletor, quantos]);
+const comModal = (n, trecho) => esperar(n, (t) => { const m = document.querySelectorAll('.dx-modal'); return !!m.length && m[m.length - 1].innerText.includes(t); }, trecho);
+const semModal = (n) => esperar(n, () => !document.querySelector('.dx-modal'));
+const texto = (n, seletor) => n.pagina.locator(seletor).first().innerText().catch(() => '');
+const quantos = (n, seletor) => n.pagina.locator(seletor).count();
+const semTransbordo = (n) => n.pagina.evaluate(() => { const t = document.getElementById('tela'); return t.scrollWidth <= t.clientWidth + 1; });
+const semLixo = async (n) => { const t = await texto(n, 'main#tela'); return !/\bNaN\b|undefined|\bnull\b|\[object /.test(t); };
+const imagem = async (n, nome) => { if (IMAGENS) await n.imagem(path.join(IMAGENS, nome)); };
+const api = (n, caminho) => n.pagina.evaluate((cm) => window.DX.api(cm), caminho);
+const dinheiro = (n, v) => n.pagina.evaluate((x) => window.DX.fmt.dinheiro(x), v);
+const LINHAS = '#dre-lancamentos tbody tr';
+const MODAL = '.dx-modal';
+const kpi = (n, rotulo) => n.pagina.locator('main#tela .dx-kpi', { hasText: rotulo }).first();
+const tituloDre = (n) => texto(n, '#dre-dre h2');
+
+// O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
+function comExemplo(opcoes) {
+  const guardado = {};
+  return abrir({ modulos: MODULOS, ...opcoes, montar: { demo: { criar: async (o) => Object.assign(guardado, await Demo.criar({ ...o, extensoes: MODULOS })) } } })
+    .then((n) => Object.assign(n, { exemplo: guardado }));
+}
+const escritas = (f) => f.chamadas.filter((x) => /\.(add|update|delete|upload|uploadfile|addsubfolder)$/i.test(x.metodo)).length;
+const etapaDe = (f, funil, id) => {
+  const d = f.negocios.get(Number(id));
+  for (const nome of ETAPAS[funil]) if (d && f.etapa(funil, nome) === d.STAGE_ID) return nome;
+  return d ? d.STAGE_ID : 'não existe';
+};
+const ETAPAS = { Despesas: ['A pagar', 'Agendada', 'Atrasada', 'Paga', 'Cancelada'], Faturas: ['A vencer', 'Vence em breve', 'Vencida', 'Recebida · aguardando repasse', 'Paga', 'Cancelada'] };
+const campo = (d, codigo) => d[`UF_CRM_DX_${codigo}`];
+const diaDe = (v) => String(v || '').slice(0, 10);
+const negocioPorTitulo = (f, titulo) => [...f.negocios.values()].find((d) => d.TITLE === titulo) || null;
+
+async function financeiro() {
+  const n = await comExemplo({ persona: 904, rota: '#dre' });
+  try {
+    const p = n.pagina, m = n.exemplo;
+    const P = await api(n, '/api/dre/painel');
+    const L = P.lancamentos.itens;
+
+    // ----- topo e indicadores -----
+    c.igual(await texto(n, 'main#tela h1'), 'Receitas e despesas · resultado da empresa', 'título da tela');
+    const topo = await texto(n, 'main#tela .dx-cab');
+    c.ok(topo.includes('Financeiro e diretoria · visão completa'), 'sobretítulo "Financeiro e diretoria · visão completa"');
+    c.ok(topo.includes(`Regime de caixa · ${rotuloDoMes(REF)}`) && topo.includes('(valores de exemplo)'), 'o subtítulo diz o regime de caixa, o mês da DRE e que os valores são de exemplo');
+    c.ok(await quantos(n, 'main#tela [data-a="dre.exportar"]') === 1 && await quantos(n, 'main#tela .dx-cab [data-a="dre.lancar"]') === 1, 'botões "Exportar DRE (Excel / PDF)" e "+ Lançar despesa ou receita" no topo');
+    const rotulosKpi = await p.locator('main#tela .dx-kpi .dx-kpi-r').allInnerTexts();
+    c.igual(rotulosKpi, ['Receita bruta', 'Remunerações, impostos e taxas', 'Despesas operacionais', 'Resultado do mês', 'Saldo em conta hoje'], 'os cinco indicadores da página 22, na ordem');
+    const I = P.indicadores;
+    c.ok((await kpi(n, 'Receita bruta').innerText()).includes(await dinheiro(n, I.receitaBruta.valor)), 'indicador "Receita bruta" com o valor da API');
+    c.ok((await kpi(n, 'Receita bruta').innerText()).includes(`${I.receitaBruta.variacao > 0 ? '+' : ''}${I.receitaBruta.variacao}% vs. ${nomeDoMes(somaMes(REF, -1))}`), 'a receita bruta compara com o mês anterior');
+    c.ok((await kpi(n, 'Remunerações, impostos').innerText()).includes(await dinheiro(n, -I.deducoes.valor)), 'indicador de remunerações, impostos e taxas, negativo');
+    c.ok((await kpi(n, 'Despesas operacionais').innerText()).includes(await dinheiro(n, -I.despesas.valor)), 'indicador de despesas operacionais, negativo');
+    const resultado = await kpi(n, 'Resultado do mês').innerText();
+    c.ok(resultado.includes(await dinheiro(n, I.resultado.valor)) && resultado.includes('margem de') && resultado.includes('da receita bruta'), 'indicador do resultado com a margem');
+    c.ok(/\bforte\b/.test(await kpi(n, 'Resultado do mês').getAttribute('class')), 'o resultado é o indicador em destaque');
+    const saldo = await kpi(n, 'Saldo em conta hoje').innerText();
+    c.ok(saldo.includes('—') && saldo.includes('não conectados'), 'saldo em conta: "—" e o aviso de que Asaas e banco não estão conectados (nada inventado)');
+
+    // ----- DRE gerencial -----
+    c.igual(await tituloDre(n), `DRE gerencial · ${rotuloDoMes(REF)}`, 'cartão "DRE gerencial" do último mês fechado');
+    c.ok((await texto(n, '#dre-dre .dx-sub')).includes('Regime de caixa'), 'a DRE diz que é em regime de caixa');
+    c.igual(await p.locator('#dre-dre thead th').allInnerTexts(), ['Conta', 'Valor', '% da receita'], 'colunas da DRE: Conta, Valor, % da receita');
+    c.igual(await p.locator('#dre-dre tbody tr.secao').allInnerTexts(), ['Receitas (entradas)', '(−) Remuneração sobre honorários trabalhistas', '(−) Impostos e taxas', '(−) Despesas operacionais'], 'as quatro seções da DRE, na ordem do PDF');
+    const contas = (await p.locator('#dre-dre tbody tr:not(.secao) td:first-child').allInnerTexts()).map((t) => t.split('\n')[0]);
+    const esperadas = ['Pacotes mensais das parceiras', 'Orçamentos aprovados (defesas, imóveis, agro)', 'Honorários trabalhistas recebidos', 'Multas e juros recebidos', 'Receita bruta',
+      'Advogada trabalhista', 'Comercial', 'Impostos sobre a receita', 'Taxas Asaas', 'Receita líquida', 'Folha de salários e encargos', 'Pró-labore', 'Tráfego pago e marketing (trabalhista)',
+      'Aluguel e condomínio', 'Sistemas: CRM, IAs, WhatsApp, Asaas', 'Contabilidade', 'Energia, internet e telefonia', 'Outras despesas', 'Total de despesas', 'Resultado do mês'];
+    c.ok(esperadas.every((e, i) => (contas[i] || '').startsWith(e)), `linhas da DRE na ordem do PDF (veio ${contas.join(' | ')})`);
+    const linhaDre = (rotulo) => p.locator('#dre-dre tbody tr', { hasText: rotulo }).first().innerText();
+    const rb = P.dre.linhas.find((l) => l.id === 'receitaBruta'), res = P.dre.linhas.find((l) => l.id === 'resultado');
+    c.ok((await linhaDre('Receita bruta')).includes(await dinheiro(n, rb.valor)) && (await linhaDre('Receita bruta')).includes('100,0%'), 'linha "Receita bruta" com o valor e 100,0%');
+    c.ok((await linhaDre('Resultado do mês')).includes(await dinheiro(n, res.valor)), 'linha do resultado com o valor da API');
+    c.ok((await linhaDre('Advogada trabalhista')).includes('do lucro dos honorários'), 'remuneração da advogada sobre os honorários');
+    c.ok((await linhaDre('Impostos sobre a receita')).includes(P.parametros.aliquota === null ? '[ALÍQUOTA]' : `${String(P.parametros.aliquota).replace('.', ',')}%`), 'impostos pela alíquota de Parâmetros');
+    c.ok((await texto(n, '#dre-dre')).includes('Parcela de acordo entra só pelos honorários'), 'nota sob a DRE: parcela de acordo entra só pelos honorários');
+    c.ok(await semLixo(n), 'nenhum NaN, undefined ou null na tela');
+
+    // ----- coluna lateral -----
+    const titulos = await p.locator('main#tela .dx-cartao > .dx-cartao-cab h2').allInnerTexts();
+    c.igual(titulos.slice(1), ['Entradas × saídas · 6 meses', 'Para onde vai cada R$ 100 recebido', 'Tráfego pago · tese trabalhista', 'Conta de terceiros · acordos', 'Comparativo', 'Lançamentos · entradas e saídas'], 'cartões da página 22, na ordem');
+    const grafico = p.locator('main#tela .dx-cartao', { hasText: 'Entradas × saídas' }).first();
+    c.igual(await grafico.locator('.dx-g-rx').allTextContents(), P.meses.map((x) => maiuscula(MESES[Number(x.mes.slice(5, 7)) - 1].slice(0, 3))), 'gráfico com os seis meses que terminam no mês da DRE');
+    c.igual(await grafico.locator('.dx-leg span').allInnerTexts(), ['Entradas', 'Saídas'], 'colunas agrupadas: entradas e saídas');
+    c.igual(await grafico.locator('.dx-g-rn').count(), P.meses.filter((x) => x.entradas || x.saidas).length, 'o resultado de cada mês embaixo das colunas');
+    await grafico.locator('summary', { hasText: 'Ver números' }).click();
+    c.ok(await esperar(n, () => { const d = document.querySelector('.dx-g-num'); return !!d && d.open && d.querySelectorAll('tbody tr').length === 6; }), '"Ver números" abre a tabela dos seis meses');
+    const cem = await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Para onde vai cada R$ 100 recebido"))');
+    c.ok(['Remunerações', 'Impostos e taxas', 'Folha e pró-labore', 'Tráfego pago', 'Aluguel e outros', 'Lucro'].every((t) => cem.includes(t)), '"Para onde vai cada R$ 100": as seis partes da página 22');
+    const trafego = await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Tráfego pago · tese trabalhista"))');
+    c.ok(trafego.includes(`Investido em ${nomeDoMes(REF)}`) && trafego.includes(await dinheiro(n, P.trafego.investido)), 'tráfego pago: investido no mês');
+    c.ok(trafego.includes('Leads recebidos') && trafego.includes('por lead') && trafego.includes('Contratos assinados') && trafego.includes('por contrato'), 'tráfego pago: custo por lead e por contrato assinado');
+    c.ok(trafego.includes('Provimento 205/2021'), 'tráfego pago: nota do Provimento 205/2021');
+    await p.click('[data-a="dre.campanhas"]');
+    c.ok(await comModal(n, 'Tráfego pago por campanha'), '"Ver por campanha" abre a tabela por campanha');
+    c.igual(await quantos(n, `${MODAL} tbody tr`), P.trafego.campanhas.length, 'uma linha por campanha');
+    c.ok((await texto(n, MODAL)).includes(P.trafego.campanhas[0].campanha), 'a campanha de maior investimento aparece');
+    await p.click(`${MODAL} .dx-modal-x`);
+    c.ok(await semModal(n), 'o modal das campanhas fecha no X');
+    const terceiros = await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Conta de terceiros · acordos"))');
+    c.ok(terceiros.includes('Recebido das reclamadas') && terceiros.includes(await dinheiro(n, P.terceiros.recebido)), 'conta de terceiros: recebido das reclamadas');
+    c.ok(terceiros.includes('Repassado aos clientes') && terceiros.includes(await dinheiro(n, P.terceiros.repassado)), 'conta de terceiros: repassado aos clientes');
+    c.ok(terceiros.includes('Honorários (entram na receita)') && terceiros.includes(await dinheiro(n, P.terceiros.honorarios)), 'conta de terceiros: honorários');
+    c.ok(terceiros.includes('Dinheiro dos clientes não entra como receita'), 'conta de terceiros: não é receita');
+    c.igual(await p.locator('main#tela a', { hasText: 'Ver acordos e repasses' }).getAttribute('href'), '#acordos', 'link "Ver acordos e repasses" leva à tela de acordos');
+    const comparativo = await p.locator('main#tela .dx-cartao:has(h2:text-is("Comparativo")) dt').allInnerTexts();
+    c.igual(comparativo, P.comparativo.map((x) => x.rotulo), 'comparativo com o mês e os dois anteriores');
+    c.ok((await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Comparativo"))')).includes(await dinheiro(n, P.comparativo[2].receita)), 'comparativo com a receita do mês');
+
+    // ----- saldo em conta (não conectado) -----
+    await kpi(n, 'Saldo em conta hoje').click();
+    c.ok(await comModal(n, 'não conectado'), 'o saldo em conta abre o aviso "não conectado"');
+    const aviso = await texto(n, MODAL);
+    c.ok(aviso.includes('Asaas') && aviso.includes('banco') && aviso.includes('internet banking'), 'o aviso diz o que falta conectar e o que fazer à mão');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await imagem(n, 'dre-904-1500.png');
+
+    // ----- leituras não gravam -----
+    const antesDeLer = escritas(m.f);
+
+    // ----- período da DRE: mês, trimestre, ano e o mês de referência -----
+    await p.click('[data-a="dre.periodo"][data-id="trimestre"]');
+    c.ok(await comTexto(n, '#dre-dre h2', TRIMESTRE), `pílula "Trimestre" mostra a DRE do ${TRIMESTRE}`);
+    c.ok((await p.evaluate(() => location.hash)).includes('periodo=trimestre'), 'o período fica no endereço');
+    c.igual(await p.locator('[data-a="dre.periodo"][data-id="trimestre"]').getAttribute('aria-pressed'), 'true', 'a pílula "Trimestre" fica marcada');
+    c.ok((await kpi(n, 'Resultado do trimestre').count()) === 1, 'o indicador passa a "Resultado do trimestre"');
+    const T = await api(n, `/api/dre/painel?periodo=trimestre&ref=${REF}`);
+    c.ok((await kpi(n, 'Receita bruta').innerText()).includes(await dinheiro(n, T.indicadores.receitaBruta.valor)), 'receita bruta do trimestre');
+    c.ok((await linhaDre('Resultado do trimestre')).length > 0 || !T.dre.movimento, 'linha "Resultado do trimestre"');
+    await p.click('[data-a="dre.periodo"][data-id="ano"]');
+    c.ok(await comTexto(n, '#dre-dre h2', `DRE gerencial · ${REF.slice(0, 4)}`), 'pílula "Ano" mostra a DRE do ano');
+    c.ok((await kpi(n, 'Resultado do ano').count()) === 1, 'o indicador passa a "Resultado do ano"');
+    await p.click('[data-a="dre.periodo"][data-id="mes"]');
+    c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(REF)), 'pílula "Mês" volta ao mês');
+    c.ok(!(await p.evaluate(() => location.hash)).includes('periodo='), 'no mês, o endereço fica limpo');
+    const outro = somaMes(REF, -1);
+    await p.selectOption('select[data-a="dre.ref"]', outro);
+    c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(outro)), `trocar o mês de referência mostra a DRE de ${rotuloDoMes(outro)}`);
+    const O = await api(n, `/api/dre/painel?ref=${outro}`);
+    c.ok((await kpi(n, 'Receita bruta').innerText()).includes(await dinheiro(n, O.indicadores.receitaBruta.valor)), 'a receita bruta acompanha o mês escolhido');
+    await p.selectOption('select[data-a="dre.ref"]', REF);
+    c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(REF)), 'volta ao último mês fechado');
+
+    // ----- exportar DRE (Excel e PDF) -----
+    await p.click('[data-a="dre.exportar"]');
+    c.ok(await comModal(n, 'Exportar DRE'), '"Exportar DRE (Excel / PDF)" abre a escolha do formato');
+    const csv = await n.baixar(() => p.click('[data-a="dre.exportar.excel"]'));
+    const textoCsv = csv.bytes.toString('utf8');
+    c.igual(csv.nome, `DRE ${rotuloDoMes(REF).replace('/', '-')}.csv`, 'Excel: nome do arquivo com o período');
+    c.ok(textoCsv.charCodeAt(0) === 0xfeff && textoCsv.includes('"Conta";"Valor (R$)";"% da receita"') && textoCsv.includes('"Receita bruta";') && textoCsv.includes('"Resultado do mês (lucro)"'), `Excel: planilha com as linhas da DRE (veio ${textoCsv.slice(0, 120)})`);
+    c.igual(textoCsv.trim().split('\n').length, P.dre.linhas.length + 1, 'Excel: uma linha por linha da DRE, mais o cabeçalho');
+    await semModal(n);
+    await p.click('[data-a="dre.exportar"]');
+    await comModal(n, 'Exportar DRE');
+    const pdf = await n.baixar(() => p.click('[data-a="dre.exportar.pdf"]'));
+    c.ok(pdf.nome === `DRE ${REF}.pdf` && pdf.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && pdf.bytes.toString('latin1').includes('DRE gerencial'), 'PDF: arquivo PDF com a DRE do período');
+    c.ok(await semModal(n), 'o modal de exportar fecha depois do download');
+
+    // ----- lançamentos: pílulas, filtros, mês e exportar -----
+    c.igual(await quantos(n, LINHAS), L.length, 'lançamentos do mês corrente: todos na tabela');
+    c.igual(await p.locator('#dre-lancamentos thead th').allInnerTexts().then((a) => a.slice(0, 7)), ['Data', 'Tipo', 'Descrição', 'Favorecido / origem', 'Valor', 'Situação', 'Recorrência'], 'colunas dos lançamentos como no PDF');
+    c.igual(await p.locator('[data-a="dre.grupo"]').allInnerTexts(), ['Todos', 'Entradas', 'Saídas', 'Folha', 'Leads', 'Aluguel', 'Acordos'], 'pílulas dos lançamentos como no PDF');
+    const porGrupo = { entradas: (i) => i.tipo === 'entrada', saidas: (i) => i.tipo === 'saida', folha: (i) => i.grupo === 'folha', leads: (i) => i.grupo === 'leads', aluguel: (i) => i.grupo === 'aluguel', acordos: (i) => i.grupo === 'acordos' };
+    for (const [grupo, filtro] of Object.entries(porGrupo)) {
+      await p.click(`[data-a="dre.grupo"][data-id="${grupo}"]`);
+      const esperado = L.filter(filtro).length;
+      c.ok(await comQuantos(n, esperado ? LINHAS : '#dre-lancamentos .dx-vazio', esperado || 1), `pílula "${grupo}": ${esperado} lançamento(s)`);
+      if (grupo === 'entradas') c.ok((await p.locator(`${LINHAS} td:nth-child(2)`).allInnerTexts()).every((t) => t.trim() === 'Entrada'), 'pílula "Entradas": só entradas');
+      if (grupo === 'saidas') c.ok((await p.locator(`${LINHAS} td:nth-child(2)`).allInnerTexts()).every((t) => t.trim() === 'Saída'), 'pílula "Saídas": só saídas');
+    }
+    c.ok((await p.evaluate(() => location.hash)).includes('grupo=acordos'), 'a pílula escolhida fica no endereço');
+    await p.click('[data-a="dre.grupo"][data-id="todos"]');
+    c.ok(await comQuantos(n, LINHAS, L.length), 'pílula "Todos" volta a todos');
+    await p.selectOption('select[data-a="dre.categoria"]', 'Aluguel e condomínio');
+    c.ok(await comQuantos(n, LINHAS, L.filter((i) => i.categoria === 'Aluguel e condomínio').length), 'filtro por categoria');
+    await p.selectOption('select[data-a="dre.categoria"]', '');
+    await p.selectOption('select[data-a="dre.situacao"]', 'agendado');
+    c.ok(await comQuantos(n, LINHAS, L.filter((i) => i.situacao === 'agendado').length), 'filtro por situação ("Agendado")');
+    c.ok((await p.locator(`${LINHAS} td:nth-child(6)`).allInnerTexts()).every((t) => t.trim() === 'Agendado'), 'filtro por situação: só os agendados');
+    await p.selectOption('select[data-a="dre.categoria"]', 'Pró-labore');
+    await p.selectOption('select[data-a="dre.situacao"]', 'arepassar');
+    c.ok(await comTexto(n, '#dre-lancamentos', 'com esses filtros'), 'filtros sem resultado explicam e oferecem "Limpar filtros"');
+    await p.click('[data-a="dre.limpar"]');
+    c.ok(await comQuantos(n, LINHAS, L.length), '"Limpar filtros" volta a todos os lançamentos');
+    c.ok(!/grupo=|categoria=|situacao=/.test(await p.evaluate(() => location.hash)), 'sem filtro, o endereço fica limpo');
+    await p.click('[data-a="dre.grupo"][data-id="saidas"]');
+    await comQuantos(n, LINHAS, L.filter(porGrupo.saidas).length);
+    const planilha = await n.baixar(() => p.click('[data-a="dre.exportarLancamentos"]'));
+    const linhasCsv = planilha.bytes.toString('utf8').replace(/^﻿/, '').trim().split('\n');
+    c.igual(planilha.nome, `Lançamentos ${ATUAL}.csv`, 'exportar lançamentos: nome com o mês');
+    c.ok(linhasCsv[0].startsWith('"Data";"Tipo";"Descrição";"Categoria";"Favorecido / origem";"Valor (R$)";"Situação";"Recorrência"') && linhasCsv.length === L.filter(porGrupo.saidas).length + 1, `exportar lançamentos: os lançamentos filtrados (as saídas), com cabeçalho (veio ${linhasCsv[0]} e ${linhasCsv.length} linhas)`);
+    c.ok(linhasCsv.slice(1).every((l) => l.split(';')[1] === '"Saída"' && /;"'?-\d/.test(l)), 'exportar lançamentos: só as saídas filtradas, com o valor negativo');
+    await p.click('[data-a="dre.grupo"][data-id="todos"]');
+    await p.selectOption('select[data-a="dre.mes"]', REF);
+    c.ok(await comTexto(n, '#dre-lancamentos .dx-sub', maiuscula(`${nomeDoMes(REF)} de ${REF.slice(0, 4)}`)), 'o mês dos lançamentos troca para o mês fechado');
+    const LR = (await api(n, `/api/dre/painel?mes=${REF}`)).lancamentos.itens;
+    c.igual(await quantos(n, LINHAS), LR.length, 'lançamentos do mês fechado');
+    c.igual(await quantos(n, '[data-a="dre.recorrentes"]'), 0, 'em mês fechado não se geram recorrentes');
+    c.ok((await p.evaluate(() => location.hash)).includes(`mes=${REF}`), 'o mês dos lançamentos fica no endereço');
+    await p.selectOption('select[data-a="dre.mes"]', ATUAL);
+    c.ok(await comQuantos(n, LINHAS, L.length), 'volta ao mês corrente');
+    c.igual(escritas(m.f), antesDeLer, 'períodos, filtros e exportações não gravam nada no Bitrix24');
+
+    // ----- links e detalhes das linhas -----
+    const fatura = L.find((i) => i.origem === 'fatura' && i.tela === 'faturas');
+    if (fatura) c.igual(await p.locator(`${LINHAS} a[href="#faturas"]`).count() > 0, true, 'fatura de parceira: "Abrir" leva a Faturas e cobrança');
+    const acordo = L.find((i) => i.tela === 'acordos');
+    if (acordo) c.igual(await p.locator(`${LINHAS} a[href="#acordos"]`).count() > 0, true, 'parcela de acordo e repasse: "Abrir" leva a Acordos e repasses');
+    const paga = L.find((i) => i.origem === 'despesa' && i.situacao === 'pago');
+    await p.click(`[data-a="dre.despesa"][data-id="${paga.id}"]`);
+    c.ok(await comModal(n, 'Pago em'), '"Ver" de uma despesa paga mostra o pagamento');
+    c.igual(await quantos(n, `${MODAL} [data-a="dre.pagar"]`), 0, 'despesa paga não oferece "Pagar"');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+
+    // ----- lançar despesa -----
+    const auditoria = () => m.db.get('SELECT COUNT(*) AS n FROM auditoria').n;
+    let auditadas = auditoria();
+    await p.click('main#tela .dx-cab [data-a="dre.lancar"]');
+    c.ok(await comModal(n, 'Lançar despesa ou receita'), '"+ Lançar despesa ou receita" abre o formulário');
+    const nomes = await p.locator(`${MODAL} form [name]`).evaluateAll((els) => [...new Set(els.map((e) => e.name))]);
+    c.ok(['tipo', 'titulo', 'valor', 'vence', 'competencia', 'categoria', 'favorecido', 'recorrencia', 'origem'].every((k) => nomes.includes(k)), `o formulário de despesa tem título, valor, vencimento, competência, categoria, favorecido, recorrência e origem (veio ${nomes.join(', ')})`);
+    const negociosAntes = m.f.negocios.size;
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await esperar(n, () => document.querySelectorAll('.dx-modal .dx-erro:not([hidden]), .dx-modal [aria-invalid="true"]').length > 0), 'enviar vazio mostra o erro nos campos obrigatórios');
+    c.igual(m.f.negocios.size, negociosAntes, 'formulário incompleto não grava');
+    const venceDespesa = dentroDoMes(5);
+    await p.fill(`${MODAL} input[name=titulo]`, 'Manutenção da impressora do escritório');
+    await p.fill(`${MODAL} input[name=valor]`, '350,00');
+    await p.fill(`${MODAL} input[name=vence]`, venceDespesa);
+    await p.selectOption(`${MODAL} select[name=competencia]`, ATUAL);
+    await p.selectOption(`${MODAL} select[name=categoria]`, 'Outras');
+    await p.fill(`${MODAL} input[name=favorecido]`, 'Assistência Técnica Delta');
+    await p.selectOption(`${MODAL} select[name=recorrencia]`, 'Não repete');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Despesa lançada'), 'lançar despesa avisa');
+    await semModal(n);
+    await n.pronto();
+    const nova = negocioPorTitulo(m.f, 'Manutenção da impressora do escritório');
+    c.ok(!!nova && etapaDe(m.f, 'Despesas', nova.ID) === 'A pagar', 'a despesa nasceu no funil Despesas, em "A pagar"');
+    c.ok(!!nova && Number(String(nova.OPPORTUNITY).split('|')[0]) === 350 && diaDe(campo(nova, 'VENCE')) === venceDespesa, 'com o valor e o vencimento digitados');
+    c.ok(!!nova && String(campo(nova, 'DESPCAT')) === String(m.f.lista('DESPCAT', 'Outras')) && campo(nova, 'FAVOREC') === 'Assistência Técnica Delta' && String(campo(nova, 'RECORR')) === String(m.f.lista('RECORR', 'Não repete')), 'com a categoria, o favorecido e a recorrência');
+    c.ok(!!nova && String(campo(nova, 'COMPET')).startsWith(ATUAL), 'com a competência do mês');
+    c.ok(auditoria() > auditadas, 'lançar despesa ficou na auditoria');
+    c.ok(await comTexto(n, '#dre-lancamentos', 'Manutenção da impressora do escritório'), 'a despesa lançada aparece nos lançamentos');
+
+    // ----- lançar receita avulsa -----
+    auditadas = auditoria();
+    await p.click('main#tela .dx-cab [data-a="dre.lancar"]');
+    await comModal(n, 'Lançar despesa ou receita');
+    await p.selectOption(`${MODAL} select[name=tipo]`, 'receita');
+    c.ok(await esperar(n, () => document.querySelector('.dx-modal .dre-so-despesa').hidden && !document.querySelector('.dx-modal .dre-so-receita').hidden), 'receita avulsa esconde os campos de despesa e explica onde ela entra');
+    await p.fill(`${MODAL} input[name=titulo]`, 'Consultoria avulsa · contrato social');
+    await p.fill(`${MODAL} input[name=valor]`, '1.200,00');
+    await p.fill(`${MODAL} input[name=vence]`, dentroDoMes(6));
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Receita lançada em Faturas como "Outras receitas"'), 'lançar receita avulsa avisa onde ela ficou');
+    await semModal(n);
+    await n.pronto();
+    const receita = negocioPorTitulo(m.f, 'Consultoria avulsa · contrato social');
+    c.ok(!!receita && etapaDe(m.f, 'Faturas', receita.ID) !== 'não existe' && !campo(receita, 'FATTIPO') && !Number(receita.COMPANY_ID), 'a receita avulsa é fatura sem tipo e sem parceira ("Outras receitas")');
+    c.ok(!!receita && Number(String(receita.OPPORTUNITY).split('|')[0]) === 1200, 'com o valor digitado');
+    c.ok(auditoria() > auditadas, 'lançar receita ficou na auditoria');
+
+    // ----- receber receita avulsa -----
+    c.ok(await comTexto(n, '#dre-lancamentos', 'Consultoria avulsa · contrato social'), 'a receita lançada aparece nos lançamentos');
+    await p.click(`[data-a="dre.receber"][data-id="${receita.ID}"]`);
+    c.ok(await comModal(n, 'Receber'), '"Receber" pede a data e o valor recebido');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Recebimento registrado'), 'receber avisa');
+    await semModal(n);
+    await n.pronto();
+    c.igual(etapaDe(m.f, 'Faturas', receita.ID), 'Paga', 'a receita avulsa ficou paga no Bitrix24');
+    c.igual(diaDe(campo(m.f.negocios.get(Number(receita.ID)), 'PAGOEM')), HOJE, 'recebida hoje');
+    c.igual(await quantos(n, `[data-a="dre.receber"][data-id="${receita.ID}"]`), 0, 'recebida, sai o botão "Receber"');
+    const daExtensao = L.find((i) => i.receber);
+    c.ok(!!daExtensao, 'o exemplo tem uma receita avulsa a receber no mês');
+
+    // ----- pagar despesa com comprovante -----
+    const P2 = await api(n, '/api/dre/painel');
+    const abertas = P2.lancamentos.itens.filter((i) => i.origem === 'despesa' && i.aberta);
+    const aPagar = abertas.find((i) => i.situacao !== 'agendado') || abertas[0];
+    await p.click(`[data-a="dre.pagar"][data-id="${aPagar.id}"]`);
+    c.ok(await comModal(n, 'Registrar pagamento'), '"Pagar" abre o pagamento com data, valor e comprovante');
+    c.igual(await p.inputValue(`${MODAL} input[name=pagoEm]`), HOJE, 'pago em: hoje, já preenchido');
+    await n.escolherArquivo(() => p.click('[data-a="dre.pagar.anexar"]'), { nome: 'comprovante-pagamento.pdf', bytes: pdfMinimo('Comprovante de pagamento') });
+    c.ok(await comTexto(n, '#dre-comprovante-nome', 'comprovante-pagamento.pdf'), 'o comprovante escolhido aparece antes de enviar');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Pagamento registrado'), 'pagar avisa');
+    await semModal(n);
+    await n.pronto();
+    c.igual(etapaDe(m.f, 'Despesas', aPagar.id), 'Paga', 'a despesa ficou paga no Bitrix24');
+    const anexo = m.db.get("SELECT * FROM anexos WHERE tipo = 'comprovante_despesa' AND negocio_id = ?", aPagar.id);
+    c.ok(!!anexo && anexo.nome.includes('comprovante-pagamento') && anexo.nome.endsWith('.pdf'), `o comprovante ficou guardado (anexos) com o nome do arquivo (veio ${anexo && anexo.nome})`);
+    c.ok(!!anexo && m.f.arquivos.has(Number(anexo.arquivo_id)), 'o comprovante foi para o Drive');
+    c.ok(await esperar(n, (id) => !!document.querySelector(`[data-a="dre.comprovante"][data-id="${id}"]`), String(aPagar.id)), 'paga com comprovante, a linha oferece "Baixar comprovante"');
+    const baixado = await n.baixar(() => p.click(`[data-a="dre.comprovante"][data-id="${aPagar.id}"]`));
+    c.ok(baixado.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && baixado.nome.endsWith('.pdf'), 'o comprovante baixa pela rota do módulo');
+
+    // ----- agendar e cancelar (pelo "Mais") -----
+    const restantes = abertas.filter((i) => i.id !== aPagar.id && i.situacao !== 'agendado');
+    const aAgendar = restantes[0], aCancelar = restantes[1];
+    await p.click(`[data-a="dre.despesa"][data-id="${aAgendar.id}"]`);
+    c.ok(await comModal(n, aAgendar.descricao), '"Mais" abre a despesa');
+    c.ok(await quantos(n, `${MODAL} [data-a="dre.pagar"]`) === 1 && await quantos(n, `${MODAL} [data-a="dre.agendar"]`) === 1 && await quantos(n, `${MODAL} [data-a="dre.cancelar"]`) === 1, 'despesa em aberto: pagar, agendar e cancelar');
+    await p.click(`${MODAL} [data-a="dre.agendar"]`);
+    c.ok(await comModal(n, 'Agendar'), '"Agendar pagamento" pede a data');
+    const para = R.somaDias(HOJE, 3);
+    await p.fill(`${MODAL} input[name=para]`, para);
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Pagamento agendado'), 'agendar avisa');
+    await semModal(n);
+    await n.pronto();
+    c.igual(etapaDe(m.f, 'Despesas', aAgendar.id), 'Agendada', 'a despesa ficou agendada no Bitrix24');
+    c.igual(diaDe(campo(m.f.negocios.get(Number(aAgendar.id)), 'PAGOEM')), para, 'com a data escolhida');
+
+    await p.click(`[data-a="dre.despesa"][data-id="${aCancelar.id}"]`);
+    await comModal(n, aCancelar.descricao);
+    await p.click(`${MODAL} [data-a="dre.cancelar"]`);
+    c.ok(await comModal(n, 'Motivo'), '"Cancelar despesa" pede o motivo');
+    const antesDoCurto = escritas(m.f);
+    await p.fill(`${MODAL} textarea[name=motivo]`, 'curto');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await esperar(n, () => !!document.querySelector('.dx-modal [aria-invalid="true"], .dx-modal .dx-erro:not([hidden])')), 'motivo curto é recusado na tela');
+    c.igual(escritas(m.f), antesDoCurto, 'motivo curto não grava');
+    await p.fill(`${MODAL} textarea[name=motivo]`, 'Lançada em duplicidade pelo financeiro.');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Despesa cancelada'), 'cancelar avisa');
+    await semModal(n);
+    await n.pronto();
+    c.igual(etapaDe(m.f, 'Despesas', aCancelar.id), 'Cancelada', 'a despesa ficou cancelada no Bitrix24');
+
+    // ----- despesas recorrentes do mês -----
+    const previa = await api(n, `/api/dre/recorrentes?mes=${ATUAL}`);
+    const aGerar = previa.itens.filter((x) => !x.jaLancada);
+    await p.click('[data-a="dre.recorrentes"]');
+    c.ok(await comModal(n, 'Prévia'), '"Gerar as despesas recorrentes do mês" mostra a prévia antes');
+    c.igual(await quantos(n, `${MODAL} input[name=ids]`), aGerar.length, 'a prévia lista as recorrentes que faltam');
+    c.ok(aGerar.length > 0, 'o exemplo tem recorrentes do mês anterior a gerar');
+    const antesDeGerar = m.f.negocios.size;
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, aGerar.length === 1 ? 'despesa gerada' : 'despesas geradas'), 'gerar avisa quantas foram criadas');
+    await semModal(n);
+    await n.pronto();
+    c.igual(m.f.negocios.size, antesDeGerar + aGerar.length, 'uma despesa nova por recorrente marcada');
+    const geradas = [...m.f.negocios.values()].slice(-aGerar.length);
+    c.ok(geradas.every((d) => String(campo(d, 'COMPET')).startsWith(ATUAL) && String(campo(d, 'RECORR')) === String(m.f.lista('RECORR', 'Mensal'))), 'as geradas são "Mensal", na competência do mês');
+    await p.click('[data-a="dre.recorrentes"]');
+    c.ok(await comModal(n, 'Nada a gerar'), 'pedir de novo não duplica: "Nada a gerar"');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+
+    // ----- larguras -----
+    await n.largura(1070);
+    c.ok(await semTransbordo(n), 'em 1070 px a tela não transborda para os lados');
+    await imagem(n, 'dre-904-1070.png');
+    await n.largura(884);
+    c.igual(await p.evaluate(() => document.getElementById('tela').clientWidth), 820, 'janela de 884 px: a área da tela fica com 820 px, o mínimo do Bitrix24');
+    c.ok(await semTransbordo(n), 'com a área da tela em 820 px, nada transborda para os lados');
+    const rolagens = await p.evaluate(() => [...document.querySelectorAll('main#tela .dx-tabela-rol')].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+    c.igual(rolagens, 0, 'com a área da tela em 820 px, a DRE e os lançamentos cabem sem rolar para o lado');
+    c.ok(await p.locator('#dre-lancamentos .dre-rec-curta').first().isVisible() && !(await p.locator('#dre-lancamentos thead th:nth-child(7)').isVisible()), 'na área estreita a recorrência vai para baixo da descrição');
+    await imagem(n, 'dre-904-820.png');
+    await n.largura(1500);
+    c.ok(await p.locator('#dre-lancamentos thead th:nth-child(7)').isVisible(), 'na área larga a recorrência tem a coluna dela, como no PDF');
+    c.ok(await semLixo(n), 'depois das ações, nenhum NaN, undefined ou null na tela');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (financeiro): ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+async function diretoria() {
+  const n = await comExemplo({ persona: 901, rota: '#dre' });
+  try {
+    const p = n.pagina;
+    c.igual(await texto(n, 'main#tela h1'), 'Receitas e despesas · resultado da empresa', 'diretoria: título da tela');
+    const P = await api(n, '/api/dre/painel');
+    c.ok((await kpi(n, 'Receita bruta').innerText()).includes(await dinheiro(n, P.indicadores.receitaBruta.valor)), 'diretoria: a mesma DRE do financeiro');
+    c.ok(await quantos(n, '[data-a="dre.pagar"]') > 0 && await quantos(n, 'main#tela .dx-cab [data-a="dre.lancar"]') === 1, 'diretoria: lança e paga');
+    c.igual(await p.locator('#menu a[data-m="dre"]').count(), 1, 'diretoria: "Receitas e despesas" no menu');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (diretoria): ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+// CRM do cliente hoje: Bitrix24 vazio. Cada bloco explica o que vai aparecer ali; o primeiro lançamento já monta a DRE.
+async function vazio(usuario) {
+  const n = await abrir({ real: true, usuario, rota: '#dre', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.igual(await texto(n, 'main#tela h1'), 'Receitas e despesas · resultado da empresa', `vazio (${usuario}): título da tela`);
+    const tela = await texto(n, 'main#tela');
+    c.ok(!tela.includes('valores de exemplo'), `vazio (${usuario}): sem "valores de exemplo" no modo real`);
+    c.ok(tela.includes('Ainda não há faturas nem despesas no Bitrix24'), `vazio (${usuario}): a faixa explica de onde os números vão sair`);
+    for (const t of ['Sem movimento no período', 'Nenhuma entrada nem saída paga nestes seis meses', 'não há o que dividir', 'Nenhum gasto com tráfego pago', 'Nenhuma parcela de acordo recebida', 'Sem entradas nem saídas pagas', 'Sem lançamentos no mês']) {
+      c.ok(tela.includes(t), `vazio (${usuario}): estado vazio "${t}"`);
+    }
+    c.ok((await kpi(n, 'Remunerações, impostos').innerText()).includes('[ALÍQUOTA]'), `vazio (${usuario}): sem alíquota em Parâmetros, o indicador mostra [ALÍQUOTA]`);
+    c.ok((await kpi(n, 'Saldo em conta hoje').innerText()).includes('—'), `vazio (${usuario}): saldo em conta "—"`);
+    c.ok(await semLixo(n), `vazio (${usuario}): nenhum NaN, undefined ou null`);
+    c.ok(await p.locator('[data-a="dre.exportarLancamentos"]').isDisabled(), `vazio (${usuario}): sem lançamentos, "Exportar lançamentos" fica desligado`);
+    if (usuario === 904) {
+      await imagem(n, 'dre-vazio-904.png');
+      await p.click('[data-a="dre.recorrentes"]');
+      c.ok(await comModal(n, 'Nada a gerar'), 'vazio: sem despesas mensais no mês anterior, a prévia diz que não há o que gerar');
+      await p.keyboard.press('Escape');
+      await semModal(n);
+      // A primeira despesa, lançada e paga pela tela, já monta a DRE do mês corrente — sem alíquota, os impostos ficam em [ALÍQUOTA].
+      await p.click('main#tela .dx-cab [data-a="dre.lancar"]');
+      await comModal(n, 'Lançar despesa ou receita');
+      await p.fill(`${MODAL} input[name=titulo]`, 'Aluguel e condomínio da sede');
+      await p.fill(`${MODAL} input[name=valor]`, '4.500,00');
+      await p.fill(`${MODAL} input[name=vence]`, HOJE);
+      await p.selectOption(`${MODAL} select[name=categoria]`, 'Aluguel e condomínio');
+      await p.fill(`${MODAL} input[name=favorecido]`, 'Imobiliária');
+      await p.selectOption(`${MODAL} select[name=recorrencia]`, 'Mensal');
+      await p.click(`${MODAL} button[type=submit]`);
+      c.ok(await avisou(n, 'Despesa lançada'), 'vazio: lançar a primeira despesa');
+      await semModal(n);
+      await n.pronto();
+      const d = negocioPorTitulo(n.f, 'Aluguel e condomínio da sede');
+      c.ok(!!d && etapaDe(n.f, 'Despesas', d.ID) === 'A pagar', 'vazio: a despesa foi para o Bitrix24 (de mentira), em "A pagar"');
+      c.ok(await comQuantos(n, LINHAS, 1), 'vazio: a despesa aparece nos lançamentos');
+      await p.click(`[data-a="dre.pagar"][data-id="${d.ID}"]`);
+      await comModal(n, 'Registrar pagamento');
+      await p.click(`${MODAL} button[type=submit]`);
+      c.ok(await avisou(n, 'Pagamento registrado'), 'vazio: pagar sem comprovante (é opcional)');
+      await semModal(n);
+      await n.pronto();
+      c.igual(etapaDe(n.f, 'Despesas', d.ID), 'Paga', 'vazio: a despesa ficou paga');
+      c.igual(n.db.get('SELECT COUNT(*) AS n FROM anexos').n, 0, 'vazio: sem comprovante, nada em anexos');
+      await p.selectOption('select[data-a="dre.ref"]', ATUAL);
+      c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(ATUAL)), 'vazio: a DRE do mês corrente');
+      const imp = await p.locator('#dre-dre tbody tr', { hasText: 'Impostos sobre a receita' }).first().innerText();
+      c.ok(imp.includes('[ALÍQUOTA]') && imp.includes('—') && imp.includes('Sem alíquota definida'), 'vazio: sem alíquota, a linha de impostos mostra [ALÍQUOTA], fica sem valor e explica');
+      const aluguel = await p.locator('#dre-dre tbody tr', { hasText: 'Aluguel e condomínio' }).first().innerText();
+      c.ok(aluguel.includes('4.500,00') && aluguel.includes('—'), 'vazio: o aluguel pago entra na DRE; sem receita, a porcentagem fica "—"');
+      c.ok((await p.locator('#dre-dre tbody tr', { hasText: 'Resultado do mês' }).first().innerText()).includes('prejuízo'), 'vazio: só despesa, o resultado é prejuízo');
+      c.ok((await kpi(n, 'Resultado do mês').innerText()).includes('margem —'), 'vazio: sem receita, a margem fica "—"');
+      c.ok(await semLixo(n), 'vazio: depois de lançar e pagar, nenhum NaN, undefined ou null');
+      await imagem(n, 'dre-vazio-904-pago.png');
+    }
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (vazio, ${usuario}): ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+async function semAcesso() {
+  const n = await abrir({ real: true, usuario: 902, rota: '#dre', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.ok((await texto(n, 'main#tela')).includes('Esta tela não está disponível'), 'coordenação técnica: #dre não está disponível para o perfil');
+    c.igual(await p.locator('#menu a[data-m="dre"]').count(), 0, 'coordenação técnica: sem "Receitas e despesas" no menu');
+    const status = await p.evaluate(() => window.DX.api('/api/dre/painel').then(() => 200, (e) => e.status));
+    c.igual(status, 403, 'coordenação técnica: a API do DRE responde 403');
+    const problemas = await n.problemas([/status of 403/]);
+    c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (sem acesso): ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+(async () => {
+  for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso]]) {
+    try { await roteiro(); } catch (e) { c.ok(false, `roteiro "${nome}" parou: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' ') : e}`); }
+  }
+  c.fim();
+})();

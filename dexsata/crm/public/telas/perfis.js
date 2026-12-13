@@ -16,12 +16,15 @@ DX.css(`
 .perfis-texto { margin: 0; }
 .perfis-texto + .perfis-texto { margin-top: 6px; }
 .perfis-acoes { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+/* a coluna de ações não quebra linha; esta nota quebra, para a tabela caber na moldura estreita */
+.perfis-voce { display: inline-block; max-width: 26ch; white-space: normal; text-align: right; }
 .perfis-autos { display: grid; }
 .perfis-auto { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 4px 12px; padding: 14px 0; border-top: 1px solid var(--ln2); }
 .perfis-auto:first-child { padding-top: 0; border-top: 0; }
 .perfis-auto:last-child { padding-bottom: 0; }
-.perfis-auto .dx-chave { margin-top: 2px; }
-.perfis-auto .dx-chave-t { background: #c3cad6; }
+/* a chave fica no alto, ao lado do título; o desenho dela deixa o clique passar para a caixa de marcar que está embaixo */
+.perfis-auto .dx-chave { align-self: start; margin-top: 2px; }
+.perfis-auto .dx-chave-t { background: #c3cad6; pointer-events: none; }
 .perfis-auto .dx-chave input:checked + .dx-chave-t { background: var(--vd); }
 .perfis-auto .dx-chave input:focus-visible + .dx-chave-t { outline-color: var(--az); }
 .perfis-auto h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; color: var(--nv); font-size: 14.5px; }
@@ -39,11 +42,17 @@ DX.css(`
 .perfis-pend li + li { margin-top: 3px; }
 .perfis-pend b { color: var(--nv); }
 .perfis-resultado { margin-top: 16px; }
+.perfis-cnpj .dx-fatos > div:last-child { grid-column: 1 / -1; }
 .perfis-con { display: grid; gap: 12px; }
 .perfis-ok { display: flex; gap: 12px; padding: 14px 16px; border: 1px solid var(--vd3); border-radius: 10px; background: #f4fbf7; }
 .perfis-ok > .dx-ic { flex: none; width: 34px; height: 34px; padding: 7px; border-radius: 50%; background: var(--vd2); color: var(--vd); }
 .perfis-ok p { margin: 0; color: #566074; }
 .perfis-ok p:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 2px; color: var(--nv); }
+/* área estreita (moldura do Bitrix24): a matriz inteira cabe sem rolagem lateral */
+@container tela (max-width: 1000px) {
+  .perfis-mapa td:first-child { min-width: 140px; }
+  .perfis-mapa :is(th, td):not(:first-child) { min-width: 0; padding-inline: 4px; }
+}
 @container tela (max-width: 900px) {
   .perfis-filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -104,7 +113,7 @@ function telaPermissoes(d) {
           <p class="perfis-texto dx-mt">Assistentes e estagiários atuam com aprovação do advogado.</p>`,
         rodape: H`<span>${resumoAuditoria}</span>`,
       }),
-    ], { colunas: 2 }),
+    ], { min: 400 }),
   ];
 }
 
@@ -113,7 +122,7 @@ function telaPermissoes(d) {
 function telaColaboradores(d) {
   const comPerfil = d.pessoas.filter((p) => p.situacao !== 'sem_perfil'), semPerfil = d.pessoas.filter((p) => p.situacao === 'sem_perfil');
   const pessoa = { rotulo: 'Pessoa', forte: true, celula: (p) => H`${p.nome}${p.voce ? H` ${ui.chip('você', 'azul')}` : ''}`, sub: (p) => p.cargo || (p.noBitrix || !d.bitrix.ok ? '' : 'não está entre os usuários ativos do Bitrix24') };
-  const acoes = (p) => (p.voce ? H`<span class="dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span>` : H`<div class="perfis-acoes">
+  const acoes = (p) => (p.voce ? H`<span class="perfis-voce dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span>` : H`<div class="perfis-acoes">
     ${p.noBitrix ? ui.botao({ rotulo: 'Trocar perfil', acao: 'perfis.trocar', dados: { id: p.id }, pequeno: true }) : ''}
     ${p.situacao === 'bloqueado' ? ui.botao({ rotulo: 'Desbloquear', acao: 'perfis.desbloquear', dados: { id: p.id }, pequeno: true }) : ui.botao({ rotulo: 'Bloquear', acao: 'perfis.bloquear', dados: { id: p.id }, tipo: 'perigo', pequeno: true })}
   </div>`);
@@ -414,7 +423,7 @@ function telaConsultas() {
     ui.grade([
       consulta('cnpj', 'CNPJ', '00.000.000/0000-00', 'Digite um CNPJ para ver razão social, situação cadastral, endereço e sócios.'),
       consulta('cep', 'CEP', '00000-000', 'Digite um CEP para ver rua, bairro, cidade e estado.'),
-    ], { colunas: 2 }),
+    ], { min: 400 }),
   ];
 }
 async function consultar(nome, digitos, form, c, mostrar) {
@@ -429,14 +438,15 @@ async function consultar(nome, digitos, form, c, mostrar) {
   }
 }
 const endereco = (e) => DX.juntar([DX.juntar([e.logradouro, e.numero], ', '), e.complemento, e.bairro, DX.juntar([e.cidade, e.uf], '/'), e.cep ? `CEP ${e.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2')}` : ''], ' · ');
-DX.form('perfis.cnpj', (c, form) => consultar('cnpj', 14, form, c, (d) => H`${ui.fatos([
+// o endereço (o último quadrinho) ocupa a linha inteira
+DX.form('perfis.cnpj', (c, form) => consultar('cnpj', 14, form, c, (d) => H`<div class="perfis-cnpj">${ui.fatos([
   { rotulo: 'Razão social', valor: d.razaoSocial, sub: d.fantasia }, { rotulo: 'CNPJ', valor: fmt.doc(d.cnpj), sub: d.situacao ? `situação: ${d.situacao.toLowerCase()}` : '' },
   { rotulo: 'Abertura', valor: d.abertura ? fmt.data(d.abertura) : '', sub: d.porte }, { rotulo: 'Natureza jurídica', valor: d.natureza },
   { rotulo: 'Atividade principal', valor: d.atividade }, { rotulo: 'Contato', valor: d.telefone ? fmt.telefone(d.telefone) : '', sub: d.email },
   { rotulo: 'Endereço', valor: endereco(d.endereco) },
 ])}<div class="perfis-resultado">${d.socios.length
     ? ui.tabela({ colunas: [{ rotulo: 'Sócio', chave: 'nome', forte: true }, { rotulo: 'Qualificação', chave: 'qualificacao' }], linhas: d.socios, altura: 260, densa: true })
-    : H`<p class="dx-mt dx-pq">A Receita não lista sócios para este CNPJ.</p>`}</div>`));
+    : H`<p class="dx-mt dx-pq">A Receita não lista sócios para este CNPJ.</p>`}</div></div>`));
 DX.form('perfis.cep', (c, form) => consultar('cep', 8, form, c, (d) => ui.fatos([
   { rotulo: 'CEP', valor: d.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2') }, { rotulo: 'Logradouro', valor: d.logradouro }, { rotulo: 'Bairro', valor: d.bairro }, { rotulo: 'Cidade', valor: DX.juntar([d.cidade, d.uf], '/') },
 ])));
