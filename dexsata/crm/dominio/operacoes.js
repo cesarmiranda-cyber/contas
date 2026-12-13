@@ -112,17 +112,9 @@ function mes(v, nome, opcional = false) {
   if (typeof v !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(v)) throw new Erro(400, `${nome}: use AAAA-MM.`);
   return v;
 }
-// Dinheiro: número (ou texto "1234.56"), finito, maior que zero, em centavos. Devolve null quando opcional e não veio.
-function valorDe(v, nome, opcional = false) {
-  if (vazio(v)) {
-    if (opcional) return null;
-    throw new Erro(400, `${nome}: informe o valor.`);
-  }
-  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,12}(\.\d{1,2})?$/.test(v.trim()) ? Number(v) : NaN;
-  const c = Number.isFinite(n) ? centavos(n) : NaN;
-  if (!(c > 0) || c > TETO) throw new Erro(400, `${nome}: valor inválido.`);
-  return c;
-}
+// Dinheiro: o leitor do domínio (base.js) — número, "1234.56" ou como se digita em reais ("3.000,00", "3000,5", "R$ 3.000");
+// maior que zero, até o teto, em centavos. Devolve null quando opcional e não veio.
+const valorDe = (v, nome, opcional = false) => B.reais(v, nome, opcional);
 function umDe(v, lista, nome) {
   if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${nome}: escolha uma das opções.`);
   return v;
