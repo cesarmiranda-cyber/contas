@@ -225,6 +225,12 @@ D.dx(c)  D.sim(v)  D.dinheiro(v)→número  D.moeda(n)→"1234.56|BRL"  D.dia(v)
 D.MARCA_DEXSATA  D.MARCA_PARCEIRA  D.FUNIS (nomes)  D.CATEGORIAS_DRIVE
 D.pdf(nome, base64, maxBytes=10MB) → { nome, base64 }    // valida .pdf, base64, %PDF-, tamanho; Erro 400/413
 D.word(nome, base64, maxBytes=10MB)                       // .docx (assinatura PK)
+D.Erro                                                     // erro com status: throw new D.Erro(409, 'mensagem para a pessoa'). O núcleo responde com o status e a
+                                                           // mensagem, como o Erro de crm/server.js; erro sem status (Error) é engano de programação e vira 500
+D.nomeArquivo(texto) → nome sem \ / : * ? " < > | nem caractere de controle, espaços juntados, até 120 caracteres ('' quando nada sobra)
+D.numeroCaso(funil, id, ano) → 'SOL-2026-0012' | 'TRB-2026-0012' | 'CH-0012' | ''   // seção 4; sem ano, o de hoje em Brasília; funil sem número próprio → '';
+                                                           // funil fora dos 7, id que não é inteiro positivo ou ano fora de 2000–2999 = Error
+D.cnjValido(texto) → boolean                               // 20 dígitos (pontos, traços e espaços ignorados) e dígito verificador pelo módulo 97; nunca lança (D.cnj é quem recusa com 400)
 
 // leitores do que a pessoa digita (recusa = Erro 400 com a mensagem para ela) e o pacote ZIP
 D.texto(v, nome, { min = 0, max = 2000, linha = false }) → texto limpo     // sem controle e sem marcas de direção (U+202A–U+202E, U+2066–U+2069); o mínimo conta só o que se lê;
@@ -267,8 +273,12 @@ await D.historico.registrar(ctx, { casoId, prazoId, tipo, titulo, texto, paraPar
 await D.historico.doCaso(ctx, casoId, { funil, negocio }) → [{ quando, tipo, titulo, texto, quem }] (eventos + conversa da parceira + datas do negócio), do mais antigo ao mais novo
     // negocio: o negócio bruto já lido (o `d` de D.casoPorId) — o caso não é relido; tem de ser o deste caso (outro = Error), e quem vê continua conferido
     // paraParceira: a mensagem (o texto; sem texto, o título) sem nada para ler não sai → 400
+D.historico.TIPOS          // ['prazo', 'cliente', 'parceira', 'coordenador', 'processo', 'documento', 'anotacao', 'sistema'] (congelada)
+D.historico.MARCA_INTERNA  // '[CRM DEXSATA · interno]': começo da cópia interna na linha do tempo do negócio — sempre antes do que a pessoa digitou,
+                           // para nenhuma cópia começar com uma marca do Portal (a parceira veria)
 
 // tempo de trabalho
+D.tempo.CATEGORIAS         // ['peca', 'conferencia', 'ia', 'audiencia', 'reuniao'] (congelada)
 D.tempo.registrar(ctx, { categoria:'peca'|'conferencia'|'ia'|'audiencia'|'reuniao', prazoId, minutos })
 D.tempo.indice(ctx, { dias:30 }) → [{ advogadoId, nome, n1, n2, n3, minPadrao, minLiquido, minIndireto:{conferencia, ia, audiencia}, indice (null sem tempo), atrasados, reagendados }]
 
@@ -276,6 +286,7 @@ D.tempo.indice(ctx, { dias:30 }) → [{ advogadoId, nome, n1, n2, n3, minPadrao,
 await D.arquivos.pasta(ctx, d, categoria) → id          await D.arquivos.listar(ctx, d) → [{ categoria, arquivos:[{ id, nome, tamanho, em }] }]
 await D.arquivos.enviar(ctx, d, categoria, nome, base64) → { id, nome, tamanho, em }
 await D.arquivos.baixar(ctx, d, arquivoId) → { nome, bytes }     // 404 se o arquivo não está debaixo da pasta do caso
+D.acervo.CLASSES           // ['Jurisprudências', 'Modelos de peça'] (congelada): as classes que D.acervo.* aceitam; outra → 404
 await D.acervo.listar(ctx, 'Jurisprudências'|'Modelos de peça') → [{ id, nome, categoria /*subpasta, '' na raiz*/, tamanho, em }]
 await D.acervo.baixar(ctx, classe, id) → { nome, bytes }      await D.acervo.enviar(ctx, classe, categoria, nome, base64)      await D.acervo.apagar(ctx, classe, id)
 
@@ -345,10 +356,13 @@ await D.faturas.receber(ctx, id, { pagoEm, valorPago })      // → 'Paga'; parc
 await D.faturas.repassar(ctx, id, { repasseEm, valor, comprovante: { nome, base64 } }) → 'Paga'
 await D.faturas.cancelar(ctx, id, { motivo })
 D.faturas.situacao(fatura, hoje, avisoDias) → 'a_vencer' | 'vence_em_breve' | 'vencida' | 'aguardando_repasse' | 'paga' | 'cancelada'   // pela data e pela etapa
-D.faturas.encargos(ctx, fatura, hoje) → { multa, juros, total } | null       // null enquanto multa e juros não forem definidos em Parâmetros
+D.faturas.encargos(ctx, fatura, hoje) → { dias, multa, juros, jurosDia, total } | null       // null enquanto multa e juros não forem definidos em Parâmetros;
+    // dias de atraso (0 se não venceu); total = valor + multa + juros; sem `hoje` (ou com algo que não é data), vale o dia do relógio
 await D.faturas.sincronizarEtapas(ctx) → quantas mudaram     // põe cada fatura aberta na etapa que a data pede; idempotente (é o que a automação chama)
 await D.despesas.criar(ctx, { titulo, valor, vence, categoria, favorecido, recorrencia, competencia, origem }) → id
 await D.despesas.pagar(ctx, id, { pagoEm, valorPago, comprovante })      await D.despesas.agendar(ctx, id, { para })      await D.despesas.cancelar(ctx, id, { motivo })
+await D.despesas.sincronizarEtapas(ctx) → quantas mudaram    // como a das faturas: entre 'A pagar' e 'Atrasada' pelo vencimento ('Agendada' fica como está);
+    // exige 'dre' total; cada registro é relido na vez dele (o que alguém pagou nesse meio-tempo não volta); audita despesas.sincronizarEtapas quando muda algo
     // quem: faturas → módulo 'faturas' total (diretor, financeiro); despesas → módulo 'dre' total
 
 // Conversas das IAs (tabelas ia_conversas e ia_mensagens): ponto de encaixe do WhatsApp. Sem a integração, no modo real não existe conversa nenhuma.
@@ -360,6 +374,8 @@ D.ia.assumir(ctx, id, { caso: d }) → 'humano'        D.ia.devolver(ctx, id, { 
 
 // Comprovantes do financeiro (Drive em DEXSATA/Financeiro/Comprovantes + tabela anexos)
 await D.anexos.baixar(ctx, 'comprovante_repasse' | 'comprovante_despesa', negocioId, { modulo }) → { nome, bytes }   // sem a opção: faturas:ver / dre:ver
+    // comprovante_repasse (de faturas.repassar) exige faturas:ver; comprovante_despesa (de despesas.pagar) exige dre:ver. Sai o anexo mais novo desse tipo e
+    // negócio, e só se o arquivo ainda está debaixo de DEXSATA/Financeiro/Comprovantes; sem anexo, ou fora da pasta → 404. Tipo fora dos dois → 400
     // { modulo: 'acordos' } com comprovante_repasse: acordos:ver no lugar de faturas:ver, e a fatura tem de ser parcela de acordo (FATTIPO) de um caso que
     // D.casoPorId(ctx, caso, { modulo: 'acordos' }) mostra a quem pede (com `proprios`, só o dono); fora disso 404. Outro módulo = Error
 
@@ -411,15 +427,22 @@ DX.eu                                   // resposta de /api/eu
 await DX.api(caminho, corpo?)           // GET, ou POST quando há corpo; já manda X-DX e os cabeçalhos de exemplo/persona; erro → throw Error(mensagem)
 DX.H`<b>${nome}</b>`                    // molde que ESCAPA toda interpolação; aceita outro DX.H, array, null/false (vira vazio)
 DX.cru(html)                            // HTML de confiança (só ícones e constantes; nunca dado do servidor)
+DX.juntar(lista, separador)             // junta pulando vazios (null, undefined, false, ''); devolve DX.H, que é sempre verdadeiro (DX.juntar([…]) || 'outro' nunca usa o 'outro')
+DX.juntarTexto(lista, separador)        // o mesmo em texto puro ('' quando nada sobra), para aviso, confirmação, título e "|| alternativa"; DX.H na lista entra como o
+                                        // texto dele; separador padrão ''. DX.juntarTexto([p.tipo, p.cliente], ' · ') || 'Sem título'
 DX.montar(elemento, h)
 DX.tela('prazos', { titulo, menu, abrir: async ({ args, q }) => h })   // registra #prazos, #prazos/arg1/arg2 e #prazos?chave=valor
                                         // menu: item do menu que fica aceso (padrão: a própria rota). Ex.: a tela 'prazo' usa menu: 'prazos'
+                                        // rota que é ela mesma item do menu acende sempre o próprio item (o `menu` dela é ignorado), e quem não vê
+                                        // o item não abre a tela ("Esta tela não está disponível")
 DX.rota('prazo', 12) → '#prazo/12'      // monta o endereço com os argumentos codificados; em href só entra rota montada assim
 DX.ir('#prazo/12')    DX.recarregar()   // recarregar refaz a tela atual mantendo a rolagem
 DX.acao('prazos.abrir', (dados, el, ev) => …)      // clique em [data-a="prazos.abrir"]; dados = dataset do elemento
 DX.form('prazos.novo', async (campos, form) => …)  // envio de form[data-f="prazos.novo"]; botão fica desabilitado até terminar
 DX.aviso(texto, erro?)                 // mensagem rápida no canto
 DX.modal(titulo, h, { largura })       DX.fecharModal()      await DX.confirmar(texto, { perigo }) → boolean
+DX.fecharModais()                      // fecha todos os modais abertos, os de baixo também (cada um chama o seu aoFechar); sem modal aberto não faz nada.
+                                       // Ex.: salvou no modal de cima e o de baixo também tem de sair: await DX.api(…, {…}); DX.fecharModais(); DX.recarregar();
 await DX.perguntar(titulo, [{ nome, rotulo, tipo, obrigatorio, min, opcoes, valor, ajuda }], { botao }) → { nome: valor } | null   // formulário curto em modal
 await DX.arquivo({ aceitar:'.pdf', maxMB:10 }) → { nome, base64, tamanho } | null
 await DX.baixar(caminho, nomeSugerido?)             // busca com os cabeçalhos e salva
@@ -428,8 +451,11 @@ DX.fmt.data('2026-12-04') → '04/12'  · dataLonga · dataHora · hora · dinhe
 DX.ui.kpi({ rotulo, valor, sub, tom })       DX.ui.cartao({ titulo, sub, acoes, corpo, tom })      DX.ui.chip(texto, tom)
 DX.ui.abas([{ id, rotulo, selo }], ativa, acao)      DX.ui.pilulas(…)      DX.ui.tabela({ colunas, linhas, vazio })
 DX.ui.vazio(texto)      DX.ui.naoConectado(nome, explicacao)      DX.ui.linhaTempo(itens)      DX.ui.barra(partes)
-DX.ui.conversa(mensagens)      DX.ui.prioridade('P1')      DX.ui.avatar(nome)
-DX.ui.colunas({ rotulos, series:[{ nome, tom, valores }], empilhado, formato })   // gráfico de colunas (SVG, sem biblioteca)
+DX.ui.conversa(mensagens, { altura, comeco })      DX.ui.prioridade('P1')      DX.ui.avatar(nome)
+                                       // conversa abre rolada no fim (a última mensagem); comeco: true abre no começo (texto longo, para ler de cima)
+DX.ui.colunas({ rotulos, series:[{ nome, tom, valores }], empilhado, formato, notas })   // gráfico de colunas (SVG, sem biblioteca)
+                                       // notas: linha extra sob cada rótulo; cada posição é texto ou { texto, tom } (tom da base: a nota sai pintada, ex.:
+                                       // notas: resultados.map((v) => ({ texto: DX.fmt.dinheiro(v), tom: v < 0 ? 'vermelho' : 'verde' })))
 DX.ui.barras([{ rotulo, valor, tom, texto }], { total })                           // barras horizontais
 DX.ui.rosca([{ rotulo, valor, tom }], { centro })      DX.ui.progresso(valor, total, tom)
 DX.ui.quadro([{ titulo, selo, tom, cartoes:[h] }])     // kanban (colunas com rolagem própria)
@@ -447,11 +473,14 @@ Pontos fixos da casca (as ferramentas de teste dependem deles):
 - Modo de exibição (só tem efeito para a diretoria; o servidor ignora nos demais): chaves `dx.demo` (`'1'`), `dx.persona` (id) e `dx.como` (perfil) em `sessionStorage` (com reserva em memória se o navegador bloquear). Na carga, `?demo=1&persona=905&como=advogado` grava essas chaves e limpa o endereço. `DX.api` manda os cabeçalhos `X-DX-Demo`, `X-DX-Persona` e `X-DX-Como` a partir delas.
 - `index.html` carrega `/base.js` sem `defer`, depois `<!--TELAS-->` (o servidor troca pelas telas) e a casca só parte no `DOMContentLoaded`, quando todas as telas já se registraram.
 
-### Menu (igual ao PDF) e quem vê cada item
+### Menu (o do PDF, mais o item "Jurisprudências e modelos") e quem vê cada item
+O menu é o das páginas 11 a 25 do PDF com um item a mais: "Jurisprudências e modelos" (`#acervo`), em OPERAÇÃO, que o PDF só mostra por dentro do prazo aberto (página 12). A ordem e os nomes são os de `MENU` em `crm/public/base.js`.
+
 | grupo | item | rota | quem vê |
 |---|---|---|---|
 | OPERAÇÃO | Meus prazos (selo) | `#prazos` | quem tem o módulo `prazos` |
 | | Pastas dos clientes | `#pastas` | `indicacoes` (o comercial tem `prazos` mas não as pastas de Indicações: as rotas exigem `indicacoes`) |
+| | Jurisprudências e modelos | `#acervo` | módulo `acervo` (diretor, coord_tecnico, advogado). Não está no menu do PDF; quem não vê o item não abre a tela |
 | | Publicações e distribuição (selo) | `#publicacoes` | diretor, coord_tecnico |
 | | Anuências e documentos | `#anuencias` | diretor, coord_adm |
 | | Cadastro manual | `#cadastro` | diretor, coord_tecnico, coord_adm, comercial |
@@ -481,9 +510,12 @@ await t.fechar();
 Usuários do teste (mesmos ids das personas): 901 Diretoria (diretor), 902 Carlos Mendes (coord_tecnico), 903 Patrícia Rocha (coord_adm), 904 Setor financeiro (financeiro), 905 Dra. Beatriz Lopes (advogado), 906 Lúcia Andrade (comercial), 907 Dra. Renata Moura (advogado), 908 Dr. André Melo (advogado), 909 Dra. Juliana Reis (advogado), 910 Dr. Rodrigo Pires (advogado), 999 sem perfil.
 Todo módulo testa, no mínimo: cada rota sem perfil (403) e com perfil sem acesso (403); `proprios` não enxerga o que é de outro; validação de entrada; POST sem `X-DX` (403); o caminho feliz de cada ação; nada gravado quando a ação é recusada.
 
-Ver a tela: `node crm/testes/navegador.js --persona 905 --rota '#prazos' --saida /caminho/prazos.png [--largura 1500] [--modulos prazos] [--real [--usuario 905 | --como advogado]] [--clicar 'seletor']`
+Ver a tela: `node crm/testes/navegador.js --persona 905 --rota '#prazos' --saida /caminho/prazos.png [--largura 1500] [--altura 950] [--janela] [--modulos prazos] [--real [--usuario 905 | --como advogado]] [--clicar 'seletor']... [--esperar 300] [--tolerar 'expressão regular']...`
 (sobe o app em memória, numa porta livre; abre a rota no modo de exemplo como a persona — ou, com `--real`, sem dados de exemplo, sobre o Bitrix24 de mentira vazio — e salva a imagem da tela inteira; imprime erros de JavaScript, pedidos que falharam e violações de CSP).
+- `--janela`: a imagem só da janela, no tamanho de agora, sem esticar (a imagem da tela inteira estica a janela e esconde defeito de altura; veja em `--largura 1366 --altura 600`).
+- `--tolerar 'expressão'` (pode repetir): mensagem esperada que não conta como problema — sai como `tolerado:` em vez de `PROBLEMA:`, e o código de saída só é 1 se sobrar problema. Ex.: o console do Chromium num 404 que a tela espera: `--real --usuario 905 --rota '#pasta/1001' --tolerar 'status of 404'`. Sem expressão (toleraria tudo) ou com expressão inválida, é erro.
 Roteiro de navegador de um módulo (`crm/testes/<m>.navegador.js`): `const { abrir, conferidor, pdfMinimo, wordMinimo } = require('./navegador')` — o uso está documentado no topo de `crm/testes/navegador.js`. Com `modulos: [...]`, o app de teste carrega só esses módulos e o navegador só recebe essas telas (o arquivo do vizinho, talvez pela metade, não interfere).
+No roteiro, `await n.imagem(caminho)` salva a tela inteira e `await n.imagem(caminho, { janela: true })` só a janela, no tamanho de agora (o mesmo que `--janela`); `await n.largura(1366, 600)` muda a janela antes. `n.problemas(tolerados)` e `n.semErros(tolerados)` aceitam a lista de expressões a tolerar.
 
 ## 9. Módulos, telas e donos dos arquivos
 
@@ -586,12 +618,13 @@ Cliente do Bitrix24 (conferido contra o portal real)
 
 - `crm/dominio.js` junta quatro arquivos: `base`, `servicos`, `casos` e `operacoes`. O formato de cada objeto mapeado (caso, diligência, publicação, chamado, fatura, despesa) está documentado no topo de `crm/dominio/casos.js`; o de cada serviço, no topo de `servicos.js` e de `operacoes.js`. Leia os cabeçalhos e as funções que for chamar — não é preciso ler os arquivos inteiros.
 - Antes de `D.transicao`, confira o acesso ao módulo com `D.casoPorId(ctx, id, { modulo })` (transicao só confere a tabela de transições e o dono). `D.transicao` devolve `{ etapa, avisos? }`: mostre `avisos` a quem fez a ação. Use `D.acoesPossiveis(ctx, casoMapeado)` para decidir os botões (também existem `D.TRANSICOES` e `D.COM_ORCAMENTO`). Em `D.contexto`, passe juntos os registros e os casos a que eles se referem.
-- `D.prazos.listar(ctx, filtros)`: só as chaves `advogadoId`, `status` (um nome ou lista), `de`, `ate`, `casoId` — chave desconhecida é erro 500; nunca repasse `ctx.q` inteiro. Cada prazo sai com `situacao` e `diasUteis`. São síncronas: `prazos.listar`, `prazos.obter`, `tempo.registrar`, `tempo.indice`, `param`, `definirParam`; as demais são assíncronas.
+- `D.prazos.listar(ctx, filtros)`: só as chaves `advogadoId`, `status` (um nome ou lista), `de`, `ate`, `casoId` — chave desconhecida é erro 500; nunca repasse `ctx.q` inteiro. Cada prazo sai com `situacao` e `diasUteis`.
+- Síncronas (devolvem o valor, sem promessa; servem dentro de `ctx.db.tx`): em `servicos`, `prazos.listar`, `prazos.obter`, `prazos.nivelDe`, `tempo.registrar`, `tempo.indice`, `param`, `paramDefinido`, `definirParam`; em `operacoes`, as que só mexem no banco — `consultas.*`, `followups.*`, `ia.*` e `avisos.*` — e as contas `faturas.situacao` e `faturas.encargos`; e tudo de `base` e os mapeadores de `casos` (`D.caso`, `D.checklist`, `D.diligencia`…, `D.acoesPossiveis`). Atenção: `revisao.validar`, `revisao.pedirAjuste` e `chamados.resolver` estão escritas sem `async`, mas devolvem promessa (chamam funções assíncronas): use `await`. As demais são assíncronas.
 - `D.casos(ctx, { funil, filtro, modulo, max })`: filtro com LOGIC, grupo aninhado ou chave fora do padrão é erro de programação (500). `D.casoPorId(ctx, id, { modulo, funil })` devolve 404 para o que não é do usuário.
 - `D.arquivos.enviar` já registra "Documento anexado" no histórico e audita. `D.arquivos.*` não conferem permissão: recebem o negócio já conferido por quem chama.
 - `D.historico.doCaso` devolve, além dos seis campos, `prazoId` e `paraParceira`. `D.tempo.indice` exige `desempenho: ver` (advogado recebe 403) e traz também `real`, `reagendadosPct` e `minIndireto`.
 - Evento gravado junto com uma data do negócio: use o tipo do marco, para o histórico mostrar o fato uma vez só — MSG1EM, ANUEM, CONTENVEM, CONTASSEM = `cliente`; ENVEM, ORCEM = `parceira`; DISTEM = `coordenador` (Indicações) ou `documento` (Trabalhista); ACEITEEM = `documento`; PROTEM, FASEEM = `processo`; CAPTEM = `sistema`.
 - Caso sem empresa parceira (cadastro manual): `anuencia-nao` e `reprovar` não geram mensagem; `devolver-pasta` e `precificar` devolvem um aviso, porque dessas etapas só a parceira tira o caso, pelo Portal.
-- Dados de exemplo: o elenco e os casos-vitrine estão no bloco de comentário do topo de `crm/demo.js` (leia só esse bloco: o arquivo tem 166 KB) e `Demo.VITRINE` traz os ids. São 390 negócios nos 7 funis (toda etapa com 2 ou mais), 129 clientes, 6 parceiras, 119 prazos, 19 follow-ups, 103 faturas, 104 despesas, acervo com 24 jurisprudências e 21 modelos. A tabela `providencias` nasce vazia. As extensões (`crm/demo/<m>.js`) juntas não podem levar a criação a mais de meio segundo.
+- Dados de exemplo: o elenco e os casos-vitrine estão no bloco de comentário do topo de `crm/demo.js` (leia só esse bloco: o arquivo passa de 160 KB) e `Demo.VITRINE` traz os ids. O núcleo (`crm/demo.js`) cria cerca de 390 negócios nos 7 funis (toda etapa com 2 ou mais), uns 130 clientes, 6 parceiras, uns 120 prazos, uns 20 follow-ups, uns 100 negócios em Faturas e outros 100 em Despesas, e o acervo com 24 jurisprudências e 21 modelos; as extensões de `crm/demo` somam o que é de cada módulo (publicações, prazos, conversas das IAs, faturas…) — uns 410 negócios no total. Esses números mudam sempre que um módulo acrescenta exemplo: para os de hoje, conte com node — `Demo.criar({ extensoes: [] })` dá só o núcleo, `Demo.criar()` o total (`m.f.negocios.size`, `m.db.get('SELECT COUNT(*) AS n FROM prazos').n`…). No núcleo a tabela `providencias` nasce vazia; a extensão `crm/demo/anuencias.js` grava uma providência feita (o pedido de novo aceite à parceira com os termos de conformidade vencidos), para a agenda de `#anuencias` mostrar os dois estados. As extensões (`crm/demo/<m>.js`) juntas não podem levar a criação a mais de meio segundo.
 - Módulo pronto e revisado, para servir de referência de estilo e de estrutura: `crm/modulos/ia.js`, `crm/public/telas/ia.js`, `crm/testes/ia.test.js`, `crm/testes/ia.navegador.js` e `crm/demo/ia.js`.
 
