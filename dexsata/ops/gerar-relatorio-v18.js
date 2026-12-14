@@ -148,8 +148,27 @@ const REVISAO = [
 const CONFERENCIA = [
   'Na conferência final, a suíte inteira e os 15 roteiros rodaram também com o relógio adiantado para quatro momentos, no horário de Brasília: segunda-feira 21/12 às 10:00, sexta-feira 18/12 às 18:00, sábado 19/12 às 11:00 e sexta-feira 18/12 às 23:50. Tudo passou, sem falha. Rodadas extras na noite de 31/12, em 04/01/2027 e em sete dias de junho de 2027 acharam roteiros presos à data de hoje e uma tabela da DRE que rolava para o lado em tela estreita. Os seis pontos foram corrigidos.',
 ];
-const FECHAMENTO = [];
-const PENDENCIAS_TECNICAS = [];
+const FECHAMENTO = [
+  '**Registro sem repetição:** quando o prazo de uma leitura passa, as telas de pastas e de prazo escrevem uma linha só no registro, como manda o contrato.',
+  '**Índices no banco** para os follow-ups de cada caso, que o funil e a pasta trabalhista leem a cada abertura, e para a auditoria por alvo, lida no histórico de cada caso e na conferência de mensagem repetida.',
+  '**IA para a advogada:** a fila de conversas inclui os casos de que ela é a responsável, mesmo antes de existir prazo, sem abrir caso de outra advogada.',
+  '**Chamados de caso trabalhista** passam a mostrar número, cliente e advogado, sem uma chamada ao Bitrix24 por chamado.',
+  '**Anuências:** a mesma mensagem sobre o mesmo item, mandada de novo em menos de 10 minutos (clique duplo ou duas abas abertas), é recusada; texto diferente sai na hora.',
+  '**Limpeza de texto igual em todas as telas:** anuências, DRE, funil e publicações passaram a usar a regra comum, que tira as marcas invisíveis capazes de inverter a ordem do texto.',
+  '**Meus prazos** avisa quando a lista de casos foi cortada no teto de 300 por funil.',
+  '**Contrato** com a regra do funil por perfil em todos os lugares em que ela vale.',
+  '**Relógio falso nos roteiros:** qualquer roteiro pode rodar em outra data (variável DX_RELOGIO), com o servidor, o exemplo e o navegador andando juntos. Com ele, os 15 roteiros passaram sem falha em 01/12/2026, 04/01/2027, 01/06/2027 e 30/06/2027.',
+  '**Modo de exemplo firme em qualquer dia:** a vitrine dos acordos (página 20) e a parceira nova da visão executiva (página 21) aparecem em todos os dias, conferido de 01/12/2026 a 31/12/2027. O exemplo de hoje não mudou.',
+  '**Notas do gráfico da DRE** passam a uma forma curta (sem a casa decimal, ou sem o "R$" abaixo de mil) só quando encostariam na vizinha, em tela estreita.',
+  '**Conferência independente:** um terceiro agente tirou cada correção numa cópia do código e viu o teste cair. Achou e corrigiu 3 pontos: a mesma trava faltava em "Avisar parceira agora", na tela da IA, que mandaria a mesma mensagem duas vezes à parceira; e dois testes de clique duplo passavam mesmo sem a trava (agora simulam a demora da rede e falham sem ela).',
+  'Um item foi refutado com prova: as rotas de prazo que conferem só o funil gravado no prazo não podem ser usadas pelo comercial, o único perfil que não alcança os dois funis. Um teste fixa isso, para o caso de o mapa de permissões mudar.',
+];
+const PENDENCIAS_TECNICAS = [
+  '**Diferenças conhecidas do exemplo (página 21):** a Bom Crédito aparece com 4 indicações, e o PDF mostra 6; o primeiro alerta do dia muda conforme a data, e o PDF abre com "Nova Revisão · queda de 55%". Ficaram assim para não mexer no exemplo além do necessário.',
+  '**Notas do gráfico da DRE:** um resultado a partir de R$ 99.500 (por exemplo "+128 mil") não tem forma curta; dois meses vizinhos assim encostariam em tela estreita. Não acontece no exemplo, cujo maior resultado é "+57 mil". Abaixo de mil, a forma curta perde o "R$" ("−566"), e o cartão diz "em R$".',
+  '**Clique na mesma hora em duas telas:** a trava de mensagem repetida vale por tela. Um clique em Anuências e outro na tela da IA sobre o mesmo pedido, no mesmo instante, ainda podem sair os dois; a janela é o tempo do comentário no Bitrix24. Fechá-la pede uma trava comum a todos os módulos.',
+  '**Fila de conversas da advogada:** cada abertura lê no Bitrix24 os casos das conversas que ainda não estão com ela, num filtro só por funil; com muitas conversas, convém ler em lotes. Hoje não pesa: no modo real a fila fica vazia até o WhatsApp ser conectado.',
+];
 
 const NOVAS_DECISOES = [
   ['Administrador do Bitrix24 sem perfil', 'Hoje entra como diretoria. Deve ser assim sempre, ou só até existir uma pessoa com perfil de diretoria?'],
@@ -163,6 +182,7 @@ const NOVAS_DECISOES = [
   ['Advogado com prazo transferido', 'O advogado que recebeu só um prazo transferido não abre a pasta do cliente. Deve abrir?'],
   ['Agenda de anuências', '"Hoje" reúne as vencidas, as de hoje e as dos próximos 2 dias úteis. Vencimentos: documentos com a parceira no dia seguinte; fatura e parcela no dia seguinte ao vencimento; chamado no dia em que chegou. Confirmar os prazos e o horizonte.'],
   ['Remuneração nos acordos', 'A tela segue o PDF ("do lucro dos honorários") e diz que a base hoje são os honorários das parcelas recebidas no mês. Definir se o lucro desconta impostos e custos, e conferir o modelo do comercial com as regras da OAB.'],
+  ['Mensagem repetida nas anuências', 'A mesma mensagem sobre o mesmo item é recusada por 10 minutos; depois disso sai de novo, como novo lembrete. Confirmar o intervalo.'],
   ['Selo de Publicações', 'O selo do menu conta as publicações pendentes e as pastas aguardando distribuição (14 no exemplo); a página 14 mostra 6, só a caixa de publicações. Qual das duas contagens?'],
 ];
 const ANTIGAS = itens.filter((i) => i.decisao === 'decisao' && i.id !== 'dec-comercial-prazo-indicacoes' && i.id !== 'dec-remuneracao');
