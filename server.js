@@ -142,6 +142,8 @@ const routes = {
   },
   'POST /api/importar': async (_, body) => svc.importar({ dias: body.dias, dryRun: !!body.dryRun }),
   'POST /api/vincular': async (_, b) => svc.vincular({ ids: b.ids, companyId: b.companyId, contactId: b.contactId, vendaId: b.vendaId, lembrar: b.lembrar !== false }),
+  'POST /api/lote/vencimentos': async (_, b) => svc.operarLote('vencimentos', { ids: b.ids, primeiro: b.primeiro, dias: b.dias, modo: b.modo === 'dias' ? 'dias' : 'mensal' }),
+  'POST /api/lote/refazer': async (_, b) => svc.operarLote('refazer', { ids: b.ids, venc: b.venc || undefined, forma: b.forma || undefined }),
   'POST /api/organizar': async () => svc.organizarParcelas(),
   // Negócios (cards) de outros funis, para ligar a cobrança à venda que a originou.
   'GET /api/negocios': async (u) => {
@@ -166,6 +168,7 @@ const dealRoutes = {
   receber: async (c, body) => svc.receberDinheiro(c, body),
   estornar: async (c, body) => svc.estornar(c, body),
   baixar: async (c, body) => svc.baixaManual(c, body),
+  refazer: async (c, body) => svc.refazerCobranca(c, { venc: body.venc, forma: body.forma }),
   desbaixar: async c => svc.desfazerBaixa(c),
   editar: async (c, body) => svc.editar(c, body),
   categoria: async (c, body) => { await svc.classify(c, String(body.categoria || ''), String(body.plano || '')); return { ok: true }; },
@@ -212,7 +215,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'DELETE' && routes[key]) return send(res, 200, await routes[key](u, {}));
     if (routes[key]) return send(res, 200, await routes[key](u, ['POST', 'PUT'].includes(req.method) ? await readBody(req) : {}));
-    const m = u.pathname.match(/^\/api\/deals\/(\d+)\/(charge|remind|cancel|doc|categoria|gerar|editar|detalhe|receber|estornar|baixar|desbaixar)$/);
+    const m = u.pathname.match(/^\/api\/deals\/(\d+)\/(charge|remind|cancel|doc|categoria|gerar|editar|detalhe|receber|estornar|baixar|desbaixar|refazer)$/);
     if (m && req.method === 'POST') {
       const c = await svc.byId(m[1]);
       if (!c) return send(res, 404, { error: 'Deal não encontrada no funil 90' });

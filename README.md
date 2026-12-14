@@ -38,6 +38,10 @@ Em aberto → Próximo do vencimento → Atrasado → Pago / Cancelado.
 - **Parceiro/fornecedor/colaborador**: vincule o usuário do Bitrix a um cadastro de *Parceiros e fornecedores*. Ele só abre o **portal**: o que tem a receber (previsto, a receber, atrasado, pago) e o detalhamento do pagamento consolidado — sem regras, margens, clientes nem valores de venda. Sem vínculo: acesso negado.
 - A pessoa também precisa estar liberada na política de acesso do servidor no Vibecode (usuários nomeados).
 
+## Alterar vencimentos e refazer cobranças
+- No menu **⋮** de um grupo de parcelas: **Alterar vencimentos do grupo** (nova data da 1ª parcela em aberto, as demais de mês em mês; ou deslocar N dias) com prévia, e **Refazer cobranças do grupo**. Em cada cobrança: **Refazer cobrança** (cancela a atual no Asaas se ainda ativa, limpa o card e emite uma nova; vencida passa a vencer hoje, ou a data escolhida). Cobrança cancelada mostra o botão **Refazer**.
+- Cobrança já paga nunca é refeita. A cobrança apagada no Asaas não é reaproveitada ao reemitir. A coluna de ações fica fixa à direita da tabela.
+
 ## Contas a pagar: grupos e vínculo
 - Recorrências e despesas parceladas (“Aluguel — 1/12”) aparecem em **uma linha** com “X de N pagas”, barra de status, cores por situação e botão *Ver parcelas*; clicar numa parcela edita. O checkbox do grupo seleciona as parcelas em aberto para **consolidar**.
 - **Vincular a cadastro / venda**: liga a conta (ou o grupo inteiro) a um parceiro/fornecedor/colaborador cadastrado e, opcionalmente, ao negócio de venda (`CP_VENDA`, só referência). Conta de consolidado não muda de beneficiário.

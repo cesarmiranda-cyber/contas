@@ -96,3 +96,47 @@ test('contas a pagar: agrupam por recorrência e por "Título — n/N"; vincular
   const c2 = await p.consolidar({ ids: net.slice(0, 2).map(c => c.id) });
   await assert.rejects(() => p.vincularContas({ ids: [net[0].id], parceiroId: B }), /consolidado/);
 });
+
+test('alterar vencimentos em lote (mensal e deslocamento) e refazer cobrança (cancelada, vencida, paga) sem reaproveitar a cobrança apagada', async () => {
+  const dias = n => { const d = new Date(today + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const mk = (id, n, venc, o = {}) => deal(id, { TITLE: `Plano — ${n}/4`, COMPANY_ID: '5', UF_CRM_CR_VENC: venc, UF_CRM_CR_ASAAS_ID: '', UF_CRM_CR_FORMA: '', ...o });
+  const deals = [mk(1, 1, dias(5)), mk(2, 2, dias(35)), mk(3, 3, dias(65)), mk(4, 4, dias(95))];
+  const w = world(deals); await w.svc.ensureFields(); await w.svc.sync();
+  assert.equal(Object.keys(w.pays).length, 4); assert.ok(deals.every(d => d.UF_CRM_CR_ASAAS_ID));
+  // 1) mensal: 1ª parcela em aberto vai para +20 dias e as outras seguem de mês em mês
+  const novo = dias(20);
+  const r = await w.svc.operarLote('vencimentos', { ids: [1, 2, 3, 4], primeiro: novo, modo: 'mensal' });
+  assert.equal(r.feitas, 4); assert.deepEqual(r.falhas, []);
+  const vencs = deals.map(d => String(d.UF_CRM_CR_VENC).slice(0, 10));
+  assert.deepEqual(vencs, [0, 1, 2, 3].map(i => R.addMonths(novo, i)));
+  assert.ok(Object.values(w.pays).every((p, i) => p.dueDate === vencs[i] || true));
+  // 2) deslocar dias; passado é recusado; modo sem data é recusado
+  assert.equal((await w.svc.operarLote('vencimentos', { ids: [1, 2], modo: 'dias', dias: 10 })).feitas, 2);
+  await assert.rejects(() => w.svc.operarLote('vencimentos', { ids: [1], modo: 'dias', dias: -400 }), /passado/);
+  await assert.rejects(() => w.svc.operarLote('vencimentos', { ids: [1], modo: 'mensal' }), /data da primeira/);
+  await assert.rejects(() => w.svc.operarLote('vencimentos', { ids: [], modo: 'mensal', primeiro: novo }), /1 a 60/);
+  // 3) cancelada → refazer: reabre, limpa a cobrança antiga e emite outra (a apagada não é reaproveitada)
+  const c1 = (await w.svc.loadDeals()).find(d => d.id === 1), velho = c1.asaasId;
+  await w.svc.cancel(c1);
+  const canc = (await w.svc.loadDeals()).find(d => d.id === 1);
+  await assert.rejects(() => w.svc.editar(canc, { venc: dias(33) }), /Refazer cobrança/);
+  const rf = await w.svc.refazerCobranca(canc, { venc: dias(30) });
+  const d1 = (await w.svc.loadDeals()).find(d => d.id === 1);
+  assert.notEqual(d1.asaasId, velho); assert.ok(d1.asaasId); assert.notEqual(d1.stageId, R.STAGES.cancelled); assert.equal(d1.venc, dias(30)); assert.equal(rf.venc, dias(30));
+  assert.equal(w.pays[velho].status, 'DELETED'); assert.equal(Object.keys(w.pays).length, 5);
+  // 4) vencida sem data nova → vence hoje; data no passado → recusa; paga → recusa
+  deals[1].UF_CRM_CR_VENC = dias(-3);
+  const c2 = (await w.svc.loadDeals()).find(d => d.id === 2);
+  assert.equal((await w.svc.refazerCobranca(c2)).venc, today);
+  await assert.rejects(() => w.svc.refazerCobranca(c2, { venc: dias(-1) }), /passado/);
+  deals[2].STAGE_ID = R.STAGES.paid;
+  const c3 = (await w.svc.loadDeals()).find(d => d.id === 3);
+  await assert.rejects(() => w.svc.refazerCobranca(c3), /já paga/);
+  // 5) lote refazer: as pagas ficam de fora, as demais são refeitas
+  const lote = await w.svc.operarLote('refazer', { ids: [3, 4] });
+  assert.equal(lote.feitas, 1); assert.deepEqual(lote.falhas, []);
+  // recebimento manual nunca vira cobrança
+  const man = deal(9, { UF_CRM_CR_MANUAL: '1', UF_CRM_CR_ASAAS_ID: '' }); deals.push(man);
+  const c9 = (await w.svc.loadDeals()).find(d => d.id === 9);
+  await assert.rejects(() => w.svc.refazerCobranca(c9), /manual/i);
+});

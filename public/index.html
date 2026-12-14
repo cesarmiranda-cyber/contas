@@ -199,6 +199,11 @@ tr.st-late .due b{color:var(--red)}tr.st-paid .due small{color:var(--green)}
 body.portal .shell{display:block}body.portal .side,body.portal #bMenu,body.portal .tools,body.portal #banner,body.portal .top{display:none!important}body.portal .top .ttl h1{font-size:18px}
 tr.st-prev>td{background:var(--surface2)}tr.st-prev>td:first-child{box-shadow:inset 4px 0 0 var(--mut)}
 #apRows tr.gc .chip3,#apRows tr.gc .vchip{display:none}   /* parcelas dentro do grupo: sem repetir etiquetas do cabeçalho */
+/* ações sempre visíveis: a última coluna fica fixa à direita mesmo quando a tabela é mais larga que o painel */
+.tw th:last-child,.tw td:last-child{position:sticky;right:0;z-index:2}.tw th:last-child{background:var(--surface2)}.tw :where(td:last-child){background:var(--surface)}
+.tw td:last-child{box-shadow:-10px 0 10px -10px rgba(0,0,0,.35)}.tw td:last-child:has(details[open]){z-index:40}.tw td:last-child .acts{flex-wrap:nowrap}
+tr.st-late>td{background:color-mix(in srgb,var(--red) 6%,var(--surface))}tr.st-paid>td{background:color-mix(in srgb,var(--green) 6%,var(--surface))}tr.st-soon>td{background:color-mix(in srgb,var(--amber) 7%,var(--surface))}tr.st-open>td{background:color-mix(in srgb,var(--blue) 4%,var(--surface))}
+@media(max-width:1500px){.hide-l{display:none}}
 /* ===== layout com menu lateral ===== */
 .shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px;padding:16px 12px;background:var(--surface);border-right:1px solid var(--line);overflow-y:auto}
@@ -291,7 +296,7 @@ body.scoped .shell{display:block}body.scoped .side{display:none}
     <div class="sum" id="sum"></div>
     <div class="tleg"><span><i style="background:var(--red)"></i>Atrasado</span><span><i style="background:var(--amber)"></i>Vence em breve</span><span><i style="background:var(--blue)"></i>Em aberto</span><span><i style="background:var(--green)"></i>Pago</span></div>
     <div class="tw"><table>
-      <thead><tr><th class="s" data-k="cliente">Cliente<span class="ar">↕</span></th><th class="hide-m">Parcela</th><th class="hide-m">Forma</th><th class="num s" data-k="valor">Valor<span class="ar">↕</span></th><th class="s" data-k="venc">Vencimento<span class="ar">↕</span></th><th class="s" data-k="etapa">Situação<span class="ar">↕</span></th><th></th></tr></thead>
+      <thead><tr><th class="s" data-k="cliente">Cliente<span class="ar">↕</span></th><th class="hide-m">Parcela</th><th class="hide-m hide-l">Forma</th><th class="num s" data-k="valor">Valor<span class="ar">↕</span></th><th class="s" data-k="venc">Vencimento<span class="ar">↕</span></th><th class="s" data-k="etapa">Situação<span class="ar">↕</span></th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
     <div class="empty" id="empty" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8"/></svg><b>Nada por aqui</b>Nenhum título neste filtro. Crie deals no funil <b style="display:inline">Contas</b> ou use “Gerar parcelas”.</div>
@@ -652,6 +657,17 @@ body.scoped .shell{display:block}body.scoped .side{display:none}
   <div class="foot"><button type="button" class="btn" id="vpCancel">Cancelar</button><button class="btn pri" id="vpOk">Vincular</button></div>
 </form></dialog>
 
+<dialog id="dLote" style="max-width:640px"><form method="dialog" id="fLote">
+  <h2 id="ltTit"></h2><p class="dlg-sub" id="ltSub"></p>
+  <div id="ltVBox"><div class="seg" id="ltModo" style="display:flex"><button type="button" data-m="mensal" class="on">Nova data da 1ª parcela em aberto</button><button type="button" data-m="dias">Deslocar N dias</button></div>
+    <div id="ltMensal"><label>A 1ª parcela em aberto passa a vencer em</label><input id="ltPrim" type="date"><p class="pnote">As demais parcelas em aberto seguem de mês em mês a partir dessa data.</p></div>
+    <div id="ltDiasW" style="display:none"><label>Deslocar quantos dias? <span class="mini">(negativo = antecipar)</span></label><input id="ltN" type="number" step="1" placeholder="Ex.: 10"></div></div>
+  <div id="ltRBox"><label>Novo vencimento (opcional)</label><input id="ltRV" type="date"><p class="pnote">Em branco: as parcelas a vencer mantêm a data e as vencidas passam a vencer hoje. A cobrança atual é cancelada no Asaas e uma nova é emitida (o cliente recebe o novo link/boleto).</p></div>
+  <div class="tw" style="max-height:230px;overflow:auto;margin-top:10px"><table class="dtbl" style="min-width:420px"><thead><tr><th>Parcela</th><th>Atual</th><th>Novo</th><th>Valor</th></tr></thead><tbody id="ltRows"></tbody></table></div>
+  <div class="res" id="ltRes"></div>
+  <div class="foot"><button type="button" class="btn" id="ltCancel">Fechar</button><button class="btn pri" id="ltOk">Aplicar</button></div>
+</form></dialog>
+
 <dialog id="dBaixa"><form method="dialog" id="fBaixa">
   <h2>Registrar recebimento</h2><p class="dlg-sub" id="bxSub"></p>
   <div class="r2"><div><label>Data do recebimento</label><input id="bxData" type="date"></div><div><label>Forma</label><select id="bxForma"><option>Pix</option><option>TED</option><option>Boleto</option><option>Dinheiro</option><option>Outro</option></select></div></div>
@@ -781,6 +797,7 @@ const rowHtml=(d,child=false)=>{
       !fin&&d.stageId!=='C90:GERAR'&&d.stageId!=='C90:CONTRATADO'&&!d.asaasId&&!d.manual&&S.asaas.enabled?`<button data-a="charge" data-id="${d.id}">${ic(I.send,16)}Emitir cobrança</button>`:'',
       d.repasses?`<button data-a="repasses" data-id="${d.id}">${ic(I.send,16)}Ver repasses (contas a pagar)</button>`:'',
       d.asaasId?`<button data-a="detalhe" data-id="${d.id}">${ic(I.link,16)}Ver cobrança (boleto, Pix, split)</button>`:'',
+      S.asaas.enabled&&!d.manual&&!isC(d)&&d.stageId!=='C90:WON'?`<button data-a="refazer" data-id="${d.id}">${ic(I.send,16)}Refazer cobrança (cancela e emite de novo)</button>`:'',
       d.manual&&d.stageId==='C90:WON'?`<button data-a="desbaixar" data-id="${d.id}">${ic(I.x,16)}Desfazer recebimento</button>`:'',
       `<button data-a="editar" data-id="${d.id}">${ic(I.doc,16)}Editar lançamento</button>`,
       !isC(d)?`<button data-a="vincular" data-id="${d.id}">${ic(I.link,16)}Vincular a cliente / venda</button>`:'',
@@ -792,13 +809,13 @@ const rowHtml=(d,child=false)=>{
     return `<tr class="${child?'gc':''} ${stCls(d)} ${d.id===CUR_DEAL?'cur':''}" ${child?`data-edit="${d.id}"`:''}>
       <td class="c-cli"><div class="cli">${child?'<div class="gdot"></div>':`<div class="av ${AVC[d.id%5]}">${esc(initials(nome))}</div>`}<div><b>${child?'Parcela '+(d.parcelaN&&d.parcelaTotal?d.parcelaN+' de '+d.parcelaTotal:esc(d.parcela||d.titulo)):esc(nome)}</b><small>${child?'#'+d.id:'#'+d.id+' · '+esc(d.titulo)}</small>${sem}${vend}${d.manual?'<span class="chip3 est">Recebimento manual</span>':''}${d.recor?'<span class="chip3" title="Gerado por uma recorrência">↻ Recorrente</span>':''}${d.split?`<span class="chip3" title="${esc(d.split)}">Comissão: ${esc(d.split.length>46?d.split.slice(0,45)+'…':d.split)}</span>`:''}${d.categoria&&!child?`<span class="cat">${esc(d.categoria)}${d.plano?' · '+esc(d.plano):''}</span>`:''}${warns?`<div class="warns">${warns}</div>`:''}</div></div></td>
       <td class="hide-m">${child?'':d.parcela?`<span class="tag">${esc(d.parcela)}</span>`:isC(d)&&d.tipo?`<span class="tag">${{UNICA:'À vista',PARCELADO:(d.qtd||'?')+'x',RECORRENTE:d.qtd?d.qtd+' meses':'mensal'}[d.tipo]||''}</span>`:'<span class="mut">—</span>'}</td>
-      <td class="hide-m">${FORMA[d.forma]||'<span class="mut">—</span>'}</td>
+      <td class="hide-m hide-l">${FORMA[d.forma]||'<span class="mut">—</span>'}</td>
       <td class="num val">${brl(d.valor)}</td>
       <td class="due"><b>${dv}</b>${ds}</td>
       <td><span class="pill ${sc}">${sl}</span>${d.avisos.length?`<div class="mut" style="font-size:11.5px;margin-top:4px">avisos: ${d.avisos.map(o=>o===0?'D0':o<0?'D'+o:'D+'+o).join(' · ')}</div>`:''}</td>
       <td><div class="acts">
         ${d.link?`<a class="btn sm" href="${esc(safeUrl(d.link))}" target="_blank" rel="noopener">${ic(I.link,14)}Fatura</a>${child?'':`<button class="btn sm" data-a="copy" data-v="${esc(d.link)}" title="Copiar link de pagamento">${ic(I.doc,14)}Copiar</button>`}`:''}
-        ${child?'':''}${d.manual&&!fin?`<button class="btn sm" data-a="baixar" data-id="${d.id}">${ic(I.check,14)}Receber</button>`:''}
+        ${S.asaas.enabled&&!d.manual&&d.stageId==='C90:LOSE'&&!isC(d)?`<button class="btn sm" data-a="refazer" data-id="${d.id}" title="Reabre e emite a cobrança de novo">${ic(I.send,14)}Refazer</button>`:''}${d.manual&&!fin?`<button class="btn sm" data-a="baixar" data-id="${d.id}">${ic(I.check,14)}Receber</button>`:''}
         ${child?'':`<button class="btn sm" data-a="editar" data-id="${d.id}">${ic(I.doc,14)}Editar</button>`}
         ${d.stageId==='C90:GERAR'?`<button class="btn sm" data-a="gerar" data-id="${d.id}">${ic(I.send,14)}Gerar</button>`:''}
         ${!child&&!fin&&!d.manual&&d.stageId!=='C90:GERAR'&&d.stageId!=='C90:CONTRATADO'?`<button class="btn sm" data-a="remind" data-id="${d.id}">${ic(I.bell,14)}Cobrar</button>`:''}
@@ -861,6 +878,8 @@ $('#bCsv').onclick=()=>{const q=csvq;
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`lancamentos-${S.hoje}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast(`${CURLIST.length} lançamento(s) exportados`)};
 $('#rows').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b)return;const {a,id}=b.dataset;
   if(a==='toggle-grupo'){const k=b.dataset.k;openGrp.has(k)?openGrp.delete(k):openGrp.add(k);render();return}
+  if(a==='refazer'){b.closest('details')&&(b.closest('details').open=false);const d=S.deals.find(x=>x.id==id);if(d)openLote('refazer',[d]);return}
+  if(a==='lote-venc'||a==='lote-refazer'){b.closest('details')&&(b.closest('details').open=false);const its=S.deals.filter(x=>gKey(x)===b.dataset.k&&!isC(x)&&x.stageId!=='C90:WON');openLote(a==='lote-venc'?'vencimentos':'refazer',its);return}
   if(a==='vincular'){b.closest('details')&&(b.closest('details').open=false);const d=S.deals.find(x=>x.id==id);if(d)openVinc([d.id],d.cliente,1);return}
   if(a==='vincular-grupo'){b.closest('details')&&(b.closest('details').open=false);const k=b.dataset.k,its=S.deals.filter(x=>gKey(x)===k),mst=k[0]==='o'?S.deals.find(x=>x.id==k.slice(1)):null;openVinc([...its.map(x=>x.id),...(mst?[mst.id]:[])],(mst||its[0]||{}).cliente,its.length);return}
   if(a==='copy'){copyText(b.dataset.v);return}
@@ -984,18 +1003,18 @@ function buildRows(list){if(!grpOn||groupMes)return list.map(d=>({t:'d',d}));
   return rows}
 const baseTitle=t=>String(t||'').replace(/^\s*Parcela\s+\d+\s+de\s+\d+\s*[.:\-–—]\s*/i,'').replace(/\s*[—-]\s*(\d+\/\d+|mensal \d{4}-\d{2})\s*$/,'');
 function groupHtml(r,rowHtml){const it=r.items,master=r.k[0]==='o'?S.deals.find(x=>x.id==r.k.slice(1)):null,first=master||it[0],open=openGrp.has(r.k);
-  const vivos=it.filter(d=>d.stageId!=='C90:LOSE'),pagas=vivos.filter(d=>d.stageId==='C90:WON'),atras=vivos.filter(d=>d.stageId==='C90:PREPARATION'),abertas=vivos.length-pagas.length-atras.length;
+  const vivos0=it.filter(d=>d.stageId!=='C90:LOSE'),todasCanc=!vivos0.length,vivos=todasCanc?it:vivos0,pagas=todasCanc?[]:vivos.filter(d=>d.stageId==='C90:WON'),atras=vivos.filter(d=>d.stageId==='C90:PREPARATION'),abertas=vivos.length-pagas.length-atras.length;
   const tot=vivos.reduce((a,d)=>a+d.valor,0),prox=vivos.filter(d=>d.stageId!=='C90:WON').map(d=>d.venc).filter(Boolean).sort()[0];
   const kind={i:'Parcelamento',s:'Assinatura',r:'Recorrência',m:'Parcelado',o:master?({PARCELADO:'Parcelamento',RECORRENTE:'Recorrente mensal',UNICA:'Contrato'}[master.tipo]||'Contrato'):'Contrato'}[r.k[0]]||'Grupo';
   const exp=Math.max(0,...it.map(d=>d.parcelaTotal||+String(d.parcela||'').split('/')[1]||0));
-  const nome=first.cliente||'Sem cliente',w=n=>vivos.length?n/vivos.length*100:0;
-  const sit=atras.length?`<span class="pill c-red">${atras.length} atrasada${atras.length>1?'s':''}</span>`:pagas.length===vivos.length&&vivos.length?'<span class="pill c-green">Quitado</span>':`<span class="pill c-blue">${abertas} em aberto</span>`;
+  const nome=first.cliente||'Sem cliente',w=n=>vivos.length&&!todasCanc?n/vivos.length*100:0;
+  const sit=todasCanc?'<span class="pill c-gray">Cancelado</span>':atras.length?`<span class="pill c-red">${atras.length} atrasada${atras.length>1?'s':''}</span>`:pagas.length===vivos.length&&vivos.length?'<span class="pill c-green">Quitado</span>':`<span class="pill c-blue">${abertas} em aberto</span>`;
   const sem=!first.cliente?`<button type="button" class="vchip" data-a="vincular-grupo" data-k="${esc(r.k)}">⚠ Sem cliente · vincular</button>`:'';
-  const gcls=atras.length?'st-late':pagas.length===vivos.length&&vivos.length?'st-paid':vivos.some(d=>d.stageId==='C90:PREPAYMENT_INVOIC')?'st-soon':'st-open';
-  const head=`<tr class="gh ${gcls} ${open?'open':''}" data-g="${esc(r.k)}"><td class="c-cli"><div class="cli"><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><div class="av ${AVC[first.id%5]}">${esc(initials(nome))}</div><div><b>${esc(nome)}</b><small>${esc(baseTitle(master?master.titulo:first.titulo))}</small><span class="chip3">${kind} · ${exp&&exp>vivos.length?`${vivos.length} de ${exp} parcelas`:vivos.length+' parcelas'}</span>${sem}${first.venda?`<a class="chip3" href="https://${BX_HOST}/crm/deal/details/${first.venda}/" target="_blank" rel="noopener">Venda #${esc(first.venda)}</a>`:''}</div></div></td>
-    <td class="hide-m"><b>${pagas.length}</b> de ${vivos.length} pagas<div class="gbar"><i style="width:${w(pagas.length)}%;background:var(--green)"></i><i style="width:${w(abertas)}%;background:var(--blue)"></i><i style="width:${w(atras.length)}%;background:var(--red)"></i></div></td>
-    <td class="hide-m"><span class="mut">—</span></td><td class="num val">${brl(tot)}</td><td class="due">${prox?`<b>${dbr(prox)}</b><small class="mut">próxima</small>`:'<span class="mut">—</span>'}</td><td>${sit}</td>
-    <td><div class="acts"><button class="btn sm" data-a="toggle-grupo" data-k="${esc(r.k)}">${open?'Recolher':'Ver parcelas'}</button><details class="menu"><summary aria-label="Mais ações">${ic(I.more,18)}</summary><div class="pop"><button data-a="vincular-grupo" data-k="${esc(r.k)}">${ic(I.link,16)}Vincular a cliente / venda</button></div></details></div></td></tr>`;
+  const gcls=todasCanc?'st-canc':atras.length?'st-late':pagas.length===vivos.length&&vivos.length?'st-paid':vivos.some(d=>d.stageId==='C90:PREPAYMENT_INVOIC')?'st-soon':'st-open';
+  const head=`<tr class="gh ${gcls} ${open?'open':''}" data-g="${esc(r.k)}"><td class="c-cli"><div class="cli"><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><div class="av ${AVC[first.id%5]}">${esc(initials(nome))}</div><div><b>${esc(nome)}</b><small>${esc(baseTitle(master?master.titulo:first.titulo))}</small><span class="chip3">${kind} · ${exp&&exp>vivos.length?`${vivos.length} de ${exp} parcelas`:vivos.length+' parcelas'}${todasCanc?' · canceladas':''}</span>${sem}${first.venda?`<a class="chip3" href="https://${BX_HOST}/crm/deal/details/${first.venda}/" target="_blank" rel="noopener">Venda #${esc(first.venda)}</a>`:''}</div></div></td>
+    <td class="hide-m">${todasCanc?`<b>${it.length}</b> parcelas canceladas`:`<b>${pagas.length}</b> de ${vivos.length} pagas`}<div class="gbar"><i style="width:${w(pagas.length)}%;background:var(--green)"></i><i style="width:${w(abertas)}%;background:var(--blue)"></i><i style="width:${w(atras.length)}%;background:var(--red)"></i></div></td>
+    <td class="hide-m hide-l"><span class="mut">—</span></td><td class="num val">${brl(tot)}</td><td class="due">${prox?`<b>${dbr(prox)}</b><small class="mut">próxima</small>`:'<span class="mut">—</span>'}</td><td>${sit}</td>
+    <td><div class="acts"><button class="btn sm" data-a="toggle-grupo" data-k="${esc(r.k)}">${open?'Recolher':'Ver parcelas'}</button><details class="menu"><summary aria-label="Mais ações">${ic(I.more,18)}</summary><div class="pop">${S.asaas.enabled&&!todasCanc?`<button data-a="lote-venc" data-k="${esc(r.k)}">${ic(I.clock,16)}Alterar vencimentos do grupo</button>`:''}${S.asaas.enabled?`<button data-a="lote-refazer" data-k="${esc(r.k)}">${ic(I.send,16)}Refazer cobranças do grupo</button>`:''}<button data-a="vincular-grupo" data-k="${esc(r.k)}">${ic(I.link,16)}Vincular a cliente / venda</button></div></details></div></td></tr>`;
   return head+(open?it.map(d=>rowHtml(d,true)).join(''):'')}
 $('#bGrp').onclick=()=>{grpOn=!grpOn;render()};
 $('#bFiltros').onclick=()=>{const p=$('#fpanel');p.hidden=!p.hidden;$('#bFiltros').setAttribute('aria-expanded',String(!p.hidden))};
@@ -1019,6 +1038,32 @@ $('#fVinc').onsubmit=async e=>{e.preventDefault();const b=$('#vcOk'),res=$('#vcR
   try{const r=await api('POST','/api/vincular',{ids,...(vcCli?{[vcCli.tipo==='company'?'companyId':'contactId']:vcCli.id}:{}),...(vcVenda!==undefined?{vendaId:vcVenda}:{}),lembrar:$('#vcLembrar').checked});dvc.close();toast(`${r.vinculadas} cobrança(s) vinculada(s)${r.cliente?' a '+r.cliente:''}`);load()}catch(x){res.className='res bad';res.textContent=x.message;b.disabled=false}};
 dvc.addEventListener('click',e=>{if(e.target===dvc)dvc.close()});
 $('#bOrg').onclick=async e=>{$('#topMais').open=false;const b=e.currentTarget;b.disabled=true;try{const r=await api('POST','/api/organizar',{});toast(r.atualizadas?`${r.atualizadas} cobrança(s) ligada(s) ao parcelamento/assinatura de origem`:'Tudo já estava organizado');load()}catch(x){toast(x.message)}b.disabled=false};
+
+
+// ---- alterar vencimentos do grupo / refazer cobranças ----
+const dlt=$('#dLote');let LT={acao:'',deals:[],modo:'mensal'};
+const addM=(day,n)=>{const [y,m,d]=day.split('-').map(Number),t=new Date(Date.UTC(y,m-1+n,1)),last=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,0)).getUTCDate();t.setUTCDate(Math.min(d,last));return t.toISOString().slice(0,10)};
+function openLote(acao,deals){const abertas=deals.filter(d=>d.stageId!=='C90:WON');if(!abertas.length){toast('Não há parcelas em aberto neste grupo.');return}
+  LT={acao,deals:[...abertas].sort((a,b)=>String(a.venc||'').localeCompare(String(b.venc||''))||a.id-b.id),modo:'mensal'};$('#ltRes').className='res';
+  const v=acao==='vencimentos',nome=LT.deals[0].cliente||'cobrança';
+  $('#ltTit').textContent=v?'Alterar vencimentos':'Refazer cobrança'+(LT.deals.length>1?'s':'');$('#ltSub').textContent=`${nome} · ${LT.deals.length} parcela${LT.deals.length>1?'s':''} em aberto`;
+  $('#ltVBox').style.display=v?'':'none';$('#ltRBox').style.display=v?'none':'';$('#ltOk').textContent=v?'Alterar vencimentos':'Refazer cobranças';
+  document.querySelectorAll('#ltModo button').forEach(b=>b.classList.toggle('on',b.dataset.m==='mensal'));$('#ltMensal').style.display='';$('#ltDiasW').style.display='none';
+  const prim=LT.deals.find(d=>d.venc&&d.venc>=S.hoje);$('#ltPrim').value=prim?prim.venc:S.hoje;$('#ltPrim').min=S.hoje;$('#ltN').value='';$('#ltRV').value='';$('#ltRV').min=S.hoje;ltPrev();dlt.showModal()}
+function ltDatas(){if(LT.modo==='dias'){const n=parseInt($('#ltN').value,10);return LT.deals.map(d=>Number.isInteger(n)&&n?addD(d.venc||S.hoje,n):null)}
+  const p=$('#ltPrim').value;return LT.deals.map((d,i)=>p?addM(p,i):null)}
+function ltPrev(){const ds=LT.acao==='vencimentos'?ltDatas():LT.deals.map(d=>$('#ltRV').value||(d.venc>=S.hoje?d.venc:S.hoje));
+  $('#ltRows').innerHTML=LT.deals.map((d,i)=>`<tr><td style="text-align:left;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(d.titulo)}">${d.parcelaN&&d.parcelaTotal?'Parcela '+d.parcelaN+' de '+d.parcelaTotal:d.parcela?'Parcela '+esc(d.parcela):esc(d.titulo)}</td><td>${dbr(d.venc)}</td><td><b>${ds[i]?dbr(ds[i]):'—'}</b></td><td>${brl(d.valor)}</td></tr>`).join('')}
+$('#ltModo').onclick=e=>{const b=e.target.closest('button[data-m]');if(!b)return;LT.modo=b.dataset.m;document.querySelectorAll('#ltModo button').forEach(x=>x.classList.toggle('on',x===b));$('#ltMensal').style.display=LT.modo==='mensal'?'':'none';$('#ltDiasW').style.display=LT.modo==='dias'?'':'none';ltPrev()};
+['ltPrim','ltN','ltRV'].forEach(i=>$('#'+i).addEventListener('input',ltPrev));
+$('#ltCancel').onclick=()=>dlt.close();
+$('#fLote').onsubmit=async e=>{e.preventDefault();const b=$('#ltOk'),res=$('#ltRes');res.className='res';const ids=LT.deals.map(d=>d.id);
+  if(LT.acao==='refazer'&&S.asaas.env==='production'&&!confirm(`Você está em PRODUÇÃO: ${ids.length} cobrança(s) serão canceladas no Asaas e emitidas de novo, e o cliente pode ser notificado. Continuar?`))return;
+  b.disabled=true;
+  try{const r=LT.acao==='vencimentos'?await api('POST','/api/lote/vencimentos',{ids,modo:LT.modo,primeiro:$('#ltPrim').value,dias:$('#ltN').value}):await api('POST','/api/lote/refazer',{ids,venc:$('#ltRV').value||undefined});
+    if(r.falhas&&r.falhas.length){res.className='res bad';res.innerHTML=`${r.feitas} ok · ${r.falhas.length} com problema:<br>`+r.falhas.map(f=>`#${f.id}: ${esc(f.erro)}`).join('<br>');load()}
+    else{dlt.close();toast(LT.acao==='vencimentos'?`${r.feitas} vencimento(s) alterado(s)`:`${r.feitas} cobrança(s) refeita(s)`);load()}}catch(x){res.className='res bad';res.textContent=x.message}b.disabled=false};
+dlt.addEventListener('click',e=>{if(e.target===dlt)dlt.close()});
 
 const dbx=$('#dBaixa');let bxId=0;
 function openBaixa(id){const d=S.deals.find(x=>x.id==id);if(!d)return;bxId=id;$('#bxRes').className='res';$('#bxSub').textContent=`${d.cliente||'—'} · ${d.titulo}`;$('#bxData').value=S.hoje;$('#bxData').max=S.hoje;$('#bxVal').value=d.valor;$('#bxObs').value='';dbx.showModal()}
@@ -1394,15 +1439,15 @@ const stApCls=e=>({aguardando:'st-prev',consolidado:'st-prev',aberto:'st-open',p
 const openGrpAP=new Set();
 function buildRowsAP(list){const g=new Map();list.forEach(c=>{if(c.grupo&&!c.lote&&!(c.itens&&c.itens.length))(g.get(c.grupo)||g.set(c.grupo,[]).get(c.grupo)).push(c)});
   const seen=new Set(),rows=[];for(const c of list){const k=c.grupo;if(!k||c.lote||(c.itens&&c.itens.length)||g.get(k).length<2){rows.push({t:'d',c});continue}if(seen.has(k))continue;seen.add(k);rows.push({t:'g',k,items:[...g.get(k)].sort((a,b)=>String(a.venc||'').localeCompare(String(b.venc||''))||a.id-b.id)})}return rows}
-function groupHtmlAP(r,apRow){const it=r.items,first=it[0],open=openGrpAP.has(r.k),vivos=it.filter(c=>c.estado!=='cancelado'),pagas=vivos.filter(c=>c.estado==='pago'),atras=vivos.filter(c=>c.estado==='atrasado'),abertas=vivos.length-pagas.length-atras.length;
+function groupHtmlAP(r,apRow){const it=r.items,first=it[0],open=openGrpAP.has(r.k),vivos0=it.filter(c=>c.estado!=='cancelado'),todasCanc=!vivos0.length,vivos=todasCanc?it:vivos0,pagas=todasCanc?[]:vivos.filter(c=>c.estado==='pago'),atras=vivos.filter(c=>c.estado==='atrasado'),abertas=vivos.length-pagas.length-atras.length;
   const tot=vivos.reduce((a,c)=>a+c.valor,0),prox=vivos.filter(c=>c.estado!=='pago').map(c=>c.venc).filter(Boolean).sort()[0],w=n=>vivos.length?n/vivos.length*100:0;
-  const gcls=atras.length?'st-late':pagas.length===vivos.length&&vivos.length?'st-paid':vivos.some(c=>c.estado==='proximo')?'st-soon':'st-open';
-  const sit=atras.length?`<span class="pill c-red">${atras.length} atrasada${atras.length>1?'s':''}</span>`:pagas.length===vivos.length&&vivos.length?'<span class="pill c-green">Quitado</span>':`<span class="pill c-blue">${abertas} a pagar</span>`;
+  const gcls=todasCanc?'st-canc':atras.length?'st-late':pagas.length===vivos.length&&vivos.length?'st-paid':vivos.some(c=>c.estado==='proximo')?'st-soon':'st-open';
+  const sit=todasCanc?'<span class="pill c-gray">Cancelado</span>':atras.length?`<span class="pill c-red">${atras.length} atrasada${atras.length>1?'s':''}</span>`:pagas.length===vivos.length&&vivos.length?'<span class="pill c-green">Quitado</span>':`<span class="pill c-blue">${abertas} a pagar</span>`;
   const pg=it.filter(pagavel),allSel=pg.length&&pg.every(c=>apSel.has(c.id)),kind=r.k[0]==='r'?'Recorrência':'Parcelado';
   const sem=!first.parceiroId?`<button type="button" class="vchip" data-ap="vincular-grupo" data-k="${esc(r.k)}">⚠ Sem cadastro · vincular</button>`:'';
   const head=`<tr class="gh ${gcls} ${open?'open':''}" data-gap="${esc(r.k)}"><td class="ck">${pg.length?`<input type="checkbox" data-selgrp="${esc(r.k)}" ${allSel?'checked':''} title="Selecionar as parcelas em aberto deste grupo" aria-label="Selecionar o grupo">`:''}</td>
     <td class="due">${prox?`<b>${dbr(prox)}</b><small class="mut">próxima</small>`:'<span class="mut">—</span>'}</td>
-    <td><div class="cli"><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><div class="av ${AVC[first.id%5]}">${esc(initials(first.beneficiario||'?'))}</div><div><b>${esc(first.beneficiario||'Sem beneficiário')}</b><small>${esc(baseTitle(first.titulo))}</small><span class="chip3">${kind} · ${vivos.length} parcelas</span><b style="font-weight:600;font-size:12px;margin-left:6px">${pagas.length} de ${vivos.length} pagas</b>${sem}<div class="gbar" style="max-width:220px"><i style="width:${w(pagas.length)}%;background:var(--green)"></i><i style="width:${w(abertas)}%;background:var(--blue)"></i><i style="width:${w(atras.length)}%;background:var(--red)"></i></div></div></div></td>
+    <td><div class="cli"><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><div class="av ${AVC[first.id%5]}">${esc(initials(first.beneficiario||'?'))}</div><div><b>${esc(first.beneficiario||'Sem beneficiário')}</b><small>${esc(baseTitle(first.titulo))}</small><span class="chip3">${kind} · ${vivos.length} parcelas${todasCanc?' · canceladas':''}</span>${todasCanc?'':`<b style="font-weight:600;font-size:12px;margin-left:6px">${pagas.length} de ${vivos.length} pagas</b>`}${sem}<div class="gbar" style="max-width:220px"><i style="width:${w(pagas.length)}%;background:var(--green)"></i><i style="width:${w(abertas)}%;background:var(--blue)"></i><i style="width:${w(atras.length)}%;background:var(--red)"></i></div></div></div></td>
     <td>${first.categoria?`<span class="tag">${esc(first.categoria)}</span>`:'<span class="mut">—</span>'}</td><td class="num val">${brl(tot)}</td><td>${sit}</td>
     <td><div class="acts"><button class="btn sm" data-ap="toggle-grupo" data-k="${esc(r.k)}">${open?'Recolher':'Ver parcelas'}</button><details class="menu"><summary aria-label="Mais ações">${ic(I.more,18)}</summary><div class="pop"><button data-ap="vincular-grupo" data-k="${esc(r.k)}">${ic(I.link,16)}Vincular a cadastro / venda</button></div></details></div></td></tr>`;
   return head+(open?it.map(c=>apRow(c,true)).join(''):'')}
