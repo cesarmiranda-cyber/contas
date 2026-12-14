@@ -1,6 +1,7 @@
 'use strict';
 // CRM DEXSATA — módulo "perfis": #perfis/<aba> (Perfis e permissões). Layout: página 25 do PDF. Contrato: crm/ARQUITETURA.md.
 // Só a diretoria (ou o administrador do Bitrix24) entra: toda rota é { gestao: true }, que olha quem a pessoa é de verdade.
+// Dar ou tirar a diretoria e mexer no acesso de quem é (ou pode ser) dela é só de quem é diretor de verdade (ctx.u.perfilReal).
 // Abas: permissoes (o mapa que o servidor aplica), colaboradores, termos, parametros, auditoria, estrutura, consultas, conexoes.
 const R = require('../../lib/regras');
 const D = require('../dominio');
@@ -64,17 +65,29 @@ const perfilValido = (p) => (R.INTERNOS.includes(p) ? p : '');
 const linhaDe = (ctx, id) => ctx.db.get('SELECT bitrix_id, nome, perfil, ativo FROM colaboradores WHERE bitrix_id = ?', id);
 const outrosDiretores = (ctx, id) => ctx.db.get("SELECT COUNT(*) AS n FROM colaboradores WHERE perfil = 'diretor' AND ativo = 1 AND bitrix_id <> ?", id).n;
 const ULTIMO_DIRETOR = 'Tem de restar ao menos uma pessoa ativa na diretoria: dê o perfil de diretoria a outra pessoa antes.';
+// A gestão (rota { gestao: true }) é da diretoria e do administrador do Bitrix24; a diretoria em si, só de quem é diretor de verdade
+// (o administrador sem perfil no CRM entra como diretor). O administrador com outro perfil cuida dos outros perfis, mas não se
+// dá a diretoria nem mexe em quem é dela: se pudesse, chegaria aos parâmetros (D.definirParam) e trancaria a diretoria de fora.
+const daDiretoria = (ctx) => ctx.u.perfilReal === 'diretor';
+// Quem é, ou pode ser, da diretoria: o perfil de diretoria, ou nenhum perfil do escritório (sem linha, vazio ou desconhecido),
+// porque o administrador do Bitrix24 sem perfil entra como diretoria e o CRM não sabe quem é administrador (bx.usuarios não diz).
+// Linha com perfil de fora do escritório (parceira) não entra nem sendo administrador.
+const talvezDiretoria = (c) => !c || c.perfil === 'diretor' || !Object.hasOwn(R.PERFIS, c.perfil);
+const SO_DIRETORIA = 'Só a diretoria dá ou tira o perfil de diretoria.';
+const SO_DIRETORIA_ACESSO = 'Só a diretoria bloqueia ou desbloqueia quem é da diretoria ou não tem perfil no CRM (o administrador do Bitrix24 sem perfil entra como diretoria).';
+const SO_DIRETORIA_BLOQUEADO = 'Só a diretoria dá perfil a quem foi bloqueado sem perfil no CRM (o administrador do Bitrix24 sem perfil entra como diretoria).';
 
 async function colaboradores(ctx) {
   const eu = String(ctx.u.id);
   const linhas = ctx.db.all('SELECT bitrix_id, nome, perfil, ativo, criado_em, alterado_em FROM colaboradores');
   const bitrix = await doBitrix(() => ctx.bx.usuarios());
   const doBanco = new Map(linhas.map((l) => [String(l.bitrix_id), l])), vistos = new Set();
+  // Bloqueado vem antes de "sem perfil": a linha bloqueada sem perfil (POST /api/perfis/bloquear de quem não tinha linha) não entra.
   const pessoa = (id, u, l) => {
     const perfil = l ? perfilValido(l.perfil) : '';
     return {
       id, nome: (u && u.nome) || (l && l.nome) || `Usuário ${id}`, cargo: u ? u.cargo : '', noBitrix: !!u, perfil, perfilNome: perfil ? R.PERFIS[perfil] : '',
-      situacao: !perfil ? 'sem_perfil' : l.ativo ? 'ativo' : 'bloqueado', desde: l ? l.criado_em : '', alteradoEm: (l && l.alterado_em) || '', voce: id === eu,
+      situacao: l && !l.ativo ? 'bloqueado' : !perfil ? 'sem_perfil' : 'ativo', desde: l ? l.criado_em : '', alteradoEm: (l && l.alterado_em) || '', voce: id === eu,
     };
   };
   const pessoas = [];
@@ -85,7 +98,8 @@ async function colaboradores(ctx) {
   const conta = (s) => pessoas.filter((p) => p.situacao === s).length;
   return {
     bitrix: bitrix.ok ? { ok: true } : { ok: false, erro: bitrix.erro },
-    perfis: R.INTERNOS.map((id) => ({ id, nome: R.PERFIS[id] })), pessoas,
+    // diretoria: quem pede dá e tira a diretoria e mexe no acesso de quem é (ou pode ser) dela — a tela não oferece o resto
+    perfis: R.INTERNOS.map((id) => ({ id, nome: R.PERFIS[id] })), pessoas, diretoria: daDiretoria(ctx),
     resumo: { comAcesso: conta('ativo'), bloqueados: conta('bloqueado'), semPerfil: conta('sem_perfil'), diretores: pessoas.filter((p) => p.situacao === 'ativo' && p.perfil === 'diretor').length },
   };
 }
@@ -338,47 +352,63 @@ module.exports = (app) => {
   });
 
   // Dar ou trocar o perfil de um usuário ativo do Bitrix24. O nome vem do Bitrix24, nunca do navegador; quem está bloqueado
-  // continua bloqueado (desbloquear é outra ação).
+  // continua bloqueado (desbloquear é outra ação). A diretoria só a diretoria dá ou tira, e ninguém troca o próprio perfil:
+  // só quem ainda não tem perfil do escritório (o administrador do Bitrix24, que entra como diretoria) se cadastra. Quem foi
+  // bloqueado sem perfil também é só com a diretoria.
   app.post('/api/perfis/colaborador', GESTAO, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Pessoa'), perfil = umDe(ctx.corpo.perfil, R.INTERNOS, 'Perfil');
     const pessoa = (await ctx.bx.usuarios()).find((u) => u.id === id);
     if (!pessoa) throw new Erro(404, 'Esta pessoa não está entre os usuários ativos do Bitrix24.');
     return ctx.db.tx(() => {
-      const antes = linhaDe(ctx, id), de = antes ? antes.perfil : null;
+      const antes = linhaDe(ctx, id), de = antes && antes.perfil ? antes.perfil : null;
       if (antes && antes.perfil === perfil) return { ok: true, mudou: false };
-      if (de === 'diretor') {
-        if (id === String(ctx.u.id)) throw new Erro(400, 'Você não pode tirar o seu próprio perfil de diretoria. Peça a outra pessoa da diretoria.');
-        if (antes.ativo && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
+      if ((perfil === 'diretor' || de === 'diretor') && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA);
+      // dar um perfil comum a quem a diretoria bloqueou sem perfil e depois desbloquear desfaria o bloqueio que só ela desfaz
+      if (antes && !antes.ativo && talvezDiretoria(antes) && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA_BLOQUEADO);
+      if (id === String(ctx.u.id) && antes && perfilValido(antes.perfil)) {
+        throw new Erro(400, de === 'diretor' ? 'Você não pode tirar o seu próprio perfil de diretoria. Peça a outra pessoa da diretoria.' : 'Você não pode trocar o seu próprio perfil. Peça à diretoria.');
       }
+      if (de === 'diretor' && antes.ativo && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
       if (antes) ctx.db.upd('colaboradores', id, { nome: pessoa.nome, perfil, alterado_em: ctx.agora() });
       else ctx.db.ins('colaboradores', { bitrix_id: id, nome: pessoa.nome, perfil, ativo: 1, criado_em: ctx.agora(), criado_por: ctx.u.nome });
-      ctx.auditar(antes ? 'perfis.trocar' : 'perfis.conceder', `colaborador:${id}`, { nome: pessoa.nome, de, para: perfil });
+      ctx.auditar(de ? 'perfis.trocar' : 'perfis.conceder', `colaborador:${id}`, { nome: pessoa.nome, de, para: perfil });
       return { ok: true, mudou: true };
     });
   });
 
+  // Quem não tem linha no CRM e está entre os usuários ativos do Bitrix24 também se bloqueia: a linha nasce bloqueada, sem
+  // perfil, com o nome do Bitrix24 (o administrador do Bitrix24 sem perfil entra como diretoria, e é assim que a diretoria o tira).
   app.post('/api/perfis/bloquear', GESTAO, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Pessoa');
+    if (id === String(ctx.u.id)) throw new Erro(400, 'Você não pode bloquear o seu próprio acesso.');
+    const pessoa = linhaDe(ctx, id) ? null : (await ctx.bx.usuarios()).find((u) => u.id === id);
     return ctx.db.tx(() => {
       const c = linhaDe(ctx, id);
-      if (!c) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
-      if (id === String(ctx.u.id)) throw new Erro(400, 'Você não pode bloquear o seu próprio acesso.');
+      if (!c && !pessoa) throw new Erro(404, 'Esta pessoa não está entre os usuários ativos do Bitrix24.');
+      if (talvezDiretoria(c) && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA_ACESSO);
+      if (!c) {
+        ctx.db.ins('colaboradores', { bitrix_id: id, nome: pessoa.nome, perfil: '', ativo: 0, criado_em: ctx.agora(), criado_por: ctx.u.nome });
+        ctx.auditar('perfis.bloquear', `colaborador:${id}`, { nome: pessoa.nome, perfil: null });
+        return { ok: true, mudou: true };
+      }
       if (!c.ativo) return { ok: true, mudou: false };
       if (c.perfil === 'diretor' && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
       ctx.db.upd('colaboradores', id, { ativo: 0, alterado_em: ctx.agora() });
-      ctx.auditar('perfis.bloquear', `colaborador:${id}`, { nome: c.nome, perfil: c.perfil });
+      ctx.auditar('perfis.bloquear', `colaborador:${id}`, { nome: c.nome, perfil: c.perfil || null });
       return { ok: true, mudou: true };
     });
   });
 
+  // Desbloquear devolve a pessoa ao perfil que ela tinha; a linha bloqueada sem perfil volta a ser "sem perfil".
   app.post('/api/perfis/desbloquear', GESTAO, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Pessoa');
     return ctx.db.tx(() => {
       const c = linhaDe(ctx, id);
       if (!c) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
+      if (talvezDiretoria(c) && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA_ACESSO);
       if (c.ativo) return { ok: true, mudou: false };
       ctx.db.upd('colaboradores', id, { ativo: 1, alterado_em: ctx.agora() });
-      ctx.auditar('perfis.desbloquear', `colaborador:${id}`, { nome: c.nome, perfil: c.perfil });
+      ctx.auditar('perfis.desbloquear', `colaborador:${id}`, { nome: c.nome, perfil: c.perfil || null });
       return { ok: true, mudou: true };
     });
   });

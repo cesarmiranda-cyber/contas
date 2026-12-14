@@ -276,6 +276,22 @@ test('cobranças: faturas vencidas pela data, parcelas de acordo, parceiras em d
   assert.deepEqual(p.cobrancas[0].encargos, { dias: 13, multa: 20, juros: 13, jurosDia: 1, total: 1033 });
 });
 
+// O e-mail vai para um link mailto: na tela, e lá "?", "&", "=", "%", "#", "/" e "," virariam cópia oculta, assunto ou outro
+// destinatário. O campo vem do Bitrix24 (gravado por quem tiver acesso lá): o que não é um endereço comum não vai para a tela.
+test('e-mail do financeiro da parceira que mudaria o link mailto: não vai para a tela (termos e cobranças)', async (t) => {
+  const a = await cena(t);
+  const agro = a.f.empresa({ nome: 'Agro Direito Consultoria', termosVenc: dia(1), finEmail: 'financeiro@agro.example?bcc=espiao%40fora.example&x=', finWhats: '(51) 98765-4321' });
+  const ponte = a.f.empresa({ nome: 'Ponte Revisional', termosVenc: dia(2), finEmail: 'Fin.Ponte+cobranca@ponte-revisional.com.br' });
+  const zeta = a.f.empresa({ nome: 'Zeta Revisões', termosVenc: dia(2), finEmail: 'fin,espiao%40fora.example@zeta.example' });
+  Object.assign(a.empresas, { Agro: agro, Ponte: ponte });
+  const fa = fatura(a, { empresa: 'Agro', vence: dia(-5) }), fp = fatura(a, { empresa: 'Ponte', vence: dia(-6) });
+  const p = await painel(a);
+  assert.deepEqual([[agro, 1], [ponte, 2], [zeta, 2]].map(([id, n]) => item(p, `termos:${id}:${dia(n)}`).empresa.email), ['', 'Fin.Ponte+cobranca@ponte-revisional.com.br', '']);
+  const contato = (id) => p.cobrancas.find((f) => f.id === id).contato;
+  assert.deepEqual(contato(fa), { email: '', whats: '5551987654321' });
+  assert.equal(contato(fp).email, 'Fin.Ponte+cobranca@ponte-revisional.com.br');
+});
+
 test('chamados abertos entram na agenda no dia em que chegaram; repasses se juntam por dia; termos de conformidade a vencer', async (t) => {
   const a = await cena(t);
   const aberto = chamado(a, { horas: 30 }), respondido = chamado(a, { etapa: 'Respondido', numero: 'CH-0231' });

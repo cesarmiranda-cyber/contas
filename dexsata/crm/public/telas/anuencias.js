@@ -5,6 +5,8 @@
 (function () {
 'use strict';
 const H = DX.H, ui = DX.ui, fmt = DX.fmt;
+// O endereço entra no mailto: codificado: "?", "&", "#", "," e "%" nele virariam assunto, cópia oculta ou outro destinatário.
+const paraMailto = (email) => encodeURIComponent(String(email || '')).replace(/%40/g, '@');
 
 DX.css(`
 .anuencias-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
@@ -291,7 +293,7 @@ DX.acao('anuencias.whats', (dados, el) => {
 });
 DX.acao('anuencias.email', (dados, el) => {
   const campo = document.getElementById(dados.campo);
-  el.href = `mailto:${dados.email || ''}?subject=${encodeURIComponent(dados.assunto || '')}&body=${encodeURIComponent(campo ? campo.value : '')}`;
+  el.href = `mailto:${paraMailto(dados.email)}?subject=${encodeURIComponent(dados.assunto || '')}&body=${encodeURIComponent(campo ? campo.value : '')}`;
 });
 
 function textoDoAviso(a) {
@@ -387,7 +389,7 @@ function contatos(email, whats, campo, assunto) {
   return H`<div class="anuencias-contatos">
     ${ui.botao({ rotulo: 'Copiar texto', icone: 'copiar', acao: 'anuencias.copiar', dados: { campo } })}
     <a class="dx-bt verde" href="https://wa.me/${fone}" target="_blank" rel="noopener noreferrer" data-a="anuencias.whats" data-fone="${fone}" data-campo="${campo}">${ui.icone('externo')}<span>WhatsApp do financeiro</span></a>
-    ${email ? H`<a class="dx-bt" href="mailto:${DX.eu.demo ? '' : email}" data-a="anuencias.email" data-email="${DX.eu.demo ? '' : email}" data-assunto="${assunto}" data-campo="${campo}">${ui.icone('externo')}<span>E-mail do financeiro</span></a>` : ''}
+    ${email ? H`<a class="dx-bt" href="mailto:${DX.eu.demo ? '' : paraMailto(email)}" data-a="anuencias.email" data-email="${DX.eu.demo ? '' : email}" data-assunto="${assunto}" data-campo="${campo}">${ui.icone('externo')}<span>E-mail do financeiro</span></a>` : ''}
   </div>
   ${DX.eu.demo && (email || whats) ? ui.nota('Dados de exemplo: os contatos da parceira são fictícios, então o WhatsApp e o e-mail abrem sem destinatário.', 'cinza') : ''}
   ${!email && !whats ? ui.nota('A parceira não tem WhatsApp nem e-mail do financeiro no cadastro: o link do WhatsApp abre sem destinatário.', 'cinza') : ''}`;

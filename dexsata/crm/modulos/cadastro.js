@@ -79,9 +79,12 @@ function telefoneDe(v) {
   if ((d.length !== 10 && d.length !== 11) || !/^[1-9][1-9]/.test(d) || (d.length === 11 && d[2] !== '9')) throw new Erro(400, 'WhatsApp: confira o número, com DDD (ex.: 51 9 8765-4321).');
   return `55${d}`;
 }
+// Só endereço comum (letras, números, ".", "_", "+" e "-"; um "@"; domínio com ponto): o e-mail do cliente vai para links
+// mailto: (Faturas e cobrança), onde "?", "&", "=", "%", "#", "/" e "," virariam cópia oculta, assunto ou outro destinatário.
+const EMAIL = /^[\p{L}\p{N}._+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}\p{N}-]{2,}$/u;
 function emailDe(v) {
   const t = D.texto(v, 'E-mail', { max: 120, linha: true });
-  if (t && !/^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/.test(t)) throw new Erro(400, 'E-mail: confira o endereço.');
+  if (t && !EMAIL.test(t)) throw new Erro(400, 'E-mail: confira o endereço.');
   return t.toLowerCase();
 }
 function dataDe(v, rotulo) {

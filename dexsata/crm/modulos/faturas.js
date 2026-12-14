@@ -87,7 +87,9 @@ function percentual(ctx, chave) {
   const v = D.param(ctx, chave);
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
-const EMAIL = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
+// Só endereço comum (letras, números, ".", "_", "+" e "-"; um "@"; domínio com ponto). O e-mail vem do Bitrix24 e vai para um
+// link mailto: na tela, onde "?", "&", "=", "%", "#", "/" e "," virariam cópia oculta, assunto ou outro destinatário.
+const EMAIL = /^[\p{L}\p{N}._+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}\p{N}-]{2,}$/u;
 const emailDe = (v) => { const s = String(v || '').trim(); return s.length <= 200 && EMAIL.test(s) ? s : ''; };
 // Número para o endereço wa.me: só dígitos, com o 55. Formato que não dá para reconhecer fica sem número.
 function whats(telefone) {

@@ -587,8 +587,52 @@ async function semExemplo() {
   } finally { await n.fechar(); }
 }
 
+// O e-mail do financeiro vai para links mailto:. O que não é endereço comum ("?bcc=" escondido no cadastro do Bitrix24) não chega
+// à tela, e o endereço que chega entra codificado (o "+" não vira espaço nem separa nada).
+async function emailsDoCadastro() {
+  const ids = {};
+  const n = await abrir({
+    real: true, usuario: 904, rota: '#faturas', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      const hoje = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10);
+      const fatura = (empresa, titulo) => t.f.novo('Faturas', 'Vencida', { TITLE: titulo, COMPANY_ID: empresa, OPPORTUNITY: 900, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: hoje.slice(0, 7), VENCE: somaDias(hoje, -4) });
+      ids.oculta = fatura(t.f.empresa({ nome: 'Parceira Oculta Ltda.', cnpj: '99888777000166', codigo: 'PO', finEmail: 'financeiro@oculta.example?bcc=espiao%40fora.example&x=', finWhats: '(51) 99999-0003' }), 'Pacote mensal · Oculta');
+      ids.mais = fatura(t.f.empresa({ nome: 'Parceira Mais Ltda.', cnpj: '11444777000161', codigo: 'PM', finEmail: 'Fin.Mais+cobranca@mais.example', finWhats: '(51) 99999-0004' }), 'Pacote mensal · Mais');
+    },
+  });
+  try {
+    const p = n.pagina;
+    await segurarLinksExternos(p);
+    await p.click(linha(ids.oculta));
+    await comModal(n, 'Pacote mensal · Oculta');
+    c.ok((await modalTexto(n)).includes('sem e-mail no cadastro') && await p.locator('.dx-modal a[href^="mailto:"]').count() === 0, 'e-mail com "?bcc=" escondido no cadastro: o detalhe diz "sem e-mail no cadastro", sem link');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await p.click(`${linha(ids.oculta)} [data-a="faturas.lembrete"]`);
+    await comModal(n, 'Lembrete');
+    c.igual(await p.locator('.dx-modal [data-a="faturas.msg.email"]').getAttribute('href'), 'mailto:', 'e-mail com "?bcc=" escondido: "Abrir no e-mail" sai sem destinatário');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await p.click(linha(ids.mais));
+    await comModal(n, 'Pacote mensal · Mais');
+    c.igual(await p.locator('.dx-modal a[href^="mailto:"]').getAttribute('href'), 'mailto:Fin.Mais%2Bcobranca@mais.example', 'e-mail com "+": o detalhe leva o endereço codificado');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await p.click(`${linha(ids.mais)} [data-a="faturas.lembrete"]`);
+    await comModal(n, 'Lembrete');
+    c.igual(await p.locator('.dx-modal [data-a="faturas.msg.email"]').getAttribute('href'), 'mailto:Fin.Mais%2Bcobranca@mais.example', 'e-mail com "+": "Abrir no e-mail" já nasce com o endereço codificado');
+    await p.click('.dx-modal [data-a="faturas.msg.email"]');
+    const u = new URL(await p.locator('.dx-modal [data-a="faturas.msg.email"]').getAttribute('href'));
+    c.ok(u.pathname === 'Fin.Mais%2Bcobranca@mais.example' && [...u.searchParams.keys()].join(',') === 'subject,body', `e-mail com "+": no clique, só o endereço, o assunto e o texto (veio ${u.pathname}?${[...u.searchParams.keys()].join('&')})`);
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `e-mail do cadastro: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, parte] of [['financeiro', financeiro], ['coordenação', coordenacao], ['diretoria', diretoria], ['sem exemplo', semExemplo]]) {
+  for (const [nome, parte] of [['financeiro', financeiro], ['coordenação', coordenacao], ['diretoria', diretoria], ['sem exemplo', semExemplo], ['e-mails do cadastro', emailsDoCadastro]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   c.fim();

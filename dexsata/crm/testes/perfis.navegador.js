@@ -2,7 +2,8 @@
 // Roteiro de navegador do módulo "perfis": #perfis/<aba> (Perfis e permissões, página 25 do layout).
 // Modo de exemplo como a diretoria (901): cada aba, link, botão, formulário, filtro, chave, paginação, download e consulta é
 // exercitado, e o que a tela grava é conferido no banco e no Bitrix24 de mentira do exemplo. Depois, o CRM sem dados de
-// exemplo (cada aba vazia com a explicação), o Bitrix24 fora do ar, e um advogado e um coordenador técnico, que não têm a tela.
+// exemplo (cada aba vazia com a explicação), o Bitrix24 fora do ar, o administrador do Bitrix24 com perfil de advogado (a gestão,
+// sem a diretoria), quem foi bloqueado sem perfil, e um advogado e um coordenador técnico, que não têm a tela.
 //   node crm/testes/perfis.navegador.js            PERFIS_IMAGENS=/pasta guarda imagens das telas pelo caminho
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
@@ -140,6 +141,8 @@ async function colaboradores(n) {
   c.ok(eu && eu.celulas[0].includes('você') && !eu.acoes.length && eu.celulas[4].includes('Outra pessoa da diretoria é quem muda o seu acesso.'), '#perfis/colaboradores: a própria linha diz "você" e não tem botão (ninguém muda o próprio acesso)');
   c.ok(com.filter((l) => l !== eu).every((l) => l.acoes.some((a) => a.startsWith('perfis.trocar:')) && l.acoes.some((a) => a.startsWith('perfis.bloquear:'))), '#perfis/colaboradores: os demais têm "Trocar perfil" e "Bloquear"');
   c.igual(sem.map((l) => primeira(l.celulas[0])), ['Marina Duarte', 'Paulo Teixeira'], '#perfis/colaboradores: os usuários do Bitrix24 sem perfil, com "Dar perfil"');
+  c.ok(sem.every((l) => l.acoes.some((a) => a.startsWith('perfis.dar:')) && l.acoes.some((a) => a.startsWith('perfis.bloquear:'))),
+    '#perfis/colaboradores: para a diretoria, quem não tem perfil tem "Dar perfil" e "Bloquear" (o administrador do Bitrix24 sem perfil entra como diretoria)');
   await imagem(n, 'perfis-colaboradores-1500.png');
 
   // dar perfil: cancelar não grava; dar grava, audita e a pessoa sobe para "Quem tem acesso"
@@ -190,6 +193,31 @@ async function colaboradores(n) {
   await eRefaz(n, () => sim(n));
   c.ok(await avisou(n, 'Marina Duarte voltou a entrar no CRM.'), '#perfis/colaboradores: aviso de desbloqueio');
   c.ok(m.db.get("SELECT ativo FROM colaboradores WHERE bitrix_id = '921'").ativo === 1 && ultimaAuditoria(m).acao === 'perfis.desbloquear', '#perfis/colaboradores: desbloqueio gravado e auditado');
+
+  // bloquear quem não tem perfil (se for administrador do Bitrix24, entra como diretoria): a linha nasce bloqueada, sem perfil;
+  // desbloquear devolve a pessoa à lista de quem não tem perfil
+  await p.click('[data-a="perfis.bloquear"][data-id="922"]');
+  c.ok((await noModal(n)).includes('Bloquear o acesso de Paulo Teixeira? Sem perfil, a pessoa só entra no CRM se for administradora do Bitrix24, e aí entra como diretoria.'),
+    '#perfis/colaboradores: bloquear quem não tem perfil explica que o administrador do Bitrix24 entra como diretoria');
+  await eRefaz(n, () => sim(n));
+  c.ok(await avisou(n, 'Paulo Teixeira não entra mais no CRM.'), '#perfis/colaboradores: aviso de bloqueio de quem não tinha perfil');
+  c.igual(m.db.get("SELECT nome, perfil, ativo FROM colaboradores WHERE bitrix_id = '922'"), { nome: 'Paulo Teixeira', perfil: '', ativo: 0 }, '#perfis/colaboradores: a linha nasce bloqueada, sem perfil, com o nome do Bitrix24');
+  a = ultimaAuditoria(m);
+  c.ok(a.acao === 'perfis.bloquear' && a.alvo === 'colaborador:922' && a.detalhe.perfil === null && a.detalhe.nome === 'Paulo Teixeira', `#perfis/colaboradores: bloqueio de quem não tinha perfil auditado (veio ${JSON.stringify(a)})`);
+  let k = await kpis(n);
+  c.ok(k.Bloqueados === '1' && k['Sem perfil'] === '0', `#perfis/colaboradores: Paulo sai de "Sem perfil" e entra em "Bloqueados" (veio ${JSON.stringify(k)})`);
+  linha = (await linhas(n, 'Quem tem acesso')).find((l) => l.celulas[0].startsWith('Paulo Teixeira'));
+  c.ok(linha && linha.celulas[1] === 'sem perfil' && linha.celulas[2].includes('Bloqueado') && linha.acoes.includes('perfis.dar:922') && linha.acoes.includes('perfis.desbloquear:922'),
+    '#perfis/colaboradores: Paulo aparece "Bloqueado", "sem perfil", com "Dar perfil" e "Desbloquear"');
+  await p.click('[data-a="perfis.desbloquear"][data-id="922"]');
+  c.ok((await noModal(n)).includes('A pessoa volta para a lista de quem não tem perfil'), '#perfis/colaboradores: desbloquear quem não tem perfil diz que a pessoa volta para "sem perfil"');
+  await eRefaz(n, () => sim(n));
+  c.ok(await avisou(n, 'Paulo Teixeira voltou para a lista de quem não tem perfil.'), '#perfis/colaboradores: aviso de desbloqueio de quem não tem perfil');
+  sem = await linhas(n, 'Usuários do Bitrix24 sem perfil');
+  c.ok(sem.some((l) => primeira(l.celulas[0]) === 'Paulo Teixeira') && m.db.get("SELECT ativo FROM colaboradores WHERE bitrix_id = '922'").ativo === 1 && ultimaAuditoria(m).acao === 'perfis.desbloquear',
+    '#perfis/colaboradores: Paulo volta para "Usuários do Bitrix24 sem perfil", desbloqueio gravado e auditado');
+  k = await kpis(n);
+  c.ok(k.Bloqueados === '0' && k['Sem perfil'] === '1', `#perfis/colaboradores: os indicadores voltam (veio ${JSON.stringify(k)})`);
 
   // sempre resta um diretor ativo: Paulo vira diretoria; outra pessoa bloqueia a Diretoria enquanto a tela está aberta;
   // bloquear ou rebaixar o Paulo agora é recusado, e nada é gravado
@@ -601,6 +629,66 @@ async function semBitrix() {
   } finally { await n.fechar(); console.error = original; }
 }
 
+// ───────────── administrador do Bitrix24 com outro perfil: cuida dos outros perfis, não da diretoria ─────────────
+// A gestão vem do papel de administrador; dar ou tirar a diretoria e mexer em quem é (ou pode ser) dela é só da diretoria.
+async function adminComOutroPerfil() {
+  const n = await abrir({ real: true, usuario: 905, papel: 'ADMIN', rota: '#perfis/colaboradores', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.igual(await titulo(n), 'Colaboradores', 'administrador advogado (905): a gestão abre #perfis/colaboradores');
+    const com = await linhas(n, 'Quem tem acesso');
+    const dir = com.find((l) => l.celulas[0].startsWith('Diretoria')), eu = com.find((l) => l.celulas[0].includes('você'));
+    c.ok(dir && !dir.acoes.length && dir.celulas[4].includes('Só a diretoria muda o acesso de quem é da diretoria ou não tem perfil.'), 'administrador advogado: na linha da diretoria, nenhum botão, só a explicação');
+    c.ok(eu && eu.celulas[0].startsWith('Dra. Beatriz Lopes') && !eu.acoes.length, 'administrador advogado: a própria linha não tem botão');
+    c.ok(com.filter((l) => l !== dir && l !== eu).every((l) => l.acoes.some((a) => a.startsWith('perfis.trocar:')) && l.acoes.some((a) => a.startsWith('perfis.bloquear:'))),
+      'administrador advogado: os outros perfis continuam com "Trocar perfil" e "Bloquear"');
+    const sem = (await linhas(n, 'Usuários do Bitrix24 sem perfil')).find((l) => l.celulas[0].startsWith('Usuário sem perfil'));
+    c.ok(sem && sem.acoes.includes('perfis.dar:999') && !sem.acoes.some((a) => a.startsWith('perfis.bloquear:')), 'administrador advogado: quem não tem perfil tem "Dar perfil", sem "Bloquear"');
+    await p.click('[data-a="perfis.dar"][data-id="999"]');
+    c.igual(await p.$$eval('.dx-modal select[name="perfil"] option', (l) => l.map((o) => o.value).filter(Boolean)), R.INTERNOS.filter((x) => x !== 'diretor'), 'administrador advogado: "Dar perfil" não oferece a diretoria');
+    await nao(n);
+    // a diretoria bloqueou o 999 sem perfil: ele aparece bloqueado, sem botão para dar perfil nem para desbloquear
+    n.db.ins('colaboradores', { bitrix_id: '999', nome: 'Usuário sem perfil', perfil: '', ativo: 0, criado_em: new Date().toISOString(), criado_por: 'Diretoria' });
+    await n.ir('#perfis/colaboradores');
+    const b = (await linhas(n, 'Quem tem acesso')).find((l) => l.celulas[0].startsWith('Usuário sem perfil'));
+    c.ok(b && b.celulas[1] === 'sem perfil' && b.celulas[2].includes('Bloqueado') && !b.acoes.length && b.celulas[4].includes('Só a diretoria'), 'administrador advogado: quem a diretoria bloqueou sem perfil aparece "Bloqueado", sem botão');
+    const antes = retrato(n);
+    const status = await p.evaluate(() => Promise.all([
+      ['/api/perfis/colaborador', { id: '905', perfil: 'diretor' }], ['/api/perfis/colaborador', { id: '999', perfil: 'advogado' }], ['/api/perfis/desbloquear', { id: '999' }], ['/api/perfis/bloquear', { id: '901' }],
+    ].map(([u, corpo]) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify(corpo) }).then((r) => r.status))));
+    c.igual(status, [403, 403, 403, 403], 'administrador advogado: pela API, dar a diretoria, liberar quem foi bloqueado sem perfil e bloquear a diretoria são 403');
+    c.ok(retrato(n) === antes, 'administrador advogado: as recusas não gravaram nada');
+    await imagem(n, 'perfis-admin-advogado-colaboradores.png');
+    const problemas = await n.problemas([/status of 403\b/]);
+    c.ok(!problemas.length, `administrador advogado: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+// A diretoria dá perfil a quem bloqueou sem perfil: a pessoa recebe o perfil e continua bloqueada até ser desbloqueada.
+async function bloqueadoSemPerfil() {
+  const n = await abrir({ real: true, usuario: 901, rota: '#perfis/colaboradores', modulos: MODULOS,
+    antes: async (pagina, t) => t.db.ins('colaboradores', { bitrix_id: '999', nome: 'Usuário sem perfil', perfil: '', ativo: 0, criado_em: new Date().toISOString(), criado_por: 'Diretoria' }) });
+  try {
+    const p = n.pagina;
+    let l = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[0].startsWith('Usuário sem perfil'));
+    c.ok(l && l.acoes.includes('perfis.dar:999') && l.acoes.includes('perfis.desbloquear:999'), 'real (diretoria): quem foi bloqueado sem perfil tem "Dar perfil" e "Desbloquear"');
+    await p.click('[data-a="perfis.dar"][data-id="999"]');
+    c.igual(await p.$$eval('.dx-modal select[name="perfil"] option', (x) => x.map((o) => o.value).filter(Boolean)), R.INTERNOS, 'real (diretoria): os seis perfis internos, inclusive a diretoria');
+    await p.locator('.dx-modal select[name="perfil"]').selectOption('advogado');
+    await eRefaz(n, () => enviar(n));
+    c.ok(await avisou(n, 'Usuário sem perfil recebeu o perfil Advogado(a); o acesso continua bloqueado até ser desbloqueado.'), 'real (diretoria): o aviso diz que a pessoa continua bloqueada');
+    c.igual(n.db.get("SELECT perfil, ativo FROM colaboradores WHERE bitrix_id = '999'"), { perfil: 'advogado', ativo: 0 }, 'real (diretoria): perfil gravado, bloqueio mantido');
+    l = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[0].startsWith('Usuário sem perfil'));
+    c.ok(l && l.celulas[1] === 'Advogado(a)' && l.acoes.includes('perfis.trocar:999') && l.acoes.includes('perfis.desbloquear:999'), 'real (diretoria): a linha mostra o perfil, com "Trocar perfil" e "Desbloquear"');
+    await p.click('[data-a="perfis.desbloquear"][data-id="999"]');
+    c.ok((await noModal(n)).includes('volta a entrar no CRM com o perfil Advogado(a)'), 'real (diretoria): "Desbloquear" diz com que perfil a pessoa volta');
+    await eRefaz(n, () => sim(n));
+    c.ok(await avisou(n, 'Usuário sem perfil voltou a entrar no CRM.') && n.db.get("SELECT ativo FROM colaboradores WHERE bitrix_id = '999'").ativo === 1, 'real (diretoria): desbloqueado, entra como advogado');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `real (diretoria): sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 // ───────────── quem não é da diretoria não tem a tela ─────────────
 async function semAcesso(usuario, perfil) {
   const n = await abrir({ real: true, usuario, rota: '#perfis', modulos: MODULOS });
@@ -623,6 +711,8 @@ async function semAcesso(usuario, perfil) {
     await diretoria();
     await vazio();
     await semBitrix();
+    await adminComOutroPerfil();
+    await bloqueadoSemPerfil();
     await semAcesso(905, 'advogado');
     await semAcesso(902, 'coord_tecnico');
   } catch (e) {

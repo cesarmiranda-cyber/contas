@@ -34,8 +34,13 @@ function dataDe(v, rotulo) {
   if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
   return v;
 }
+// O texto vem do navegador sem limite (até o teto do corpo): o tamanho é conferido antes, e o "%" do fim sai sem expressão
+// (/\s*%$/ sobre espaços no meio do texto tem custo quadrático e para o servidor).
 function pctDe(v, rotulo) {
-  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim().replace(/\s*%$/, '').replace(',', '.') : '';
+  let s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (s.length > 20) s = '';
+  if (s.endsWith('%')) s = s.slice(0, -1).trimEnd();
+  s = s.replace(',', '.');
   const n = /^\d{1,3}(\.\d{1,2})?$/.test(s) ? Number(s) : NaN;
   if (!(n > 0 && n <= 100)) throw new Erro(400, `${rotulo}: informe um percentual de 0,01 a 100.`);
   return n;
@@ -69,8 +74,9 @@ const nomeLimpo = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 // Corta o texto em `max` caracteres, com reticências, sem deixar meio emoji (metade de par substituto) no fim.
 const encurtar = (s, max) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…` : s);
 const diaDe = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? '' : R.hojeBR(new Date(t)); };
-// A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI): é como ela aparece no título da parcela.
-const curta = (reclamada) => nomeLimpo(reclamada).replace(/[\s,]+(ltda|s\/?a|s\.a|me|epp|eireli)\.?$/i, '');
+// A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI): é como ela aparece no título da parcela. O nome vem do
+// Bitrix24 sem limite de tamanho: o (?<![\s,]) faz a expressão começar só no início de cada sequência de separadores (tempo linear).
+const curta = (reclamada) => nomeLimpo(reclamada).replace(/(?<![\s,])[\s,]+(ltda|s\/?a|s\.a|me|epp|eireli)\.?$/i, '');
 const numeroDaParcela = (p) => { const m = /^(\d+)\/(\d+)$/.exec(String(p || '')); return m ? [Number(m[1]), Number(m[2])] : [0, 0]; };
 // Como a pessoa aparece na remuneração ("<nome> · advogada") e no título da despesa ("Remuneração da advogada").
 function papelDe(papel, nome) {

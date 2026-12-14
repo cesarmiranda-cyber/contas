@@ -197,6 +197,25 @@ test('painel: faturas do escritório com situação, atraso, régua e contatos; 
   assert.ok(c.opcoes.parceiras.some((p) => p.nome === 'Alfa Revisões') && c.opcoes.meses.includes('2026-11'));
 });
 
+// O e-mail vai para um link mailto: na tela, e lá "?", "&", "=", "%", "#", "/" e "," virariam cópia oculta, assunto ou outro
+// destinatário. O campo vem do Bitrix24 (gravado por quem tiver acesso lá): o que não é um endereço comum não vai para a tela.
+test('contato: e-mail que mudaria o link mailto: (cópia oculta, assunto, outro destinatário) não vai para a tela', async (t) => {
+  const a = await cena(t);
+  const ruins = [
+    'financeiro@alfa.example?bcc=espiao%40fora.example&x=', 'financeiro@alfa.example&cc=espiao%40fora.example', 'fin,espiao%40fora.example@alfa.example',
+    'fin;espiao%40fora.example@alfa.example', 'financeiro@alfa.example#x', 'financeiro@alfa.example/x', 'fin=x@alfa.example', 'fin%3Fbcc@alfa.example', 'financeiro@alfa',
+  ];
+  const ids = ruins.map((finEmail, i) => { parceira(a, `Parceira ${i}`, { finEmail }); return fatura(a, { empresa: `Parceira ${i}`, etapa: 'Vencida', vence: '2026-12-01' }); });
+  parceira(a, 'Boa Revisões', { finEmail: 'Financeiro.Boa+cobranca@boa-revisoes.com.br' });
+  const boa = fatura(a, { empresa: 'Boa Revisões', etapa: 'Vencida', vence: '2026-12-01' });
+  const clienteRuim = fatura(a, { empresa: null, tipo: 'Orçamento', etapa: 'Vencida', vence: '2026-12-01', caso: caso(a, { email: 'maria@exemplo.example?bcc=espiao%40fora.example' }) });
+  const c = await painel(a);
+  const contato = (id) => c.faturas.find((f) => f.id === id).contato;
+  ruins.forEach((email, i) => assert.equal(contato(ids[i]).email, '', email));
+  assert.equal(contato(boa).email, 'Financeiro.Boa+cobranca@boa-revisoes.com.br');
+  assert.deepEqual([contato(clienteRuim).para, contato(clienteRuim).email], ['cliente', '']);
+});
+
 test('encargos: com multa e juros definidos em Parâmetros, a fatura vencida mostra o valor atualizado e a mensagem cita os valores', async (t) => {
   const a = await cena(t);
   a.db.run("INSERT INTO config (k, v) VALUES ('multa_pct', '2'), ('juros_dia_pct', '0.1')");

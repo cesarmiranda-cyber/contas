@@ -14,7 +14,9 @@ const EM_CURSO = ['aberto', 'com_supervisor'];
 const MODELOS = 'Modelos de peça', JURIS = 'Jurisprudências';
 const ENVIO = ['Peças do escritório', 'Juízo e decisões'];
 const COM_ARQUIVO = 14_500_000;
-const PACOTE_MAX = 60 * 1024 * 1024;
+// Teto do pacote da peça: bytes de verdade e número de arquivos (o mesmo do .zip trabalhista).
+const PACOTE_MAX = 60 * 1024 * 1024, PACOTE_MAX_ARQUIVOS = 120;
+const PACOTE_GRANDE = 'Os documentos passam de 60 MB juntos: baixe um a um.';
 const SUPERIORES = ['stj', 'stf'];
 // Os documentos da pasta que cada peça costuma responder ou usar (itens de regras.checklist).
 const CHAVE_DA_PECA = { revisional: ['contrato', 'laudo'], defesa_empresa: ['inicial_autor', 'citacao_ar', 'defesa_docs'], trabalhista: ['rescisao', 'holerites', 'provas'] };
@@ -84,7 +86,9 @@ function siglaDo(tribunal) {
   const m = /\b(STF|STJ|TST|TJDFT|TJ[A-Z]{2}|TRF\s?\d|TRT\s?\d{1,2})\b/i.exec(tribunal || '');
   return m ? m[1].toUpperCase().replace(/\s/g, '') : String(tribunal || '').split(' · ')[0].trim().slice(0, 30);
 }
-const parteCurta = (nome) => String(nome || '').replace(/[\s,]+(S\.?\s?\/?A\.?|LTDA\.?|EIRELI|ME|EPP)\s*$/i, '').trim();
+// O (?<![\s,]) faz a expressão começar só no início de cada sequência de separadores: o nome vem do Bitrix24 sem limite de
+// tamanho, e sem ele o custo é quadrático (um nome de dezenas de milhares de vírgulas e espaços pararia o servidor).
+const parteCurta = (nome) => String(nome || '').replace(/(?<![\s,])[\s,]+(S\.?\s?\/?A\.?|LTDA\.?|EIRELI|ME|EPP)\s*$/i, '').trim();
 const TESE_CURTA = Object.fromEntries(Object.values(R.TESES).map((t) => [t.nome, t.curto]));
 const curtaDaTese = (tese) => TESE_CURTA[tese] || ({ 'Revisão de veículos': 'Revisão veicular', 'Busca e apreensão': 'Defesa busca e apreensão', 'Defesa da empresa': 'Defesa da empresa' }[tese]) || tese;
 
@@ -478,14 +482,28 @@ module.exports = (app) => {
     return { arquivo: await D.arquivos.baixar(ctx, d, arquivo) };
   });
   // O pacote com os documentos da peça: ZIP sem compressão (PDF já vem comprimido). D.zip limpa os nomes, numera os repetidos
-  // e põe nos arquivos a data e a hora de Brasília de agora.
+  // e põe nos arquivos a data e a hora de Brasília de agora. Até 120 arquivos, baixados de 4 em 4 com a soma dos bytes de
+  // verdade (o tamanho do checklist vem do Portal e pode não bater). O que a listagem da pasta do caso trouxe já está debaixo
+  // dela e sai direto pelo bx.baixar; o resto (id que só o checklist cita) passa pela conferência de D.arquivos.baixar.
   app.get('/api/prazo/pacote', { modulo: 'prazos' }, async (ctx) => {
     const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
     const x = await casoOuRecusa(ctx, p);
-    const { paraPeca } = documentosDe(x.caso, await D.arquivos.listar(ctx, x.d), D.checklist(x.c, x.d));
+    const categorias = await D.arquivos.listar(ctx, x.d);
+    const { paraPeca } = documentosDe(x.caso, categorias, D.checklist(x.c, x.d));
     if (!paraPeca.length) throw new Erro(404, 'Não há documentos para esta peça na pasta do caso.');
-    if (paraPeca.reduce((n, a) => n + (Number(a.tamanho) || 0), 0) > PACOTE_MAX) throw new Erro(413, 'Os documentos passam de 60 MB juntos: baixe um a um.');
-    const baixados = await Promise.all(paraPeca.map((a) => D.arquivos.baixar(ctx, x.d, a.id)));
+    if (paraPeca.length > PACOTE_MAX_ARQUIVOS) throw new Erro(413, `São mais de ${PACOTE_MAX_ARQUIVOS} documentos para um arquivo só: baixe um a um.`);
+    if (paraPeca.reduce((n, a) => n + (Number(a.tamanho) || 0), 0) > PACOTE_MAX) throw new Erro(413, PACOTE_GRANDE);
+    const listados = new Set(categorias.flatMap((g) => g.arquivos.map((a) => a.id)));
+    const baixados = [];
+    let total = 0;
+    for (let k = 0; k < paraPeca.length; k += 4) {
+      const lote = await Promise.all(paraPeca.slice(k, k + 4).map((a) => (listados.has(a.id) ? ctx.bx.baixar(a.id) : D.arquivos.baixar(ctx, x.d, a.id))));
+      for (const b of lote) {
+        total += b.bytes.length;
+        if (total > PACOTE_MAX) throw new Erro(413, PACOTE_GRANDE);
+        baixados.push(b);
+      }
+    }
     // o nome que a limpeza esvazia (só barras, por exemplo) sai "documento <n>.pdf"
     const nomeDe = (b, i) => { const nome = b.nome || paraPeca[i].nome; return D.nomeArquivo(nome) ? nome : `documento ${i + 1}.pdf`; };
     const zip = D.zip(baixados.map((b, i) => ({ nome: nomeDe(b, i), bytes: b.bytes })), ctx.agora());

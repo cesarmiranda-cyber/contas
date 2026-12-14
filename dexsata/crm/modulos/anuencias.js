@@ -11,6 +11,10 @@ const { textos } = require('./ia');
 const { Erro } = D;
 // A mensagem 1 é a mesma de #ia: o texto, a ação de cada tese, o primeiro nome e o número do wa.me vêm de lá, sem cópia aqui.
 const { ACAO_DA_TESE, primeiroNome, whats } = textos;
+// Só endereço comum (letras, números, ".", "_", "+" e "-"; um "@"; domínio com ponto). O e-mail do financeiro vem do Bitrix24 e
+// vai para um link mailto: na tela, onde "?", "&", "=", "%", "#", "/" e "," virariam cópia oculta, assunto ou outro destinatário.
+const EMAIL = /^[\p{L}\p{N}._+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}\p{N}-]{2,}$/u;
+const emailDe = (v) => { const s = String(v || '').trim(); return s.length <= 200 && EMAIL.test(s) ? s : ''; };
 
 const TELA = ['diretor', 'coord_adm'];
 // Os perfis que a tabela de transições deixa registrar a resposta do cliente (anuencia-sim e anuencia-nao).
@@ -200,7 +204,7 @@ function montar(ctx, dados, periodo) {
     return {
       id: f.id, titulo: f.titulo, tipo: f.tipo, parcelaDeAcordo: f.tipo === ACORDO, competencia: f.competencia, parcela: f.parcela, valor: f.valor, vence: f.vence,
       dias: Math.max(0, diasEntre(f.vence, hoje)), encargos: D.faturas.encargos(ctx, f, hoje), empresaId: f.empresaId, empresa: f.empresa, parceira: !!parceira,
-      contato: parceira ? { email: parceira.finEmail, whats: whats(parceira.finWhats) } : null, sitPortal: parceira ? parceira.sitPortal : '',
+      contato: parceira ? { email: emailDe(parceira.finEmail), whats: whats(parceira.finWhats) } : null, sitPortal: parceira ? parceira.sitPortal : '',
       casoId: f.casoId, numeroCaso: f.numeroCaso, cliente: f.cliente, advogadoId: f.advogadoId, advogado: f.advogado,
       reclamada: x ? x.caso.trab.reclamada || x.caso.parteContraria : '', funil: x ? x.caso.funil : '',
     };
@@ -279,7 +283,7 @@ function montar(ctx, dados, periodo) {
     if (!e.termosVenc || e.sitPortal === 'Encerrada') continue;
     incluir('termos', e.id, e.termosVenc, {
       titulo: `Termos de conformidade da ${e.nome} ${e.termosVenc < hoje ? 'venceram' : 'vencem'}`, cliente: '', origem: 'Parceira', casoIds: [],
-      acao: { tipo: 'termos', rotulo: 'Pedir novo aceite', id: e.id }, empresa: { id: e.id, nome: e.nome, termosVenc: e.termosVenc, email: e.finEmail, whats: whats(e.finWhats) },
+      acao: { tipo: 'termos', rotulo: 'Pedir novo aceite', id: e.id }, empresa: { id: e.id, nome: e.nome, termosVenc: e.termosVenc, email: emailDe(e.finEmail), whats: whats(e.finWhats) },
     });
   }
   const feitas = marcadas(db, itens.map((i) => i.chave));

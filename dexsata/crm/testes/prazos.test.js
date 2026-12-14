@@ -136,15 +136,19 @@ test('POST sem o cabeçalho X-DX é recusado (403) em toda ação, mesmo com o p
   for (const [caminho, corpo] of POSTS) await c.recusa(403, BEATRIZ, caminho, validos[caminho] || corpo, { semXDX: true });
 });
 
+// O comercial só alcança os casos do funil Trabalhista (o perfil dele não tem Indicações): o prazo de Indicações não existe
+// para ele (D.prazos, revisão de segurança da base).
 test('coordenação administrativa e comercial só leem: a tela abre sem ações e todo POST é recusado sem gravar', async (t) => {
   const c = await cena(t);
-  const caso = c.novoCaso();
-  const prazo = c.novoPrazo(caso);
-  for (const usuario of [COORD_ADM, COMERCIAL]) {
+  const indicacao = c.novoCaso(), trabalhista = c.novoCaso({ funil: 'Trabalhista', cliente: 'Rui T. Campos' });
+  const doIndicacoes = c.novoPrazo(indicacao), doTrabalhista = c.novoPrazo(trabalhista);
+  for (const [usuario, caso, prazo, outro] of [[COORD_ADM, indicacao, doIndicacoes, doTrabalhista], [COMERCIAL, trabalhista, doTrabalhista, null]]) {
     const p = await c.painel(usuario);
     assert.equal(p.pode.editar, false, `${usuario}`);
     assert.equal(p.consultas, null, `${usuario}: consulta ao supervisor é do advogado e do supervisor`);
-    assert.deepEqual(p.prazos.map((x) => [x.id, x.daCiencia]), [[prazo, false]], `${usuario} vê o prazo e não dá ciência por ninguém`);
+    const esperados = [[prazo, false], ...(outro ? [[outro, false]] : [])].sort((x, y) => x[0] - y[0]);
+    assert.deepEqual(p.prazos.map((x) => [x.id, x.daCiencia]).sort((x, y) => x[0] - y[0]), esperados, `${usuario} vê o prazo e não dá ciência por ninguém`);
+    if (usuario === COMERCIAL) assert.ok(!p.prazos.some((x) => x.id === doIndicacoes), 'o comercial não vê o prazo de Indicações');
     await c.recusa(403, usuario, '/api/prazos/ciencia', { id: prazo });
     await c.recusa(403, usuario, '/api/prazos/compromisso', { titulo: 'Reunião', data: AMANHA });
     await c.recusa(403, usuario, '/api/prazos/anotacao', { casoId: caso.id, texto: 'Cliente pediu retorno.' });

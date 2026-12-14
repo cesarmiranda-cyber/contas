@@ -6,6 +6,8 @@
 (function () {
 'use strict';
 const H = DX.H, ui = DX.ui, fmt = DX.fmt;
+// O endereço entra no mailto: codificado: "?", "&", "#", "," e "%" nele virariam assunto, cópia oculta ou outro destinatário.
+const paraMailto = (email) => encodeURIComponent(String(email || '')).replace(/%40/g, '@');
 
 DX.css(`
 .faturas-nc { color: #b54708; }
@@ -291,7 +293,7 @@ function detalhe(f, pode) {
   // No modo de exemplo o telefone é fictício (pode ser de alguém de verdade): fica só o número, sem o link do WhatsApp.
   const fone = f.contato && f.contato.whats ? fmt.telefone(f.contato.whats.replace(/^55/, '')) : '';
   const contato = f.contato ? H`<div class="dx-pilha"><h3>Financeiro ${f.contato.para === 'parceira' ? 'da empresa' : 'do cliente'}</h3><div class="faturas-contato">
-      <span>${f.contato.email ? H`<a href="${`mailto:${f.contato.email}`}">${f.contato.email}</a>` : H`<span class="dx-mt">sem e-mail no cadastro</span>`}</span>
+      <span>${f.contato.email ? H`<a href="${`mailto:${paraMailto(f.contato.email)}`}">${f.contato.email}</a>` : H`<span class="dx-mt">sem e-mail no cadastro</span>`}</span>
       <span>${!fone ? H`<span class="dx-mt">sem WhatsApp no cadastro</span>` : DX.eu.demo ? fone : H`<a href="${`https://wa.me/${f.contato.whats}`}" target="_blank" rel="noopener noreferrer">WhatsApp ${fone}</a>`}</span>
     </div></div>` : '';
   const botoes = pode && aberta ? [
@@ -393,7 +395,7 @@ DX.acao('faturas.lembrete', ({ id }) => {
     ${fone || !c.whats ? '' : ui.nota('Dados de exemplo: o telefone é fictício, então o link do WhatsApp abre sem destinatário.', 'cinza')}
     <div class="dx-modal-pe">
       ${ui.botao({ rotulo: 'Copiar texto', icone: 'copiar', acao: 'faturas.msg.copiar' })}
-      <a class="dx-bt" href="${`mailto:${c.email || ''}`}" data-a="faturas.msg.email" data-email="${c.email || ''}">${ui.icone('enviar')}<span>Abrir no e-mail</span></a>
+      <a class="dx-bt" href="${`mailto:${paraMailto(c.email)}`}" data-a="faturas.msg.email" data-email="${c.email || ''}">${ui.icone('enviar')}<span>Abrir no e-mail</span></a>
       <a class="dx-bt verde" href="https://wa.me/${fone}" target="_blank" rel="noopener noreferrer" data-a="faturas.msg.whats" data-fone="${fone}">${ui.icone('externo')}<span>Abrir no WhatsApp</span></a>
       ${ui.botao({ rotulo: 'Marquei como enviado', tipo: 'primario', icone: 'check', acao: 'faturas.msg.enviado', dados: { id: f.id, passo: m.passo },
         confirma: `Confirma que o lembrete ${m.passo} foi enviado pelo e-mail ou WhatsApp do escritório? O registro fica na fatura e no histórico e não pode ser apagado.` })}
@@ -404,7 +406,7 @@ const valorDe = (id) => { const el = document.getElementById(id); return el ? el
 DX.acao('faturas.msg.copiar', () => copiar(valorDe('faturas-msg-texto'), document.getElementById('faturas-msg-texto')));
 // Os endereços são montados na hora do clique, com o texto como está no campo (a pessoa pode ter corrigido alguma coisa).
 DX.acao('faturas.msg.email', (dados, el) => {
-  el.href = `mailto:${encodeURIComponent(dados.email || '').replace(/%40/g, '@')}?subject=${encodeURIComponent(valorDe('faturas-msg-assunto'))}&body=${encodeURIComponent(valorDe('faturas-msg-texto'))}`;
+  el.href = `mailto:${paraMailto(dados.email)}?subject=${encodeURIComponent(valorDe('faturas-msg-assunto'))}&body=${encodeURIComponent(valorDe('faturas-msg-texto'))}`;
 });
 DX.acao('faturas.msg.whats', (dados, el) => {
   el.href = `https://wa.me/${String(dados.fone || '').replace(/\D/g, '')}?text=${encodeURIComponent(valorDe('faturas-msg-texto'))}`;

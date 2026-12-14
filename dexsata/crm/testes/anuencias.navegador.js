@@ -9,6 +9,7 @@ const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
 const Demo = require('../demo');
 const B = require('../dominio/base');
+const R = require('../../lib/regras');
 
 const MODULOS = ['anuencias'];
 const IMAGENS = process.env.ANUENCIAS_IMAGENS || '';
@@ -464,6 +465,39 @@ async function realComDados() {
   }
 }
 
+// O e-mail do financeiro vai para um link mailto:. O que não é endereço comum ("?bcc=" escondido no cadastro do Bitrix24) não chega
+// à tela, e o endereço que chega entra codificado (o "+" não vira espaço nem separa nada).
+async function emailsDoCadastro() {
+  const ids = {};
+  const hoje = R.hojeBR(new Date());
+  const n = await abrir({
+    real: true, usuario: 903, rota: '#anuencias', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      ids.oculta = t.f.empresa({ nome: 'Parceira Oculta Ltda.', termosVenc: hoje, FINEMAIL: 'financeiro@oculta.example?bcc=espiao%40fora.example&x=' });
+      ids.mais = t.f.empresa({ nome: 'Parceira Mais Ltda.', termosVenc: R.somaDias(hoje, 1), FINEMAIL: 'Fin.Mais+cobranca@mais.example' });
+    },
+  });
+  try {
+    const p = n.pagina;
+    await p.evaluate(() => window.addEventListener('click', (e) => { const a = e.target instanceof Element && e.target.closest('a[href^="mailto:"]'); if (a) { e.preventDefault(); window.__mailto = a.getAttribute('href'); } }));
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave^="termos:${ids.oculta}:"]`);
+    c.ok(await comModal(n, 'Pedir novo aceite'), 'e-mail do cadastro: o pedido de aceite da parceira abre');
+    c.igual(await quantos(n, `${MODAL} a[href^="mailto:"]`), 0, 'e-mail com "?bcc=" escondido no cadastro: a tela não oferece o link do e-mail');
+    await fecharModal(n);
+    await semModal(n);
+    await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave^="termos:${ids.mais}:"]`);
+    c.ok(await comModal(n, 'Pedir novo aceite'), 'e-mail do cadastro: o pedido de aceite da outra parceira abre');
+    c.igual(await p.locator(`${MODAL} [data-a="anuencias.email"]`).getAttribute('href'), 'mailto:Fin.Mais%2Bcobranca@mais.example', 'e-mail com "+": o link já nasce com o endereço codificado');
+    await p.click(`${MODAL} [data-a="anuencias.email"]`);
+    const u = new URL(String(await p.evaluate(() => window.__mailto)));
+    c.ok(u.pathname === 'Fin.Mais%2Bcobranca@mais.example' && [...u.searchParams.keys()].join(',') === 'subject,body', `e-mail com "+": no clique, só o endereço, o assunto e o texto (veio ${u.pathname}?${[...u.searchParams.keys()].join('&')})`);
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `e-mail do cadastro: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
 async function semAcesso() {
   const n = await abrir({ real: true, usuario: 904, rota: '#anuencias', modulos: MODULOS });
   try {
@@ -476,7 +510,7 @@ async function semAcesso() {
 }
 
 (async () => {
-  for (const etapa of [coordenacao, diretoria, vazio, realComDados, semAcesso]) {
+  for (const etapa of [coordenacao, diretoria, vazio, realComDados, emailsDoCadastro, semAcesso]) {
     try { await etapa(); } catch (e) { c.ok(false, `${etapa.name}: ${(e && e.stack) || e}`); }
   }
   c.fim();

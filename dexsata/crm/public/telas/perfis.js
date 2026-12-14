@@ -122,16 +122,29 @@ function telaPermissoes(d) {
 function telaColaboradores(d) {
   const comPerfil = d.pessoas.filter((p) => p.situacao !== 'sem_perfil'), semPerfil = d.pessoas.filter((p) => p.situacao === 'sem_perfil');
   const pessoa = { rotulo: 'Pessoa', forte: true, celula: (p) => H`${p.nome}${p.voce ? H` ${ui.chip('você', 'azul')}` : ''}`, sub: (p) => p.cargo || (p.noBitrix || !d.bitrix.ok ? '' : 'não está entre os usuários ativos do Bitrix24') };
-  const acoes = (p) => (p.voce ? H`<span class="perfis-voce dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span>` : H`<div class="perfis-acoes">
-    ${p.noBitrix ? ui.botao({ rotulo: 'Trocar perfil', acao: 'perfis.trocar', dados: { id: p.id }, pequeno: true }) : ''}
-    ${p.situacao === 'bloqueado' ? ui.botao({ rotulo: 'Desbloquear', acao: 'perfis.desbloquear', dados: { id: p.id }, pequeno: true }) : ui.botao({ rotulo: 'Bloquear', acao: 'perfis.bloquear', dados: { id: p.id }, tipo: 'perigo', pequeno: true })}
-  </div>`);
+  // O que o servidor recusaria não aparece: a diretoria (dar, tirar, bloquear quem é dela ou quem não tem perfil, que pode ser
+  // administrador do Bitrix24 e entrar como diretoria, e dar perfil a quem foi bloqueado sem perfil) é só de quem é diretor de verdade.
+  const daDiretoria = (p) => p.perfil === 'diretor' || !p.perfil;
+  const soDiretoria = H`<span class="perfis-voce dx-mt dx-pq">Só a diretoria muda o acesso de quem é da diretoria ou não tem perfil.</span>`;
+  const acoes = (p) => {
+    if (p.voce) return H`<span class="perfis-voce dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span>`;
+    const perfil = p.noBitrix && (d.diretoria || !daDiretoria(p))
+      ? ui.botao({ rotulo: p.perfil ? 'Trocar perfil' : 'Dar perfil', acao: p.perfil ? 'perfis.trocar' : 'perfis.dar', dados: { id: p.id }, pequeno: true }) : '';
+    const acesso = !d.diretoria && daDiretoria(p) ? soDiretoria : p.situacao === 'bloqueado'
+      ? ui.botao({ rotulo: 'Desbloquear', acao: 'perfis.desbloquear', dados: { id: p.id }, pequeno: true })
+      : ui.botao({ rotulo: 'Bloquear', acao: 'perfis.bloquear', dados: { id: p.id }, tipo: 'perigo', pequeno: true });
+    return H`<div class="perfis-acoes">${perfil}${acesso}</div>`;
+  };
+  const acoesSemPerfil = (p) => H`<div class="perfis-acoes">
+    ${p.noBitrix ? ui.botao({ rotulo: 'Dar perfil', acao: 'perfis.dar', dados: { id: p.id }, tipo: 'primario', pequeno: true }) : ''}
+    ${p.voce || !d.diretoria ? '' : ui.botao({ rotulo: 'Bloquear', acao: 'perfis.bloquear', dados: { id: p.id }, tipo: 'perigo', pequeno: true })}
+  </div>`;
   return [
     ui.kpis([
       { rotulo: 'Com acesso ao CRM', valor: d.resumo.comAcesso },
       { rotulo: 'Na diretoria', valor: d.resumo.diretores, sub: 'tem de restar ao menos uma pessoa ativa' },
       { rotulo: 'Bloqueados', valor: d.resumo.bloqueados, tom: d.resumo.bloqueados ? 'vermelho' : null },
-      { rotulo: 'Sem perfil', valor: d.bitrix.ok ? d.resumo.semPerfil : '—', tom: d.bitrix.ok && d.resumo.semPerfil ? 'laranja' : null, sub: 'usuários do Bitrix24 que ainda não entram' },
+      { rotulo: 'Sem perfil', valor: d.bitrix.ok ? d.resumo.semPerfil : '—', tom: d.bitrix.ok && d.resumo.semPerfil ? 'laranja' : null, sub: 'não entram, salvo administrador do Bitrix24 (entra como diretoria)' },
     ]),
     d.bitrix.ok ? null : ui.nota('O Bitrix24 não respondeu: a lista mostra só quem já tem perfil no CRM. Para dar ou trocar um perfil, tente de novo em instantes.', 'laranja'),
     ui.cartao({
@@ -139,7 +152,7 @@ function telaColaboradores(d) {
       corpo: ui.tabela({
         colunas: [
           pessoa,
-          { rotulo: 'Perfil', celula: (p) => ui.chip(p.perfilNome, p.perfil === 'diretor' ? 'azul' : 'cinza') },
+          { rotulo: 'Perfil', celula: (p) => (p.perfil ? ui.chip(p.perfilNome, p.perfil === 'diretor' ? 'azul' : 'cinza') : H`<span class="dx-mt">sem perfil</span>`) },
           { rotulo: 'Situação', celula: (p) => H`${p.situacao === 'bloqueado' ? ui.chip('Bloqueado', 'vermelho') : ui.chip('Ativo', 'verde')}${p.noBitrix || !d.bitrix.ok ? '' : H` ${ui.chip('fora do Bitrix24', 'laranja')}`}` },
           { rotulo: 'Desde', celula: (p) => fmt.data(p.desde), sub: (p) => (p.alteradoEm ? `alterado em ${fmt.data(p.alteradoEm)}` : '') },
           { rotulo: 'Ações', alinhar: 'direita', celula: acoes },
@@ -149,9 +162,10 @@ function telaColaboradores(d) {
       }),
     }),
     d.bitrix.ok ? ui.cartao({
-      titulo: 'Usuários do Bitrix24 sem perfil', sub: 'Estão ativos no Bitrix24, mas não entram no CRM enquanto não receberem um perfil.',
+      titulo: 'Usuários do Bitrix24 sem perfil',
+      sub: 'Estão ativos no Bitrix24 e não entram no CRM enquanto não receberem um perfil, exceto os administradores do Bitrix24, que entram como diretoria. Para impedir a entrada de alguém daqui, use "Bloquear".',
       corpo: ui.tabela({
-        colunas: [pessoa, { rotulo: 'Ações', alinhar: 'direita', celula: (p) => ui.botao({ rotulo: 'Dar perfil', acao: 'perfis.dar', dados: { id: p.id }, tipo: 'primario', pequeno: true }) }],
+        colunas: [pessoa, { rotulo: 'Ações', alinhar: 'direita', celula: acoesSemPerfil }],
         linhas: semPerfil, altura: false,
         vazio: 'Todos os usuários ativos do Bitrix24 já têm perfil no CRM. Quem for cadastrado lá aparece aqui para receber um.',
       }),
@@ -159,7 +173,8 @@ function telaColaboradores(d) {
   ];
 }
 
-const opcoesDePerfil = () => (dados.perfis || []).map((p) => ({ valor: p.id, rotulo: p.nome }));
+// O perfil de diretoria só é oferecido a quem é diretor de verdade (dados.diretoria): o servidor recusa o resto.
+const opcoesDePerfil = () => (dados.perfis || []).filter((p) => dados.diretoria || p.id !== 'diretor').map((p) => ({ valor: p.id, rotulo: p.nome }));
 async function escolherPerfil(id, titulo, botao, feito) {
   const p = achar(dados.pessoas, id);
   if (!p) return;
@@ -171,20 +186,30 @@ async function escolherPerfil(id, titulo, botao, feito) {
   DX.aviso(feito(p, (achar(dados.perfis, r.perfil) || {}).nome || r.perfil));
   await DX.recarregar();
 }
-DX.acao('perfis.dar', ({ id }) => escolherPerfil(id, 'Dar perfil', 'Dar perfil', (p, perfil) => `${p.nome} agora entra no CRM como ${perfil}.`));
+// Quem está bloqueado recebe o perfil e continua bloqueado (desbloquear é outra ação).
+DX.acao('perfis.dar', ({ id }) => escolherPerfil(id, 'Dar perfil', 'Dar perfil', (p, perfil) => (p.situacao === 'bloqueado'
+  ? `${p.nome} recebeu o perfil ${perfil}; o acesso continua bloqueado até ser desbloqueado.`
+  : `${p.nome} agora entra no CRM como ${perfil}.`)));
 DX.acao('perfis.trocar', ({ id }) => escolherPerfil(id, 'Trocar perfil', 'Trocar perfil', (p, perfil) => `${p.nome}: perfil ${perfil}.`));
 DX.acao('perfis.bloquear', async ({ id }) => {
   const p = achar(dados.pessoas, id);
-  if (!p || !(await DX.confirmar(`Bloquear o acesso de ${p.nome}? A pessoa deixa de entrar no CRM até ser desbloqueada. O que ela já fez continua registrado.`, { perigo: true, titulo: 'Bloquear acesso', botao: 'Bloquear' }))) return;
+  if (!p) return;
+  const texto = p.perfil ? `Bloquear o acesso de ${p.nome}? A pessoa deixa de entrar no CRM até ser desbloqueada. O que ela já fez continua registrado.`
+    : `Bloquear o acesso de ${p.nome}? Sem perfil, a pessoa só entra no CRM se for administradora do Bitrix24, e aí entra como diretoria. Bloqueada, ela não entra até ser desbloqueada.`;
+  if (!(await DX.confirmar(texto, { perigo: true, titulo: 'Bloquear acesso', botao: 'Bloquear' }))) return;
   await DX.api('/api/perfis/bloquear', { id: p.id });
   DX.aviso(`${p.nome} não entra mais no CRM.`);
   await DX.recarregar();
 });
 DX.acao('perfis.desbloquear', async ({ id }) => {
   const p = achar(dados.pessoas, id);
-  if (!p || !(await DX.confirmar(`Desbloquear ${p.nome}? A pessoa volta a entrar no CRM com o perfil ${p.perfilNome}.`, { titulo: 'Desbloquear acesso', botao: 'Desbloquear' }))) return;
+  if (!p) return;
+  // A linha bloqueada sem perfil volta a ser "sem perfil" (POST /api/perfis/desbloquear não dá perfil a ninguém).
+  const texto = p.perfil ? `Desbloquear ${p.nome}? A pessoa volta a entrar no CRM com o perfil ${p.perfilNome}.`
+    : `Desbloquear ${p.nome}? A pessoa volta para a lista de quem não tem perfil: só entra no CRM se receber um perfil ou se for administradora do Bitrix24 (entra como diretoria).`;
+  if (!(await DX.confirmar(texto, { titulo: 'Desbloquear acesso', botao: 'Desbloquear' }))) return;
   await DX.api('/api/perfis/desbloquear', { id: p.id });
-  DX.aviso(`${p.nome} voltou a entrar no CRM.`);
+  DX.aviso(p.perfil ? `${p.nome} voltou a entrar no CRM.` : `${p.nome} voltou para a lista de quem não tem perfil.`);
   await DX.recarregar();
 });
 

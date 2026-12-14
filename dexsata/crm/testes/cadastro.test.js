@@ -424,6 +424,20 @@ test('validação do cliente: cada campo errado é recusado com a mensagem do ca
   assert.equal(foto(a), antes);
 });
 
+// O e-mail do cliente vai para links mailto: (Faturas e cobrança), e lá "?", "&", "=", "%", "#", "/" e "," virariam cópia oculta,
+// assunto ou outro destinatário: só entra endereço comum.
+test('e-mail com caractere que mudaria um link mailto: é recusado sem gravar; endereço comum (com +, ponto e hífen) continua valendo', async (t) => {
+  const a = await cena(t);
+  const antes = foto(a);
+  for (const email of ['fabio@email.com?bcc=espiao%40fora.example&x=', 'fabio@email.com&cc=espiao%40fora.example', 'fabio%3Fbcc@email.com', 'fabio@email.com#x', 'fabio@email.com/x', 'fa=bio@email.com', 'fa!bio@email.com']) {
+    const r = await a.post('/api/cadastro/criar', trab({ email }), { usuario: COORD_ADM });
+    assert.deepEqual([r.status, r.corpo.erro], [400, 'E-mail: confira o endereço.'], email);
+  }
+  assert.equal(foto(a), antes);
+  const r = await criar(a, trab({ email: 'Fabio.Correia+trabalho@e-mail.com.br' }));
+  assert.equal(a.f.contatos.get(Number(negocio(a, r.id).CONTACT_ID)).EMAIL[0].VALUE, 'fabio.correia+trabalho@e-mail.com.br');
+});
+
 test('validação da defesa: CNJ, AR no futuro, audiência, empresa que não é parceira e campos vazios são recusados sem gravar', async (t) => {
   const a = await cena(t);
   const cliente = a.f.empresa({ nome: 'Cliente Qualquer S.A.', COMPANY_TYPE: 'CUSTOMER' });

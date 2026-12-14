@@ -364,6 +364,37 @@ test('registrar acordo: entrada inválida é 400 e nada é gravado', async (t) =
   assert.equal(foto(a), antes);
 });
 
+// O CRM é um processo só: expressão de custo quadrático sobre texto sem limite (o corpo aceita até 256 KB; o campo do Bitrix24,
+// o que alguém gravar lá) para todo mundo enquanto roda.
+test('percentual enorme é 400 na hora, sem travar o servidor; "27,5 %" continua valendo', async (t) => {
+  const a = await cena(t);
+  const { C } = cenario(a);
+  const certo = { casoId: C, valor: '1.000,00', parcelas: 2, primeiroVencimento: '2027-01-10' };
+  const antes = foto(a);
+  for (const honorariosPct of [`1${' '.repeat(100000)}1`, `1${'\t'.repeat(100000)}x`, `30${' '.repeat(100000)}%`]) {
+    const t0 = Date.now();
+    const r = await a.post('/api/acordos/registrar', { ...certo, honorariosPct }, { usuario: FINANCEIRO });
+    const ms = Date.now() - t0;
+    assert.deepEqual([r.status, r.corpo.erro], [400, 'Honorários: informe um percentual de 0,01 a 100.'], JSON.stringify(honorariosPct.slice(-3)));
+    assert.ok(ms < 2000, `o percentual de ${honorariosPct.length} caracteres levou ${ms} ms`);
+  }
+  assert.equal(foto(a), antes);
+  const r = await a.post('/api/acordos/registrar', { ...certo, honorariosPct: ' 27,5 % ' }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(Number(bruto(a, C)[dx('ACPERC')]), 27.5);
+});
+
+test('reclamada enorme gravada no Bitrix24 não trava o registro: o sufixo societário sai em tempo linear', async (t) => {
+  const a = await cena(t);
+  const longo = caso(a, { cliente: 'Eva R. Lima', reclamada: `Comércio Alfa${', '.repeat(40000)}x` });
+  const t0 = Date.now();
+  const r = await a.post('/api/acordos/registrar', { casoId: longo, valor: '1.000,00', parcelas: 1, primeiroVencimento: '2027-01-10', honorariosPct: 30 }, { usuario: FINANCEIRO });
+  const ms = Date.now() - t0;
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.ok(ms < 2000, `levou ${ms} ms`);
+  assert.equal(bruto(a, r.corpo.parcelas[0]).TITLE, `Parcela 1/1 · Eva R. Lima × Comércio Alfa${', '.repeat(40000)}x`.slice(0, 200));
+});
+
 test('registrar acordo recusa caso fora do processo ativo, caso que já tem acordo ou parcelas, e caso que não existe', async (t) => {
   const a = await cena(t);
   const { A, D } = cenario(a);

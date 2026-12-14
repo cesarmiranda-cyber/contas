@@ -321,21 +321,31 @@ test('a diretoria dá e tira a diretoria (também "vendo como"); o administrador
   assert.deepEqual([colaborador(a, 902).perfil, colaborador(a, 907).perfil, colaborador(a, 907).ativo, colaborador(a, 999).perfil], ['coord_tecnico', 'diretor', 1, 'diretor']);
 });
 
+// Dar um perfil comum e depois desbloquear desfaria o bloqueio que só a diretoria pode desfazer.
+test('quem a diretoria bloqueou sem perfil só a diretoria libera: o administrador do Bitrix24 com outro perfil não lhe dá perfil nem o desbloqueia', async (t) => {
+  const a = await cena(t), adv = { usuario: BEATRIZ, papel: 'ADMIN' };
+  assert.deepEqual((await a.post('/api/perfis/bloquear', { id: '999' })).corpo, { ok: true, mudou: true });
+  const antes = foto(a);
+  for (const [rota, corpo] of [['colaborador', { id: '999', perfil: 'advogado' }], ['colaborador', { id: '999', perfil: 'comercial' }], ['desbloquear', { id: '999' }]]) {
+    const r = await a.post(`/api/perfis/${rota}`, corpo, adv);
+    assert.equal(r.status, 403, `${rota} ${JSON.stringify(corpo)}: ${JSON.stringify(r.corpo)}`);
+    assert.match(r.corpo.erro, /^Só a diretoria /, rota);
+  }
+  assert.equal(foto(a), antes, 'as recusas não gravam nada');
+  assert.equal((await a.get('/api/eu', { usuario: SEM_PERFIL, papel: 'ADMIN' })).status, 403, 'continua bloqueado');
+  // a diretoria dá o perfil (a pessoa continua bloqueada até alguém desbloquear); daí em diante é um advogado como os outros
+  assert.deepEqual((await a.post('/api/perfis/colaborador', { id: '999', perfil: 'advogado' })).corpo, { ok: true, mudou: true });
+  assert.deepEqual([colaborador(a, 999).perfil, colaborador(a, 999).ativo], ['advogado', 0]);
+  assert.deepEqual((await a.post('/api/perfis/desbloquear', { id: '999' }, adv)).corpo, { ok: true, mudou: true });
+  assert.equal((await a.get('/api/eu', { usuario: SEM_PERFIL })).corpo.perfil, 'advogado');
+});
+
 // O administrador do Bitrix24 sem linha entra como diretoria (seção 2 do contrato): a diretoria precisa conseguir tirá-lo.
 test('bloquear quem está no Bitrix24 sem perfil: a linha nasce bloqueada, sem perfil e com o nome do Bitrix24; desbloquear devolve a pessoa a "sem perfil"', async (t) => {
   const a = await cena(t), adm = { usuario: SEM_PERFIL, papel: 'ADMIN' };
   const eu = await a.get('/api/eu', adm);
   assert.deepEqual([eu.status, eu.corpo.perfil, eu.corpo.gestao], [200, 'diretor', true], 'o administrador sem linha entra como diretoria');
   assert.equal((await painel(a, 'colaboradores')).pessoas.find((p) => p.id === '999').situacao, 'sem_perfil');
-  // sem o Bitrix24 não há de onde tirar o nome: recusa sem gravar
-  const antes = foto(a);
-  a.f.bx.limparCache();
-  a.f.falhar('user.get', 99);
-  assert.equal((await calado(() => a.post('/api/perfis/bloquear', { id: '999' }))).status, 502);
-  assert.equal(foto(a), antes);
-  a.f.falhar('user.get', 0);
-  a.f.bx.limparCache();
-
   const r = await a.post('/api/perfis/bloquear', { id: '999', nome: '<b>Outro nome</b>', perfil: 'diretor', ativo: 1 });
   assert.deepEqual([r.status, r.corpo], [200, { ok: true, mudou: true }]);
   assert.deepEqual(colaborador(a, 999), { nome: 'Usuário sem perfil', perfil: '', ativo: 0, criado_por: 'Diretoria', criado_em: AGORA, alterado_em: null });
@@ -378,8 +388,10 @@ test('colaboradores sem o Bitrix24: a lista mostra o que está no banco, com o a
   assert.ok(d.pessoas.every((p) => !p.noBitrix && p.situacao === 'ativo'));
   const r = await calado(() => a.post('/api/perfis/colaborador', { id: '999', perfil: 'advogado' }));
   assert.equal(r.status, 502);
+  // bloquear quem não tem linha no CRM precisa do nome que está no Bitrix24: falha sem gravar
+  assert.equal((await calado(() => a.post('/api/perfis/bloquear', { id: '999' }))).status, 502);
   assert.equal(foto(a), antes);
-  // bloquear não depende do Bitrix24
+  // bloquear quem tem perfil não depende do Bitrix24
   assert.equal((await a.post('/api/perfis/bloquear', { id: '905' })).status, 200);
 });
 

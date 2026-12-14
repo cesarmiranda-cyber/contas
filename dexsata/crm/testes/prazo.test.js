@@ -60,19 +60,22 @@ async function cena(t) {
 }
 
 // ---------- acesso ----------
+// O comercial (906) só alcança os casos do funil Trabalhista: o prazo de Indicações não existe para ele (revisão de segurança da base).
 test('acesso: sem perfil e perfil sem prazos recebem 403; quem só vê abre mas não altera', async (t) => {
   const c = await cena(t);
   const p = c.prazo(c.caso());
+  const trab = c.prazo(c.caso({ funil: 'Trabalhista', cliente: 'Rui T. Campos' }), { funil: 'Trabalhista', cliente: 'Rui T. Campos', tese: 'Trabalhista' });
   assert.equal((await c.abrir(p, { usuario: 999 })).status, 403);
   assert.equal((await c.abrir(p, { usuario: 904 })).status, 403, 'financeiro não tem prazos');
   assert.equal((await c.post('reagendar', { id: p, data: '2026-12-08', motivo: 'motivo qualquer válido' }, 999)).status, 403);
-  for (const quem of [903, 906]) {
-    const r = await c.abrir(p, { usuario: quem });
+  assert.equal((await c.abrir(p, { usuario: 906 })).status, 404, 'o comercial não vê o prazo de Indicações');
+  for (const [quem, prazo] of [[903, p], [906, trab]]) {
+    const r = await c.abrir(prazo, { usuario: quem });
     assert.equal(r.status, 200, `perfil ${quem} vê os prazos`);
     assert.equal(r.corpo.acoes.reagendar.pode, false);
     assert.match(r.corpo.acoes.reagendar.motivo, /sem alterar/);
-    await c.recusa(() => c.post('reagendar', { id: p, data: '2026-12-08', motivo: 'motivo qualquer válido' }, quem), 403);
-    await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: 'ciência de decisão sem peça' }, quem), 403);
+    await c.recusa(() => c.post('reagendar', { id: prazo, data: '2026-12-08', motivo: 'motivo qualquer válido' }, quem), 403);
+    await c.recusa(() => c.post('cumprir', { id: prazo, semProtocolo: 'ciência de decisão sem peça' }, quem), 403);
   }
 });
 
@@ -374,6 +377,54 @@ test('pacote .zip: nome repetido numerado, conteúdo íntegro e a data e a hora 
   for (const e of entradas) assert.deepEqual([e.hora, e.data, e.horaCentral, e.dataCentral], [hora, data, hora, data], e.nome);
 });
 
+// O pacote tem teto de arquivos (o mesmo do .zip trabalhista) e de bytes de verdade; o que a listagem da pasta do caso trouxe
+// já está debaixo dela e sai direto (2 chamadas ao Bitrix24 por arquivo, não 4).
+async function comDecisoes(c, n) {
+  const p = c.prazo(c.caso());
+  const up = await c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Decisão 0.pdf', base64: PDF } });
+  assert.equal(up.status, 200, JSON.stringify(up.corpo));
+  const pasta = Number(c.f.arquivos.get(up.corpo.arquivo.id).PARENT_ID);
+  for (let i = 1; i < n; i++) c.f.arquivo(pasta, `Decisão ${i}.pdf`, PDF_BYTES);
+  return { p, pasta };
+}
+test('pacote .zip: 40 documentos saem com até 2 chamadas por arquivo; mais de 120 é 413 sem baixar nenhum', async (t) => {
+  const c = await cena(t);
+  const { p, pasta } = await comDecisoes(c, 40);
+  let c0 = c.f.chamadas.length;
+  const ok = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
+  assert.equal(ok.status, 200);
+  assert.equal(lerZip(ok.bytes).length, 40);
+  const feitas = c.f.chamadas.length - c0;
+  assert.ok(feitas <= 2 * 40 + 10, `o pacote de 40 arquivos fez ${feitas} chamadas ao Bitrix24`);
+  for (let i = 40; i < 121; i++) c.f.arquivo(pasta, `Decisão ${i}.pdf`, PDF_BYTES);
+  c0 = c.f.chamadas.length;
+  const r = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
+  assert.deepEqual([r.status, r.corpo.erro], [413, 'São mais de 120 documentos para um arquivo só: baixe um a um.']);
+  assert.deepEqual(c.f.chamadas.slice(c0).filter((x) => x.metodo === 'download' || x.metodo === 'disk.file.get'), [], 'nenhum arquivo baixado');
+});
+
+test('pacote .zip: o teto de 60 MB vale pelo tamanho de verdade, não pelo que o checklist (gravado pelo Portal) diz', async (t) => {
+  const c = await cena(t);
+  const { p } = await comDecisoes(c, 1);
+  const casoId = c.linha(p).caso_id, raiz = Number(c.f.pastas.get(Number(c.f.arquivos.get([...c.f.arquivos.keys()][0]).PARENT_ID)).PARENT_ID);
+  const pedido = c.f.pasta(raiz, 'Pedido da parceira'), grande = Buffer.concat([PDF_BYTES, Buffer.alloc(21 * 1024 * 1024, 0x20)]);
+  const ids = [1, 2, 3].map((n) => c.f.arquivo(pedido, `Contrato parte ${n}.pdf`, grande));
+  c.f.negocios.get(casoId).UF_CRM_DX_CHECKLIST = JSON.stringify({ contrato: { situacao: 'enviado', arquivos: ids.map((id, i) => ({ id, nome: `Contrato parte ${i + 1}.pdf`, tamanho: 1, em: AGORA })) } });
+  const v = await c.abrir(p);
+  assert.deepEqual(v.corpo.documentos.paraPeca.map((a) => a.nome), ['Decisão 0.pdf', 'Contrato parte 1.pdf', 'Contrato parte 2.pdf', 'Contrato parte 3.pdf']);
+  const r = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
+  assert.deepEqual([r.status, r.corpo.erro], [413, 'Os documentos passam de 60 MB juntos: baixe um a um.']);
+});
+
+test('pacote .zip: id que só o checklist cita (gravado pelo Portal) e está fora da pasta do caso continua recusado', async (t) => {
+  const c = await cena(t);
+  const { p } = await comDecisoes(c, 1), outro = await comDecisoes(c, 1);
+  const alheio = [...c.f.arquivos.values()].find((a) => Number(a.PARENT_ID) === outro.pasta);
+  c.f.negocios.get(c.linha(p).caso_id).UF_CRM_DX_CHECKLIST = JSON.stringify({ contrato: { situacao: 'enviado', arquivos: [{ id: Number(alheio.ID), nome: 'Contrato.pdf', tamanho: 10, em: AGORA }] } });
+  const r = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
+  assert.equal(r.status, 404, JSON.stringify(r.corpo));
+});
+
 // O acervo do Drive com uma tese do caso e outra de fora.
 function acervo(c) {
   const sub = (classe, tese) => c.f.pasta(IDS.drive[classe], tese);
@@ -388,6 +439,23 @@ function acervo(c) {
     tst: c.f.arquivo(jt, 'TST · horas extras habituais.pdf', PDF_BYTES),
   };
 }
+
+// O nome da parte contrária vem do Bitrix24 sem limite de tamanho; o CRM é um processo só, e expressão de custo quadrático
+// sobre ele pararia todo mundo enquanto roda.
+test('parte contrária enorme gravada no Bitrix24 não trava a abertura do prazo: o sufixo societário sai em tempo linear', async (t) => {
+  const c = await cena(t);
+  const parte = `Banco X${', '.repeat(40000)}x`;
+  const p = c.prazo(c.caso({ campos: { PARTECONT: parte } }));
+  const t0 = Date.now();
+  const r = await c.abrir(p);
+  const ms = Date.now() - t0;
+  assert.equal(r.status, 200, JSON.stringify(r.corpo).slice(0, 300));
+  assert.ok(ms < 2000, `levou ${ms} ms`);
+  assert.equal(r.corpo.resumo.fatos[1].valor, `Revisão veicular · ${parte}`);
+  // o sufixo societário continua saindo como antes
+  const q = c.prazo(c.caso({ campos: { PARTECONT: 'Banco Y , S.A.' } }));
+  assert.equal((await c.abrir(q)).corpo.resumo.fatos[1].valor, 'Revisão veicular · Banco Y');
+});
 
 test('modelos e jurisprudências: aderência por regra explicada, pasta da tese, busca e download só com o acervo', async (t) => {
   const c = await cena(t);
