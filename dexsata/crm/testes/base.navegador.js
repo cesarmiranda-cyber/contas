@@ -641,7 +641,9 @@ function escutar(servidor, portas) {
     const tentar = (i) => {
       if (i >= portas.length) return falha(new Error(`Nenhuma porta livre entre ${portas.join(', ')}.`));
       servidor.once('error', () => tentar(i + 1));
-      servidor.listen(portas[i], '127.0.0.1', () => { servidor.removeAllListeners('error'); ok(portas[i]); });
+      // A porta vem do próprio servidor: quando a primeira está ocupada, o retorno da tentativa que falhou também é chamado
+      // ao escutar na seguinte, e devolver portas[i] mandava as páginas para o servidor de outro roteiro rodando ao mesmo tempo.
+      servidor.listen(portas[i], '127.0.0.1', () => { servidor.removeAllListeners('error'); ok(servidor.address().port); });
     };
     tentar(0);
   });
