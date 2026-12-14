@@ -211,6 +211,7 @@ const corpo = [
   marca('Modo de exemplo, só para a diretoria: a chave "Dados de exemplo" na barra lateral (ou ?demo=1 no endereço). Mostra as telas cheias como no PDF e permite "Ver como" cada perfil. Nada do exemplo é gravado no Bitrix24, e, se o exemplo falhar, uma faixa vermelha avisa.'),
   marca('O servidor dorme depois de 60 minutos sem acesso; o primeiro acesso depois disso demora alguns segundos.'),
 
+  new Paragraph({ children: [new PageBreak()] }),
   h1('3. Telas entregues'),
   p('Para cada página do PDF: a tela, quem a usa, o que funciona de verdade e o que depende de algo de fora.'),
   tabela(['Pág.', 'Tela e rota', 'Perfil', 'Funciona de verdade', 'Não conectado ou depende de decisão'], TELAS, [620, 1750, 1650, 3008, 2610]),
@@ -243,7 +244,7 @@ const corpo = [
   p('O documento ARQUITETURA.md, o contrato que todos os módulos seguem, ganhou as regras novas. As gerais (e-mail em link, leitura por período com aviso de corte, alcance de funil por perfil, prazos das leituras) entraram nas seções comuns; as de cada módulo, numa subseção nova. Cada frase foi conferida no código.'),
 
   h1('7. Fechamento das pontas'),
-  p('Por último, um agente fechou as pontas que as revisões deixaram e outro, que não as escreveu, tentou derrubar as mudanças e rodou tudo de novo:'),
+  p('Por último, dois agentes fecharam as pontas que as revisões deixaram, e um terceiro, que não as escreveu, tentou derrubar as mudanças e rodou tudo de novo:'),
   ...FECHAMENTO.map((t) => marca(t)),
 
   h1('8. Decisões do escritório'),
