@@ -170,6 +170,41 @@ test('migração: banco antigo, sem o índice de followups(caso_id), abre, ganha
   assert.deepEqual(cru(arquivo, (bd) => linhas(bd, "SELECT name FROM pragma_index_list('followups') WHERE name = 'followups_caso'")), [{ name: 'followups_caso' }], 'o índice ficou no arquivo');
 });
 
+// A auditoria é lida por alvo (histórico do caso, chamados, mensagem repetida em #anuencias e #ia, avisos à advogada em
+// acordos), às vezes com a ação junto: índice em (alvo, acao).
+test('esquema: auditoria(alvo, acao) tem índice, e a leitura por alvo (com ou sem a ação) usa ele', () => {
+  comBanco((db) => assert.deepEqual(indiceDe(db, 'auditoria_alvo'), ['alvo', 'acao']));
+  const arquivo = arquivoNovo();
+  Banco.abrir(arquivo).fechar();
+  for (const sql of [
+    "SELECT acao, quem_nome, detalhe FROM auditoria WHERE alvo = 'caso:1003' ORDER BY id",
+    "SELECT detalhe FROM auditoria WHERE acao = 'anuencias.cobrarComercial' AND alvo = 'followup:7' ORDER BY id DESC LIMIT 1",
+    "SELECT alvo, MAX(quando) AS quando FROM auditoria WHERE acao IN ('acordos.avisar', 'acordos.lembrar') AND alvo IN ('fatura:1', 'fatura:2') GROUP BY alvo",
+  ]) {
+    const plano = cru(arquivo, (bd) => linhas(bd, 'EXPLAIN QUERY PLAN ' + sql));
+    assert.match(plano.map((l) => l.detail).join(' | '), /USING (COVERING )?INDEX auditoria_alvo/, sql);
+  }
+});
+
+test('migração: banco antigo, sem o índice da auditoria, abre, ganha o índice e guarda as linhas', () => {
+  const arquivo = arquivoNovo();
+  Banco.abrir(arquivo).fechar();
+  cru(arquivo, (bd) => {
+    bd.exec('DROP INDEX IF EXISTS auditoria_alvo');                 // como ficou o arquivo antes deste índice existir
+    bd.prepare("INSERT INTO auditoria (quando, quem_id, quem_nome, acao, alvo, detalhe) VALUES ('2026-12-14T12:00:00.000Z', '901', 'Diretoria', 'perfis.mudar', 'colaborador:905', '{}')").run();
+  });
+  const temIndice = () => cru(arquivo, (bd) => linhas(bd, "SELECT name FROM pragma_index_list('auditoria') WHERE name = 'auditoria_alvo'"));
+  assert.deepEqual(temIndice(), [], 'o arquivo antigo não tinha o índice');
+  const db = Banco.abrir(arquivo);
+  try {
+    assert.deepEqual(indiceDe(db, 'auditoria_alvo'), ['alvo', 'acao']);
+    assert.deepEqual(db.all("SELECT acao, alvo FROM auditoria WHERE alvo = 'colaborador:905'"), [{ acao: 'perfis.mudar', alvo: 'colaborador:905' }]);
+  } finally {
+    db.fechar();
+  }
+  assert.deepEqual(temIndice(), [{ name: 'auditoria_alvo' }], 'o índice ficou no arquivo');
+});
+
 test('esquema: a lista de "meus prazos" usa o índice, não varre a tabela', () => {
   const arquivo = arquivoNovo();
   Banco.abrir(arquivo).fechar();

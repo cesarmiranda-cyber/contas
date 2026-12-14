@@ -79,6 +79,7 @@ CREATE INDEX IF NOT EXISTS consulta_msgs_consulta ON consulta_msgs(consulta_id);
 CREATE INDEX IF NOT EXISTS agenda_usuario ON agenda(usuario_id, data);
 CREATE INDEX IF NOT EXISTS followups_status ON followups(status, quando);
 CREATE INDEX IF NOT EXISTS followups_caso ON followups(caso_id);
+CREATE INDEX IF NOT EXISTS auditoria_alvo ON auditoria(alvo, acao);
 CREATE INDEX IF NOT EXISTS tempos_usuario ON tempos(usuario_id, data);
 CREATE INDEX IF NOT EXISTS anexos_negocio ON anexos(negocio_id);
 CREATE INDEX IF NOT EXISTS ia_mensagens_conversa ON ia_mensagens(conversa_id);
