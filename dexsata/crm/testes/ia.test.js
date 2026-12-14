@@ -627,6 +627,36 @@ test('avisar parceira recusa texto curto, longo ou que não é texto (400) e ped
   assert.equal((await a.post('/api/ia/avisar-parceira', { id, texto: 'x'.repeat(1000) }, { usuario: DIRETOR })).status, 200);
 });
 
+// O mesmo aviso duas vezes (duas abas, duas pessoas) não chega em dobro à parceira: a regra de #anuencias (seção 9 do contrato),
+// com o mesmo título de evento — o aviso que acabou de sair por uma tela também conta na outra.
+test('avisar parceira: o mesmo aviso duas vezes ao mesmo tempo sai uma vez só; logo depois continua recusado, também depois de sair por #anuencias; texto diferente sai; passados 10 minutos, sai de novo', async (t) => {
+  const relogio = { agora: Date.parse(AGORA) };
+  const a = await cena(t, { modulos: ['ia', 'anuencias'], relogio: () => new Date(relogio.agora) });
+  const id = pedido(a, { msg1Ha: 73 }), outro = pedido(a, { cliente: 'Bruno C. Viana', numero: 'SOL-2026-0987', msg1Ha: 80 });
+  // Como no Bitrix24 de verdade, o comentário que leva a mensagem ao Portal leva um instante: o segundo pedido confere o que já
+  // saiu enquanto o primeiro ainda entrega a mensagem.
+  const comentar = a.f.bx.comentar;
+  a.f.bx.comentar = async (...args) => { await new Promise((ok) => setTimeout(ok, 20)); return comentar.apply(a.f.bx, args); };
+  const texto = 'Olá! O cliente João P. Lima ainda não respondeu à nossa mensagem. Por favor, falem com ele.';
+  const rs = await Promise.all([COORD_ADM, DIRETOR].map((usuario) => a.post('/api/ia/avisar-parceira', { id, texto }, { usuario })));
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409], JSON.stringify(rs.map((r) => r.corpo)));
+  assert.match(rs.find((r) => r.status === 409).corpo.erro, /já foi enviada à parceira há instantes/);
+  assert.deepEqual([comentariosDe(a, id).length, eventosDe(a, id).length], [1, 1], 'a parceira recebe a mensagem uma vez só');
+  const antes = foto(a);
+  assert.equal((await a.post('/api/ia/avisar-parceira', { id, texto: `  ${texto}\r\n` }, { usuario: COORD_TEC })).status, 409);
+  assert.equal(foto(a), antes, 'o pedido repetido não grava nada');
+  // O mesmo aviso que acabou de sair por #anuencias (mesmo pedido, mesmo título) também não sai de novo por aqui.
+  const outroTexto = 'Olá! O cliente Bruno C. Viana ainda não respondeu à nossa mensagem. Por favor, falem com ele.';
+  assert.equal((await a.post('/api/anuencias/avisar-parceira', { id: outro, assunto: 'anuencia', texto: outroTexto }, { usuario: COORD_ADM })).status, 200);
+  assert.equal((await a.post('/api/ia/avisar-parceira', { id: outro, texto: outroTexto }, { usuario: COORD_ADM })).status, 409);
+  assert.equal(comentariosDe(a, outro).length, 1);
+  // Texto diferente é outra mensagem; passados os 10 minutos, a mesma sai de novo (é um novo lembrete).
+  assert.equal((await a.post('/api/ia/avisar-parceira', { id, texto: `${texto} Obrigado!` }, { usuario: COORD_ADM })).status, 200);
+  relogio.agora += 11 * 60000;
+  assert.equal((await a.post('/api/ia/avisar-parceira', { id, texto: `${texto} Obrigado!` }, { usuario: COORD_ADM })).status, 200);
+  assert.equal(comentariosDe(a, id).length, 3);
+});
+
 // ---------- "Registrar resposta do cliente" ----------
 
 test('resposta SIM: o pedido segue para a distribuição com a resposta, a hora e o "como respondeu" no histórico, e sai do bloco', async (t) => {

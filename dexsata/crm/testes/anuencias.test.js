@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { montar } = require('./apoio');
 const R = require('../../lib/regras');
 const B = require('../dominio/base');
+const D = require('../dominio');
 
 const AGORA = '2026-12-14T15:00:00.000Z';        // segunda-feira, 12h em Brasília
 const HOJE = '2026-12-14';
@@ -718,7 +719,14 @@ test('clique duplo (dois pedidos ao mesmo tempo): "Marquei como enviada", marcar
   const id = pedido(a, { msg1Ha: 75 }), outro = pedido(a, { msg1Ha: 75, cliente: 'Bruno C. Viana', numero: 'SOL-2026-0987' });
   const status = (rs) => rs.map((r) => r.status).sort().join(',');
   // Os dois viram 1 envio na tela: um registra o lembrete 1, o outro é recusado depois de ver o envio do primeiro.
-  let rs = await Promise.all([1, 1].map((envios) => a.post('/api/anuencias/mensagem-enviada', { id, envios }, { usuario: COORD_ADM })));
+  // O Bitrix24 de mentira responde na hora e um pedido nunca cruzaria com o outro: aqui a leitura do caso demora um pouco depois
+  // de feita, como na rede de verdade (o mesmo teste de #ia), para os dois lerem o mesmo estado antes de qualquer gravação.
+  const lerCaso = D.casoPorId;
+  D.casoPorId = async (...args) => { const r = await lerCaso(...args); await new Promise((ok) => setTimeout(ok, 25)); return r; };
+  let rs;
+  try {
+    rs = await Promise.all([1, 1].map((envios) => a.post('/api/anuencias/mensagem-enviada', { id, envios }, { usuario: COORD_ADM })));
+  } finally { D.casoPorId = lerCaso; }
   assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
   assert.equal(Number(bruto(a, id)['UF_CRM_DX_LEMBRETES']), 1);
   assert.equal(eventosDe(a, id).filter((e) => e.titulo.startsWith('Mensagem 1 reenviada')).length, 1);
@@ -750,6 +758,10 @@ test('clique duplo nas mensagens: avisar a parceira, cobrar o comercial, avisar 
   const status = (rs) => rs.map((r) => r.status).sort().join(',');
   const doPortal = (negocio) => comentariosDe(a, negocio).filter((c) => c.startsWith(B.MARCA_DEXSATA));
   const dobrado = (caminho, corpo) => Promise.all([0, 1].map(() => a.post(caminho, corpo, { usuario: COORD_ADM })));
+  // Como no Bitrix24 de verdade, o comentário que leva a mensagem ao Portal leva um instante: o segundo pedido confere o que já
+  // saiu enquanto o primeiro ainda entrega a mensagem. Sem o "um de cada vez por item", os dois passariam na conferência.
+  const comentar = a.f.bx.comentar;
+  a.f.bx.comentar = async (...args) => { await new Promise((ok) => setTimeout(ok, 20)); return comentar.apply(a.f.bx, args); };
 
   const aviso = { id, assunto: 'anuencia', texto: 'Olá! O cliente ainda não respondeu à mensagem do escritório. Por favor, falem com ele.' };
   let rs = await dobrado('/api/anuencias/avisar-parceira', aviso);

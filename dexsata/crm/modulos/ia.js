@@ -18,6 +18,8 @@ const ESTADOS = ['aguarda_humano', 'humano', 'ativa', 'encerrada'];
 // Régua da página 24: lembretes ao cliente 24h e 48h depois da mensagem 1. Só o aviso à parceira é parâmetro (anuencia_aviso_h).
 const LEMBRETES_H = [24, 48];
 const TITULO_AVISO = 'Aviso à parceira: cliente sem anuência';
+// A mesma mensagem à parceira sobre o mesmo pedido, a menos disto da anterior, é o mesmo pedido repetido (a regra de #anuencias).
+const REPETIDO_MS = 10 * 60000;
 const MAX_FILA = 200;
 
 // ---------- entrada do navegador ----------
@@ -401,13 +403,23 @@ module.exports = (app) => {
   });
 
   // "Avisar parceira agora": mensagem que a parceira lê no Portal, na conversa do pedido. O pedido continua na mesma etapa.
+  // O clique dobrado e as duas abas não mandam a mesma mensagem duas vezes: um pedido de cada vez por caso e, dentro da vez, a
+  // regra de #anuencias (seção 9 do contrato) — a mesma mensagem com o mesmo título de evento, a menos de REPETIDO_MS da
+  // anterior, não sai outra vez (409). O aviso que acabou de sair pela tela de #anuencias também conta.
   app.post('/api/ia/avisar-parceira', { perfis: ANUENCIA }, async (ctx) => {
     const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Mensagem para a parceira', { min: 10, max: 1000 });
-    const caso = await pedidoEmAnuencia(ctx, id, { comNao: true });
-    if (!caso.empresaId) throw new Erro(409, 'Este pedido não veio de uma empresa parceira: não há quem avisar pelo Portal.');
-    // O domínio entrega o comentário com a marca do Portal, grava o evento e audita (historico.paraParceira) de uma vez.
-    await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'parceira', titulo: TITULO_AVISO, texto, paraParceira: true });
-    return { ok: true };
+    return umPorVez(`parceira:${id}`, async () => {
+      const caso = await pedidoEmAnuencia(ctx, id, { comNao: true });
+      if (!caso.empresaId) throw new Erro(409, 'Este pedido não veio de uma empresa parceira: não há quem avisar pelo Portal.');
+      const ultima = ctx.db.get('SELECT texto, quando FROM eventos WHERE caso_id = ? AND titulo = ? ORDER BY id DESC LIMIT 1', id, TITULO_AVISO);
+      const t = ultima ? Date.parse(ultima.quando || '') : NaN;
+      if (ultima && ultima.texto === texto && Number.isFinite(t) && Date.parse(ctx.agora()) - t < REPETIDO_MS) {
+        throw new Erro(409, 'Esta mensagem já foi enviada à parceira há instantes. Atualize a tela.');
+      }
+      // O domínio entrega o comentário com a marca do Portal, grava o evento e audita (historico.paraParceira) de uma vez.
+      await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'parceira', titulo: TITULO_AVISO, texto, paraParceira: true });
+      return { ok: true };
+    });
   });
 
   // "Registrar resposta do cliente": quem pode e de qual etapa (o SIM também depois de um NÃO), quem decide é a tabela de
