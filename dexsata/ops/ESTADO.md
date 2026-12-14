@@ -78,3 +78,20 @@ Retomada agendada: trigger trig_01S27VLig2CHUTNeCjwndfe5 para 08:42 UTC.
 Publicado (v16, 14/12 ~04:00 UTC): etapa Módulos da integração + rotina publicacoes.andamento + Perfis; HEAD f998814; suíte 851/851; 15 roteiros 3.520 verificações 0 falhas.
 
 - 14/12 03:50 UTC — v16 publicada (f998814). Revisão de segurança da fundação lançada: Workflow wosew2j22, run wf_8df86583-9c6 (wf-seguranca.js com decisões roteadas ao dono do arquivo).
+
+## Revisão de segurança (run wf_8df86583-9c6) — achados: perfis 4, identidade 5, saída 2, segredos 5
+Conferir no diff ANTES de publicar a v17:
+- frame-ancestors (id-moldura-curinga): manter https://dexsata.bitrix24.com.br e, por segurança, https://vibecode.bitrix24.com (handlerUrl do Vibe redireciona dentro da moldura do portal). Portal do Parceiro tem a mesma CSP (portal/server.js:345) — só anotar, não mexer.
+- banco 0600/0700 (segredos-banco-permissoes): chmod em /opt/data/dexsata NÃO pode derrubar o servidor se falhar (EPERM) — try/catch.
+- pedido abandonado / prazo total (segredos-pedido-abandonado): cancelar só o que ainda não foi enviado; rota de escrita não pode parar no meio sem aviso.
+- fila do Bitrix24 (segredos-fila-rajada): não aumentar a taxa total (limite do Bitrix24 ~2/s por webhook).
+- admin do Bitrix24 (perfis-admin-*, id-admin-*): decisão do escritório; conferir que o dono (ADMIN, sem linha) continua entrando como diretoria enquanto não houver diretoria definida.
+- 05:2x UTC — corretores: domínio (comercial só Trabalhista em prazos/histórico), casca (faixa quando o exemplo não abre; menu de gestão só pelo servidor), núcleo (moldura dexsata.bitrix24.com.br + vibecode.bitrix24.com; parceira com ADMIN → 403; GET abandonado/25 s → 503, POST nunca cortado; raia por pedido na fila do Bitrix24; banco 600/pasta nova 700). Suíte 862/864 (2 testes de prazo/prazos esperavam o vazamento — para o corretor de módulos/conferência). Commits d23108f, cc61219.
+  Decisões novas: admin do Bitrix24 sem linha = diretoria para sempre? (a) só até haver diretoria; (b) fica, e Perfis mostra. Admin com perfil desconhecido na linha. Comercial e prazos de Indicações (hoje: não vê).
+  Pendências anotadas: /opt/data/dexsata já existe 755 (código não mexe em pasta existente; o crm.db fica 600); Portal tem a mesma CSP com curinga (portal/server.js:345 — só com autorização); lotes em faturas.js:172 e prazo.js:488; logs 499 em pastas.js:172 e prazo.js:337; cumpridosNoMes (prazos.js:126) conta Indicações para o comercial; casoDoPrazo confia no funil gravado.
+- 06:0x UTC — corretor de módulos: 7 achados reais, 6 corrigidos + 1 ajuste de menor privilégio (admin com outro perfil não se dá diretoria nem mexe na diretoria; bloquear admin sem linha; pctDe ≤20 chars; e-mail estrito p/ mailto; pacote ≤120 arquivos/60 MB reais, 4 por vez; funil lido por grupo de etapas). Suíte 881/881. Conferência do conjunto rodando.
+  Pendências p/ revisão por tela: faturas.js:171, executiva.js:285, dre.js:320 leem funis inteiros (corte 3.000 calado); cumpridosNoMes (prazos.js:126); casoDoPrazo (prazo.js) confia no funil gravado; logs 499 (pastas.js:172, prazo.js:337); D.email/DX.mailto na base; ARQUITETURA.md sem as regras novas de Perfis, pacote, e-mail e funil.
+  Decisões novas: admin com outro perfil mantém a gestão? Admin com outro perfil dá o primeiro perfil? E-mails com caracteres raros antes do @?
+
+Publicado (v17, 14/12 06:35 UTC): revisão de segurança da base; HEAD 88f40ee; suíte 883/883; 15 roteiros 3.599 verificações 0 falhas (conferido por mim, contar-tudo.sh); ver-pacote "tudo certo"; conferir-producao 111 pedidos · 0 com problema; OWNER_ONLY.
+- 14/12 06:37 UTC — revisão final lançada: Workflow wlgb5w1rm, run wf_c0750fed-642 (wf-revisao-final.js: verificar base ∥ wf-telas revisar 14 → contrato → conferir com relógio falso). Notas por módulo em notas-revisar.json.
