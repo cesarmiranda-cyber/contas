@@ -52,17 +52,10 @@ function horaDe(v, rotulo) {
   if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v.trim())) throw new Erro(400, `${rotulo}: hora inválida (use HH:MM).`);
   return v.trim();
 }
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-function textoDe(v, rotulo, { min = 0, max, linha = false }) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  if (t.replace(INVISIVEL, '').trim().length < min) throw new Erro(400, min > 1 ? `${rotulo}: escreva pelo menos ${min} caracteres.` : `${rotulo}: preencha.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
+// O leitor de texto do domínio: tira também as marcas de direção (U+202E e afins), que trocariam a ordem do que aparece na
+// agenda, na tarefa do Bitrix24 e no histórico.
+const textoDe = (v, rotulo, opcoes) => D.texto(v, rotulo, opcoes);
+const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
 // ---------- ajudantes ----------
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -123,11 +116,14 @@ function alvoDe(ctx, pedido) {
   if (!advogados.some((a) => a.id === id)) throw new Erro(400, 'Advogado: escolha um da lista.');
   return { alvo: id, advogados, escolhido: id };
 }
+// Pelo domínio, com a regra de quem vê os prazos (funis do perfil: o comercial conta só os do trabalhista; `proprios`: só os
+// dele). O mês é o de Brasília: cumprido_em é um instante ISO, comparado com o começo e o fim do mês em -03:00.
 function cumpridosNoMes(ctx, alvo, hoje) {
   const [ano, mes] = hoje.split('-').map(Number);
   const de = new Date(`${hoje.slice(0, 7)}-01T00:00:00-03:00`).toISOString();
   const ate = new Date(`${mes === 12 ? ano + 1 : ano}-${String(mes === 12 ? 1 : mes + 1).padStart(2, '0')}-01T00:00:00-03:00`).toISOString();
-  return ctx.db.get(`SELECT COUNT(*) AS n FROM prazos WHERE status = 'cumprido' AND cumprido_em >= ? AND cumprido_em < ?${alvo ? ' AND advogado_id = ?' : ''}`, de, ate, ...(alvo ? [alvo] : [])).n;
+  return D.prazos.listar(ctx, { status: 'cumprido', ...(alvo ? { advogadoId: alvo } : {}) })
+    .filter((p) => typeof p.cumprido_em === 'string' && p.cumprido_em >= de && p.cumprido_em < ate).length;
 }
 
 // ---------- casos lidos em lote ----------
@@ -205,6 +201,26 @@ function aberta(ctx, r, ciencia) {
   };
 }
 
+// ---------- ciência da pasta distribuída ----------
+// "“Conferir pasta” dá ciência automática (registrada no histórico)" (página 11): um evento no histórico do caso, dado pelo
+// advogado do caso enquanto a pasta espera a conferência, uma vez por distribuição (a redistribuição pede outra). Coordenação e
+// diretoria abrem a pasta sem dar ciência por ele. O tipo 'prazo' não coincide com nenhum marco do negócio (D.historico.doCaso
+// juntaria o evento a um marco do mesmo tipo dado no mesmo meio minuto).
+const TITULO_PASTA = 'Ciência da pasta distribuída';
+const naConferencia = (k) => k.etapa === CONFERENCIA[k.funil] && !(k.funil === 'Trabalhista' && k.aceiteEm);
+const cabeCienciaDaPasta = (ctx, k) => naConferencia(k) && ctx.u.perfil === 'advogado' && k.advogadoId === String(ctx.u.id) && R.pode(ctx.u.perfil, 'prazos', 'editar');
+function cienciasDasPastas(ctx, casos) {
+  const ids = [...new Set(casos.map((k) => k.id))], dadas = new Map();
+  for (let i = 0; i < ids.length; i += 400) {
+    const lote = ids.slice(i, i + 400);
+    const linhas = ctx.db.all(`SELECT caso_id, MAX(quando) AS quando FROM eventos WHERE caso_id IN (${lote.map(() => '?').join(', ')}) AND titulo = ? AND quem_id = ? GROUP BY caso_id`, ...lote, TITULO_PASTA, String(ctx.u.id));
+    for (const e of linhas) dadas.set(Number(e.caso_id), e.quando || '');
+  }
+  return (k) => { const q = dadas.get(k.id) || ''; return q && (!k.distribuidoEm || q >= k.distribuidoEm) ? q : ''; };
+}
+const brDia = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+const textoDaCienciaDaPasta = (k) => `Pasta ${k.numero || `do caso ${k.id}`} aberta para a conferência dos documentos${k.distribuidoEm ? ` (distribuída em ${brDia(diaBR(k.distribuidoEm))} ${horaBR(k.distribuidoEm)})` : ''}.`;
+
 // Com o filtro por advogado, a fila da IA é a do escolhido, pela regra do domínio (D.ia) para "dele": a conversa que ele
 // assumiu ou a de um caso com prazo dele.
 function conversasDo(ctx, alvo, conversas) {
@@ -280,12 +296,15 @@ async function painel(ctx) {
   }));
 
   // Novas pastas: Indicações em conferência e, no trabalhista, pasta com a advogada que ainda não começou a conferir.
-  const pastas = [...confInd, ...confTrab.filter((d) => !casoDe(d).aceiteEm)].map((d) => {
-    const k = casoDe(d), itens = D.checklist(c, d), conta = (s) => itens.filter((i) => i.situacao === s).length;
+  const aConferir = [...confInd, ...confTrab.filter((d) => !casoDe(d).aceiteEm)];
+  const cienciaDaPasta = cienciasDasPastas(ctx, aConferir.map(casoDe));
+  const pastas = aConferir.map((d) => {
+    const k = casoDe(d), itens = D.checklist(c, d), conta = (s) => itens.filter((i) => i.situacao === s).length, ciencia = cienciaDaPasta(k);
     return {
       id: k.id, funil: k.funil, numero: k.numero, cliente: k.cliente || k.titulo, tese: k.trabalhista ? R.TESES.trabalhista.nome : teseCurta(k.tese), empresa: k.empresa, urgente: k.urgente,
       resumo: corte(k.resumo, 120), advogado: k.advogado, distribuidoEm: k.distribuidoEm,
       docs: { total: itens.length, enviados: conta('enviado'), naoAplica: conta('nao_aplica'), pendentes: conta('pendente') },
+      ciencia, daCiencia: !ciencia && cabeCienciaDaPasta(ctx, k),
     };
   }).sort((a, b) => cmp(a.distribuidoEm || '9', b.distribuidoEm || '9') || a.id - b.id);
 
@@ -454,6 +473,19 @@ module.exports = (app) => {
   app.post('/api/prazos/ciencia', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
     const p = await D.prazos.ciencia(ctx, idDe(ctx.corpo.id));
     return { ok: true, cienciaEm: p.ciencia_em || '' };
+  });
+
+  // "Conferir pasta": a ciência da pasta distribuída. O domínio só grava o evento; quem alcança o caso é conferido antes
+  // (casoDoUsuario), e a ciência só sai do advogado do caso, com a pasta na conferência, uma vez por distribuição.
+  app.post('/api/prazos/pasta-ciencia', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
+    const { caso: k } = await casoDoUsuario(ctx, idDe(ctx.corpo.id));
+    let ciencia = cienciasDasPastas(ctx, [k])(k);
+    if (!ciencia && cabeCienciaDaPasta(ctx, k)) {
+      await D.historico.registrar(ctx, { casoId: k.id, funil: k.funil, tipo: 'prazo', titulo: TITULO_PASTA, texto: textoDaCienciaDaPasta(k) });
+      ctx.auditar('prazos.pasta-ciencia', `caso:${k.id}`, { distribuidoEm: k.distribuidoEm || null });
+      ciencia = cienciasDasPastas(ctx, [k])(k);
+    }
+    return { ok: true, ciencia };
   });
 
   // ----- diligências da parceira -----

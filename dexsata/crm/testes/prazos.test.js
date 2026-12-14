@@ -23,7 +23,7 @@ const DILIGENCIA = { titulo: 'Documentos do veículo', pedido: 'Precisamos do CR
 const GETS = ['/api/prazos/painel', '/api/prazos/diligencia?id=1', '/api/prazos/diligencia-arquivo?id=1&n=1', `/api/prazos/calcular?inicio=${HOJE}&dias=5&tipo=uteis`,
   '/api/prazos/casos', '/api/prazos/anotacoes?caso=1', '/api/prazos/agenda-ics'];
 const POSTS = [
-  ['/api/prazos/ciencia', { id: 1 }], ['/api/prazos/diligencia-ciencia', { id: 1 }], ['/api/prazos/diligencia-criar', { casoId: 1, ...DILIGENCIA }],
+  ['/api/prazos/ciencia', { id: 1 }], ['/api/prazos/pasta-ciencia', { id: 1 }], ['/api/prazos/diligencia-ciencia', { id: 1 }], ['/api/prazos/diligencia-criar', { casoId: 1, ...DILIGENCIA }],
   ['/api/prazos/diligencia-decidir', { id: 1, decisao: 'validar' }], ['/api/prazos/diligencia-prorrogar', { id: 1, vence: QUARTA }],
   ['/api/prazos/diligencia-comentar', { id: 1, texto: 'Precisamos do documento até amanhã.' }],
   ['/api/prazos/compromisso', { titulo: 'Reunião com o cliente', data: AMANHA, hora: '10:00' }], ['/api/prazos/compromisso-apagar', { id: 1 }],
@@ -633,7 +633,7 @@ test('"Baixar agenda (.ics)": iCalendar válido (CRLF, linhas dobradas, texto es
 
   const r = await c.a.get('/api/prazos/agenda-ics', { usuario: BEATRIZ });
   assert.equal(r.status, 200);
-  assert.match(r.cabecalhos['content-type'], /^(text\/calendar|application\/octet-stream)/);
+  assert.match(r.cabecalhos['content-type'], /^text\/calendar; charset=utf-8/, 'o celular e o Outlook abrem direto no calendário');
   assert.match(r.cabecalhos['content-disposition'], /^attachment; filename="agenda-dexsata-2026-12-10\.ics"/);
   const texto = r.bytes.toString('utf8');
   assert.ok(texto.endsWith('\r\n') && !/[^\r]\n/.test(texto), 'toda linha termina em CRLF');

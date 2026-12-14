@@ -238,15 +238,20 @@ function chipDaPasta(p) {
   if (!p.docs.total) return null;
   return p.docs.pendentes ? ui.chip(`${plural(p.docs.pendentes, 'documento pendente', 'documentos pendentes')}`, 'laranja') : ui.chip('Documentos completos', 'verde');
 }
+// A conferência da pasta: a do funil Indicações (#pasta/<id>/conferir) ou a pasta trabalhista.
+const rotaDaConferencia = (funil, id) => (funil === 'Trabalhista' ? DX.rota('trabalhista', id) : DX.rota('pasta', id, 'conferir'));
 function cartaoDasPastas(d) {
   const para = !d.pode.todos ? 'para você' : d.dono ? `para ${d.dono.nome}` : 'aos advogados';
   const itens = d.pastas.map((p) => {
     const docs = p.docs.total ? `${plural(p.docs.enviados, 'doc enviado', 'docs enviados')}${p.docs.naoAplica ? `, ${p.docs.naoAplica} “não se aplica” ${p.docs.naoAplica === 1 ? 'justificado' : 'justificados'}` : ''}` : '';
-    const rota = p.funil === 'Trabalhista' ? DX.rota('trabalhista', p.id) : DX.rota('pasta', p.id, 'conferir');
+    // "Conferir pasta" registra a ciência do advogado do caso (o servidor só grava quando cabe) e abre a conferência.
+    const botao = d.pode.editar
+      ? ui.botao({ rotulo: 'Conferir pasta', tipo: 'primario', acao: 'prazos.pasta', dados: { id: p.id, funil: p.funil, ciencia: p.daCiencia ? '1' : '' } })
+      : ui.botao({ rotulo: 'Ver pasta', tipo: 'primario', href: rotaDaConferencia(p.funil, p.id) });
     return ui.ficha({
       titulo: H`${p.cliente} <span class="dx-mt">· ${DX.juntar([p.tese, p.numero], ' · ')}</span>`,
-      texto: DX.juntar([p.empresa || (p.funil === 'Trabalhista' ? 'Pasta trabalhista' : 'Cadastro manual'), p.urgente && p.resumo ? `urgente — ${p.resumo}` : docs, d.pode.todos && !d.dono ? p.advogado : ''], ' · '),
-      acoes: [chipDaPasta(p), ui.botao({ rotulo: d.pode.editar ? 'Conferir pasta' : 'Ver pasta', tipo: 'primario', href: rota })],
+      texto: DX.juntar([p.empresa || (p.funil === 'Trabalhista' ? 'Pasta trabalhista' : 'Cadastro manual'), p.urgente && p.resumo ? `urgente — ${p.resumo}` : docs, d.pode.todos && !d.dono ? p.advogado : '', p.ciencia ? `ciência ${hojeOu(p.ciencia)}` : ''], ' · '),
+      acoes: [chipDaPasta(p), botao],
     });
   });
   return ui.cartao({
@@ -445,7 +450,9 @@ function cartaoDasConsultas(d) {
     acoes: k.aguardando ? ui.chip(`${k.aguardando} aguardando`, 'laranja') : k.respondidas ? ui.chip(plural(k.respondidas, 'respondida', 'respondidas'), 'azul') : null,
     corpo: ui.pilha([
       k.itens.length ? H`<div class="prazos-consultas">${k.itens.map((x) => consulta(d, x))}</div>`
-        : ui.vazio(d.pode.supervisor ? 'Nenhuma consulta dos advogados. Quando um advogado tiver dúvida num prazo, a consulta chega aqui para você responder.' : 'Nenhuma consulta ainda. Escolha um prazo abaixo e descreva a dúvida: o supervisor responde aqui.', { icone: 'conversa' }),
+        : ui.vazio(d.pode.supervisor ? 'Nenhuma consulta dos advogados. Quando um advogado tiver dúvida num prazo, a consulta chega aqui para você responder.'
+          : k.prazos.length ? 'Nenhuma consulta ainda. Escolha um prazo abaixo e descreva a dúvida: o supervisor responde aqui.'
+            : 'Nenhuma consulta ainda. Quando tiver dúvida num prazo em curso, descreva aqui: o supervisor responde nesta lista.', { icone: 'conversa' }),
       nova,
     ]),
   });
@@ -527,6 +534,10 @@ DX.acao('prazos.abrir', async ({ id, ciencia }) => {
   // "Abrir" registra a ciência do advogado do prazo (o servidor só grava quando cabe).
   if (ciencia) await DX.api('/api/prazos/ciencia', { id: Number(id) });
   DX.ir(DX.rota('prazo', id));
+});
+DX.acao('prazos.pasta', async ({ id, funil, ciencia }) => {
+  if (ciencia) await DX.api('/api/prazos/pasta-ciencia', { id: Number(id) });
+  DX.ir(rotaDaConferencia(funil, id));
 });
 
 DX.acao('prazos.exportar', () => {
@@ -805,7 +816,8 @@ DX.acao('prazos.falar.caso', async ({ valor }, el) => {
   const alvo = el.closest('.dx-modal').querySelector('.prazos-wa'), k = casoDe((await casos()).casos, valor);
   if (!k) { DX.montar(alvo, H``); return; }
   // No modo de exemplo os telefones são fictícios (podem ser de alguém de verdade): o link abre sem destinatário.
-  const fone = DX.eu.demo ? '' : k.whats;
+  // O número já vem só com dígitos do servidor; o filtro aqui garante que nada além disso entra no endereço.
+  const fone = DX.eu.demo ? '' : String(k.whats || '').replace(/\D/g, '');
   const rota = ROTA_DA_PASTA[k.funil];
   DX.montar(alvo, ui.pilha([
     ui.fatos([{ rotulo: 'Cliente', valor: k.cliente, sub: k.numero }, { rotulo: 'Telefone', valor: k.telefone ? fmt.telefone(k.telefone) : 'Sem telefone no cadastro' }]),
