@@ -140,6 +140,12 @@ function alertaDe(k, x, hoje, agoraMs) {
 // Os follow-ups de um caso, todos (abertos, feitos e cancelados). Sem filtro de caso, D.followups.listar devolve no máximo
 // 5.000 linhas, as mais antigas: com o tempo, os follow-ups de agora ficariam de fora de uma lista do banco inteiro.
 const doCaso = (ctx, casoId) => D.followups.listar(ctx, { casoId });
+// O cliente gravado no follow-up: o nome do contato ou, sem contato, o título do negócio (até 255 caracteres no Bitrix24), numa
+// linha e no tamanho que D.followups.criar aceita (120). Nome comprido não pode impedir de agendar.
+function nomeNoFollowup(k) {
+  const nome = String(k.cliente || k.titulo || '').replace(/\s+/g, ' ').trim();
+  return nome.length <= 120 ? nome : `${nome.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
 // Follow-ups em aberto e conversas da IA Fernanda por caso: só banco, uma leitura de cada.
 function porCaso(ctx) {
   const followups = new Map(), conversas = new Map();
@@ -321,10 +327,11 @@ async function agenda(ctx) {
 // Só com o parâmetro auto_followups ligado. Nunca duplica: um follow-up aberto por caso e regra, e cada lembrete uma vez por
 // passagem pela etapa (o que foi agendado depois de o caso entrar nela conta, feito ou não). Com o aceite dado na pasta
 // trabalhista, o "Conferir a pasta e dar o aceite" automático que ainda estiver em aberto é marcado como feito (uma vez: feito,
-// não volta a aberto). Devolve { motivo, criados: [{ casoId, oque, responsavelId }], concluidos: [{ casoId, id, oque }] }.
+// não volta a aberto). Devolve { motivo, criados: [{ casoId, oque, responsavelId }], concluidos: [{ casoId, id, oque }],
+// falhas: [{ casoId, erro }] }.
 async function automatizar(ctx) {
-  const criados = [], concluidos = [];
-  if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criados, concluidos };
+  const criados = [], concluidos = [], falhas = [];
+  if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criados, concluidos, falhas };
   const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora());
   // as colunas do quadro e, fora delas, os casos com "Conferir a pasta" automático em aberto (o aceite o conclui em qualquer etapa)
   const conferir = D.followups.listar(ctx, { status: 'aberto' }).filter((f) => f.auto && f.oque === AUTO.conferir && f.caso_id).map((f) => f.caso_id);
@@ -332,7 +339,7 @@ async function automatizar(ctx) {
   const ativos = new Set(colaboradores(ctx, R.INTERNOS).map((c) => c.id));
   const comercialPadrao = (colaboradores(ctx, ['comercial'])[0] || {}).id || '';
 
-  for (const x of casos) {
+  const cuidar = (x) => {
     // caso a caso: a lista do banco inteiro para nos 5.000 follow-ups mais antigos, e o que a regra já agendou ficaria de fora
     // (ela agendaria de novo a cada rodada)
     const k = x.caso, fups = doCaso(ctx, k.id), desde = desdeDe(x, agoraMs);
@@ -343,7 +350,7 @@ async function automatizar(ctx) {
     const comercial = ativos.has(k.comercialId) ? k.comercialId : comercialPadrao;
     const agendar = (oque, detalhe, responsavelId, canal) => {
       if (!responsavelId || aberto(oque)) return;
-      const id = D.followups.criar(ctx, { casoId: k.id, cliente: k.cliente || k.titulo, quando: hoje, oque, detalhe, responsavelId, canal });
+      const id = D.followups.criar(ctx, { casoId: k.id, cliente: nomeNoFollowup(k), quando: hoje, oque, detalhe, responsavelId, canal });
       const f = { id, caso_id: k.id, oque, auto: 1, status: 'aberto', criado_em: ctx.agora(), quando: hoje };
       fups.push(f);
       criados.push({ casoId: k.id, oque, responsavelId });
@@ -378,8 +385,18 @@ async function automatizar(ctx) {
       && !fups.some((f) => f.status === 'aberto') && !daRegra(depois(desde), AUTO.ultima).length) {
       agendar(AUTO.ultima, 'Sem resposta há 5 dias: última tentativa. Sem retorno, desqualifique por "Sem resposta após 5 dias" para revisão.', comercial, 'WhatsApp');
     }
+  };
+  for (const x of casos) {
+    // O dado de um caso que o domínio recusa (ou o follow-up que alguém concluiu no mesmo instante) não segura os casos depois
+    // dele: fica no registro e a próxima rodada tenta de novo. Falha do sistema (sem status, ou 5xx) para a rodada.
+    try { cuidar(x); } catch (e) {
+      if (!e || !e.status || e.status >= 500) throw e;
+      const erro = String(e.message || e).replace(/\s+/g, ' ').slice(0, 200);
+      falhas.push({ casoId: x.caso.id, erro });
+      console.error(`${ctx.agora()} funil: a rotina dos follow-ups pulou o lead ${x.caso.id} — ${erro}`);
+    }
   }
-  return { motivo: '', criados, concluidos };
+  return { motivo: '', criados, concluidos, falhas };
 }
 
 module.exports = (app) => {
@@ -432,7 +449,7 @@ module.exports = (app) => {
     // O lead é conferido para quem pede (404 para o que não é dele). O negócio conferido vai junto: com `proprios`, a advogada
     // agenda no caso que é dela no Bitrix24, mesmo sem prazo nem follow-up dela no banco.
     const { d, caso } = await D.casoPorId(ctx, casoId, { modulo: MODULO, funil: FUNIL });
-    return { ok: true, id: D.followups.criar(ctx, { casoId, cliente: caso.cliente || caso.titulo, quando, oque, detalhe, canal, responsavelId }, { caso: d }) };
+    return { ok: true, id: D.followups.criar(ctx, { casoId, cliente: nomeNoFollowup(caso), quando, oque, detalhe, canal, responsavelId }, { caso: d }) };
   });
   app.post('/api/funil/followup-concluir', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Follow-up'), nota = textoDe(ctx.corpo.nota, 'Nota', { max: 1000 });

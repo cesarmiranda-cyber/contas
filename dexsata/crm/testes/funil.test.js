@@ -645,9 +645,9 @@ test('rotina: com a automação desligada não cria nada', async (t) => {
   lead(a, 'Contrato enviado', { CONTENVEM: ha(80) });
   lead(a, 'Novo lead');
   const antes = foto(a);
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [], falhas: [] });
   parametro(a, 'auto_followups', false);
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [], falhas: [] });
   assert.equal(foto(a), antes);
 });
 
@@ -753,7 +753,7 @@ test('rotina: aceite dado na pasta trabalhista marca como feito o "Conferir a pa
   // com a automação desligada, nada é concluído
   parametro(a, 'auto_followups', false);
   let antes = foto(a);
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [], falhas: [] });
   assert.equal(foto(a), antes);
 
   parametro(a, 'auto_followups', true);
@@ -772,8 +772,8 @@ test('rotina: aceite dado na pasta trabalhista marca como feito o "Conferir a pa
 
   // uma vez só: as rodadas seguintes não concluem de novo nem agendam outro "Conferir a pasta"
   antes = foto(a);
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: '', criados: [], concluidos: [] });
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: '', criados: [], concluidos: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: '', criados: [], concluidos: [], falhas: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: '', criados: [], concluidos: [], falhas: [] });
   assert.equal(foto(a), antes);
   assert.equal(a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao = 'followups.concluir'").n, 2);
 });
@@ -819,6 +819,55 @@ test('com mais de 5.000 follow-ups antigos no banco, a rotina não agenda em dob
   assert.equal(coluna(p, 'Contrato enviado').cartoes[0].proximo.oque, 'Cobrar assinatura');
   const diego = coluna(p, 'Documentos pendentes').cartoes[0];
   assert.deepEqual([diego.proximo.oque, diego.avisos], ['Cobrar documentos', 2]);
+});
+
+// Sem contato no negócio, o cliente do follow-up é o título do negócio (até 255 caracteres no Bitrix24), e D.followups.criar
+// aceita 120: sem encurtar, a rotina parava nesse lead a cada rodada e a agenda não aceitava follow-up para ele.
+test('cliente com nome de mais de 120 caracteres (negócio sem contato): a rotina e o "+ Novo follow-up" agendam com o nome encurtado', async (t) => {
+  const a = await cena(t);
+  parametro(a, 'auto_followups', true);
+  const antes = lead(a, 'Novo lead', { cliente: 'Ana P. Souza', criadoHa: 2 });
+  const longo = lead(a, 'Novo lead', { CONTACT_ID: '', TITLE: `${'Maria Aparecida dos Santos Oliveira '.repeat(5)}— Reclamação trabalhista`, criadoHa: 2 });
+  const depois = lead(a, 'Novo lead', { cliente: 'Bia R. Lima', criadoHa: 2 });
+  const r = await a.rotina('funil.followups');
+  assert.deepEqual(r.falhas, []);
+  for (const id of [antes, longo, depois]) assert.deepEqual(followupsDe(a, id).map((f) => f.oque), ['Primeiro contato']);
+  const nome = followupsDe(a, longo)[0].cliente;
+  assert.ok(nome.length === 120 && nome.endsWith('…') && nome.startsWith('Maria Aparecida dos Santos Oliveira Maria'), nome);
+  const novo = await a.post('/api/funil/followup-novo', { casoId: longo, quando: '2026-12-15', oque: 'Ligar de novo', canal: 'WhatsApp' }, { usuario: COMERCIAL });
+  assert.equal(novo.status, 200, JSON.stringify(novo.corpo));
+  assert.equal(a.db.get('SELECT cliente FROM followups WHERE id = ?', novo.corpo.id).cliente, nome);
+});
+
+// O caso que o domínio recusa no meio da rodada fica em "falhas" (e no registro) e não segura os casos depois dele; a rodada
+// seguinte agenda só o que faltou. Falha do sistema (sem status) para a rodada.
+test('rotina: o caso que falha no meio da rodada não segura os outros, e a rodada seguinte agenda só o que faltou', async (t) => {
+  const a = await cena(t);
+  const D = require('../dominio');
+  parametro(a, 'auto_followups', true);
+  const ids = ['Ana P. Souza', 'Bia R. Lima', 'Caio T. Reis'].map((cliente) => lead(a, 'Novo lead', { cliente, criadoHa: 2 }));
+  const meio = ids[1], criar = D.followups.criar, erro = console.error;
+  const restaurar = () => { D.followups.criar = criar; console.error = erro; };
+  t.after(restaurar);
+  const registro = [];
+  D.followups.criar = (ctx, p, op) => {
+    if (Number(p.casoId) === meio) throw Object.assign(new Error('Cliente: no máximo 120 caracteres.'), { status: 400 });
+    return criar(ctx, p, op);
+  };
+  console.error = (m) => registro.push(String(m));
+  const r1 = await a.rotina('funil.followups');
+  restaurar();
+  assert.deepEqual(r1.falhas.map((f) => f.casoId), [meio]);
+  assert.deepEqual(ids.map((id) => followupsDe(a, id).length), [1, 0, 1]);
+  assert.ok(registro.some((m) => m.includes(`pulou o lead ${meio}`)), registro.join(' | '));
+  const r2 = await a.rotina('funil.followups');
+  assert.deepEqual([r2.falhas, r2.criados.map((c) => c.casoId)], [[], [meio]]);
+  assert.deepEqual(ids.map((id) => followupsDe(a, id).map((f) => f.oque)), [['Primeiro contato'], ['Primeiro contato'], ['Primeiro contato']]);
+  const outro = lead(a, 'Novo lead', { cliente: 'Davi S. Melo', criadoHa: 1 });
+  D.followups.criar = () => { throw new Error('disco cheio'); };
+  await assert.rejects(a.rotina('funil.followups'), /disco cheio/);
+  restaurar();
+  assert.equal(followupsDe(a, outro).length, 0);
 });
 
 // Perto da meia-noite o dia é o de Brasília: às 23h30 ainda é hoje; meia hora depois da meia-noite, o follow-up de ontem está
