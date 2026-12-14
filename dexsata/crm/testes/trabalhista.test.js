@@ -499,6 +499,38 @@ test('"Baixar todos" sem nenhum PDF anexado responde 404 com a explicação', as
   assert.match(r.corpo.erro, /Nenhum documento/);
 });
 
+test('"Baixar todos": no .zip, o nome longo guarda a extensão, o repetido é numerado, a marca de direção sai, e vale a data e a hora de Brasília', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { faltam: ['ctps', 'holerites', 'rescisao'] });
+  const env = await a.post('/api/trabalhista/doc-enviar', { id, item: 'ctps', arquivo: { nome: 'ctps.pdf', base64: PDF64 } }, { usuario: RENATA });
+  assert.equal(env.status, 200, JSON.stringify(env.corpo));
+  // como o Portal grava: arquivos com o nome que o cliente deu, na pasta "Documentos do cliente" do caso
+  const lista = checklistGravado(a, id), pasta = Number(a.f.arquivos.get(lista.ctps.arquivos[0].id).PARENT_ID);
+  const longo = `${'Carteira de trabalho digital, todas as páginas '.repeat(3)}assinada.pdf`;
+  const conteudos = { 'Holerite.pdf': pdf('holerite 1'), 'HOLERITE.pdf': pdf('holerite 2'), [longo]: pdf('ctps longa'), 'Rescisão\u202Efdp.exe': pdf('rescisão') };
+  const no = (nome) => ({ id: a.f.arquivo(pasta, nome, conteudos[nome]), nome });
+  lista.ctps.arquivos.push(no(longo));
+  lista.holerites = { situacao: 'enviado', arquivos: [no('Holerite.pdf'), no('HOLERITE.pdf')], justificativa: '' };
+  lista.rescisao = { situacao: 'enviado', arquivos: [no('Rescisão\u202Efdp.exe')], justificativa: '' };
+  bruto(a, id)[dx('CHECKLIST')] = JSON.stringify(lista);
+  const z = await a.get(`/api/trabalhista/docs-zip?id=${id}`, { usuario: RENATA });
+  assert.equal(z.status, 200, JSON.stringify(z.corpo));
+  const entradas = lerZip(z.bytes), porNome = Object.fromEntries(entradas.map((e) => [e.nome, e]));
+  assert.equal(entradas.length, 5);
+  const daCtps = entradas.find((e) => e.nome.startsWith('Carteira de trabalho digital'));
+  assert.ok(daCtps && daCtps.nome.endsWith('.pdf') && daCtps.nome.length <= 120, `nome longo encurtado sem perder o .pdf: ${daCtps && daCtps.nome}`);
+  assert.ok(porNome['Holerite.pdf'] && porNome['HOLERITE (2).pdf'], `o repetido (sem diferenciar maiúsculas) é numerado: ${entradas.map((e) => e.nome).join(' | ')}`);
+  assert.ok(porNome['Rescisãofdp.exe'], 'a marca de direção que disfarçaria a extensão sai: o nome mostra o .exe que ele é');
+  const esperados = [[daCtps, conteudos[longo]], [porNome['Holerite.pdf'], conteudos['Holerite.pdf']], [porNome['HOLERITE (2).pdf'], conteudos['HOLERITE.pdf']], [porNome['Rescisãofdp.exe'], conteudos['Rescisão\u202Efdp.exe']]];
+  for (const [e, bytes] of esperados) assert.deepEqual(e.dados, bytes, e.nome);
+  // 15h UTC = 12h em Brasília, em 14/12/2026, no cabeçalho de cada arquivo e no diretório central
+  const hora = 12 << 11, data = ((2026 - 1980) << 9) | (12 << 5) | 14;
+  for (const e of entradas) {
+    assert.ok(e.crcOk && e.utf8, e.nome);
+    assert.deepEqual([e.hora, e.data, e.horaCentral, e.dataCentral], [hora, data, hora, data], e.nome);
+  }
+});
+
 // ---------- prazos ----------
 
 test('novo prazo: a advogada cria para si no funil Trabalhista; para outra pessoa, não; o comercial não cria; a coordenação escolhe quem', async (t) => {
@@ -521,20 +553,14 @@ test('novo prazo: a advogada cria para si no funil Trabalhista; para outra pesso
 
 // ---------- conversa da IA Fernanda ----------
 
-test('conversa da IA Fernanda: a advogada vê a conversa do caso; assume e responde quando a fila a liga a ela (prazo no caso)', async (t) => {
+test('conversa da IA Fernanda: a advogada dona do caso, ainda sem prazo nele, vê, assume, responde e devolve; o comercial do caso acompanha', async (t) => {
   const a = await cena(t);
   const id = caso(a), c = conversa(a, id);
   let p = (await pastaDe(a, id)).corpo;
   assert.equal(p.conversa.id, c);
   assert.equal(p.conversa.mensagens.length, 2);
-  assert.equal(p.conversa.pode.assumir, false);
-  assert.match(p.conversa.motivo, /fila de conversas/);
-  const antes = foto(a);
-  assert.equal((await a.post('/api/trabalhista/ia-assumir', { id, conversa: c }, { usuario: RENATA })).status, 404);
-  assert.equal(foto(a), antes);
-  prazoDe(a, id);
-  p = (await pastaDe(a, id)).corpo;
-  assert.equal(p.conversa.pode.assumir, true);
+  assert.deepEqual(p.conversa.pode, { assumir: true, devolver: false, responder: false }, 'a pasta acabou de chegar: sem prazo no caso, a dona já assume');
+  assert.equal(p.conversa.motivo, '');
   const r = await a.post('/api/trabalhista/ia-assumir', { id, conversa: c }, { usuario: RENATA });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
   assert.equal(r.corpo.estado, 'humano');
@@ -544,9 +570,48 @@ test('conversa da IA Fernanda: a advogada vê a conversa do caso; assume e respo
   assert.equal(a.db.get('SELECT de, texto FROM ia_mensagens WHERE id = ?', resp.corpo.mensagem).de, 'humano');
   p = (await pastaDe(a, id)).corpo;
   assert.equal(p.conversa.minha, true);
-  assert.equal(p.conversa.pode.responder, true);
+  assert.deepEqual(p.conversa.pode, { assumir: false, devolver: true, responder: true });
+  // o comercial dono do caso vê a conversa com a advogada, sem assumir nem responder
+  const com = (await pastaDe(a, id, COMERCIAL)).corpo.conversa;
+  assert.equal(com.id, c);
+  assert.deepEqual(com.pode, { assumir: false, devolver: false, responder: false });
+  assert.equal(com.motivo, 'Esta conversa já está com Dra. Renata Moura.');
   assert.equal((await a.post('/api/trabalhista/ia-devolver', { id, conversa: c }, { usuario: RENATA })).corpo.estado, 'ativa');
-  assert.ok(eventosDe(a, id).some((e) => e.titulo === 'Conversa da IA Fernanda assumida (IA em pausa)'));
+  assert.deepEqual(eventosDe(a, id).map((e) => e.titulo), ['Conversa da IA Fernanda assumida (IA em pausa)', 'Resposta ao cliente na conversa da IA Fernanda', 'Conversa devolvida à IA Fernanda']);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM prazos').n, 0, 'nada disso pediu prazo no caso');
+});
+
+test('conversa da IA Fernanda: quem o domínio não liga à conversa não a recebe — o comercial vê a pasta de um caso que não é dele, sem a conversa', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { comercial: null }), c = conversa(a, id);
+  const p = await pastaDe(a, id, COMERCIAL);
+  assert.equal(p.status, 200, 'leads: o comercial vê todos os casos trabalhistas');
+  assert.equal(p.corpo.conversa, null, 'não é o comercial do caso, não tem follow-up nele nem assumiu a conversa');
+  const antes = foto(a);
+  for (const [caminho, corpo] of POSTS(id, c).filter(([x]) => x.includes('/ia-'))) assert.equal((await a.post(caminho, corpo, { usuario: COMERCIAL })).status, 404, caminho);
+  assert.equal(foto(a), antes);
+  // um follow-up dele no caso o liga à conversa, como na fila de #ia
+  a.db.ins('followups', { caso_id: id, cliente: 'Marcos A. Silva', quando: '2026-12-15T13:00:00.000Z', oque: 'Retornar ao cliente', responsavel_id: String(COMERCIAL), responsavel_nome: 'Lúcia Andrade', canal: 'WhatsApp', status: 'aberto', criado_em: ha(5) });
+  const agora = (await pastaDe(a, id, COMERCIAL)).corpo.conversa;
+  assert.equal(agora.id, c);
+  assert.equal(agora.pode.assumir, true);
+  assert.equal((await a.post('/api/trabalhista/ia-assumir', { id, conversa: c }, { usuario: COMERCIAL })).status, 200);
+  // a coordenação vê a conversa de qualquer caso
+  assert.equal((await pastaDe(a, id, COORD_ADM)).corpo.conversa.id, c);
+});
+
+test('a pasta lê o negócio do caso uma vez só: o histórico e a conversa da IA usam o que já foi lido', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { CONTASSEM: ha(24 * 4) }), c = conversa(a, id);
+  a.db.ins('eventos', { caso_id: id, quando: ha(30), quem_id: String(COMERCIAL), quem_nome: 'Lúcia Andrade', tipo: 'cliente', titulo: 'Contrato assinado digitalmente', texto: '' });
+  for (const usuario of [RENATA, COMERCIAL, DIRETOR]) {
+    const antes = a.f.chamadas.length, r = await pastaDe(a, id, usuario);
+    assert.equal(r.status, 200, String(usuario));
+    assert.deepEqual(a.f.chamadas.slice(antes).filter((x) => x.metodo === 'crm.deal.get').map((x) => Number(x.params.id)), [id], `${usuario}: o caso é lido uma vez`);
+    const titulos = r.corpo.historico.map((h) => h.titulo);
+    assert.ok(titulos.includes('Contrato assinado digitalmente') && titulos.includes('Contrato assinado'), `${usuario}: o histórico traz o banco e os campos do caso`);
+    assert.equal(r.corpo.conversa.id, c, `${usuario}: a conversa do caso`);
+  }
 });
 
 test('conversa de outro caso não é alcançada por esta pasta (404), nem pela coordenação', async (t) => {
@@ -655,7 +720,8 @@ test('rápida: com o dobro de casos, a lista e a pasta fazem o mesmo número de 
   assert.ok(antes[`${RENATA} pasta`] <= 8, `pasta: ${antes[`${RENATA} pasta`]} chamadas`);
 });
 
-// Lê o .zip gerado (sem compressão): nome, dados e o CRC conferido.
+// Lê o .zip gerado (sem compressão): nome, dados, o CRC conferido, a marca de nome em UTF-8 e a data e a hora (formato do
+// MS-DOS) do cabeçalho do arquivo e do diretório central.
 function lerZip(buf) {
   const fim = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   assert.ok(fim >= 0, 'fim do diretório central');
@@ -668,7 +734,10 @@ function lerZip(buf) {
     const nome = buf.subarray(pos + 46, pos + 46 + nomeTam).toString('utf8');
     assert.equal(buf.readUInt32LE(local), 0x04034b50);
     const dados = buf.subarray(local + 30 + buf.readUInt16LE(local + 26), local + 30 + buf.readUInt16LE(local + 26) + tamanho);
-    lidas.push({ nome, dados, crcOk: (zlib.crc32(dados) >>> 0) === crc });
+    lidas.push({
+      nome, dados, crcOk: (zlib.crc32(dados) >>> 0) === crc, utf8: (buf.readUInt16LE(pos + 8) & 0x0800) !== 0,
+      hora: buf.readUInt16LE(local + 10), data: buf.readUInt16LE(local + 12), horaCentral: buf.readUInt16LE(pos + 12), dataCentral: buf.readUInt16LE(pos + 14),
+    });
     pos += 46 + nomeTam;
   }
   return lidas;

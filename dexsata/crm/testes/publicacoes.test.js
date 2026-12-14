@@ -105,7 +105,7 @@ test('todas as rotas do módulo são só da diretoria e da coordenação técnic
   assert.deepEqual(rotas.map((r) => `${r.metodo} ${r.caminho}`).sort(), [...GETS.map((g) => `GET ${g.split('?')[0]}`), ...POSTS.map(([p]) => `POST ${p}`)].sort());
   for (const r of rotas) assert.deepEqual([...r.regra.perfis].sort(), ['coord_tecnico', 'diretor'], r.caminho);
   assert.ok(a.app.selos.includes('publicacoes'));
-  assert.deepEqual(a.app.rotinas.find((r) => r.nome === 'publicacoes.distribuir'), { nome: 'publicacoes.distribuir', cadaMin: 15 });
+  assert.deepEqual(a.app.rotinas.filter((r) => r.nome.startsWith('publicacoes.')), [{ nome: 'publicacoes.distribuir', cadaMin: 15 }, { nome: 'publicacoes.andamento', cadaMin: 60 }]);
 });
 
 test('quem não tem perfil, perfil sem acesso e "ver como" não entram em nenhuma rota, e a recusa não grava', async (t) => {
@@ -568,12 +568,25 @@ test('avisos de prioridade: publicar para a equipe ou para um advogado ativo e e
     { autor_id: '902', autor_nome: 'Carlos Mendes', alvo: 'equipe', texto: 'Priorizar as réplicas.', ativo: 1, criado_em: AGORA },
     { autor_id: '901', autor_nome: 'Diretoria', alvo: '905', texto: 'Beatriz, a audiência mudou de sala.', ativo: 1, criado_em: AGORA }]);
   assert.deepEqual((await painel(a)).avisos.map((x) => [x.id, x.alvo, x.alvoNome, x.autor]), [[pessoal.corpo.id, '905', 'Dra. Beatriz Lopes', 'Diretoria'], [equipe.corpo.id, 'equipe', '', 'Carlos Mendes']]);
-  assert.equal(auditoriaDe(a, 'publicacoes.aviso').length, 2);
-  await recusa(a, '/api/publicacoes/aviso-encerrar', { id: 99 }, 404);
+  // gravado pelo domínio (D.avisos.criar, com a auditoria avisos.criar); a auditoria do módulo fica junto, apontando o mesmo aviso
+  const detalhes = (acao) => auditoriaDe(a, acao).map((l) => [l.quem_id, l.alvo, JSON.parse(l.detalhe)]);
+  const criados = [['902', `aviso:${equipe.corpo.id}`, { alvo: 'equipe', texto: 'Priorizar as réplicas.' }], ['901', `aviso:${pessoal.corpo.id}`, { alvo: '905', texto: 'Beatriz, a audiência mudou de sala.' }]];
+  assert.deepEqual([detalhes('avisos.criar'), detalhes('publicacoes.aviso')], [criados, criados]);
+  await recusa(a, '/api/publicacoes/aviso-encerrar', { id: 99 }, 404, /Aviso não encontrado/);
   await recusa(a, '/api/publicacoes/aviso-encerrar', { id: '1a' }, 400, /inválido/);
   assert.equal((await a.post('/api/publicacoes/aviso-encerrar', { id: equipe.corpo.id }, { usuario: COORD })).status, 200);
   assert.deepEqual([a.db.get('SELECT ativo FROM avisos WHERE id = ?', equipe.corpo.id).ativo, (await painel(a)).avisos.map((x) => x.id)], [0, [pessoal.corpo.id]]);
+  assert.deepEqual([detalhes('avisos.encerrar'), detalhes('publicacoes.aviso-encerrar')], [[['902', `aviso:${equipe.corpo.id}`, null]], [['902', `aviso:${equipe.corpo.id}`, null]]]);
   await recusa(a, '/api/publicacoes/aviso-encerrar', { id: equipe.corpo.id }, 409, /já foi encerrado/);
+});
+
+test('avisos no painel: os 50 mais novos, e o nome de quem recebe continua lá depois que a pessoa sai do escritório', async (t) => {
+  const a = await cena(t);
+  for (let i = 1; i <= 52; i++) a.db.ins('avisos', { autor_id: '902', autor_nome: 'Carlos Mendes', alvo: i % 2 ? 'equipe' : String(BEATRIZ), texto: `Aviso ${i}.`, ativo: i === 52 ? 0 : 1, criado_em: AGORA });
+  const d = await painel(a);
+  assert.deepEqual([d.avisos.length, d.avisos[0].texto, d.avisos[49].texto], [50, 'Aviso 51.', 'Aviso 2.'], 'o encerrado não aparece; dos ativos, os 50 mais novos');
+  a.db.run('UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = ?', String(BEATRIZ));
+  assert.deepEqual((await painel(a)).avisos.slice(0, 2).map((x) => [x.alvo, x.alvoNome]), [['equipe', ''], ['905', 'Dra. Beatriz Lopes']]);
 });
 
 // ---------- selo, automação, velocidade, modo de exemplo ----------
@@ -629,6 +642,94 @@ test('automação: sem advogado ativo nada é distribuído, e o painel diz quand
   relogio.agora = '2026-12-18T23:00:00.000Z';                                                 // sexta, 20h: a pasta que chegar agora só sai na segunda
   a.f.negocios.get(antiga.id).MOVED_TIME = '2026-12-19T02:00:00+03:00';
   assert.equal((await painel(a)).indicadores.automatico.quando, '2026-12-21');
+});
+
+// ---------- automação do prazo "Dar andamento" (rotina publicacoes.andamento) ----------
+
+test('automação "Dar andamento": desligada, sem os dias do prazo em Parâmetros ou com dias que passam de um ano, nada é criado', async (t) => {
+  const a = await cena(t), c = caso(a, { mov: dia(-80), advogado: RENATA });
+  const antes = foto(a), roda = () => a.rotina('publicacoes.andamento');
+  assert.deepEqual(await roda(), { motivo: 'desligada', criados: [], pulados: [] });
+  ligar(a, 'dias_andamento', 3);
+  assert.equal((await roda()).motivo, 'desligada', 'os dias definidos não bastam: a automação tem de estar ligada');
+  ligar(a, 'auto_andamento', true);
+  a.db.run("DELETE FROM config WHERE k = 'dias_andamento'");
+  assert.deepEqual(await roda(), { motivo: 'sem dias_andamento', criados: [], pulados: [] });
+  ligar(a, 'dias_andamento', 0);                                                       // como na rota manual, zero não define os dias
+  assert.equal((await roda()).motivo, 'sem dias_andamento');
+  ligar(a, 'dias_andamento', 400);
+  assert.equal((await roda()).motivo, 'dias_andamento passa de um ano');
+  ligar(a, 'dias_andamento', 3);
+  ligar(a, 'parado_dias', 0);
+  assert.equal((await roda()).motivo, 'sem parado_dias');
+  assert.equal(foto(a), antes, 'nada gravado no banco nem no Bitrix24');
+  a.db.run("DELETE FROM config WHERE k = 'parado_dias'");                              // volta ao padrão: 60 dias
+  ligar(a, 'auto_andamento', false);
+  assert.equal((await roda()).motivo, 'desligada');
+  ligar(a, 'auto_andamento', true);
+  assert.deepEqual((await roda()).criados.map((x) => x.casoId), [c.id], 'ligada e com os dias definidos, cria');
+});
+
+test('automação "Dar andamento": um prazo por processo parado, para o advogado do caso, com data interna em [DIAS] dias úteis; rodar de novo não repete', async (t) => {
+  const a = await cena(t);
+  const parado = caso(a, { mov: dia(-80), advogado: RENATA, cliente: 'Lia F. Couto' }), semDono = caso(a, { mov: dia(-80), advogado: null }), saiu = caso(a, { mov: dia(-70), advogado: JULIANA });
+  const trabalhista = caso(a, { mov: dia(-61), funil: TRAB, advogado: ANDRE }), noLimite = caso(a, { mov: dia(-60) }), quase = caso(a, { mov: dia(-59) });
+  const naoAtivo = caso(a, { mov: dia(-90), etapa: CONFERENCIA }), semMovimentacao = caso(a, { mov: undefined });
+  a.db.run('UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = ?', String(JULIANA));                                     // a advogada do caso saiu do escritório
+  ligar(a, 'auto_andamento', true);
+  ligar(a, 'dias_andamento', 3);
+  const interna = R.somaUteis(HOJE, 3), tarefasAntes = a.f.tarefas.size;
+  const r = await a.rotina('publicacoes.andamento');
+  assert.equal(r.motivo, '');
+  assert.deepEqual(r.criados.map((x) => [x.casoId, x.advogadoId]), [[parado.id, '907'], [trabalhista.id, '908'], [noLimite.id, '905']], 'do mais parado para o menos; 60 dias contam');
+  assert.deepEqual(r.pulados.map((x) => x.casoId), [semDono.id, saiu.id]);
+  assert.match(r.pulados[0].motivo, /sem advogado responsável/);
+  assert.match(r.pulados[1].motivo, /advogado ativo/);
+  for (const x of [quase, naoAtivo, semMovimentacao, semDono, saiu]) assert.equal(a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE caso_id = ?', x.id).n, 0, `caso ${x.id} sem prazo`);
+  assert.deepEqual(a.db.all('SELECT caso_id, funil, tipo, nivel, prioridade, auto, advogado_id, advogado_nome, inicio, data_interna, data_fatal, status, publicacao_id, criado_por FROM prazos ORDER BY id'), [
+    { caso_id: parado.id, funil: IND, tipo: 'Dar andamento', nivel: 'N3', prioridade: 'P2', auto: 1, advogado_id: '907', advogado_nome: 'Dra. Renata Moura', inicio: HOJE, data_interna: interna, data_fatal: null, status: 'aberto', publicacao_id: null, criado_por: 'Automação' },
+    { caso_id: trabalhista.id, funil: TRAB, tipo: 'Dar andamento', nivel: 'N3', prioridade: 'P2', auto: 1, advogado_id: '908', advogado_nome: 'Dr. André Melo', inicio: HOJE, data_interna: interna, data_fatal: null, status: 'aberto', publicacao_id: null, criado_por: 'Automação' },
+    { caso_id: noLimite.id, funil: IND, tipo: 'Dar andamento', nivel: 'N3', prioridade: 'P2', auto: 1, advogado_id: '905', advogado_nome: 'Dra. Beatriz Lopes', inicio: HOJE, data_interna: interna, data_fatal: null, status: 'aberto', publicacao_id: null, criado_por: 'Automação' }]);
+  assert.deepEqual(r.criados.map((x) => x.prazoId), a.db.all('SELECT id FROM prazos ORDER BY id').map((l) => l.id));
+  // o mesmo rastro da rota manual: histórico do caso, auditoria em nome da Automação e a tarefa-espelho do advogado no Bitrix24
+  const br = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+  assert.deepEqual(eventosDe(a, parado.id).map((e) => [e.tipo, e.titulo, e.texto, e.quem_nome]), [['prazo', 'Prazo criado', `Dar andamento para Dra. Renata Moura · data interna ${br(interna)} · criado automaticamente`, 'Automação']]);
+  assert.deepEqual(auditoriaDe(a, 'prazos.criar').map((l) => [l.quem_id, JSON.parse(l.detalhe).casoId, JSON.parse(l.detalhe).auto]), [['0', parado.id, true], ['0', trabalhista.id, true], ['0', noLimite.id, true]]);
+  assert.equal(a.f.tarefas.size, tarefasAntes + 3);
+  const c = (await painel(a)).cartoes.parados;
+  assert.deepEqual([c.total, c.comAdvogado, c.semPrazo], [5, 3, 2]);
+  // rodar de novo (a rotina roda a cada hora) não repete nada; quem foi pulado continua pulado, sem gravar
+  const meio = foto(a), denovo = await a.rotina('publicacoes.andamento');
+  assert.deepEqual([denovo.motivo, denovo.criados, denovo.pulados.map((x) => x.casoId), foto(a)], ['', [], [semDono.id, saiu.id], meio]);
+  // o botão do cartão segue a mesma regra: o caso que a automação já atendeu não ganha outro prazo
+  await recusa(a, '/api/publicacoes/andamento', { id: parado.id }, 409, /já tem um prazo/);
+});
+
+test('automação "Dar andamento": o caso que já teve o prazo desde que parou não ganha outro, e o clique durante a rodada não duplica', async (t) => {
+  const a = await cena(t), andamento = { tipo: 'Dar andamento', nivel: 'N3', fatal: null };
+  const aberto = caso(a, { mov: dia(-80) }), cumprido = caso(a, { mov: dia(-80) }), cancelado = caso(a, { mov: dia(-80) }), deOutraVez = caso(a, { mov: dia(-75) }), clicado = caso(a, { mov: dia(-70) });
+  prazo(a, { ...andamento, casoId: aberto.id, criadoEm: as(dia(-100), '09:00') });                                         // em aberto, de antes de parar
+  prazo(a, { ...andamento, casoId: cumprido.id, status: 'cumprido', cumpridoEm: as(dia(-5), '10:00'), criadoEm: as(dia(-10), '07:00') });   // já peticionado
+  prazo(a, { ...andamento, casoId: cancelado.id, status: 'cancelado', criadoEm: as(dia(-3), '07:00') });                  // a coordenação cancelou
+  prazo(a, { ...andamento, casoId: deOutraVez.id, status: 'cumprido', criadoEm: as(dia(-200), '07:00') });                 // de quando parou da outra vez
+  ligar(a, 'auto_andamento', true);
+  ligar(a, 'dias_andamento', 5);
+  const [manual, r] = await Promise.all([a.post('/api/publicacoes/andamento', { id: clicado.id }, { usuario: COORD }), a.rotina('publicacoes.andamento')]);
+  const quantos = (x) => a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE caso_id = ?', x.id).n;
+  assert.deepEqual([aberto, cumprido, cancelado, deOutraVez, clicado].map(quantos), [1, 1, 1, 2, 1]);
+  assert.deepEqual(r.criados.map((x) => x.casoId).filter((id) => id !== clicado.id), [deOutraVez.id]);
+  assert.equal(Number(manual.status === 200) + r.criados.filter((x) => x.casoId === clicado.id).length, 1, 'o botão ou a automação, nunca os dois');
+  assert.deepEqual(a.db.get('SELECT auto, data_interna FROM prazos WHERE caso_id = ? ORDER BY id DESC LIMIT 1', deOutraVez.id), { auto: 1, data_interna: R.somaUteis(HOJE, 5) });
+  // a automação não refaz o prazo cancelado, mas a coordenação pode criar de novo pelo botão
+  const outra = await a.rotina('publicacoes.andamento');
+  assert.deepEqual([outra.criados, quantos(cancelado)], [[], 1]);
+  const refeito = await a.post('/api/publicacoes/andamento', { id: cancelado.id }, { usuario: COORD });
+  assert.equal(refeito.status, 200, JSON.stringify(refeito.corpo));
+  assert.deepEqual(a.db.get('SELECT auto, criado_por FROM prazos WHERE id = ?', refeito.corpo.prazoId), { auto: 0, criado_por: 'Carlos Mendes' });
+  // o clique dobrado no botão também cria um prazo só
+  const novo = caso(a, { mov: dia(-90) });
+  const dois = await Promise.all([a.post('/api/publicacoes/andamento', { id: novo.id }, { usuario: COORD }), a.post('/api/publicacoes/andamento', { id: novo.id }, { usuario: DIRETOR })]);
+  assert.deepEqual([dois.map((x) => x.status).sort(), quantos(novo)], [[200, 409], 1]);
 });
 
 test('velocidade: com o dobro de publicações, pastas e casos, o painel faz o mesmo número de chamadas ao Bitrix24', async (t) => {

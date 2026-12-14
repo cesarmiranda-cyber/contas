@@ -72,6 +72,10 @@ function numero(ctx, chave) {
   const n = D.param(ctx, chave);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
+// Processo parado: a última movimentação foi há parado_dias ou mais. É a mesma regra no cartão, no botão e na automação.
+const parado = (caso, hoje, paradoDias) => !!paradoDias && !!caso.ultimaMovimentacao && diasEntre(caso.ultimaMovimentacao, hoje) >= paradoDias;
+// Data limite interna do prazo "Dar andamento": de hoje em diante, em até um ano.
+const noLimite = (data, hoje) => data >= hoje && data <= R.somaDias(hoje, 365);
 
 // ---------- sugestão por regra ----------
 // Dias úteis quando o texto não diz o prazo, e a prioridade de cada tipo. A folga da data interna segue a complexidade.
@@ -179,9 +183,9 @@ function planoDasPastas(pastas, advs) {
     return { ...p, sugestao };
   });
 }
-// Desde quando o caso está na etapa: a mudança de etapa do Bitrix24 e, por garantia, as datas que o próprio caso guarda.
 const teseCurta = (caso) => (caso.defesa ? 'Defesa' : (Object.values(R.TESES).find((t) => t.nome === caso.tese) || {}).curto || caso.tese);
-const desdeDe = (d, caso) => { const t = Math.max(ms(d.MOVED_TIME), ms(caso.anuencia.em), ms(caso.enviadoEm), ms(caso.criadoEm)); return t ? new Date(t).toISOString() : ''; };
+// Desde quando o caso está na etapa: a mudança de etapa do Bitrix24 (caso.movidoEm) e, por garantia, as datas que o próprio caso guarda.
+const desdeDe = (caso) => { const t = Math.max(ms(caso.movidoEm), ms(caso.anuencia.em), ms(caso.enviadoEm), ms(caso.criadoEm)); return t ? new Date(t).toISOString() : ''; };
 
 // ---------- publicação ↔ caso ----------
 function numerosDe(processo) {
@@ -260,7 +264,7 @@ async function painel(ctx, periodo) {
     const e = nomeDaEtapa(d);
     if (e !== PRECIFICAR && e !== DISTRIBUIR) continue;
     const caso = D.caso(c, d);
-    const item = { id: caso.id, numero: caso.numero, tese: caso.tese, teseCurta: teseCurta(caso), defesa: caso.defesa, cliente: caso.cliente, empresa: caso.empresa, urgente: caso.urgente, resumo: caso.resumo, desde: desdeDe(d, caso) };
+    const item = { id: caso.id, numero: caso.numero, tese: caso.tese, teseCurta: teseCurta(caso), defesa: caso.defesa, cliente: caso.cliente, empresa: caso.empresa, urgente: caso.urgente, resumo: caso.resumo, desde: desdeDe(caso) };
     (e === PRECIFICAR ? precificar : livres).push(item);
   }
   precificar.sort((a, b) => ms(b.desde) - ms(a.desde) || b.id - a.id);
@@ -279,14 +283,11 @@ async function painel(ctx, periodo) {
   const prazosDoPeriodo = D.prazos.listar(ctx, { de: f.de, ate: f.ate }).filter((p) => p.status !== 'cancelado').length;
 
   // processos parados
-  const parados = [...paradosInd, ...paradosTrab].map((d) => D.caso(c, d)).filter((x) => x.ultimaMovimentacao && x.ultimaMovimentacao < corte);
-  const andamentos = new Map();
-  for (let i = 0; i < parados.length; i += 400) {
-    const lote = parados.slice(i, i + 400).map((x) => x.id);
-    for (const p of ctx.db.all(`SELECT id, caso_id, status, criado_em, data_interna FROM prazos WHERE tipo = ? AND status <> 'cancelado' AND caso_id IN (${lote.map(() => '?').join(', ')}) ORDER BY id`, ANDAMENTO, ...lote)) andamentos.set(Number(p.caso_id), p);
-  }
+  const parados = [...paradosInd, ...paradosTrab].map((d) => D.caso(c, d)).filter((x) => parado(x, hoje, paradoDias));
+  const andamentos = andamentosDos(ctx, parados.map((x) => x.id));
   const itensParados = parados.map((x) => {
-    const p = andamentos.get(x.id), vale = p && diaBR(p.criado_em) >= x.ultimaMovimentacao;       // prazo criado depois de o processo parar
+    const p = (andamentos.get(x.id) || []).filter((y) => y.status !== 'cancelado').pop();          // o último que não foi cancelado
+    const vale = p && diaBR(p.criado_em) >= x.ultimaMovimentacao;                                   // prazo criado depois de o processo parar
     return {
       id: x.id, funil: x.funil, numero: x.numero, cliente: x.cliente || x.titulo, processo: x.processo, advogadoId: x.advogadoId, advogado: x.advogado,
       ultimaMovimentacao: x.ultimaMovimentacao, dias: diasEntre(x.ultimaMovimentacao, hoje),
@@ -320,9 +321,8 @@ async function painel(ctx, periodo) {
     };
   }).sort((a, b) => Number(b.status === 'aguardando') - Number(a.status === 'aguardando') || ms(a.enviadaEm) - ms(b.enviadaEm) || a.id - b.id);
 
-  const nomes = new Map(ctx.db.all('SELECT bitrix_id, nome FROM colaboradores').map((l) => [String(l.bitrix_id), l.nome || '']));
-  const avisos = ctx.db.all('SELECT id, autor_nome, alvo, texto, criado_em FROM avisos WHERE ativo = 1 ORDER BY id DESC LIMIT 50')
-    .map((a) => ({ id: a.id, autor: a.autor_nome || '', alvo: a.alvo === 'equipe' ? 'equipe' : String(a.alvo), alvoNome: a.alvo === 'equipe' ? '' : nomes.get(String(a.alvo)) || '', texto: a.texto, criadoEm: a.criado_em }));
+  const avisos = D.avisos.listar(ctx, { max: 50 })
+    .map((a) => ({ id: a.id, autor: a.autor_nome || '', alvo: a.alvo === 'equipe' ? 'equipe' : String(a.alvo), alvoNome: a.alvo_nome || '', texto: a.texto, criadoEm: a.criado_em }));
 
   return {
     periodo, hoje, agora, de: f.de, ate: f.ate,
@@ -440,6 +440,43 @@ function marcarCiente(ctx, id) {
   });
 }
 
+// ---------- processos parados: o prazo "Dar andamento" ----------
+// Os prazos "Dar andamento" dos casos (todos os status), em lotes: caso → lista na ordem em que foram criados.
+function andamentosDos(ctx, ids) {
+  const mapa = new Map();
+  for (let i = 0; i < ids.length; i += 400) {
+    const lote = ids.slice(i, i + 400);
+    for (const p of ctx.db.all(`SELECT id, caso_id, status, criado_em, data_interna FROM prazos WHERE tipo = ? AND caso_id IN (${lote.map(() => '?').join(', ')}) ORDER BY id`, ANDAMENTO, ...lote)) {
+      const k = Number(p.caso_id);
+      if (!mapa.has(k)) mapa.set(k, []);
+      mapa.get(k).push(p);
+    }
+  }
+  return mapa;
+}
+// Os casos com processo ativo e parados, dos dois funis, do mais parado para o menos (é a leitura do cartão, sem o resto do painel).
+async function lerParados(ctx, hoje, paradoDias) {
+  const bx = ctx.bx, corte = R.somaDias(hoje, 1 - paradoDias);
+  const brutos = (await Promise.all(CASOS.map(async (funil) => bx.negocios(funil, {
+    STAGE_ID: await Promise.all(ATIVAS[funil].map((n) => bx.etapa(funil, n))), [`<${dx('ULTMOVEM')}`]: corte,
+  })))).flat();
+  const c = await D.contexto(ctx, brutos);
+  return brutos.map((d) => D.caso(c, d)).filter((x) => parado(x, hoje, paradoDias))
+    .sort((a, b) => a.ultimaMovimentacao.localeCompare(b.ultimaMovimentacao) || a.id - b.id);
+}
+// A regra do prazo "Dar andamento", a mesma no botão do cartão e na automação: o caso tem de estar com processo ativo, parado,
+// com advogado e sem outro "Dar andamento" em aberto. O prazo vai para o advogado do caso, P2, com a data interna pedida.
+// Um de cada vez por caso (neste processo): o clique dobrado, ou o clique enquanto a automação roda, não cria dois.
+function criarAndamento(ctx, caso, { hoje, paradoDias, data, auto = false }) {
+  return umPorVez(`andamento:${caso.id}`, async () => {
+    if (!ATIVAS[caso.funil].includes(caso.etapa)) throw new Erro(409, 'Este caso não está com processo ativo.');
+    if (!parado(caso, hoje, paradoDias)) throw new Erro(409, 'Este processo teve movimentação recente: não está parado.');
+    if (!caso.advogadoId) throw new Erro(409, 'Este caso está sem advogado responsável: distribua o caso antes de criar o prazo.');
+    if (ctx.db.get("SELECT id FROM prazos WHERE caso_id = ? AND tipo = ? AND status IN ('aberto', 'com_supervisor') LIMIT 1", caso.id, ANDAMENTO)) throw new Erro(409, 'Este processo já tem um prazo "Dar andamento" em aberto.');
+    return D.prazos.criar(ctx, { casoId: caso.id, tipo: ANDAMENTO, prioridade: 'P2', dataInterna: data, auto });
+  });
+}
+
 module.exports = (app) => {
   app.get('/api/publicacoes/painel', QUEM, async (ctx) => {
     const periodo = ctx.q.get('periodo');
@@ -529,18 +566,15 @@ module.exports = (app) => {
     return { ok: true, revisao };
   });
 
-  // Prazo "Dar andamento" para o advogado de um processo parado (o mesmo que a automação cria quando está ligada).
+  // Prazo "Dar andamento" para o advogado de um processo parado: o botão do cartão "Parados há [N] dias". Sem data, vale a dos
+  // dias definidos em Parâmetros. A automação (rotina publicacoes.andamento, mais abaixo) cria o mesmo prazo pela mesma regra.
   app.post('/api/publicacoes/andamento', QUEM, async (ctx) => {
-    const id = idDe(ctx.corpo.id), hoje = ctx.hoje(), paradoDias = numero(ctx, 'parado_dias'), dias = numero(ctx, 'dias_andamento');
+    const id = idDe(ctx.corpo.id), hoje = ctx.hoje(), dias = numero(ctx, 'dias_andamento');
     const data = vazio(ctx.corpo.data) ? (dias ? R.somaUteis(hoje, dias) : '') : dataDe(ctx.corpo.data, 'Data limite interna');
     if (!data) throw new Erro(400, 'Data limite interna: informe a data (os dias do prazo "Dar andamento" ainda não foram definidos em Parâmetros).');
-    if (data < hoje || data > R.somaDias(hoje, 365)) throw new Erro(400, 'Data limite interna: escolha uma data de hoje em diante, em até um ano.');
+    if (!noLimite(data, hoje)) throw new Erro(400, 'Data limite interna: escolha uma data de hoje em diante, em até um ano.');
     const { caso } = await D.casoPorId(ctx, id, { modulo: 'prazos' });
-    if (!ATIVAS[caso.funil].includes(caso.etapa)) throw new Erro(409, 'Este caso não está com processo ativo.');
-    if (!paradoDias || !caso.ultimaMovimentacao || diasEntre(caso.ultimaMovimentacao, hoje) < paradoDias) throw new Erro(409, 'Este processo teve movimentação recente: não está parado.');
-    if (!caso.advogadoId) throw new Erro(409, 'Este caso está sem advogado responsável: distribua o caso antes de criar o prazo.');
-    if (ctx.db.get("SELECT id FROM prazos WHERE caso_id = ? AND tipo = ? AND status IN ('aberto', 'com_supervisor') LIMIT 1", caso.id, ANDAMENTO)) throw new Erro(409, 'Este processo já tem um prazo "Dar andamento" em aberto.');
-    const prazoId = await D.prazos.criar(ctx, { casoId: caso.id, tipo: ANDAMENTO, prioridade: 'P2', dataInterna: data });
+    const prazoId = await criarAndamento(ctx, caso, { hoje, paradoDias: numero(ctx, 'parado_dias'), data });
     return { ok: true, prazoId };
   });
 
@@ -575,7 +609,9 @@ module.exports = (app) => {
   });
   app.post('/api/publicacoes/consulta-validar', QUEM, async (ctx) => ({ ok: true, status: D.consultas.validar(ctx, idDe(ctx.corpo.id)) }));
 
-  // ----- avisos de prioridade (tabela avisos): para a equipe ou para um advogado -----
+  // ----- avisos de prioridade (D.avisos): para a equipe ou para um advogado -----
+  // Daqui só sai aviso para a equipe ou para um advogado ativo (o domínio aceita qualquer colaborador ativo), com 5 caracteres
+  // ou mais. Gravar, encerrar, o 404 e o 409 são do domínio, com a auditoria dele; a do módulo fica junto, na mesma transação.
   app.post('/api/publicacoes/aviso', QUEM, async (ctx) => {
     const texto = textoDe(ctx.corpo.texto, 'Aviso', { min: 5, max: 500 }), db = ctx.db;
     let alvo = 'equipe';
@@ -584,19 +620,16 @@ module.exports = (app) => {
       if (!db.get("SELECT 1 AS ok FROM colaboradores WHERE bitrix_id = ? AND perfil = 'advogado' AND ativo = 1", alvo)) throw new Erro(400, 'Para: escolha a equipe ou um advogado ativo.');
     }
     const id = db.tx(() => {
-      const novo = db.ins('avisos', { autor_id: String(ctx.u.id), autor_nome: ctx.u.nome, alvo, texto, ativo: 1, criado_em: ctx.agora() });
+      const novo = D.avisos.criar(ctx, { alvo, texto });
       ctx.auditar('publicacoes.aviso', `aviso:${novo}`, { alvo, texto });
       return novo;
     });
     return { ok: true, id };
   });
   app.post('/api/publicacoes/aviso-encerrar', QUEM, async (ctx) => {
-    const id = idDe(ctx.corpo.id), db = ctx.db;
-    db.tx(() => {
-      const a = db.get('SELECT id, ativo FROM avisos WHERE id = ?', id);
-      if (!a) throw new Erro(404, 'Aviso não encontrado.');
-      if (!a.ativo) throw new Erro(409, 'Este aviso já foi encerrado.');
-      db.upd('avisos', id, { ativo: 0 });
+    const id = idDe(ctx.corpo.id);
+    ctx.db.tx(() => {
+      D.avisos.encerrar(ctx, id);
       ctx.auditar('publicacoes.aviso-encerrar', `aviso:${id}`, null);
     });
     return { ok: true };
@@ -619,7 +652,7 @@ module.exports = (app) => {
     const [livres, conferindo] = await Promise.all([bx.negocios(IND, { STAGE_ID: await bx.etapa(IND, DISTRIBUIR) }), emConferencia(bx)]);
     if (!livres.length) return { motivo: 'nada a distribuir', feitas };
     const c = await D.contexto(ctx, livres);
-    const deAntes = livres.map((d) => { const caso = D.caso(c, d); return { id: caso.id, urgente: caso.urgente, desde: desdeDe(d, caso) }; }).filter((p) => diaBR(p.desde) < hoje);
+    const deAntes = livres.map((d) => { const caso = D.caso(c, d); return { id: caso.id, urgente: caso.urgente, desde: desdeDe(caso) }; }).filter((p) => diaBR(p.desde) < hoje);
     for (const p of planoDasPastas(deAntes, advogadosComCarga(ctx, conferindo))) {
       if (!p.sugestao) return { motivo: 'sem advogado ativo', feitas };
       try {
@@ -633,6 +666,34 @@ module.exports = (app) => {
         texto: `A pasta estava livre desde ${br(diaBR(p.desde))}. Foi para ${p.sugestao.advogado}, o advogado ativo de menor carga (${p.sugestao.carga} em curso).` }, []);
     }
     return { motivo: '', feitas };
+  });
+
+  // Prazo "Dar andamento" automático (páginas 11 e 14: "Auto · Dar andamento", "Parados há 60+ dias · prazo criado"): só com
+  // auto_andamento ligada e os dias do prazo definidos em Parâmetros. Cada processo ativo parado há parado_dias ou mais, com
+  // advogado, ganha o prazo da rota manual (criarAndamento), marcado como automático, com data interna em dias_andamento
+  // dias úteis. Um por caso: o caso que já teve um "Dar andamento" desde que parou (em aberto, cumprido ou cancelado por
+  // alguém) não ganha outro, e rodar de novo não repete nada. O que a regra recusa (sem advogado, advogado que saiu) fica em
+  // `pulados`, com o motivo, e a rodada segue.
+  app.rotina('publicacoes.andamento', { cadaMin: 60 }, async (ctx) => {
+    const criados = [], pulados = [], hoje = ctx.hoje();
+    if (D.param(ctx, 'auto_andamento') !== true) return { motivo: 'desligada', criados, pulados };
+    const dias = numero(ctx, 'dias_andamento'), paradoDias = numero(ctx, 'parado_dias');
+    if (!dias) return { motivo: 'sem dias_andamento', criados, pulados };
+    if (!paradoDias) return { motivo: 'sem parado_dias', criados, pulados };
+    const data = R.somaUteis(hoje, dias);
+    if (!noLimite(data, hoje)) return { motivo: 'dias_andamento passa de um ano', criados, pulados };
+    const parados = await lerParados(ctx, hoje, paradoDias), andamentos = andamentosDos(ctx, parados.map((x) => x.id));
+    for (const caso of parados) {
+      if ((andamentos.get(caso.id) || []).some((p) => EM_CURSO.includes(p.status) || diaBR(p.criado_em) >= caso.ultimaMovimentacao)) continue;
+      try {
+        const prazoId = await criarAndamento(ctx, caso, { hoje, paradoDias, data, auto: true });
+        criados.push({ casoId: caso.id, prazoId, advogadoId: caso.advogadoId });
+      } catch (e) {
+        if (!e || !(e.status >= 400 && e.status < 500)) throw e;          // o Bitrix24 fora do ar para a rodada; a próxima continua
+        pulados.push({ casoId: caso.id, motivo: e.message });
+      }
+    }
+    return { motivo: '', criados, pulados };
   });
 };
 module.exports.sugerir = sugerir;

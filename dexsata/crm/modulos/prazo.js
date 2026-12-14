@@ -486,7 +486,9 @@ module.exports = (app) => {
     if (!paraPeca.length) throw new Erro(404, 'Não há documentos para esta peça na pasta do caso.');
     if (paraPeca.reduce((n, a) => n + (Number(a.tamanho) || 0), 0) > PACOTE_MAX) throw new Erro(413, 'Os documentos passam de 60 MB juntos: baixe um a um.');
     const baixados = await Promise.all(paraPeca.map((a) => D.arquivos.baixar(ctx, x.d, a.id)));
-    const zip = D.zip(baixados.map((b, i) => ({ nome: b.nome || paraPeca[i].nome || `documento ${i + 1}.pdf`, bytes: b.bytes })), ctx.agora());
+    // o nome que a limpeza esvazia (só barras, por exemplo) sai "documento <n>.pdf"
+    const nomeDe = (b, i) => { const nome = b.nome || paraPeca[i].nome; return D.nomeArquivo(nome) ? nome : `documento ${i + 1}.pdf`; };
+    const zip = D.zip(baixados.map((b, i) => ({ nome: nomeDe(b, i), bytes: b.bytes })), ctx.agora());
     return { arquivo: { nome: `Documentos para ${p.tipo} - ${(x.caso.cliente || x.caso.numero || `caso ${x.caso.id}`)}.zip`, tipo: 'application/zip', bytes: zip } };
   });
   app.get('/api/prazo/modelo', { modulo: 'acervo' }, async (ctx) => ({ arquivo: await D.acervo.baixar(ctx, MODELOS, idDe(ctx.q.get('arquivo'), 'Modelo')) }));

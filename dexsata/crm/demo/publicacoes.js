@@ -19,12 +19,8 @@ const TEXTOS = [
 const br = (dia) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
 
 module.exports = async (s) => {
-  const { f, db, bx, hoje, P, relogio } = s, ctx = { bx, db };
-  // Hora de hoje que já passou, como o resto do exemplo: criado antes das 14:05, o dia até essa hora é espremido, na mesma
-  // ordem, entre a meia-noite e agora (a extensão não recebe o ajudante do exemplo base).
-  const momento = (hhmm) => Date.parse(`${hoje}T${hhmm}:00-03:00`), agora = relogio().getTime(), meiaNoite = momento('00:00'), ancora = momento('14:05');
-  const jaHoje = (hhmm) => new Date(agora >= ancora ? Math.min(momento(hhmm), agora)
-    : meiaNoite + Math.round((Math.min(momento(hhmm), ancora) - meiaNoite) * (agora - meiaNoite) / (ancora - meiaNoite))).toISOString();
+  // jaHoje(hh:mm): a hora de hoje que já passou, o ajudante do exemplo base (nunca fica no futuro).
+  const { f, db, bx, hoje, P, jaHoje } = s, ctx = { bx, db };
   const coordenador = P['902'];
   const vitrine = new Set(Object.values(VITRINE).map(Number));
   const desde = R.somaDias(hoje, 1 - (D.param(ctx, 'parado_dias') || 60));

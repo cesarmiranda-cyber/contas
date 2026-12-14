@@ -59,7 +59,6 @@ function textoDe(v, rotulo, { min = 0, max }) {
 }
 
 // ---------- datas e parâmetros ----------
-const instanteDe = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
 const diaDe = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? D.dia(new Date(t)) : ''; };
 const diasEntre = (de, ate) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 864e5);
 const horasEntre = (iso, agoraMs) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? Math.max(0, Math.floor((agoraMs - t) / 36e5)) : 0; };
@@ -152,14 +151,14 @@ function montar(ctx, dados, periodo) {
   const ate = R.somaDias(hoje, HORIZONTE[periodo]);
   const casos = new Map();
   for (const d of [...dados.ind, ...dados.trab, ...dados.extras]) casos.set(Number(d.ID), { d, caso: D.caso(c, d) });
-  const entrouEm = (x) => instanteDe(x.d.MOVED_TIME) || x.caso.enviadoEm || x.caso.criadoEm;
+  const entrouEm = (x) => x.caso.movidoEm || x.caso.enviadoEm || x.caso.criadoEm;       // movidoEm: a mudança de etapa do Bitrix24
   const daIndicacao = [...casos.values()].filter((x) => x.caso.funil === IND);
 
   // Anuências pendentes: as horas contam do envio da mensagem 1 (ou, sem ela, de quando o pedido entrou na etapa).
   const pendentes = daIndicacao.filter((x) => x.caso.etapa === AGUARDANDO || x.caso.etapa === NAO);
   const idsPendentes = pendentes.map((x) => x.caso.id), avisadas = ultimosEventos(db, idsPendentes, TITULO_AVISO), daIa = comIa(db, idsPendentes);
-  const anuencias = pendentes.map(({ d, caso }) => {
-    const desde = caso.anuencia.msg1Em || entrouEm({ d, caso });
+  const anuencias = pendentes.map(({ caso }) => {
+    const desde = caso.anuencia.msg1Em || entrouEm({ caso });
     return {
       id: caso.id, numero: caso.numero, cliente: caso.cliente, parceira: caso.empresa, empresaId: caso.empresaId, tese: caso.tese, etapa: caso.etapa,
       nao: caso.etapa === NAO, desde, horas: horasEntre(desde, agoraMs), msg1Em: caso.anuencia.msg1Em, lembretes: caso.anuencia.lembretes || 0,
