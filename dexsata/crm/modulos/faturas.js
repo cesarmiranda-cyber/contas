@@ -341,8 +341,11 @@ async function painel(ctx) {
     },
     indicadores,
     faturas: tabela.slice(0, MAX_LINHAS), foraDaTabela: Math.max(0, tabela.length - MAX_LINHAS),
-    lembretes: linhas.filter((l) => l.mensagem).map((l) => ({ id: l.id, passo: l.mensagem.passo, titulo: l.titulo, empresa: l.empresa || l.cliente, vencimento: l.vencimento, atraso: l.atraso }))
+    // a linha inteira: o lembrete do dia abre (e é marcado) com qualquer filtro na tabela, mesmo com a fatura fora dela
+    lembretes: linhas.filter((l) => l.mensagem).map((l) => ({ ...l, passo: l.mensagem.passo }))
       .sort((a, b) => CODIGOS.indexOf(b.passo) - CODIGOS.indexOf(a.passo) || (a.vencimento < b.vencimento ? -1 : 1)),
+    // uma das leituras passou do teto: o que ela traz (e o que se conta dela) são as TETO faturas mais recentes
+    cortado, corte: TETO,
     desatualizadas: linhas.filter((l) => l.desatualizada).length,
     separacao, geracao,
     vazio: !doEscritorio.length,
