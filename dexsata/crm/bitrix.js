@@ -2,6 +2,7 @@
 // Cliente genérico do Bitrix24 por webhook: é o `ctx.bx` do CRM (ARQUITETURA.md, seção 3).
 // Só o servidor fala com o Bitrix24. O endereço do webhook é segredo: não sai em erro, em log nem em retorno;
 // o detalhe de cada falha vai só para o console.error, já sem endereço.
+const { AsyncLocalStorage } = require('node:async_hooks');
 const IDS = require('../bitrix/ids.json');
 const CAMPOS = require('../bitrix/campos.json');
 const { Erro, dx, dinheiro, moeda, dia, nomeArquivo, FUNIS } = require('./dominio/base');
@@ -119,6 +120,29 @@ function converter(entidade, obj, idDaLista) {
   return saida;
 }
 
+// ---------- pedido em curso ----------
+// O servidor roda cada pedido HTTP (e cada rotina) dentro de noPedido(sinal, fn). Tudo o que fn chamar no Bitrix24, em qualquer
+// cliente, sabe de que pedido é: as chamadas de um pedido dividem uma raia (no máximo `simultaneos` dele na fila do cliente de
+// cada vez, para uma tela que dispara dezenas de chamadas não passar na frente de quem chega depois) e, quando o sinal dispara
+// (quem pediu foi embora, o prazo passou), o que ainda esperava vaga sai da fila, a chamada no ar é cancelada e nenhuma nova
+// tentativa é feita — tudo recusa com o motivo do sinal (sinal.reason), sem nada no registro. sinal null: o pedido não desiste.
+const pedidoEmCurso = new AsyncLocalStorage();
+function noPedido(sinal, fn) {
+  const pedido = { sinal: sinal || null, raias: new Map(), avisos: new Set() };
+  if (pedido.sinal && !pedido.sinal.aborted) {
+    // Um ouvinte só por pedido (e não um por chamada à espera), que avisa cada um que está esperando.
+    pedido.sinal.addEventListener('abort', () => { for (const avisar of [...pedido.avisos]) avisar(); pedido.avisos.clear(); }, { once: true });
+  }
+  return pedidoEmCurso.run(pedido, () => Promise.resolve().then(fn));
+}
+const desistiu = (pedido) => !!(pedido && pedido.sinal && pedido.sinal.aborted);
+// Chama `avisar` se o pedido desistir; devolve a função que tira o aviso. Quem chama confere antes se ele já desistiu.
+function quandoDesistir(pedido, avisar) {
+  if (!pedido || !pedido.sinal) return () => {};
+  pedido.avisos.add(avisar);
+  return () => { pedido.avisos.delete(avisar); };
+}
+
 // ---------- endereço do webhook ----------
 function endereco(webhook) {
   const texto = String(webhook ?? '').trim();
@@ -146,33 +170,72 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   };
   const anotar = (oQue, detalhe) => console.error(`${new Date().toISOString()} Bitrix24 ${oQue}: ${limpar(detalhe)}`);
 
-  // ---------- fila: no máximo `simultaneos` pedidos por cliente ----------
-  let ativos = 0; const espera = [];
-  async function naFila(fazer) {
-    if (ativos >= cfg.simultaneos) await new Promise((ok) => espera.push(ok)); else ativos++;
-    try { return await fazer(); } finally { const proximo = espera.shift(); if (proximo) proximo(); else ativos--; }
+  // ---------- fila: no máximo `simultaneos` chamadas no ar por cliente; dentro de um pedido, no máximo `simultaneos` dele ----------
+  // A vaga da raia do pedido vem antes da vaga da fila do cliente: na fila só estão, de cada pedido, as chamadas que a raia dele
+  // deixou passar. Quem desiste enquanto espera sai da lista de espera (não ocupa a vez de ninguém).
+  const geral = { ativos: 0, espera: [] };
+  function vaga(fila, pedido) {
+    if (fila.ativos < cfg.simultaneos) { fila.ativos++; return null; }
+    if (desistiu(pedido)) return Promise.reject(pedido.sinal.reason);
+    return new Promise((ok, falha) => {
+      let tirar = () => {};
+      const vez = () => { tirar(); ok(); };
+      tirar = quandoDesistir(pedido, () => { const i = fila.espera.indexOf(vez); if (i >= 0) fila.espera.splice(i, 1); falha(pedido.sinal.reason); });
+      fila.espera.push(vez);
+    });
   }
-  const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  function devolver(fila) { const proximo = fila.espera.shift(); if (proximo) proximo(); else fila.ativos--; }
+  function raiaDe(pedido) {
+    let raia = pedido.raias.get(geral);
+    if (!raia) { raia = { ativos: 0, espera: [] }; pedido.raias.set(geral, raia); }
+    return raia;
+  }
+  async function naFila(fazer) {
+    const pedido = pedidoEmCurso.getStore() || null;
+    if (desistiu(pedido)) throw pedido.sinal.reason;
+    const raia = pedido ? raiaDe(pedido) : null;
+    if (raia) { const v = vaga(raia, pedido); if (v) await v; }
+    try {
+      const v = vaga(geral, pedido);
+      if (v) await v;
+      try {
+        if (desistiu(pedido)) throw pedido.sinal.reason;
+        return await fazer(pedido);
+      } finally { devolver(geral); }
+    } finally { if (raia) devolver(raia); }
+  }
+  const dormir = (ms, pedido) => new Promise((ok, falha) => {
+    if (desistiu(pedido)) { falha(pedido.sinal.reason); return; }
+    let tirar = () => {};
+    const relogio = setTimeout(() => { tirar(); ok(); }, ms);
+    tirar = quandoDesistir(pedido, () => { clearTimeout(relogio); falha(pedido.sinal.reason); });
+  });
 
   // ---------- um pedido, com tempo limite ----------
-  const TEMPO = Symbol('tempo esgotado');
-  function comLimite(fazer, ms) {
+  const TEMPO = Symbol('tempo esgotado'), DESISTIU = Symbol('quem pediu desistiu');
+  function comLimite(fazer, ms, pedido) {
     const controle = new AbortController();
-    let relogio;
-    const estouro = new Promise((_, recusar) => { relogio = setTimeout(() => { controle.abort(); recusar(TEMPO); }, ms); });
+    let relogio, tirar = () => {};
+    const estouro = new Promise((_, recusar) => {
+      relogio = setTimeout(() => { controle.abort(); recusar(TEMPO); }, ms);
+      tirar = quandoDesistir(pedido, () => { recusar(DESISTIU); controle.abort(); });
+    });
     const trabalho = Promise.resolve().then(() => fazer(controle.signal));
     trabalho.catch(() => {});                 // se o tempo estourar antes, a recusa tardia do pedido não fica solta
-    return Promise.race([trabalho, estouro]).finally(() => clearTimeout(relogio));
+    return Promise.race([trabalho, estouro]).finally(() => { clearTimeout(relogio); tirar(); });
   }
-  // Devolve { resposta, corpo } ou { falha: { classe, codigo, descricao, status, naoSaiu } }; nunca lança.
-  async function umPedido(url, opcoesRede, limite, bytes) {
+  // Devolve { resposta, corpo } ou { falha: { classe, codigo, descricao, status, naoSaiu } }. Só lança quando o pedido em curso
+  // desiste: aí lança o motivo dele (não é falha do Bitrix24 e não vai para o registro).
+  async function umPedido(url, opcoesRede, limite, bytes, pedido) {
+    if (desistiu(pedido)) throw pedido.sinal.reason;
     let resposta, corpo;
     try {
       [resposta, corpo] = await comLimite(async (sinal) => {
         const r = await buscar(url, { ...opcoesRede, signal: sinal });
         return [r, bytes ? (r.ok ? Buffer.from(await r.arrayBuffer()) : null) : await r.json().catch(() => null)];
-      }, limite);
+      }, limite, pedido);
     } catch (e) {
+      if (e === DESISTIU) throw pedido.sinal.reason;
       if (e === TEMPO) return { falha: { classe: 'tempo', codigo: 'TEMPO_ESGOTADO', descricao: `sem resposta em ${limite} ms`, status: 0 } };
       const causa = e && e.cause ? e.cause : {};
       return { falha: { classe: 'rede', codigo: 'REDE', status: 0, naoSaiu: NAO_SAIU.has(causa.code),
@@ -187,11 +250,12 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   // Nova tentativa só quando não há risco de gravar duas vezes: limite de requisições, 503 e queda de rede
   // (em método que cria registro, queda de rede só se o pedido nem chegou a sair).
   const repetivel = (metodo, f) => f.classe === 'limite' || (f.classe === 'rede' && (f.naoSaiu || !CRIA.test(metodo)));
-  async function comTentativas(metodo, pedido) {
+  // Quem pediu desistiu no meio da espera entre uma tentativa e outra: não tenta mais (dormir recusa com o motivo).
+  async function comTentativas(metodo, umaVez, pedido) {
     for (let n = 0; ; n++) {
-      const r = await pedido();
+      const r = await umaVez();
       if (!r.falha || n >= cfg.esperas.length || !repetivel(metodo, r.falha)) return r;
-      await dormir(cfg.esperas[n]);
+      await dormir(cfg.esperas[n], pedido);
     }
   }
   // Chamada REST. Devolve { d } (o envelope: result, next, total) ou { falha }.
@@ -199,8 +263,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     if (typeof metodo !== 'string' || !/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/i.test(metodo)) throw new Error('Bitrix24: nome de método inválido.');
     const corpo = JSON.stringify(params ?? {});
     const opcoesRede = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: corpo, redirect: 'error' };
-    return naFila(async () => {
-      const r = await comTentativas(metodo, () => umPedido(ligacao.base + metodo, opcoesRede, limite, false));
+    return naFila(async (pedido) => {
+      const r = await comTentativas(metodo, () => umPedido(ligacao.base + metodo, opcoesRede, limite, false, pedido), pedido);
       return r.falha ? r : { d: r.corpo };
     });
   }
@@ -244,6 +308,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
 
   // ---------- o que muda pouco fica guardado por cliente (nunca em variável do módulo) ----------
+  // A carga é de todos os que esperam por ela: roda como um pedido à parte (raia própria, sem desistência), e quem desiste
+  // não a cancela para os outros.
   const guardados = [];
   function guardar(carregar, validade) {
     let valor, ate = 0, indo = null, versao = 0;
@@ -251,7 +317,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       if (valor !== undefined && cfg.agora() < ate) return Promise.resolve(valor);
       if (!indo) {
         const v = versao;
-        const p = Promise.resolve().then(carregar).then((x) => { if (v === versao) { valor = x; ate = cfg.agora() + validade; } return x; });
+        const p = noPedido(null, carregar).then((x) => { if (v === versao) { valor = x; ate = cfg.agora() + validade; } return x; });
         const soltar = () => { if (indo === p) indo = null; };
         p.then(soltar, soltar);
         indo = p;
@@ -586,7 +652,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     const url = noPortal(f.DOWNLOAD_URL);
     if (!url) throw recusa('download', { codigo: 'ENDERECO_RECUSADO', status: 0, descricao: 'o endereço de download não é do portal' });
     // redirect: 'error' — se o endereço mandasse para outro lugar, o servidor não vai atrás (o portal entrega o arquivo direto)
-    const r = await naFila(() => comTentativas('download', () => umPedido(url, { method: 'GET', redirect: 'error' }, cfg.tempoArquivo, true)));
+    const r = await naFila((pedido) => comTentativas('download', () => umPedido(url, { method: 'GET', redirect: 'error' }, cfg.tempoArquivo, true, pedido), pedido));
     if (r.falha) throw recusa('download', r.falha);
     if (r.corpo.length > cfg.maxDownload) throw new Erro(413, 'O arquivo é grande demais para baixar pelo CRM.');
     return { nome: String(f.NAME || `arquivo-${f.ID}`), bytes: r.corpo };
@@ -615,6 +681,9 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       }
       return false;
     } catch (e) {
+      // Quem pediu desistiu: a recusa segue (não é "não está dentro", e não é falha do Bitrix24).
+      const pedido = pedidoEmCurso.getStore();
+      if (desistiu(pedido) && e === pedido.sinal.reason) throw e;
       anotar('dentroDe', (e && e.message) || e);
       return false;
     }
@@ -690,4 +759,4 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   return api;
 }
 
-module.exports = { criar, Erro, converter, MapaDeIds };
+module.exports = { criar, Erro, converter, MapaDeIds, noPedido };

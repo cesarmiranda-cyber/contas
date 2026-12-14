@@ -777,6 +777,13 @@ const menuDaTela = (page) => page.evaluate(() => Array.from(document.querySelect
   g.querySelector('.dx-mgrupo-t').textContent, Array.from(g.querySelectorAll('.dx-mi')).filter((a) => !a.hidden).map((a) => ({ rota: a.dataset.m, rotulo: a.querySelector('.dx-mi-t').textContent, href: a.getAttribute('href') })),
 ]));
 const avisos = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).map((a) => ({ texto: a.querySelector('span').textContent, erro: a.classList.contains('erro') })));
+// a faixa do topo como a pessoa a vê: null quando escondida
+const faixaDe = (page) => page.evaluate(() => {
+  const f = document.getElementById('dx-faixa');
+  if (!f || f.hidden) return null;
+  const resto = f.querySelector('.dx-faixa-t > span');
+  return { classe: f.className, titulo: f.querySelector('strong').textContent, texto: resto ? resto.textContent : '', botoes: Array.from(f.querySelectorAll('button')).map((b) => b.textContent) };
+});
 const limparAvisos = (page) => page.evaluate(() => { for (const a of document.querySelectorAll('#dx-avisos .dx-aviso')) a.remove(); });
 
 // Imagem da tela inteira: como quem rola é o <main>, a janela cresce até caber tudo.
@@ -992,6 +999,16 @@ async function rodar() {
       await page.evaluate(() => DX.selos());
       igual([await page.textContent('#menu [data-selo="acordos"]'), (await avisos(page)).length], ['99+', 0], 'falha em /api/selos não derruba o menu nem vira aviso');
     }, { perfil: 'financeiro', admin: true });
+
+    // Quem tem a gestão ("Perfis e permissões") é o servidor que diz (DX.eu.gestao); a casca não a dá por conta própria a quem é
+    // administrador do Bitrix24 (DX.eu.admin). Hoje o servidor dá a gestão a todo administrador (seção acima); se a regra mudar lá, o menu acompanha.
+    await secao('menu: a gestão segue só DX.eu.gestao', async (s) => {
+      const { page } = s;
+      igual([await page.evaluate(() => [DX.eu.admin, DX.eu.gestao]), (await menuDaTela(page)).map(([g, itens]) => [g, itens.map((i) => i.rota)])], [[true, false], MENU_ESPERADO.financeiro], 'administrador do Bitrix24 a quem o servidor não deu a gestão não vê "Perfis e permissões"');
+      await ir(page, '#perfis');
+      const t = await page.textContent('#tela');
+      confere(/Esta tela não está disponível/.test(t) && !/em construção/.test(t), 'e #perfis não abre', t);
+    }, { perfil: 'financeiro', admin: true, euExtra: { gestao: false } });
 
     await secao('selos: a cada 90 s e tempo limite do servidor', async (s) => {
       const { page, estado } = s;
@@ -1712,6 +1729,12 @@ async function rodar() {
       await page.evaluate(() => DX.api('/api/eco', {}));
       const p = ultimo(pedidosDe(s, '/api/eco'));
       igual(['x-dx-demo' in p.cab, 'x-dx-como' in p.cab], [false, false], 'e os pedidos seguintes saem sem os cabeçalhos');
+      // chave guardada e uma falha passageira na entrada: a casca repete sem o modo, mas não fala de modo que "não abriu" (nunca valeu para este perfil)
+      s.tolerados.push(/Failed to load resource/);
+      s.estado.respostas['/api/eu'] = (ped) => (ped.cab['x-dx-demo'] || ped.cab['x-dx-como'] ? { status: 502, corpo: { erro: 'O Bitrix24 não respondeu.' } } : null);
+      await page.goto(BASE + '/?demo=1&como=coord_adm#prazos');
+      await pronto(page);
+      igual([await faixaDe(page), await avisos(page), await page.evaluate(() => DX.eu.perfil)], [null, [], 'advogado'], 'quem não é diretoria não recebe faixa nem aviso de modo que não abriu');
     }, { perfil: 'advogado', vazio: true, abrir: false });
 
     await secao('modo de exibição: chave velha não tranca a entrada', async (s) => {
@@ -1721,6 +1744,11 @@ async function rodar() {
       await page.goto(BASE + '/?demo=1&persona=905');
       await pronto(page);
       igual(await page.evaluate(() => [!!document.getElementById('menu'), DX.eu && DX.eu.demo, sessionStorage.getItem('dx.demo')]), [true, false, null], 'se /api/eu recusa o modo guardado, a casca entra sem ele');
+      // ...mas não calada: quem estava no exemplo (num treino, numa demonstração) e recarregou fica sabendo que agora está nos dados reais
+      igual([await faixaDe(page), await avisos(page)], [
+        { classe: 'queda', titulo: 'OS DADOS DE EXEMPLO NÃO ABRIRAM AGORA', texto: ' — você está nos dados reais do Bitrix24 e o que fizer aqui vale de verdade. Motivo: Dados de exemplo indisponíveis.', botoes: ['Tentar de novo', 'Continuar nos dados reais'] },
+        [{ texto: 'Os dados de exemplo não abriram agora: você está nos dados reais do Bitrix24 e o que fizer aqui vale de verdade. Motivo: Dados de exemplo indisponíveis.', erro: true }],
+      ], 'e avisa: faixa "os dados de exemplo não abriram" (até a pessoa escolher) e aviso de erro, com o motivo do servidor');
       // servidor fora do ar para todo mundo: a escolha guardada não se perde por causa disso
       estado.respostas['/api/eu'] = () => ({ status: 503, corpo: { erro: 'Servidor em manutenção.' } });
       await page.goto(BASE + '/?demo=1&persona=905');
@@ -1731,6 +1759,70 @@ async function rodar() {
       await page.waitForFunction(() => window.DX && DX.eu && document.body.dataset.pronto === '1');
       igual(await page.evaluate(() => [DX.eu.demo, DX.eu.persona, DX.eu.perfil]), [true, '905', 'advogado'], '"Tentar de novo" entra com o modo que estava guardado');
     }, { perfil: 'diretor', abrir: false });
+
+    await secao('modo de exibição: o modo que não abriu na entrada', async (s) => {
+      const { page, estado } = s;
+      s.tolerados.push(/Failed to load resource/);
+      const chaves = () => page.evaluate(() => [sessionStorage.getItem('dx.demo'), sessionStorage.getItem('dx.persona'), sessionStorage.getItem('dx.como')]);
+      const modo = (p) => [p.cab['x-dx-demo'] || null, p.cab['x-dx-persona'] || null, p.cab['x-dx-como'] || null];
+      const recusaExemplo = (ped) => (ped.cab['x-dx-demo'] ? { status: 503, corpo: { erro: 'Dados de exemplo indisponíveis.' } } : null);
+      const QUEDA = { classe: 'queda', titulo: 'OS DADOS DE EXEMPLO NÃO ABRIRAM AGORA', texto: ' — você está nos dados reais do Bitrix24 e o que fizer aqui vale de verdade. Motivo: Dados de exemplo indisponíveis.', botoes: ['Tentar de novo', 'Continuar nos dados reais'] };
+      estado.respostas['/api/eu'] = recusaExemplo;
+      await page.goto(BASE + '/?demo=1&persona=905#prazos');
+      await pronto(page);
+      igual([await faixaDe(page), await chaves(), await page.evaluate(() => [DX.eu.demo, DX.eu.perfil])], [QUEDA, [null, null, null], [false, 'diretor']], 'entrou sem o exemplo: faixa da queda, chaves limpas, perfil real');
+      await foto(page, 'faixa-exemplo-nao-abriu', { inteira: false });
+      await page.evaluate(() => DX.api('/api/eco', {}));
+      igual(modo(ultimo(pedidosDe(s, '/api/eco'))), [null, null, null], 'e os pedidos seguintes saem sem cabeçalho de modo (não ficam batendo no exemplo que caiu)');
+      // "Tentar de novo" com o exemplo ainda fora: a troca falha como qualquer troca (volta atrás e avisa) e a faixa continua
+      await limparAvisos(page);
+      await page.click('#dx-faixa [data-a="dx.modo.repetir"]');
+      await page.waitForSelector('#dx-avisos .dx-aviso.erro');
+      await pronto(page);
+      igual([modo(ultimo(pedidosDe(s, '/api/eu'))), await avisos(page), await chaves(), await faixaDe(page), await page.evaluate(() => DX.eu.demo)], [['1', '905', null], [{ texto: 'Dados de exemplo indisponíveis.', erro: true }], [null, null, null], QUEDA, false], '"Tentar de novo" pede o mesmo modo (exemplo como a persona); se falha, avisa e a faixa da queda fica');
+      // o exemplo voltou: "Tentar de novo" entra nele, como a persona de antes
+      delete estado.respostas['/api/eu'];
+      await limparAvisos(page);
+      await page.click('#dx-faixa [data-a="dx.modo.repetir"]');
+      await page.waitForFunction(() => DX.eu.demo === true && document.body.dataset.pronto === '1');
+      igual([await faixaDe(page), await chaves(), await page.evaluate(() => DX.eu.persona)], [{ classe: 'demo', titulo: TEXTO_FAIXA, texto: ' · vendo como Dra. Beatriz Lopes · Advogado(a)', botoes: ['Restaurar exemplo', 'Sair do exemplo'] }, ['1', '905', null], '905'], 'com o exemplo de volta, "Tentar de novo" entra nele como a persona de antes');
+      await page.click('[data-a="dx.demo.sair"]');
+      await page.waitForFunction(() => DX.eu.demo === false && document.body.dataset.pronto === '1');
+      igual(await faixaDe(page), null, 'trocar de modo encerra o aviso: saindo do exemplo, a faixa da queda não volta');
+      // "Continuar nos dados reais": a pessoa escolheu ficar; a faixa sai e nada mais muda
+      estado.respostas['/api/eu'] = recusaExemplo;
+      await page.goto(BASE + '/?demo=1#prazos');
+      await pronto(page);
+      igual(await faixaDe(page), QUEDA, 'de novo: o exemplo não abriu na entrada');
+      const eus = pedidosDe(s, '/api/eu').length;
+      await page.click('#dx-faixa [data-a="dx.modo.dispensar"]');
+      await page.waitForSelector('#dx-faixa', { state: 'hidden' });
+      igual([await faixaDe(page), await chaves(), pedidosDe(s, '/api/eu').length, await page.evaluate(() => [DX.eu.demo, document.querySelector('.dx-chave input').checked])], [null, [null, null, null], eus, [false, false]], '"Continuar nos dados reais" tira a faixa e fica como está (sem pedir nada ao servidor)');
+      // "ver como" que não abriu (o servidor não recusa o "ver como", mas uma falha qualquer na entrada faz a casca repetir sem ele)
+      estado.respostas['/api/eu'] = (ped) => (ped.cab['x-dx-como'] ? { status: 502, corpo: { erro: 'O Bitrix24 não respondeu.' } } : null);
+      await page.goto(BASE + '/?como=advogado#prazos');
+      await pronto(page);
+      igual([await faixaDe(page), await avisos(page), await page.evaluate(() => [DX.eu.perfil, DX.eu.como])], [
+        { classe: 'queda', titulo: 'O "VER COMO" NÃO ABRIU AGORA', texto: ' — você está no seu próprio perfil (Diretoria). Motivo: O Bitrix24 não respondeu.', botoes: ['Tentar de novo', 'Continuar no meu perfil'] },
+        [{ texto: 'O "ver como" não abriu agora: você está no seu próprio perfil (Diretoria). Motivo: O Bitrix24 não respondeu.', erro: true }],
+        ['diretor', false],
+      ], '"ver como" que não abriu na entrada: faixa e aviso dizem que a pessoa está no próprio perfil');
+      delete estado.respostas['/api/eu'];
+      await page.click('#dx-faixa [data-a="dx.modo.repetir"]');
+      await page.waitForFunction(() => DX.eu.como === true && document.body.dataset.pronto === '1');
+      igual([(await faixaDe(page)).titulo, await chaves()], ['VENDO COMO ADVOGADO(A)', [null, null, 'advogado']], '"Tentar de novo" volta ao "ver como" de antes');
+    }, { perfil: 'diretor', abrir: false });
+
+    await secao('modo de exibição: o exemplo não abriu e o servidor está sem exemplo', async (s) => {
+      const { page, estado } = s;
+      s.tolerados.push(/Failed to load resource/);
+      // o motivo vem do servidor: entra como texto na faixa e no aviso, nunca como HTML
+      estado.respostas['/api/eu'] = (ped) => (ped.cab['x-dx-demo'] ? { status: 503, corpo: { erro: 'Dados de exemplo indisponíveis. <img src=x onerror=window.__xss=1>' } } : null);
+      await page.goto(BASE + '/?demo=1#prazos');
+      await pronto(page);
+      igual([(await faixaDe(page)).botoes, await page.evaluate(() => [DX.eu.podeDemo, !!document.querySelector('.dx-chave')])], [['Continuar nos dados reais'], [false, false]], 'sem exemplo no servidor (podeDemo falso), a faixa não oferece "Tentar de novo"');
+      igual([(await faixaDe(page)).texto.endsWith('Motivo: Dados de exemplo indisponíveis. <img src=x onerror=window.__xss=1>'), (await avisos(page))[0].texto.endsWith('<img src=x onerror=window.__xss=1>'), await page.evaluate(() => [document.querySelectorAll('#dx-faixa img, #dx-avisos img').length, typeof window.__xss])], [true, true, [0, 'undefined']], 'motivo com HTML aparece como texto na faixa e no aviso');
+    }, { perfil: 'diretor', abrir: false, semDemo: true });
 
     await secao('CRM vazio: barra que oferece os dados de exemplo', async (s) => {
       const { page } = s;

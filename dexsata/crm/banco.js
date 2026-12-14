@@ -147,16 +147,34 @@ const parametros = (a) => a.map((v, i) => (i === 0 && objetoSimples(v)
   : valor(v, `parâmetro ${i + 1}`)));
 const linha = (l) => (l === undefined ? undefined : { ...l });
 
+// O banco guarda dados de clientes (CPF, contratos, valores): só o usuário do app lê e grava. Pasta criada aqui nasce 700;
+// pasta que já existia fica como está (pode ser de outros, como /tmp). O arquivo nasce 600 antes de o SQLite abrir (o -wal e o
+// -shm nascem com as permissões dele) e, se já existia aberto para todos (o da v0.1.0), é fechado na abertura, com o -wal e o -shm.
+function soDoDono(arquivo) {
+  try {
+    const st = fs.statSync(arquivo);
+    if (st.isFile() && (st.mode & 0o777) !== 0o600) fs.chmodSync(arquivo, 0o600);
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error(`${new Date().toISOString()} Banco: não consegui deixar ${path.basename(arquivo)} só para o dono (${e.code || e.message}).`);
+  }
+}
+function prepararArquivo(caminho) {
+  fs.mkdirSync(path.dirname(path.resolve(caminho)), { recursive: true, mode: 0o700 });
+  // 'wx': só cria se não existe. Abrir e fechar o arquivo de um banco já em uso derrubaria as travas do SQLite neste processo.
+  try { fs.closeSync(fs.openSync(caminho, 'wx', 0o600)); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+}
+
 function abrir(caminho) {
   if (typeof caminho !== 'string' || !caminho) throw new TypeError('Banco.abrir: informe o caminho do arquivo ou ":memory:".');
   const emArquivo = caminho !== ':memory:';
-  if (emArquivo) fs.mkdirSync(path.dirname(path.resolve(caminho)), { recursive: true });
+  if (emArquivo) prepararArquivo(caminho);
   const bd = new DatabaseSync(caminho);
   try {
     // recursive_triggers: sem ele, INSERT OR REPLACE apaga a linha antiga sem disparar o gatilho que protege auditoria e eventos.
     bd.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON;');
     if (emArquivo) bd.exec('PRAGMA journal_mode = WAL;');
     atualizar(bd);
+    if (emArquivo) for (const fim of ['', '-wal', '-shm']) soDoDono(`${caminho}${fim}`);
   } catch (e) {
     bd.close();
     throw e;

@@ -9,11 +9,18 @@ const path = require('node:path');
 const util = require('node:util');
 const R = require('../lib/regras');
 const Banco = require('./banco');
+const Bitrix = require('./bitrix');
+// Cada pedido (e cada rotina) roda como um pedido do cliente do Bitrix24: raia própria na fila e desistência (crm/bitrix.js).
+// Cliente que não traz noPedido (uma cópia de teste, por exemplo): roda a função e pronto.
+const noPedido = typeof Bitrix.noPedido === 'function' ? Bitrix.noPedido : (sinal, fn) => Promise.resolve().then(fn);
 
 const VERSAO = '0.2.0';
 const CORPO_PADRAO = 262144, CORPO_TETO = 32 * 1024 * 1024;
+// Moldura (frame-ancestors) por endereço exato, nunca curinga: o portal da DEXSATA e o invólucro do Vibe, que embrulha o app
+// quando a altura automática está ligada. Com "*.bitrix24.com.br" o portal de qualquer empresa e, com "*.bitrix24.com",
+// qualquer app do Vibe poderia emoldurar o CRM e roubar cliques de quem está logado.
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
-  + 'frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com';
+  + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
 const SEGURANCA = Object.freeze({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP });
 const INICIO = { diretor: '#executiva', coord_tecnico: '#publicacoes', coord_adm: '#anuencias', financeiro: '#faturas', advogado: '#prazos', comercial: '#followup' };
 const ACOES = ['ver', 'editar', 'total'];
@@ -41,7 +48,12 @@ const T = {
   naoExiste: 'Endereço não encontrado.',
   semExemplo: 'Dados de exemplo indisponíveis.',
   grande: 'O envio passa do tamanho permitido.',
+  demorou: 'O Bitrix24 está demorando. Tente de novo em instantes.',
+  interrompido: 'O pedido foi interrompido.',
 };
+// Prazo de um GET, do começo da função do módulo até a resposta: o que a casca espera como JSON (Accept: application/json) e o
+// resto (download, que a casca pede com Accept */*). A casca desiste em 30 s e em 120 s: o servidor responde antes, com a mensagem.
+const PRAZO_GET = { json: 25000, arquivo: 110000 };
 
 class Erro extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
@@ -128,8 +140,8 @@ function objetoDoCorpo(bytes) {
 
 // ---------- o app ----------
 // opcoes: { banco, bitrix, demo, relogio, dev, modulosExtras } (seção 2 do contrato) e, só para os testes,
-// pastas: { publico, modulos, demo }, temporizador: { setInterval, clearInterval }, esperaMs (quanto /api/eu espera o Bitrix24)
-// e rotinas: false (as rotinas ficam registradas, mas só rodam quando pedidas por rodarRotina).
+// pastas: { publico, modulos, demo }, temporizador: { setInterval, clearInterval }, esperaMs (quanto /api/eu espera o Bitrix24),
+// prazoMs: { json, arquivo } (prazo do GET) e rotinas: false (as rotinas ficam registradas, mas só rodam quando pedidas por rodarRotina).
 function criarApp(opcoes = {}) {
   if (opcoes.demo !== undefined && opcoes.demo !== false && !(objetoSimples(opcoes.demo) && typeof opcoes.demo.criar === 'function')) {
     throw new Error('criarApp: demo é false ou { criar }.');
@@ -140,6 +152,8 @@ function criarApp(opcoes = {}) {
   const DEV = opcoes.dev === undefined ? process.env.DX_DEV === '1' : opcoes.dev === true;
   const relogioDeParede = opcoes.temporizador || { setInterval, clearInterval };
   const ESPERA = Number.isFinite(opcoes.esperaMs) ? opcoes.esperaMs : 3500;
+  const prazoDe = (k) => { const v = opcoes.prazoMs && opcoes.prazoMs[k]; return Number.isFinite(v) && v > 0 ? v : PRAZO_GET[k]; };
+  const PRAZO = { json: prazoDe('json'), arquivo: prazoDe('arquivo') };
   const pastas = opcoes.pastas || {};
   const PUBLICO = pastas.publico || path.join(__dirname, 'public');
   const MODULOS = pastas.modulos || path.join(__dirname, 'modulos');
@@ -275,8 +289,12 @@ function criarApp(opcoes = {}) {
     if (!ID_USUARIO.test(id)) throw new Erro(403, T.visitante);        // net_…, share:…, vibe:… = visitante sem usuário no Bitrix24
     const c = db.get('SELECT nome, perfil, ativo FROM colaboradores WHERE bitrix_id = ?', id);
     if (c && !c.ativo) throw new Erro(403, T.bloqueado);
+    // Linha que diz que a pessoa é de fora do escritório (perfil de parceira): não entra, nem com o papel de administrador do Bitrix24.
+    if (c && Object.hasOwn(R.PERFIS, c.perfil) && !R.INTERNOS.includes(c.perfil)) throw new Erro(403, T.semPerfil);
     let perfil = c && R.INTERNOS.includes(c.perfil) ? c.perfil : '';
-    if (!perfil && admin) perfil = 'diretor';                          // administrador do Bitrix24 entra como diretoria até definir os perfis
+    // Administrador do Bitrix24 sem perfil no CRM (sem linha, ou com um perfil que o CRM não conhece) entra como diretoria.
+    // Vale sempre, não só enquanto a diretoria não cadastra os perfis (ARQUITETURA.md, seção 2).
+    if (!perfil && admin) perfil = 'diretor';
     if (!perfil) throw new Erro(403, T.semPerfil);
     return Object.freeze({ id, nome: umaLinha(nome, 120) || umaLinha(c && c.nome, 120) || `Usuário ${id}`, admin, perfil });
   }
@@ -407,7 +425,8 @@ function criarApp(opcoes = {}) {
       if (relogio().getTime() < ate) return Promise.resolve(valor);
       if (!emCurso) {
         desde = Date.now();
-        emCurso = Promise.resolve().then(consultar).then(
+        // Fora do pedido que a disparou: quem desiste de /api/eu não cancela a consulta que serve aos próximos.
+        emCurso = noPedido(null, consultar).then(
           (v) => { valor = v === true; ate = relogio().getTime() + validadeMs; falhando = false; },
           (e) => {
             valor = false; ate = relogio().getTime() + 30000;
@@ -487,7 +506,8 @@ function criarApp(opcoes = {}) {
   const ctxSistema = () => criarCtx({ u: SISTEMA, real: SISTEMA, bx, db, q: new URLSearchParams(), corpo: {}, ip: '' });
   // Uma execução por vez de cada rotina: quem pede enquanto ela roda recebe a mesma promessa.
   function rodar(r) {
-    if (!r.emCurso) r.emCurso = Promise.resolve().then(() => r.fn(ctxSistema())).finally(() => { r.emCurso = null; });
+    // Como um pedido à parte (raia própria na fila do Bitrix24, sem desistência): a rotina não passa na frente de quem está usando.
+    if (!r.emCurso) r.emCurso = noPedido(null, () => r.fn(ctxSistema())).finally(() => { r.emCurso = null; });
     return r.emCurso;
   }
   const disparar = (r) => rodar(r).then(() => {}, (e) => registrar(agoraISO(), `rotina ${r.nome}:`, e));
@@ -529,12 +549,41 @@ function criarApp(opcoes = {}) {
   }
   const publico = () => (DEV ? lerPublico() : guardado);
 
+  // ---------- prazo e desistência do GET ----------
+  // GET só lê: se quem pediu foi embora (aba fechada, tela trocada, a casca desistiu) ou o prazo passou, o que ele ainda
+  // esperava na fila do Bitrix24 sai dela e a chamada no ar é cancelada (crm/bitrix.js, noPedido). Prazo passado responde 503
+  // com a mensagem; quem foi embora não recebe nada. POST nunca é cortado: gravação pela metade é pior que gravação lenta.
+  function vigiar(req, res) {
+    const controle = new AbortController();
+    const desistir = (motivo) => { if (!controle.signal.aborted) controle.abort(motivo); };
+    const ms = /application\/json/i.test(String(req.headers.accept || '')) ? PRAZO.json : PRAZO.arquivo;
+    const relogio = setTimeout(() => desistir(new Erro(503, T.demorou)), ms);
+    const foiEmbora = () => { if (!res.writableEnded) desistir(new Erro(499, T.interrompido)); };
+    res.once('close', foiEmbora);
+    if (res.destroyed || req.socket.destroyed) foiEmbora();       // foi embora antes de a vigia começar: o close já passou
+    return {
+      sinal: controle.signal,
+      // O resultado do trabalho ou, se o sinal disparar antes, a recusa com o motivo (sem esperar o trabalho terminar).
+      ate(trabalho) {
+        if (controle.signal.aborted) return Promise.reject(controle.signal.reason);
+        return new Promise((ok, falha) => {
+          const parar = () => falha(controle.signal.reason);
+          controle.signal.addEventListener('abort', parar, { once: true });
+          const fim = () => controle.signal.removeEventListener('abort', parar);
+          trabalho.then((v) => { fim(); ok(v); }, (e) => { fim(); falha(e); });
+        });
+      },
+      fim() { clearTimeout(relogio); res.removeListener('close', foiEmbora); },
+    };
+  }
+
   // ---------- pedido ----------
   // Ordem: identidade (401/403) → a rota existe (404) → regra de acesso (403) → corpo → função do módulo.
   async function api(req, res, metodo, caminho, consulta) {
     const real = identificar(req);
     acordar(res);
     const { u, inst } = await sessaoDe(req, real);
+    let trabalho = null, terminou = false, vigia = null;
     try {
       const rota = rotas.get(`${metodo} ${caminho}`);
       if (!rota) throw new Erro(404, T.naoExiste);
@@ -549,11 +598,16 @@ function criarApp(opcoes = {}) {
       // No modo de exemplo, Bitrix24 e banco são os da fábrica: nada do que o módulo faz chega aos reais.
       const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip });
       bastidores.set(ctx, { real, inst });
-      const r = await rota.fn(ctx);
+      vigia = metodo === 'GET' ? vigiar(req, res) : null;
+      trabalho = noPedido(vigia && vigia.sinal, () => rota.fn(ctx));
+      trabalho.then(() => { terminou = true; }, () => { terminou = true; });
+      const r = await (vigia ? vigia.ate(trabalho) : trabalho);
       // Função que termina sem devolver nada fez o que tinha de fazer: a resposta é um objeto vazio (a casca trata "null" como erro).
       if (ehAnexo(r)) anexo(res, r.arquivo); else json(res, 200, r === undefined ? {} : r);
     } finally {
-      soltar(inst);
+      if (vigia) vigia.fim();
+      // O exemplo só é solto quando a função do módulo terminou de vez: depois do prazo ela ainda pode estar usando o banco dele.
+      if (!trabalho || terminou) soltar(inst); else trabalho.then(() => soltar(inst), () => soltar(inst));
     }
   }
 
@@ -620,7 +674,7 @@ function criarApp(opcoes = {}) {
   }
 
   try {
-    bx = opcoes.bitrix || require('./bitrix').criar(process.env.DX_BITRIX_WEBHOOK);
+    bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK);
     rotasDoNucleo();
     carregarModulos();
     registrando = false;

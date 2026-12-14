@@ -106,7 +106,7 @@ Retorno: objeto → JSON 200. Arquivo: `return { arquivo: { nome, tipo, bytes } 
 - O `Content-Type` do anexo sai de uma lista fechada (`TIPOS_ANEXO` em `crm/server.js`), pelo `tipo` pedido quando ele está na lista, senão pela extensão do nome: `pdf`, `docx`, `xlsx`, `doc`, `xls`, `csv`, `txt`, `png`, `jpg`/`jpeg`, `zip` e `ics` (`text/calendar; charset=utf-8`: o celular e o Outlook abrem a agenda direto no calendário). Fora da lista vai como `application/octet-stream` — nada de HTML ou SVG servido pelo endereço do CRM.
 
 ### Identidade
-Vem do Gateway do Vibe (não dá para forjar): `x-vibe-user-id` (número do usuário no Bitrix24), `x-vibe-user-name-encoded`, `x-vibe-user-role` (`ADMIN`/`MEMBER`). Perfil na tabela `colaboradores`; administrador do Bitrix24 sem perfil entra como `diretor`. Sem perfil, bloqueado (`ativo = 0`) ou id que não é só dígitos (o Gateway manda `net_…`, `share:…`, `vibe:…` para visitante sem usuário no Bitrix24) → 403.
+Vem do Gateway do Vibe (não dá para forjar): `x-vibe-user-id` (número do usuário no Bitrix24), `x-vibe-user-name-encoded`, `x-vibe-user-role` (`ADMIN`/`MEMBER`). Perfil na tabela `colaboradores`; administrador do Bitrix24 sem perfil no CRM (sem linha, ou com um perfil que o CRM não conhece) entra como `diretor` — sempre, não só enquanto a diretoria não cadastra os perfis (regra em aberto com o escritório; ver seção 11). Linha com perfil de fora do escritório (`parceira`, ou qualquer perfil de `R.PERFIS` que não está em `R.INTERNOS`) → 403 "sem perfil", **mesmo para administrador**: a linha diz que a pessoa é de fora. Sem perfil, bloqueado (`ativo = 0`) ou id que não é só dígitos (o Gateway manda `net_…`, `share:…`, `vibe:…` para visitante sem usuário no Bitrix24) → 403.
 Só para quem é `diretor` de verdade (ou administrador):
 - `X-DX-Como: <perfil>` — ver o CRM com as permissões de outro perfil (`ctx.u.como = true`).
 - `X-DX-Demo: 1` — modo de exemplo: `ctx.bx`/`ctx.db` passam a ser os de exemplo e `ctx.u.demo = true`.
@@ -115,8 +115,16 @@ O banco e o Bitrix de exemplo são refeitos quando o dia muda (datas do exemplo 
 
 ### Estáticos e cabeçalhos
 `GET /` → `index.html` com `<!--TELAS-->` trocado pelas `<script src="/telas/x.js">` de todos os arquivos de `public/telas`; `GET /index.html` entrega a mesma casca (a v0.1.0 abria nos dois endereços, e quem guardou o antigo continua entrando). Servidos também `/base.css`, `/base.js`, `/telas/*.js`, `/icone.svg`. Tudo com `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e
-`Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com`
-(o CRM abre dentro do Bitrix24, em moldura). Sem `script` embutido no HTML.
+`Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com`
+(o CRM abre dentro do Bitrix24, em moldura). Sem `script` embutido no HTML. A moldura é por **endereço exato, nunca curinga**: o portal da DEXSATA e o invólucro do Vibe (`vibecode.bitrix24.com`, que embrulha o app numa moldura própria quando a altura automática está ligada). Com `*.bitrix24.com.br` o portal de qualquer outra empresa e, com `*.bitrix24.com`, qualquer app do Vibe (`app-….vibecode.bitrix24.com`) poderia emoldurar o CRM e roubar cliques de quem está logado. Portal novo ou endereço novo do Vibe entram aqui, um a um.
+
+### Prazo, desistência e a fila do Bitrix24 por pedido
+- Cada pedido de API (e cada rotina, e cada consulta de `/api/eu`) roda dentro de `Bitrix.noPedido(sinal, fn)` (seção 3): as chamadas ao Bitrix24 que ele fizer dividem uma **raia** — no máximo `simultaneos` (2) dele na fila do cliente de cada vez. Uma tela que dispara dezenas de chamadas não passa na frente de quem chega depois: a chamada do outro pedido entra logo atrás das 2 que estão no ar. A fila do cliente continua com no máximo 2 chamadas no ar.
+- **GET** tem prazo, contado do começo da função do módulo: 25 s quando o pedido espera JSON (`Accept: application/json`, que a casca manda) e 110 s no resto (download: a casca pede com `Accept: */*`). Prazo passado → **503 "O Bitrix24 está demorando. Tente de novo em instantes."** (uma linha no registro, com método e caminho), antes de a casca desistir (30 s e 120 s). Quem foi embora (conexão fechada antes da resposta: aba fechada, tela trocada, a casca desistiu) não recebe nada e não vai para o registro. Nos dois casos o que o pedido ainda esperava na fila do Bitrix24 sai dela, a chamada no ar é cancelada e nenhuma nova tentativa é feita; a função do módulo recebe a recusa no `await` em que estava.
+- **POST** não tem prazo e nunca é cortado (gravação pela metade é pior que gravação lenta): vai até o fim mesmo se quem pediu foi embora.
+- O que é de todos não é cancelado por quem desiste: as consultas de `/api/eu` (conexão e `vazio`) e as cargas guardadas do cliente (`dic`, usuários) rodam como pedido à parte.
+- No modo de exemplo, a instância de exemplo só é solta quando a função do módulo termina de vez (depois do prazo ela ainda pode estar no meio).
+- Só para os testes: `criarApp({ prazoMs: { json, arquivo } })` troca os prazos.
 
 ### Rotas do próprio núcleo
 - `GET /api/eu` → `{ versao, id, nome, admin, perfil, perfilNome, perfilReal, niveis: { indicacoes:'total', … }, gestao, podeDemo, demo, como, persona, personas (no modo de exemplo: [{id, nome, perfil, perfilNome}]), perfis: [{id,nome}], inicio: '#executiva', vazio: bool, conexoes: { bitrix: bool, whatsapp:false, asaas:false, diarios:false, agenda:false, ia:false } }`
@@ -131,11 +139,15 @@ O banco e o Bitrix de exemplo são refeitos quando o dia muda (datas do exemplo 
 const bx = Bitrix.criar(webhook, buscar = fetch, opcoes = {});
     // webhook: 'https://<portal>/rest/<usuário>/<chave>/'. Vazio ou fora desse formato: o cliente nasce desligado (um aviso no console, sem repetir o endereço)
     // opcoes, com os padrões: { tempoLimite: 20000 /*ms por pedido REST*/, tempoArquivo: 60000 /*ms do envio e do download de arquivo*/,
-    //   simultaneos: 2 /*pedidos ao mesmo tempo por cliente; o resto espera na fila*/, esperas: [600, 1500, 4000] /*ms entre as novas tentativas*/,
+    //   simultaneos: 2 /*pedidos ao mesmo tempo por cliente, e no máximo isso de cada pedido em curso na fila (raia); o resto espera*/, esperas: [600, 1500, 4000] /*ms entre as novas tentativas*/,
     //   maxDownload: 50 MB /*bx.baixar acima disso → Erro 413*/, agora: Date.now /*relógio do que fica guardado: dic 10 min, usuários 5 min*/ }
     // Nova tentativa só sem risco de gravar em dobro: limite de requisições (QUERY_LIMIT_EXCEEDED), HTTP 503 e queda de rede — em método que cria
     // registro (…add, addsubfolder, uploadfile), queda de rede só se o pedido nem saiu. Tempo esgotado não se repete.
 bx.conectado                              // true quando há webhook válido. Desligado, toda função (menos dx e limparCache) → Erro 503 "Bitrix24 não conectado."
+Bitrix.noPedido(sinal, fn) → promessa de fn()   // do módulo bitrix.js (não do cliente): roda fn como um pedido. As chamadas que fn fizer, em qualquer
+    // cliente, dividem uma raia (no máximo `simultaneos` dela na fila do cliente de cada vez) e, quando `sinal` (AbortSignal, ou null = não desiste)
+    // dispara, o que ainda esperava vaga sai da fila, a chamada no ar é cancelada, não há nova tentativa e tudo recusa com sinal.reason (sem nada no
+    // registro). O servidor já roda todo pedido e toda rotina assim (seção 2); módulo não chama. As cargas guardadas (dic, usuários) rodam à parte.
 await bx.chamar(metodo, params)           // devolve d.result; falha → Erro 502 "O Bitrix24 não respondeu…" (detalhe só no log)
 await bx.todos(metodo, params, max=3000, quieto=false)  // todas as páginas (start/next). Passou de max: corta e anota no log ("a lista passou de N itens
                                           // e foi cortada") — menos com quieto: true, quando o corte é o que se quer (a sonda que só pergunta "existe algum?")
@@ -429,6 +441,8 @@ ia_mensagens(id PK, conversa_id INT NOT NULL REFERENCES ia_conversas(id), de /*i
 ```
 `ia_conversas`/`ia_mensagens` são o ponto de encaixe do WhatsApp: no modo real ficam vazias até a integração existir.
 
+Permissões do arquivo: os dados são de clientes (CPF, contratos, valores), então só o usuário do app lê e grava. Pasta que o `Banco.abrir` cria nasce `700`; pasta que já existia fica como está (pode ser de outros, como `/tmp`). O arquivo do banco nasce `600` antes de o SQLite abrir (o `-wal` e o `-shm` nascem com as permissões dele) e, se já existia aberto para todos (o da v0.1.0), é fechado para `600` na abertura, com o `-wal` e o `-shm`. Sem permissão para mudar (arquivo de outro dono), o banco abre do mesmo jeito e fica uma linha no console.
+
 Chaves estrangeiras: o banco abre com `PRAGMA foreign_keys = ON` (e também `busy_timeout = 5000` e `recursive_triggers = ON`; em arquivo, `journal_mode = WAL`). Por isso o pai entra antes do filho: mensagem sem consulta (`consulta_msgs.consulta_id`) ou sem conversa (`ia_mensagens.conversa_id`) dá erro `FOREIGN KEY` (e sem o id, `NOT NULL`), e consulta ou conversa que já tem mensagem não se apaga. Grave a consulta (ou a conversa) e a primeira mensagem no mesmo `ctx.db.tx`, a mensagem depois.
 
 `providencias`: a agenda diária de providências da coordenação administrativa (módulo `anuencias`, tela `#anuencias`) **não fica gravada** — é recalculada dos dados (Bitrix24 e banco) a cada abertura, e cada item tem uma chave estável `'<tipo>:<id>:<dia>'`: tipo `anuencia`, `documentos`, `diligencia`, `followup`, `parcela`, `fatura`, `chamado`, `repasse` ou `termos`; id do registro (o negócio, o follow-up ou a empresa parceira; no `repasse`, que junta os clientes de um dia, o próprio dia em `AAAAMMDD`); dia = o vencimento do item (`AAAA-MM-DD`). Só a marca de feito é gravada: uma linha por item marcado (quem, quando e a nota); reabrir o item apaga a linha. A chave só é aceita se o item está na agenda de agora (crm/modulos/anuencias.js: cabeçalho e a expressão `CHAVE`).
@@ -506,8 +520,9 @@ O menu é o das páginas 11 a 25 do PDF com um item a mais: "Jurisprudências e 
 | | Faturas e cobrança | `#faturas` | diretor, financeiro, coord_adm (leitura) |
 | AUTOMAÇÃO | IA Caroline · WhatsApp | `#ia` | diretor, coord_adm, coord_tecnico, advogado |
 | | Simulação de conversa | `#simulacao` | todos |
-| CONFIGURAÇÕES | Perfis e permissões | `#perfis` | diretor (ou administrador do Bitrix24) |
+| CONFIGURAÇÕES | Perfis e permissões | `#perfis` | diretor (ou administrador do Bitrix24). Quem decide é o servidor: o menu segue só o `gestao` de `/api/eu`, nunca o `admin` |
 Rodapé do menu: iniciais, nome e perfil; para a diretoria, a troca "Ver como…" e a chave "Dados de exemplo". Em modo de exemplo ou "ver como", faixa fixa no topo da tela dizendo isso, com botão para sair.
+Se o modo guardado não abre na entrada (o servidor recusa `/api/eu` com ele, por exemplo 503 do exemplo que não foi montado), a casca entra sem o modo — chave velha não tranca ninguém — e, para a diretoria, avisa: aviso de erro e faixa vermelha "Os dados de exemplo não abriram agora — você está nos dados reais do Bitrix24…" (ou "O "ver como" não abriu agora…"), com o motivo do servidor, "Tentar de novo" (o do exemplo só se o servidor tem o exemplo, `podeDemo`) e "Continuar nos dados reais" (ou "Continuar no meu perfil"). A faixa fica até a pessoa escolher ou trocar de modo.
 
 ## 8. Testes
 
@@ -608,8 +623,9 @@ Núcleo e banco
 - Todo manipulador devolve objeto (`{ ok: true }` nas ações). Anexo: `{ arquivo: { nome, tipo, bytes /* Buffer */ } }`.
 - `ctx.db.tx(fn)` é síncrono: leia do Bitrix24 antes e grave dentro do `tx`, sem `await`. Ao banco vai texto ISO, nunca `Date`; `undefined` em `ins`/`upd` é "não informado"; `null` em coluna NOT NULL dá erro. `all`/`get`/`run` só aceitam SELECT, INSERT, UPDATE, DELETE. `ins` devolve a chave; `upd` devolve 1 ou 0.
 - `ctx.nivel`, `ctx.proprios` e `ctx.exige` com módulo ou ação que não existem lançam erro de programação (vira 500), não 403.
-- Respostas de erro: 401 sem identidade do Gateway; 403 sem perfil, bloqueado, id não numérico ou regra de acesso; POST sem `X-DX` → 403; `Content-Type` errado → 415; corpo grande → 413; outro método → 405.
-- Modos `X-DX-Demo`, `X-DX-Persona` e `X-DX-Como`: só para perfil real `diretor` (inclui o administrador sem linha em colaboradores). Modo de exemplo indisponível → 503 em toda rota de `/api`.
+- Respostas de erro: 401 sem identidade do Gateway; 403 sem perfil, bloqueado, id não numérico ou regra de acesso; POST sem `X-DX` → 403; `Content-Type` errado → 415; corpo grande → 413; outro método → 405; GET que passa do prazo (25 s esperando JSON, 110 s no resto) → 503 "O Bitrix24 está demorando. Tente de novo em instantes." (seção 2).
+- Modos `X-DX-Demo`, `X-DX-Persona` e `X-DX-Como`: só para perfil real `diretor` (inclui o administrador sem perfil no CRM — sem linha em colaboradores ou com perfil desconhecido; administrador com linha de `parceira` não entra). Modo de exemplo indisponível → 503 em toda rota de `/api`.
+- Administrador do Bitrix24 como diretoria (seção 2): hoje vale sempre. Em aberto com o escritório: se deve valer só enquanto não há diretoria cadastrada (primeiro acesso) e se linha com perfil desconhecido deve continuar elevando.
 - Rotinas: rodam sempre com o banco e o Bitrix24 reais, nunca com os de exemplo.
 
 Testes de módulo

@@ -1589,6 +1589,194 @@ test('cabeçalhos de segurança da seção 2 em toda resposta — sucesso, erro,
   assert.ok(erros.some((l) => l.includes('quebrou')));
 });
 
+// Quem pode pôr o CRM numa moldura: endereços exatos, nunca curinga. Com "https://*.bitrix24.com.br" o portal de qualquer outra
+// empresa emoldurava o CRM e, com "https://*.bitrix24.com", qualquer app do Vibe (app-….vibecode.bitrix24.com) — clique roubado.
+test('moldura: frame-ancestors só com o portal da DEXSATA e o invólucro do Vibe, por endereço exato (sem curinga)', async (t) => {
+  const a = await subir(t);
+  // A regra de origem de moldura como o navegador a aplica (CSP, "host-source"): esquema, host exato ou "*.", porta padrão.
+  const aceita = (fontes, origem) => {
+    const u = new URL(origem);
+    return fontes.some((f) => {
+      if (f === '*') return true;
+      const m = /^(https?):\/\/(\*\.)?([^/:]+)(?::(\d+|\*))?\/?$/.exec(f);
+      if (!m || `${m[1]}:` !== u.protocol) return false;
+      if (m[2]) return u.hostname.endsWith(`.${m[3].toLowerCase()}`);
+      return u.hostname === m[3].toLowerCase() && (m[4] === '*' || (m[4] || '') === u.port);
+    });
+  };
+  const respostas = { '/saude': await a.get('/saude', { usuario: null }), '/': await a.get('/', { usuario: null }), '/api/eu': await a.get('/api/eu'), '/api/nao-existe': await a.get('/api/nao-existe') };
+  for (const [onde, r] of Object.entries(respostas)) {
+    const moldura = String(r.cabecalhos['content-security-policy']).split(';').map((d) => d.trim().split(/\s+/)).filter((d) => d[0] === 'frame-ancestors');
+    assert.equal(moldura.length, 1, `${onde}: uma diretiva frame-ancestors só`);
+    const fontes = moldura[0].slice(1);
+    assert.deepEqual(fontes, ['https://dexsata.bitrix24.com.br', 'https://vibecode.bitrix24.com'], onde);
+    for (const f of fontes) assert.match(f, /^https:\/\/[a-z0-9.-]+$/, `${onde}: ${f} é um endereço exato`);
+    for (const dentro of ['https://dexsata.bitrix24.com.br', 'https://vibecode.bitrix24.com']) assert.ok(aceita(fontes, dentro), `${onde}: ${dentro} pode emoldurar o CRM`);
+    for (const fora of ['https://outra-empresa.bitrix24.com.br', 'https://app-qualquer-um.vibecode.bitrix24.com', 'https://evil.bitrix24.com', 'https://b24-x1y2z3.bitrix24.com',
+      'https://dexsata.bitrix24.com.br.atacante.example', 'http://dexsata.bitrix24.com.br', 'https://dexsata.bitrix24.com.br:8443', 'https://atacante.example.org']) {
+      assert.ok(!aceita(fontes, fora), `${onde}: ${fora} não pode emoldurar o CRM`);
+    }
+  }
+});
+
+// ---------- fila do Bitrix24 por pedido ----------
+// Aqui entra o cliente de verdade (crm/bitrix.js), sobre uma rede de mentira em que cada chamada demora `ms`, anota a marca que
+// veio no corpo e conta quantas estão no ar. A fila é do cliente (2 no ar); o que se confere é a parte de cada pedido nela.
+const Bitrix = require('../bitrix');
+const COMO_A_CASCA = { accept: 'application/json' };             // o que a casca manda em todo pedido que espera JSON
+function redeLenta(ms) {
+  const r = { ms, chegadas: [], canceladas: [], noAr: 0, pico: 0 };
+  r.buscar = (url, o) => new Promise((ok, falha) => {
+    let marca = '', feito = false;
+    try { marca = String(JSON.parse(o.body).marca || ''); } catch { /* sem marca */ }
+    r.chegadas.push(marca);
+    r.noAr++;
+    r.pico = Math.max(r.pico, r.noAr);
+    const h = setTimeout(() => { if (feito) return; feito = true; r.noAr--; ok({ ok: true, status: 200, json: async () => ({ result: marca, total: 0 }) }); }, r.ms);
+    o.signal.addEventListener('abort', () => {
+      if (feito) return;
+      feito = true;
+      clearTimeout(h);
+      r.noAr--;
+      r.canceladas.push(marca);
+      falha(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+    }, { once: true });
+  });
+  r.bx = Bitrix.criar('https://portal.exemplo.invalid/rest/1/chavedeteste/', r.buscar, { esperas: [] });
+  return r;
+}
+// A rota "uma" anota quantas chamadas já tinham chegado ao Bitrix24 quando ela entrou na fila: o que se confere é quantas
+// passaram na frente dela dali em diante (contar desde o começo dependeria da velocidade da máquina).
+function moduloFila(rede) {
+  return (app) => {
+    const chamar = (ctx, marca) => ctx.bx.chamar('fila.teste', { marca });
+    app.get('/api/fila/seguidas', { livre: true }, async (ctx) => {
+      const n = Number(ctx.q.get('n')), marca = ctx.q.get('marca');
+      for (let i = 0; i < n; i++) await chamar(ctx, `${marca}${i}`);
+      return { ok: true };
+    });
+    app.post('/api/fila/grava', { livre: true }, async (ctx) => {
+      for (let i = 0; i < 8; i++) await chamar(ctx, `g${i}`);
+      return { ok: true };
+    });
+    app.get('/api/fila/rajada', { livre: true }, async (ctx) => ({ n: (await Promise.all(Array.from({ length: 40 }, (_, i) => chamar(ctx, `r${i}`)))).length }));
+    app.get('/api/fila/uma', { livre: true }, async (ctx) => { rede.entradaDaUma = rede.chegadas.length; return { r: await chamar(ctx, 'u') }; });
+    app.rotina('fila.rajada', { cadaMin: 60 }, async (ctx) => { await Promise.all(Array.from({ length: 30 }, (_, i) => chamar(ctx, `t${i}`))); });
+  };
+}
+// Pedido que quem pediu larga no meio (aba fechada, tela trocada): devolve a função que derruba a conexão.
+function abandonar(porta, metodo, caminho, corpo) {
+  const cabecalhos = { 'x-vibe-user-id': '901', 'x-vibe-user-role': 'MEMBER', ...COMO_A_CASCA };
+  if (corpo !== undefined) Object.assign(cabecalhos, { 'content-type': 'application/json', 'x-dx': '1' });
+  const req = http.request({ host: '127.0.0.1', port: porta, method: metodo, path: caminho, headers: cabecalhos, agent: false });
+  req.on('error', () => {});                       // a conexão derrubada aqui mesmo
+  req.end(corpo === undefined ? undefined : JSON.stringify(corpo));
+  return () => req.destroy();
+}
+async function ate(condicao, oQue, ms = 4000) {
+  const limite = Date.now() + ms;
+  while (!condicao()) {
+    if (Date.now() > limite) throw new Error(`${oQue}: não aconteceu em ${ms} ms`);
+    await esperar(3);
+  }
+}
+
+test('fila do Bitrix24: GET abandonado sai da fila — o que ele ainda ia pedir não chega ao Bitrix24 e a chamada no ar é cancelada', async (t) => {
+  const erros = escutarErros(t);
+  const rede = redeLenta(40);
+  const a = await subir(t, { bitrix: rede.bx, modulosExtras: { fila: moduloFila(rede) } });
+  const largar = abandonar(a.porta, 'GET', '/api/fila/seguidas?n=30&marca=a');
+  await ate(() => rede.chegadas.length >= 2, 'as primeiras chamadas');
+  largar();
+  await ate(() => rede.canceladas.length >= 1, 'o cancelamento da chamada no ar', 2000);
+  const naDesistencia = rede.chegadas.length;
+  assert.ok(naDesistencia < 30);
+  await esperar(250);                              // tempo de sobra para mais umas 6 chamadas, se o pedido ainda estivesse na fila
+  assert.equal(rede.chegadas.length, naDesistencia, 'depois do cancelamento, nada mais desse pedido chega ao Bitrix24');
+  assert.equal(rede.noAr, 0);
+  // A fila continua servindo quem chega depois.
+  const r = await a.get('/api/fila/uma', { cabecalhos: COMO_A_CASCA });
+  assert.deepEqual([r.status, r.corpo], [200, { r: 'u' }]);
+  assert.deepEqual(erros, [], 'quem foi embora não é falha: nada no registro');
+});
+
+test('fila do Bitrix24: POST abandonado vai até o fim (gravação pela metade é pior que gravação lenta)', async (t) => {
+  const erros = escutarErros(t);
+  const rede = redeLenta(20);
+  const a = await subir(t, { bitrix: rede.bx, modulosExtras: { fila: moduloFila(rede) } });
+  const largar = abandonar(a.porta, 'POST', '/api/fila/grava', {});
+  await ate(() => rede.chegadas.length >= 2, 'as primeiras gravações');
+  largar();
+  await ate(() => rede.chegadas.length >= 8 && rede.noAr === 0, 'as oito gravações');
+  assert.deepEqual(rede.chegadas, ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']);
+  assert.deepEqual(rede.canceladas, []);
+  assert.deepEqual(erros, []);
+});
+
+test('fila do Bitrix24: GET que passa do prazo responde 503 com mensagem clara e deixa a fila; download tem prazo maior; POST não tem prazo', async (t) => {
+  const erros = escutarErros(t);
+  const rede = redeLenta(30);
+  const a = await subir(t, { bitrix: rede.bx, prazoMs: { json: 150, arquivo: 3000 }, modulosExtras: { fila: moduloFila(rede) } });
+  const lento = await a.get('/api/fila/seguidas?n=30&marca=p', { cabecalhos: COMO_A_CASCA });
+  assert.deepEqual([lento.status, lento.corpo], [503, { erro: 'O Bitrix24 está demorando. Tente de novo em instantes.' }]);
+  conferirSeguranca(lento, 'prazo esgotado');
+  assert.ok(rede.canceladas.length >= 1, 'a chamada que estava no ar foi cancelada');
+  const naResposta = rede.chegadas.length;
+  assert.ok(naResposta < 30);
+  await esperar(150);
+  assert.equal(rede.chegadas.length, naResposta, 'depois do prazo, nada mais desse pedido chega ao Bitrix24');
+  // Download (a casca pede com Accept */*): o mesmo trabalho cabe no prazo maior.
+  const arquivo = await a.get('/api/fila/seguidas?n=12&marca=d', { cabecalhos: { accept: '*/*' } });
+  assert.equal(arquivo.status, 200);
+  // POST não é cortado: 8 gravações de 30 ms passam dos 150 ms do prazo do GET.
+  const gravacao = await a.post('/api/fila/grava', {}, { cabecalhos: COMO_A_CASCA });
+  assert.equal(gravacao.status, 200);
+  assert.deepEqual(rede.chegadas.slice(-8), ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']);
+  // Uma linha no registro, a do prazo esgotado — com método, caminho e motivo; sem consulta nem cabeçalho.
+  assert.equal(erros.length, 1, erros.join('\n'));
+  assert.match(erros[0], /GET \/api\/fila\/seguidas 503 O Bitrix24 está demorando/);
+  assert.ok(!erros[0].includes('marca='));
+});
+
+test('fila do Bitrix24: cada pedido tem a sua raia — a tela que dispara 40 chamadas não passa na frente de quem chega depois (nem a rotina)', async (t) => {
+  const rede = redeLenta(15);
+  const a = await subir(t, { bitrix: rede.bx, modulosExtras: { fila: moduloFila(rede) } });
+  const rajada = a.get('/api/fila/rajada', { cabecalhos: COMO_A_CASCA });
+  await ate(() => rede.chegadas.length >= 1, 'a rajada começar');
+  const uma = await a.get('/api/fila/uma', { cabecalhos: COMO_A_CASCA });
+  assert.deepEqual([uma.status, uma.corpo], [200, { r: 'u' }]);
+  const naFrente = rede.chegadas.indexOf('u') - rede.entradaDaUma;
+  assert.ok(naFrente >= 0 && naFrente <= 1, `${naFrente} chamadas da rajada passaram na frente de quem chegou depois (${rede.chegadas.join(' ')})`);
+  assert.deepEqual([(await rajada).status, (await rajada).corpo], [200, { n: 40 }], 'a rajada inteira foi atendida');
+  assert.equal(rede.pico, 2, 'continua no máximo 2 chamadas no ar');
+  // Rotina: a mesma coisa.
+  rede.chegadas.length = 0;
+  const rotina = a.rotina('fila.rajada');
+  await ate(() => rede.chegadas.length >= 1, 'a rotina começar');
+  const outra = await a.get('/api/fila/uma', { cabecalhos: COMO_A_CASCA });
+  assert.equal(outra.status, 200);
+  const naFrenteNaRotina = rede.chegadas.indexOf('u') - rede.entradaDaUma;
+  assert.ok(naFrenteNaRotina >= 0 && naFrenteNaRotina <= 1, `${naFrenteNaRotina} chamadas da rotina passaram na frente de quem chegou depois (${rede.chegadas.join(' ')})`);
+  await rotina;
+  assert.equal(rede.chegadas.filter((m) => m.startsWith('t')).length, 30, 'a rotina inteira rodou');
+  assert.equal(rede.pico, 2);
+});
+
+test('fila do Bitrix24: quem abandona /api/eu não derruba a consulta da conexão, que serve aos próximos', async (t) => {
+  const erros = escutarErros(t);
+  const rede = redeLenta(25);
+  const a = await subir(t, { bitrix: rede.bx, esperaMs: 3000 });
+  const largar = abandonar(a.porta, 'GET', '/api/eu');
+  await ate(() => rede.chegadas.length >= 1, 'a consulta ao Bitrix24 começar');
+  largar();
+  await esperar(60);
+  const eu = await a.get('/api/eu', { cabecalhos: COMO_A_CASCA });
+  assert.equal(eu.status, 200);
+  assert.deepEqual([eu.corpo.conexoes.bitrix, eu.corpo.vazio], [true, true], 'a consulta terminou e o resultado foi guardado');
+  assert.deepEqual(rede.canceladas, []);
+  assert.deepEqual(erros, []);
+});
+
 // ---------- registro de rotas ----------
 
 const partida = (modulosExtras, extra = {}) => criarApp({ banco: ':memory:', bitrix: bitrixSimples(), demo: false, dev: false, modulosExtras, ...extra });

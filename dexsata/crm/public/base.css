@@ -83,6 +83,8 @@ p:last-child { margin-bottom: 0; }
 }
 #dx-faixa.demo { color: #402b00; background: repeating-linear-gradient(135deg, #ffe7a3 0 14px, #ffdf8c 14px 28px); border-bottom: 1px solid #e9c356; }
 #dx-faixa.como { color: #33197a; background: #ece5fe; border-bottom: 1px solid var(--rx3); }
+/* o modo pedido não abriu na entrada: a pessoa está nos dados reais sem ter escolhido */
+#dx-faixa.queda { color: #7a1616; background: var(--vm2); border-bottom: 1px solid var(--vm3); }
 .dx-faixa-t { flex: 1 1 320px; min-width: 0; }
 .dx-faixa-t strong { font-weight: 800; letter-spacing: .01em; }
 .dx-faixa-a { display: flex; gap: 8px; flex-wrap: wrap; }

@@ -697,6 +697,50 @@ test('abrir: cria a pasta que faltar; caminho inválido e arquivo que não é ba
   assert.equal(fs.readFileSync(lixo, 'utf8').startsWith('isto não é um banco'), true, 'o arquivo estranho não foi sobrescrito');
 });
 
+// O banco guarda CPF, contratos e valores de clientes: só o usuário do app lê. Com a máscara comum de servidor (022), sem o
+// ajuste tudo nasceria legível por qualquer usuário da máquina (pasta 755, arquivos 644).
+test('permissões: pasta nova 700; banco, -wal e -shm 600 — também no arquivo que já existia aberto para todos; pasta que já existia fica como está', () => {
+  const modo = (p) => (fs.statSync(p).mode & 0o777).toString(8);
+  const mascara = process.umask(0o022);
+  try {
+    const raiz = path.join(PASTA, 'permissoes'), pasta = path.join(raiz, 'dexsata'), arquivo = path.join(pasta, 'crm.db');
+    const db = Banco.abrir(arquivo);
+    try {
+      db.ins('config', { k: 'a', v: '1' });            // com a conexão aberta e uma gravação feita, o -wal e o -shm existem
+      assert.equal(modo(raiz), '700', 'pasta criada pelo CRM');
+      assert.equal(modo(pasta), '700', 'pasta criada pelo CRM');
+      for (const p of [arquivo, `${arquivo}-wal`, `${arquivo}-shm`]) assert.equal(modo(p), '600', path.basename(p));
+    } finally {
+      db.fechar();
+    }
+
+    // Arquivo que já existia (como o da v0.1.0), aberto para todos e em uso por outra conexão: fecha na abertura, sem perder nada.
+    const aberta = path.join(PASTA, 'aberta');
+    fs.mkdirSync(aberta, { mode: 0o755 });
+    fs.chmodSync(aberta, 0o755);
+    const velho = path.join(aberta, 'crm.db');
+    const outra = new DatabaseSync(velho);
+    try {
+      outra.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES ('antes');");
+      for (const p of [velho, `${velho}-wal`, `${velho}-shm`]) assert.equal(modo(p), '644', `${path.basename(p)} antes`);
+      const db2 = Banco.abrir(velho);
+      try {
+        for (const p of [velho, `${velho}-wal`, `${velho}-shm`]) assert.equal(modo(p), '600', `${path.basename(p)} depois`);
+        assert.equal(db2.get('SELECT x FROM t').x, 'antes');
+        db2.ins('config', { k: 'b', v: '2' });
+        assert.equal(outra.prepare("SELECT v FROM config WHERE k = 'b'").get().v, '2', 'a outra conexão continua funcionando');
+      } finally {
+        db2.fechar();
+      }
+    } finally {
+      outra.close();
+    }
+    assert.equal(modo(aberta), '755', 'pasta que já existia não é mexida (pode ser de outros, como /tmp)');
+  } finally {
+    process.umask(mascara);
+  }
+});
+
 test('duas conexões no mesmo arquivo enxergam as gravações uma da outra', () => {
   const arquivo = arquivoNovo();
   const a = Banco.abrir(arquivo), b = Banco.abrir(arquivo);

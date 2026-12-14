@@ -1607,7 +1607,8 @@ function ve(item) {
   if (item.todos) return true;
   if (item.perfis && item.perfis.includes(eu.perfil)) return true;
   if (item.modulos && item.modulos.some((m) => eu.niveis && eu.niveis[m])) return true;
-  return !!(item.gestao && (eu.gestao || eu.admin) && !eu.como && !eu.persona);
+  // a gestão é o servidor que dá (DX.eu.gestao); ser administrador do Bitrix24 não basta aqui se o servidor disse que não
+  return !!(item.gestao && eu.gestao && !eu.como && !eu.persona);
 }
 function itemDoMenu(rotaDoItem) {
   for (const g of MENU) for (const it of g.itens) if (it.rota === rotaDoItem) return it;
@@ -1728,6 +1729,15 @@ document.addEventListener('visibilitychange', () => { if (eu && document.visibil
 
 /* ───────────── 15. Modo de exibição (exemplo, persona, "ver como") ───────────── */
 
+// O modo que estava ligado e não abriu na entrada: o servidor recusou e a casca entrou sem ele (buscarEu). Quem estava no exemplo
+// agora está nos dados reais e tem de saber: aviso na entrada e faixa até a pessoa escolher (tentar de novo, continuar ou trocar de modo).
+let modoQueCaiu = null;                  // { demo, persona, como, motivo }
+function textosDaQueda(q) {
+  return q.demo
+    ? ['Os dados de exemplo não abriram agora', `você está nos dados reais do Bitrix24 e o que fizer aqui vale de verdade. Motivo: ${q.motivo}`]
+    : ['O "ver como" não abriu agora', `você está no seu próprio perfil (${eu.perfilNome || eu.perfil}). Motivo: ${q.motivo}`];
+}
+
 function desenharFaixas() {
   const faixa = document.getElementById('dx-faixa'), barraVazio = document.getElementById('dx-barra');
   if (faixa) {
@@ -1737,10 +1747,13 @@ function desenharFaixas() {
       h = H`<span class="dx-faixa-t"><strong>DADOS DE EXEMPLO — nada aqui é real nem é gravado no Bitrix24</strong>${quem}</span><span class="dx-faixa-a">${botao({ rotulo: 'Restaurar exemplo', acao: 'dx.demo.restaurar', pequeno: true })}${eu.como && !eu.persona ? botao({ rotulo: 'Voltar ao meu perfil', acao: 'dx.como.sair', pequeno: true }) : ''}${botao({ rotulo: 'Sair do exemplo', acao: 'dx.demo.sair', pequeno: true, tipo: 'escuro' })}</span>`;
     } else if (eu.como) {
       h = H`<span class="dx-faixa-t"><strong>VENDO COMO ${String(eu.perfilNome || eu.perfil).toUpperCase()}</strong><span> — os dados são reais; o menu e as permissões são os desse perfil</span></span><span class="dx-faixa-a">${botao({ rotulo: 'Voltar ao meu perfil', acao: 'dx.como.sair', pequeno: true, tipo: 'escuro' })}</span>`;
+    } else if (modoQueCaiu) {
+      const q = modoQueCaiu, [titulo, resto] = textosDaQueda(q);
+      h = H`<span class="dx-faixa-t"><strong>${titulo.toUpperCase()}</strong><span> — ${resto}</span></span><span class="dx-faixa-a">${!q.demo || eu.podeDemo ? botao({ rotulo: 'Tentar de novo', acao: 'dx.modo.repetir', pequeno: true }) : ''}${botao({ rotulo: q.demo ? 'Continuar nos dados reais' : 'Continuar no meu perfil', acao: 'dx.modo.dispensar', pequeno: true, tipo: 'escuro' })}</span>`;
     }
     montar(faixa, h);
     faixa.hidden = !h;
-    faixa.className = eu.demo ? 'demo' : 'como';
+    faixa.className = eu.demo ? 'demo' : eu.como ? 'como' : modoQueCaiu ? 'queda' : '';
   }
   if (barraVazio) {
     const mostra = !!(eu.vazio && eu.podeDemo && !eu.demo);
@@ -1770,13 +1783,15 @@ async function recarregarTudo() {
   await navegar();
 }
 async function mudarModo(m) {
-  const antes = [sessao.ler(K.demo), sessao.ler(K.persona), sessao.ler(K.como)];
+  const antes = [sessao.ler(K.demo), sessao.ler(K.persona), sessao.ler(K.como)], queda = modoQueCaiu;
+  modoQueCaiu = null;                    // a pessoa escolheu o modo: o aviso da entrada cumpriu o papel (se a troca falhar, ele volta)
   if (tem(m, 'demo')) { sessao.guardar(K.demo, m.demo ? '1' : ''); if (!m.demo) sessao.guardar(K.persona, ''); }
   if (tem(m, 'persona')) { sessao.guardar(K.persona, m.persona || ''); if (m.persona) sessao.guardar(K.como, ''); }
   if (tem(m, 'como')) { sessao.guardar(K.como, m.como || ''); if (m.como) sessao.guardar(K.persona, ''); }
   try { await recarregarTudo(); }
   catch (e) {
     sessao.guardar(K.demo, antes[0]); sessao.guardar(K.persona, antes[1]); sessao.guardar(K.como, antes[2]);
+    modoQueCaiu = queda;
     desenharMenu();
     throw e;
   }
@@ -1803,6 +1818,8 @@ registrar(acoes, 'acao', 'dx.modo.como', (d) => mudarModo({ como: d.valor }), tr
 registrar(acoes, 'acao', 'dx.demo.ligar', () => mudarModo({ demo: true }), true);
 registrar(acoes, 'acao', 'dx.demo.sair', () => mudarModo({ demo: false }), true);
 registrar(acoes, 'acao', 'dx.como.sair', () => mudarModo({ como: '' }), true);
+registrar(acoes, 'acao', 'dx.modo.repetir', () => { const q = modoQueCaiu; return q ? mudarModo({ demo: q.demo, persona: q.persona, como: q.como }) : undefined; }, true);
+registrar(acoes, 'acao', 'dx.modo.dispensar', () => { modoQueCaiu = null; desenharFaixas(); }, true);
 registrar(acoes, 'acao', 'dx.demo.restaurar', async () => { await pedir('/api/demo/restaurar', { corpo: {} }); await recarregarTudo(); aviso('Dados de exemplo restaurados.'); }, true);
 
 /* ───────────── 16. Roteador ───────────── */
@@ -1958,16 +1975,23 @@ async function buscarEu() {
     const antes = [sessao.ler(K.demo), sessao.ler(K.persona), sessao.ler(K.como)];
     if (!e.status || !antes.some(Boolean)) throw e;
     sessao.guardar(K.demo, ''); sessao.guardar(K.persona, ''); sessao.guardar(K.como, '');
-    try { return await pedir('/api/eu'); }
+    let d;
+    try { d = await pedir('/api/eu'); }
     catch (e2) {
       sessao.guardar(K.demo, antes[0]); sessao.guardar(K.persona, antes[1]); sessao.guardar(K.como, antes[2]);
       throw e2;
     }
+    // Entrou, mas sem o modo que estava ligado (quem estava no exemplo caiu nos dados reais): a partida avisa, com o motivo do servidor.
+    // O modo só vale para a diretoria de verdade; para os demais a chave guardada nunca teve efeito e não há o que avisar.
+    const demo = antes[0] === '1';
+    if ((demo || antes[2]) && d && d.perfilReal === 'diretor') modoQueCaiu = { demo, persona: demo ? antes[1] : '', como: antes[2], motivo: mensagemDe(e) };
+    return d;
   }
 }
 let modoLido = false;
 async function partida() {
   pronto(false);
+  modoQueCaiu = null;
   if (!modoLido) { modoLido = true; lerModoDoEndereco(); }
   let r = raizDoApp();
   if (!r) { r = document.createElement('div'); r.id = 'dx-raiz'; document.body.prepend(r); }
@@ -1985,6 +2009,7 @@ async function partida() {
   montar(r, H`<div id="dx-faixa" role="status" hidden></div><div id="dx-app"><nav id="menu" aria-label="Menu principal"></nav><div id="dx-veu" aria-hidden="true"></div><div id="dx-lado"><div id="dx-barra" role="status" hidden></div><main id="tela" tabindex="-1"></main></div></div>`);
   desenharMenu();
   desenharFaixas();
+  if (modoQueCaiu) aviso(textosDaQueda(modoQueCaiu).join(': '), true);
   atualizarSelos();
   return navegar();
 }

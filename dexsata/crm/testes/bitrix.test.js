@@ -1112,6 +1112,114 @@ describe('falhas, novas tentativas, fila e tempo limite', () => {
   });
 });
 
+// O servidor roda cada pedido (e cada rotina) dentro de Bitrix.noPedido(sinal, fn): as chamadas do pedido dividem uma raia
+// (no máximo `simultaneos` dele na fila do cliente ao mesmo tempo) e, quando o sinal dispara, saem da fila.
+describe('pedido em curso: raia e desistência (Bitrix.noPedido)', () => {
+  const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  async function ate(condicao, oQue, ms = 4000) {
+    const limite = Date.now() + ms;
+    while (!condicao()) { if (Date.now() > limite) throw new Error(`${oQue}: não aconteceu em ${ms} ms`); await esperar(2); }
+  }
+  // Rede em que cada chamada demora r.ms, anota a marca que veio no corpo e respeita o cancelamento.
+  function rede(ms) {
+    const r = { ms, chegadas: [], canceladas: [], noAr: 0, pico: 0 };
+    r.buscar = (url, o) => new Promise((ok, falha) => {
+      let marca = '', feito = false;
+      try { marca = String(JSON.parse(o.body).marca || ''); } catch { /* sem marca */ }
+      r.chegadas.push(marca);
+      r.noAr++;
+      r.pico = Math.max(r.pico, r.noAr);
+      const h = setTimeout(() => { if (!feito) { feito = true; r.noAr--; ok(resposta(200, { result: marca })); } }, r.ms);
+      o.signal.addEventListener('abort', () => {
+        if (feito) return;
+        feito = true;
+        clearTimeout(h);
+        r.noAr--;
+        r.canceladas.push(marca);
+        falha(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+      }, { once: true });
+    });
+    return r;
+  }
+  const muitas = (bx, prefixo, n) => Array.from({ length: n }, (_, i) => bx.chamar('fila.teste', { marca: `${prefixo}${i}` }));
+
+  test('raia: as 30 chamadas de um pedido não passam na frente da chamada de outro pedido que chegou depois', async () => {
+    const r = rede(8), bx = Bitrix.criar(Falso.BASE, r.buscar, { esperas: [] });
+    const a = Bitrix.noPedido(null, () => Promise.all(muitas(bx, 'a', 30)));
+    await ate(() => r.chegadas.length >= 1, 'o primeiro pedido começar');
+    // Conta quantas passaram na frente a partir da entrada na fila (contar desde o começo dependeria da velocidade da máquina).
+    let naEntrada = -1;
+    assert.equal(await Bitrix.noPedido(null, () => { naEntrada = r.chegadas.length; return bx.chamar('fila.teste', { marca: 'b' }); }), 'b');
+    const naFrente = r.chegadas.indexOf('b') - naEntrada;
+    assert.ok(naFrente >= 0 && naFrente <= 1, `${naFrente} chamadas do primeiro pedido passaram na frente (${r.chegadas.join(' ')})`);
+    assert.equal((await a).length, 30);
+    assert.equal(r.pico, 2, 'a fila do cliente continua com no máximo 2 no ar');
+    // noPedido devolve o que a função devolveu (ou a recusa dela), e a função roda com o pedido em curso.
+    assert.equal(await Bitrix.noPedido(null, () => 7), 7);
+    await assert.rejects(Bitrix.noPedido(null, () => { throw new Error('da função'); }), /da função/);
+  });
+
+  test('desistência: o que esperava vaga sai da fila sem chegar ao Bitrix24, o que estava no ar é cancelado e tudo recusa com o motivo', async () => {
+    const r = rede(5000), bx = Bitrix.criar(Falso.BASE, r.buscar, { esperas: [] });
+    const controle = new AbortController(), motivo = Object.assign(new Error('O pedido foi interrompido.'), { status: 499 });
+    const { valor: resultados, linhas } = await comLog(async () => {
+      const p = Bitrix.noPedido(controle.signal, () => Promise.allSettled(muitas(bx, 'a', 6)));
+      await ate(() => r.chegadas.length >= 2, 'as duas primeiras chamadas');
+      await esperar(10);
+      controle.abort(motivo);
+      return p;
+    });
+    assert.deepEqual(r.chegadas, ['a0', 'a1'], 'as que esperavam vaga não saíram');
+    assert.deepEqual(r.canceladas.sort(), ['a0', 'a1'], 'as que estavam no ar foram canceladas');
+    assert.deepEqual(resultados.map((x) => [x.status, x.reason]), Array.from({ length: 6 }, () => ['rejected', motivo]));
+    assert.deepEqual(linhas, [], 'desistência de quem pediu não é falha do Bitrix24: nada no registro');
+    // A fila não ficou presa, e outro pedido (ou chamada fora de pedido) é atendido.
+    r.ms = 2;
+    assert.equal(await Bitrix.noPedido(null, () => bx.chamar('fila.teste', { marca: 'depois' })), 'depois');
+    assert.equal(await bx.chamar('fila.teste', { marca: 'fora' }), 'fora');
+    // Sinal que já chegou disparado: nada sai para a rede.
+    const ja = new AbortController();
+    ja.abort(motivo);
+    await assert.rejects(Bitrix.noPedido(ja.signal, () => bx.chamar('fila.teste', { marca: 'nunca' })), (e) => e === motivo);
+    assert.ok(!r.chegadas.includes('nunca'));
+  });
+
+  test('desistência: no meio da espera para tentar de novo, não tenta mais', async () => {
+    let chamadas = 0;
+    const bx = Bitrix.criar(Falso.BASE, async () => { chamadas++; return resposta(503, { error: 'QUERY_LIMIT_EXCEEDED', error_description: 'Too many requests' }); }, { esperas: [60000, 60000, 60000] });
+    const controle = new AbortController(), motivo = new Error('quem pediu foi embora');
+    const p = Bitrix.noPedido(controle.signal, () => bx.chamar('crm.deal.get', { id: 1 }));
+    await ate(() => chamadas >= 1, 'a primeira tentativa');
+    await esperar(10);
+    const { linhas } = await comLog(async () => {
+      controle.abort(motivo);
+      await assert.rejects(p, (e) => e === motivo);
+    });
+    assert.equal(chamadas, 1, 'não houve nova tentativa');
+    assert.deepEqual(linhas, []);
+  });
+
+  test('desistência: o que fica guardado para todos (dicionário) não é cancelado por quem desistiu', async () => {
+    const f = Falso.criar();
+    let saidas = 0;
+    const devagar = async (url, o) => { saidas++; await esperar(10); return f.buscar(url, o); };
+    const bx = cliente(f, {}, devagar);
+    const controle = new AbortController();
+    const { valor: [a, b], linhas } = await comLog(async () => {
+      const pa = Bitrix.noPedido(controle.signal, () => bx.dic());
+      const pb = Bitrix.noPedido(null, () => bx.dic());
+      await ate(() => saidas >= 1, 'a carga do dicionário começar');
+      controle.abort(new Error('foi embora'));
+      return Promise.allSettled([pa, pb]);
+    });
+    assert.equal(b.status, 'fulfilled', 'quem ficou recebe o dicionário');
+    assert.ok(b.value.etapas.Chamados.length > 0);
+    assert.equal(a.status, 'fulfilled', 'a carga é de todos: segue até o fim');
+    assert.deepEqual(linhas, []);
+    assert.equal(await bx.dic(), b.value, 'e ficou guardada');
+  });
+});
+
 describe('o endereço do webhook nunca aparece', () => {
   const SEGREDO = 'chaveSUPERsecreta123456', WEBHOOK = `https://portal.exemplo.invalid/rest/7/${SEGREDO}/`;
   const limpo = (texto, oQue) => { assert.ok(!texto.includes(SEGREDO), `${oQue}: a chave do webhook vazou`); assert.ok(!/portal\.exemplo\.invalid/.test(texto), `${oQue}: o endereço do portal vazou`); assert.ok(!/\/rest\/7\//.test(texto), `${oQue}: o caminho do webhook vazou`); };
