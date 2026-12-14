@@ -1,7 +1,8 @@
 'use strict';
 // Roteiro de navegador do módulo "pastas": #pastas (lista das pastas do funil Indicações) e #pasta/<id>/<seção> (Pasta do
 // cliente, página 13 do layout). Modo de exemplo como advogada (905), coordenação técnica (902), coordenação administrativa
-// (903) e comercial (906), e o CRM sem dados de exemplo (Bitrix24 de mentira), como diretoria e como a advogada.
+// (903) e comercial (906), e o CRM sem dados de exemplo (Bitrix24 de mentira), como diretoria e como a advogada — com nomes,
+// títulos, comentários, arquivos, chamados e conversas cheios de marcação HTML, que têm de aparecer como texto.
 // Cada botão, aba, filtro, formulário, download e link é exercitado; o que a tela grava é conferido no Bitrix24 de mentira
 // e no banco do exemplo.
 //   node crm/testes/pastas.navegador.js          PASTAS_IMAGENS=/pasta guarda imagens das telas (1500 e 1070 px)
@@ -741,6 +742,48 @@ async function marcacaoNosDados() {
   } finally { await n.fechar(); }
 }
 
+/* ───── aceite no CRM sem parâmetros gravados: os dias até o protocolo são o padrão, entre colchetes; a defesa vence antes ───── */
+
+async function aceiteNoPadrao() {
+  const n = await abrir({ real: true, rota: '#pastas', modulos: MODULOS });
+  try {
+    const p = n.pagina, f = n.f, empresa = [...f.empresas.keys()][0], agora = new Date().toISOString();
+    const amanha = await diaUtil(n, 1);
+    const id = f.novo(FUNIL, 'Com o advogado · conferência', {
+      TITLE: 'Lia Moura — Revisão de veículos', NUMERO: 'SOL-2026-0201', TESE: 'Revisão de veículos', COMPANY_ID: empresa, ADVOGADO: '905', ASSIGNED_BY_ID: 905,
+      CONTACT_ID: f.contato({ nome: 'Lia Moura', cpf: '39053344705' }), ENVEM: agora,
+    });
+    const defesa = f.novo(FUNIL, 'Com o advogado · conferência', {
+      TITLE: 'Defesa · Loja Azul — Indenização por danos morais', NUMERO: 'SOL-2026-0202', TESE: 'Defesa da empresa', COMPANY_ID: empresa, ADVOGADO: '905', ASSIGNED_BY_ID: 905,
+      PRZDEFESA: amanha, ENVEM: agora,
+    });
+    const conf = await api(n, `/api/pastas/abrir?id=${id}&secao=conferir`);
+    c.igual([conf.apoio.diasProtocolo, conf.apoio.diasDefinido], [5, false], 'sem Parâmetros gravados: vale o padrão de 5 dias úteis, marcado como não definido');
+    await n.ir(`#pasta/${id}/conferir`);
+    const limite = await p.evaluate((d) => window.DX.fmt.data(d), conf.apoio.limitePrevisto);
+    const t = await texto(n, 'main#tela');
+    c.ok(t.includes(`Limite de protocolo: ${limite} ([5] dias úteis a partir de hoje)`) && t.includes('a diretoria ainda não o definiu em Parâmetros'), 'Conferência sem o parâmetro: os dias entre colchetes, com a explicação');
+    // o Bitrix24 falha na hora de gravar: a tela diz o que houve e nada muda; na segunda tentativa, passa
+    f.falhar('crm.deal.update', 1);
+    await acionar(n, acao('aceitar-pasta'));
+    c.ok(await comTexto(n, MODAL, `O limite de protocolo fica em ${limite}`), 'Aceitar: a confirmação repete o limite');
+    await calado(() => acionar(n, SIM));
+    c.ok(await avisou(n, 'O Bitrix24 não respondeu'), 'Aceitar com o Bitrix24 fora do ar: o aviso diz o que houve');
+    c.ok(naEtapa(n, id, 'Com o advogado · conferência') && !n.db.get('SELECT id FROM prazos WHERE caso_id = ?', id), 'Aceitar com o Bitrix24 fora do ar: a pasta fica na conferência e nenhum prazo nasce');
+    await n.pronto().catch(() => {});
+    await acionar(n, acao('aceitar-pasta'));
+    await acionar(n, SIM);
+    await feito(n, 'Pasta aceita', 'Aceitar a pasta (sem parâmetro gravado)');
+    c.igual(n.db.get('SELECT tipo, data_fatal FROM prazos WHERE caso_id = ?', id), { tipo: 'Petição inicial', data_fatal: conf.apoio.limitePrevisto }, 'Aceitar sem parâmetro: o prazo nasce no limite mostrado');
+    // defesa cujo prazo vence antes: o limite é o da defesa, e a tela diz por quê
+    await n.ir(`#pasta/${defesa}/conferir`);
+    const fatal = await p.evaluate((d) => window.DX.fmt.data(d), amanha);
+    c.ok((await texto(n, 'main#tela')).includes(`Limite de protocolo: ${fatal} (o prazo da defesa, que vence antes de [5] dias úteis)`), 'Conferência da defesa: o limite é o prazo da defesa, que vence antes');
+    const problemas = await n.problemas([/status of 502/]);
+    c.ok(!problemas.length, `aceite sem parâmetro: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 /* ───── o perfil perdeu as indicações com a tela aberta: a lista explica, em vez de mostrar erro ───── */
 
 async function perfilMudou() {
@@ -759,7 +802,7 @@ async function perfilMudou() {
 }
 
 (async () => {
-  for (const [nome, parte] of [['advogada', advogada], ['coordenação técnica', coordenacaoTecnica], ['coordenação administrativa', coordenacaoAdministrativa], ['comercial', comercial], ['sem exemplo', semExemplo], ['marcação nos dados', marcacaoNosDados], ['perfil mudou', perfilMudou]]) {
+  for (const [nome, parte] of [['advogada', advogada], ['coordenação técnica', coordenacaoTecnica], ['coordenação administrativa', coordenacaoAdministrativa], ['comercial', comercial], ['sem exemplo', semExemplo], ['marcação nos dados', marcacaoNosDados], ['aceite no padrão', aceiteNoPadrao], ['perfil mudou', perfilMudou]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   c.fim();

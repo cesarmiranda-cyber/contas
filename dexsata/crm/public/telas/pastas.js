@@ -472,7 +472,7 @@ function secaoConferir() {
   const decisao = ui.cartao({
     titulo: 'Decisão da conferência',
     corpo: H`<div class="pastas-acoes">
-      ${pode('aceitar-pasta') ? H`<div class="pastas-acao"><p><b>Aceitar a pasta</b>Limite de protocolo: ${limite} (${dias} dias úteis a partir de hoje). Nasce o prazo "${a.prazoDoAceite || 'Petição inicial'}" para ${c.advogado || 'o advogado do caso'}.${padrao}</p>${ui.botao({ rotulo: 'Aceitar', icone: 'check', tipo: 'verde', acao: 'pastas.acao', dados: { acao: 'aceitar-pasta' } })}</div>` : ''}
+      ${pode('aceitar-pasta') ? H`<div class="pastas-acao"><p><b>Aceitar a pasta</b>Limite de protocolo: ${limite} (${a.pelaDefesa ? `o prazo da defesa, que vence antes de ${dias} dias úteis` : `${dias} dias úteis a partir de hoje`}). Nasce o prazo "${a.prazoDoAceite || 'Petição inicial'}" para ${c.advogado || 'o advogado do caso'}.${padrao}</p>${ui.botao({ rotulo: 'Aceitar', icone: 'check', tipo: 'verde', acao: 'pastas.acao', dados: { acao: 'aceitar-pasta' } })}</div>` : ''}
       ${pode('devolver-pasta') ? H`<div class="pastas-acao"><p><b>Devolver à parceira</b>${c.parceira ? `A orientação vai para ${c.parceira} complementar os documentos pelo Portal.` : 'Caso sem parceira: a orientação não chega a ninguém pelo Portal.'}</p>${ui.botao({ rotulo: 'Devolver', icone: 'seta', acao: 'pastas.acao', dados: { acao: 'devolver-pasta' } })}</div>` : ''}
       ${pode('reprovar') ? H`<div class="pastas-acao"><p><b>Reprovar</b>O caso não segue. O motivo fica no histórico${c.parceira ? ' e vai para a parceira' : ''}.</p>${ui.botao({ rotulo: 'Reprovar', icone: 'fechar', tipo: 'perigo', acao: 'pastas.acao', dados: { acao: 'reprovar' } })}</div>` : ''}
     </div>`,
@@ -797,8 +797,9 @@ DX.acao('pastas.ia-devolver', async () => {
   await recarregar();
 });
 DX.form('pastas.ia-responder', async (c) => {
-  await DX.api('/api/pastas/ia-responder', { id: p.id, conversa: p.ia.id, texto: c.texto });
-  DX.aviso(DX.conexao('whatsapp') ? 'Resposta enviada.' : 'Resposta registrada no histórico. Envie também pelo WhatsApp do escritório.');
+  // "enviada" só quando o servidor diz que mandou: a tela não promete envio que não houve
+  const r = await DX.api('/api/pastas/ia-responder', { id: p.id, conversa: p.ia.id, texto: c.texto });
+  DX.aviso(r.enviada === true ? 'Resposta enviada.' : 'Resposta registrada no histórico. Envie também pelo WhatsApp do escritório.');
   await recarregar();
 });
 

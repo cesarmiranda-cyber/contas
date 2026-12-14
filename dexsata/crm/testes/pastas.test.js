@@ -1020,6 +1020,13 @@ test('tabela de acesso: cada rota com cada perfil, com a outra advogada, sem per
         const r = await fazer();
         assert.equal(r.status, SIM, `${rotulo}: ${JSON.stringify(r.corpo).slice(0, 300)}`);
         if (rota === 'GET lista') assert.equal(r.corpo.itens.some((x) => x.id === id), usuario !== RENATA, `${rotulo}: a pasta da Dra. Beatriz só não aparece para a outra advogada`);
+        // cada seção chama outra parte do domínio: quem abre a pasta abre todas
+        if (rota === 'GET abrir') {
+          for (const secao of ['resumo', 'prazos', 'documentos', 'ia', 'jurisprudencias', 'processo', 'chamados', 'anotacoes', 'conferir']) {
+            const s = await a.get(`/api/pastas/abrir?id=${id}&secao=${secao}`, o);
+            assert.equal(s.status, SIM, `${rotulo}, seção ${secao}: ${JSON.stringify(s.corpo).slice(0, 200)}`);
+          }
+        }
         if (rota === 'GET arquivo' || rota === 'GET diligencia-arquivo') assert.ok(r.bytes.equals(PDF_BYTES), `${rotulo}: o PDF inteiro`);
       }
     } finally { await a.fechar(); }
@@ -1146,4 +1153,26 @@ test('marcação HTML e marcas de direção: a anotação, a resposta e a dilig�
   const r = await a.post('/api/pastas/diligencia-nova', { id, titulo: `${xss}‮`, pedido: `Envie o documento. ${xss}`, itens: [xss], vence: '2026-12-21' }, { usuario: BEATRIZ });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
   assert.equal(bruto(a, r.corpo.diligencia).TITLE, xss);
+});
+
+test('conferência: os dias até o protocolo vêm marcados como padrão enquanto a diretoria não os grava, e a defesa que vence antes é apontada', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a, { etapa: 'Com o advogado · conferência' });
+  const perto = pasta(a, { etapa: 'Com o advogado · conferência', cliente: '', tese: 'Defesa da empresa', PRZDEFESA: '2026-12-15' });
+  const longe = pasta(a, { etapa: 'Com o advogado · conferência', cliente: '', tese: 'Defesa da empresa', PRZDEFESA: '2027-01-29' });
+  const previsao = async (caso) => { const x = (await aberta(a, caso, BEATRIZ, 'conferir')).apoio; return [x.diasProtocolo, x.diasDefinido, x.limitePrevisto, x.pelaDefesa]; };
+  assert.deepEqual(await previsao(id), [5, false, R.somaUteis(HOJE, 5), false]);
+  assert.deepEqual(await previsao(perto), [5, false, '2026-12-15', true]);
+  assert.deepEqual(await previsao(longe), [5, false, R.somaUteis(HOJE, 5), false]);
+  a.db.run("INSERT INTO config (k, v) VALUES ('dias_protocolo', '5')");
+  assert.deepEqual(await previsao(id), [5, true, R.somaUteis(HOJE, 5), false], 'gravado pela diretoria, mesmo igual ao padrão, deixa de ser marcado');
+});
+
+test('IA Caroline: a resposta fica registrada na conversa, e a resposta da rota diz que ela não foi enviada ao cliente', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a), c = conversa(a, id, { estado: 'humano', assumidaPor: BEATRIZ });
+  const r = await a.post('/api/pastas/ia-responder', { id, conversa: c, texto: 'Bom dia! A réplica sai nesta semana.' }, { usuario: BEATRIZ });
+  assert.deepEqual([r.status, r.corpo.ok, r.corpo.enviada], [200, true, false]);
+  const ultima = a.db.all('SELECT de, texto FROM ia_mensagens WHERE conversa_id = ? ORDER BY id', c).pop();
+  assert.deepEqual({ ...ultima }, { de: 'humano', texto: 'Bom dia! A réplica sai nesta semana.' });
 });

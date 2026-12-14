@@ -88,7 +88,9 @@ const FOLGA = { N1: 3, N2: 2, N3: 1 };
 // O texto é comparado sem acento e em minúsculas. Vale a primeira regra que casar; `so` restringe a regra a um tipo de caso.
 const TEM_ORDEM = /intim|emende|manifeste|apresente|regularize|especifi|comprove|recolha|cumpra|julgo|sentenca|designo|prazo (?:comum |sucessivo |legal |improrrogavel )?de \d/;
 // "Cite-se" só manda o escritório fazer algo quando o cliente é o réu (defesa); nos demais casos quem é citado é a outra parte.
+// A palavra inteira: "cit" solto casaria com "explicitar", "solicitação" e "licitação".
 const CITACAO = /\bcit(?:e-se|em-se|acao|ad[oa])\b/;
+const CONTESTAR = /contest|\bcit(?:e-se|em-se|acao|ad[oa])\b/;
 const sentenca = (t) => (/improcedente/.test(t) ? 'Sentença de improcedência' : /procedente/.test(t) ? 'Sentença de procedência' : 'Sentença');
 const REGRAS = [
   { tipo: 'Embargos de declaração', se: /embargos de declaracao/, pista: 'embargos de declaração', titulo: 'Embargos de declaração' },
@@ -98,7 +100,7 @@ const REGRAS = [
   { tipo: 'Provas', se: /provas/, pista: 'provas', titulo: 'Despacho: especificação de provas' },
   { tipo: 'Audiência', se: /audiencia/, pista: 'audiência', titulo: 'Designação de audiência' },
   { tipo: 'Apelação', se: /julgo|sentenca/, pista: 'julgo / sentença', titulo: sentenca },
-  { tipo: 'Contestação', se: /contest|cit/, so: (caso) => !!caso && caso.defesa, pista: 'contestação, em caso de defesa', titulo: 'Citação para contestar' },
+  { tipo: 'Contestação', se: CONTESTAR, so: (caso) => !!caso && caso.defesa, pista: 'contestação, em caso de defesa', titulo: 'Citação para contestar' },
   { tipo: 'Réplica', se: /contestacao/, pista: 'contestação', titulo: 'Intimação sobre a contestação' },
   { tipo: 'Manifestação', se: /./, pista: '', titulo: 'Intimação para manifestação' },
 ];
@@ -122,7 +124,7 @@ function sugerir(pub, caso, advs, hoje, forcar) {
   const regra = ordem ? REGRAS.find((r) => r.se.test(t) && (!r.so || r.so(caso))) : null;
   const tipo = (forcar && forcar.tipo) || (regra ? regra.tipo : '');
   const s = {
-    titulo: regra ? (typeof regra.titulo === 'function' ? regra.titulo(t) : regra.titulo) : /juntada/.test(t) ? 'Ato ordinatório: ciência de juntada' : /cit/.test(t) ? 'Citação da parte contrária' : 'Ato sem prazo para o escritório',
+    titulo: regra ? (typeof regra.titulo === 'function' ? regra.titulo(t) : regra.titulo) : /juntada/.test(t) ? 'Ato ordinatório: ciência de juntada' : CITACAO.test(t) ? 'Citação da parte contrária' : 'Ato sem prazo para o escritório',
     semPrazo: !tipo, tipo, nivel: tipo ? R.TIPOS_PRAZO[tipo] : '', pista: regra && regra.tipo === tipo ? regra.pista : '',
     dias: null, diasDoTexto: false, folga: tipo ? FOLGA[R.TIPOS_PRAZO[tipo]] : 0, inicio: hoje, dataFatal: '', dataInterna: '', prioridade: '', motivoPrioridade: '',
     advogadoId: '', advogado: '', motivoAdvogado: '', completa: false, falta: '',
@@ -413,23 +415,38 @@ function distribuir(ctx, id, ajuste) {
     if (!interna) throw new Erro(400, 'Data limite interna: informe a data.');
     if (inicio > interna) throw new Erro(400, 'Data limite interna: não pode ser antes do início.');
 
-    // Se uma tentativa anterior criou o prazo e parou antes de mover a publicação, o prazo que existe é aproveitado.
-    const ja = ctx.db.get("SELECT id, advogado_id, data_fatal FROM prazos WHERE publicacao_id = ? AND status <> 'cancelado' ORDER BY id LIMIT 1", id);
-    const prazoId = ja ? ja.id : await D.prazos.criar(ctx, { casoId: caso.id, tipo, prioridade, advogadoId, inicio, dataInterna: interna, dataFatal: fatal || undefined, publicacaoId: id });
-    const dono = ja ? String(ja.advogado_id ?? '') : advogadoId, fatalGravado = ja ? ja.data_fatal || '' : fatal;
-    await bx.moverNegocio(id, PUB, DISTRIBUIDA, {
-      ...(inteiro(dono) ? { ASSIGNED_BY_ID: Number(dono) } : {}),
-      ...(await bx.campos({ PRZCRIADO: prazoId, ADVOGADO: dono, DISTEM: ctx.agora(), PRZFATAL: fatalGravado, CASO: caso.id })),
-    });
+    // Se uma tentativa anterior criou o prazo e parou antes de mover a publicação, o prazo que existe é aproveitado — e quem
+    // distribui fica sabendo: o que ele escolheu agora não substitui o prazo que já estava com o advogado.
     const avisos = [];
+    const ja = prazoDaPublicacao(ctx, id);
+    if (ja) avisos.push(`Uma tentativa anterior já tinha criado o prazo desta publicação (${ja.tipo} para ${ja.advogado_nome || 'o advogado'}${ja.data_interna ? `, data interna ${br(ja.data_interna)}` : ''}): ele foi aproveitado, sem criar outro.`);
+    const prazoId = ja ? ja.id : await D.prazos.criar(ctx, { casoId: caso.id, tipo, prioridade, advogadoId, inicio, dataInterna: interna, dataFatal: fatal || undefined, publicacaoId: id });
+    const final = ja ? { tipo: ja.tipo, dono: String(ja.advogado_id ?? ''), nome: ja.advogado_nome || '', interna: ja.data_interna, fatal: ja.data_fatal || '', prioridade: ja.prioridade }
+      : { tipo, dono: advogadoId, nome: (ctx.db.get('SELECT advogado_nome FROM prazos WHERE id = ?', prazoId) || {}).advogado_nome || '', interna, fatal, prioridade };
+    try {
+      await bx.moverNegocio(id, PUB, DISTRIBUIDA, {
+        ...(inteiro(final.dono) ? { ASSIGNED_BY_ID: Number(final.dono) } : {}),
+        ...(await bx.campos({ PRZCRIADO: prazoId, ADVOGADO: final.dono, DISTEM: ctx.agora(), PRZFATAL: final.fatal, CASO: caso.id })),
+      });
+    } catch (e) {
+      // O prazo já vale (está na agenda do advogado); só a publicação não saiu da caixa. Quem clicou precisa saber disso.
+      console.error(`${new Date().toISOString()} publicações: prazo ${prazoId} criado e a publicação ${id} não saiu da caixa — ${String((e && e.message) || e).slice(0, 200)}`);
+      throw new Erro(e && e.status >= 400 && e.status < 500 ? e.status : 502, `O prazo foi criado (${final.tipo} para ${final.nome || 'o advogado'}), mas o Bitrix24 não respondeu ao tirar a publicação da caixa. Clique em "Distribuir" de novo: o mesmo prazo é aproveitado, sem criar outro.`);
+    }
     await noHistorico(ctx, { casoId: caso.id, prazoId, tipo: 'processo', titulo: 'Publicação distribuída', texto: `${cabecalhoDaPub(pub)}\n${trecho(pub.texto)}` }, avisos);
-    ctx.auditar('publicacoes.distribuir', `publicacao:${id}`, { prazoId, casoId: caso.id, tipo, advogadoId: dono, dataInterna: interna, dataFatal: fatalGravado || null, prioridade, porRegra: !!regra, reaproveitado: !!ja });
-    return { prazoId, advogadoId: dono, tipo, avisos };
+    ctx.auditar('publicacoes.distribuir', `publicacao:${id}`, { prazoId, casoId: caso.id, tipo: final.tipo, advogadoId: final.dono, dataInterna: final.interna, dataFatal: final.fatal || null, prioridade: final.prioridade, porRegra: !!regra, reaproveitado: !!ja });
+    return { prazoId, advogadoId: final.dono, advogado: final.nome, tipo: final.tipo, reaproveitado: !!ja, avisos };
   });
 }
+// O prazo que uma distribuição desta publicação já criou (o cancelado não conta).
+const prazoDaPublicacao = (ctx, id) => ctx.db.get("SELECT id, tipo, prioridade, advogado_id, advogado_nome, data_interna, data_fatal FROM prazos WHERE publicacao_id = ? AND status <> 'cancelado' ORDER BY id LIMIT 1", id);
 function marcarCiente(ctx, id) {
   return umPorVez(`pub:${id}`, async () => {
-    const bx = ctx.bx, d = await publicacaoPendente(ctx, id), bruto = await casoDaPublicacao(ctx, d), avisos = [];
+    const bx = ctx.bx, d = await publicacaoPendente(ctx, id);
+    // Uma distribuição que parou no meio deixou o prazo na agenda do advogado: "ciente · sem prazo" seria falso.
+    const ja = prazoDaPublicacao(ctx, id);
+    if (ja) throw new Erro(409, `Esta publicação já tem um prazo (${ja.tipo} para ${ja.advogado_nome || 'o advogado'}), criado numa distribuição que não terminou. Clique em "Distribuir" para concluir, ou cancele o prazo na tela dele antes de marcar como ciente.`);
+    const bruto = await casoDaPublicacao(ctx, d), avisos = [];
     await bx.moverNegocio(id, PUB, CIENTE, await bx.campos({ DISTEM: ctx.agora(), ...(bruto ? { CASO: Number(bruto.ID) } : {}) }));
     if (bruto) {
       const pub = D.publicacao(await D.contexto(ctx, [d]), d);
@@ -491,18 +508,21 @@ module.exports = (app) => {
     if (data > hoje) throw new Erro(400, 'Data da publicação: não pode ser futura.');
     if (data < R.somaDias(hoje, -730)) throw new Erro(400, 'Data da publicação: confira o ano.');
     const processo = processoDe(e.processo), texto = textoDe(e.texto, 'Texto da publicação', { min: 10, max: 4000 });
-    const [mesmas, bruto] = await Promise.all([
-      bx.negocios(PUB, { [dx('PROCESSO')]: numerosDe(processo), [`>=${dx('PUBEM')}`]: data, [`<${dx('PUBEM')}`]: R.somaDias(data, 1) }),
-      casoDaPublicacao(ctx, { [dx('PROCESSO')]: processo }),
-    ]);
-    if (mesmas.some((d) => String(d[dx('TEXTO')] || '').trim() === texto)) throw new Erro(409, 'Esta publicação já foi registrada (mesmo processo, mesma data e mesmo texto).');
-    const caso = bruto ? D.caso(await D.contexto(ctx, [bruto]), bruto) : null, cliente = caso ? caso.cliente || caso.titulo : '';
-    const id = await bx.criarNegocio(PUB, PENDENTE, {
-      TITLE: [fonte, processo, cliente].filter(Boolean).join(' · ').slice(0, 250), ...(caso && caso.empresaId ? { COMPANY_ID: caso.empresaId } : {}),
-      ...(await bx.campos({ FONTE: fonte, PUBEM: data, PROCESSO: processo, TEXTO: texto, ...(caso ? { CASO: caso.id, TRIBUNAL: caso.tribunal } : {}) })),
+    // Uma de cada vez por processo e data: o clique dobrado (ou duas pessoas registrando a mesma intimação) não cria duas.
+    return umPorVez(`registrar:${R.soDigitos(processo)}:${data}`, async () => {
+      const [mesmas, bruto] = await Promise.all([
+        bx.negocios(PUB, { [dx('PROCESSO')]: numerosDe(processo), [`>=${dx('PUBEM')}`]: data, [`<${dx('PUBEM')}`]: R.somaDias(data, 1) }),
+        casoDaPublicacao(ctx, { [dx('PROCESSO')]: processo }),
+      ]);
+      if (mesmas.some((d) => String(d[dx('TEXTO')] || '').trim() === texto)) throw new Erro(409, 'Esta publicação já foi registrada (mesmo processo, mesma data e mesmo texto).');
+      const caso = bruto ? D.caso(await D.contexto(ctx, [bruto]), bruto) : null, cliente = caso ? caso.cliente || caso.titulo : '';
+      const id = await bx.criarNegocio(PUB, PENDENTE, {
+        TITLE: [fonte, processo, cliente].filter(Boolean).join(' · ').slice(0, 250), ...(caso && caso.empresaId ? { COMPANY_ID: caso.empresaId } : {}),
+        ...(await bx.campos({ FONTE: fonte, PUBEM: data, PROCESSO: processo, TEXTO: texto, ...(caso ? { CASO: caso.id, TRIBUNAL: caso.tribunal } : {}) })),
+      });
+      ctx.auditar('publicacoes.registrar', `publicacao:${id}`, { fonte, data, processo, casoId: caso ? caso.id : null });
+      return { ok: true, id, casoId: caso ? caso.id : 0 };
     });
-    ctx.auditar('publicacoes.registrar', `publicacao:${id}`, { fonte, data, processo, casoId: caso ? caso.id : null });
-    return { ok: true, id, casoId: caso ? caso.id : 0 };
   });
 
   app.post('/api/publicacoes/corrigir-processo', QUEM, async (ctx) => {
@@ -537,7 +557,12 @@ module.exports = (app) => {
         feitas.push({ id: item.id, prazoId: r.prazoId });
       } catch (e) {
         if (e && e.status >= 400 && e.status < 500) fora.push({ id: item.id, rotulo, motivo: e.message });
-        else { parou = true; console.error(`${new Date().toISOString()} publicações: aceitar todas parou na publicação ${item.id} —`, e); fora.push({ id: item.id, rotulo, motivo: 'O Bitrix24 não respondeu ao distribuir esta publicação. Tente de novo.' }); }
+        else {
+          // Erro do módulo ou do cliente do Bitrix24 (com status) já vem escrito para a pessoa — inclusive o "prazo criado, publicação na caixa".
+          parou = true;
+          console.error(`${new Date().toISOString()} publicações: aceitar todas parou na publicação ${item.id} —`, e);
+          fora.push({ id: item.id, rotulo, motivo: e && e.status ? e.message : 'O Bitrix24 não respondeu ao distribuir esta publicação. Tente de novo.' });
+        }
       }
     }
     if (d.caixa.total > d.caixa.itens.length) fora.push({ id: 0, rotulo: `${d.caixa.total - d.caixa.itens.length} publicações mais novas`, motivo: 'Ficaram para a próxima rodada: clique de novo em "Aceitar todas".' });

@@ -171,7 +171,8 @@ function previsaoDoAceite(ctx, caso) {
   const prazo = caso.defesa ? 'Contestação' : 'Petição inicial';
   if (dias === null) return { diasProtocolo: null, diasDefinido, limitePrevisto: '', prazoDoAceite: prazo };
   const limite = R.somaUteis(ctx.hoje(), dias), fatal = caso.defesa ? caso.defesaDados.prazoDefesa : '';
-  return { diasProtocolo: dias, diasDefinido, limitePrevisto: fatal && fatal < limite ? fatal : limite, prazoDoAceite: prazo };
+  const pelaDefesa = Boolean(fatal && fatal < limite);
+  return { diasProtocolo: dias, diasDefinido, limitePrevisto: pelaDefesa ? fatal : limite, pelaDefesa, prazoDoAceite: prazo };
 }
 // O que os formulários das ações precisam, só para as ações que este usuário pode fazer agora.
 async function apoioDasAcoes(ctx, caso, acoes, pode) {
@@ -418,7 +419,8 @@ module.exports = (app) => {
     const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa'), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
     const { d } = await naPasta(ctx, id);
     conversaDestaPasta(ctx, id, d, conversa);
-    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto, { caso: d }) };
+    // enviada: false — a resposta fica no banco e no histórico; nada chega ao cliente sem o WhatsApp ligado ao CRM
+    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto, { caso: d }), enviada: false };
   });
 
   // Chamados que a parceira abriu sobre este caso: a resposta vai para ela, no Portal.
