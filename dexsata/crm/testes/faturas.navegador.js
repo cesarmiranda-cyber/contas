@@ -249,18 +249,20 @@ async function financeiro() {
     c.ok(await comTexto(n, '.faturas-hoje h3', `Lembretes de hoje · ${d.lembretes.length - 1}`), 'sai da lista de lembretes de hoje');
 
     // pela lista "Lembretes de hoje": o botão abre o lembrete; a ficha abre o detalhe (e o detalhe leva ao lembrete)
-    const d0 = d.lembretes.find((l) => l.passo === 'D0'), dm3 = d.lembretes.find((l) => l.passo === 'D-3');
+    // A ficha: a do D-3 quando ele está pendente (antes das 8h de Brasília); depois dessa hora, a do D0.
+    const d0 = d.lembretes.find((l) => l.passo === 'D0'), ficha = d.lembretes.find((l) => l.passo === 'D-3') || d0;
     await p.click(`.faturas-hoje [data-a="faturas.lembrete"][data-id="${d0.id}"]`);
     c.ok(await comModal(n, 'Lembrete D0'), '"Enviar lembrete" na lista abre o lembrete D0');
     c.ok((await p.inputValue('#faturas-msg-texto')).includes(`Hoje (${br(d0.vencimento)}) vence`), 'lembrete D0: o texto diz que vence hoje');
     const semMarcar = retrato(m);
     await p.click('.dx-modal .dx-modal-x');
     c.ok(await semModal(n) && retrato(m) === semMarcar, 'fechar o lembrete sem marcar não grava nada');
-    await p.click(`.faturas-hoje .dx-ficha[data-id="${dm3.id}"] .dx-ficha-t`);
-    c.ok(await comModal(n, dm3.titulo), 'clicar na ficha da lista abre o detalhe da fatura');
+    await p.click(`.faturas-hoje .dx-ficha[data-id="${ficha.id}"] .dx-ficha-t`);
+    c.ok(await comModal(n, ficha.titulo), 'clicar na ficha da lista abre o detalhe da fatura');
     await p.click('.dx-modal [data-a="faturas.lembrete"]');
-    c.ok(await comModal(n, 'Lembrete D-3') && await quantos(n, '.dx-modal') === 1, '"Enviar lembrete D-3" no detalhe troca o detalhe pelo lembrete');
-    c.ok((await p.inputValue('#faturas-msg-texto')).includes(`Lembramos que a fatura "${dm3.titulo}"`), 'lembrete D-3: o texto lembra o vencimento');
+    c.ok(await comModal(n, `Lembrete ${ficha.passo}`) && await quantos(n, '.dx-modal') === 1, `"Enviar lembrete ${ficha.passo}" no detalhe troca o detalhe pelo lembrete`);
+    c.ok((await p.inputValue('#faturas-msg-texto')).includes(ficha.passo === 'D-3' ? `Lembramos que a fatura "${ficha.titulo}"` : `Hoje (${br(ficha.vencimento)}) vence`),
+      `lembrete ${ficha.passo}: o texto ${ficha.passo === 'D-3' ? 'lembra o vencimento' : 'diz que vence hoje'}`);
     await p.keyboard.press('Escape');
     await semModal(n);
 
