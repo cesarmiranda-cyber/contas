@@ -58,7 +58,7 @@ async function coordenacao() {
     c.igual(await quantos(n, FILA), 7, '#ia: a fila tem as 7 conversas do exemplo');
     const nomes = await p.locator(`${FILA} .dx-ficha-n`).allInnerTexts();
     // "Aguardando agora": logo depois da meia-noite o exemplo espreme o dia em poucos segundos e a espera tem menos de um minuto.
-    const aguardando = (t) => /Aguardando (há \d|agora)/.test(t);
+    const aguardando = (t) => /aguardando (há \d|agora)/i.test(t);
     c.ok(nomes[0].includes('Ana C. Prado') && aguardando(nomes[0]) && nomes[1].includes('Juliana A. Neves') && aguardando(nomes[1]), `#ia: quem aguarda uma pessoa vem primeiro (veio ${nomes.slice(0, 2).join(' | ')})`);
     c.ok(nomes[2].includes('Otávio B. Ramos') && nomes[2].includes('Com você'), '#ia: depois, a conversa que está com a coordenação ("Com você")');
     c.ok(nomes[6].includes('Encerrada'), '#ia: a conversa encerrada fica por último');
@@ -69,7 +69,7 @@ async function coordenacao() {
     // ----- conversa aberta (a primeira da fila) -----
     let aberta = await texto(n, '#ia-aberta');
     c.ok(aberta.includes('IA Caroline · conversa') && aberta.includes('Ana C. Prado'), '#ia: a conversa de quem espera há mais tempo abre sozinha');
-    c.ok(aberta.includes('Cliente pediu atendimento') && aberta.includes('aguardando há'), '#ia: a conversa diz há quanto tempo o cliente aguarda');
+    c.ok(aberta.includes('Cliente pediu atendimento') && aguardando(aberta), '#ia: a conversa diz há quanto tempo o cliente aguarda');
     c.igual(await quantos(n, `#ia-aberta ${BALOES}`), 4, '#ia: as 4 mensagens da conversa de Ana C. Prado');
     c.ok(aberta.includes('Quero falar com a advogada sobre a liminar'), '#ia: a fala do cliente aparece na conversa');
     c.ok(!(await desabilitado(n, '[data-a="ia.assumir"]')) && await desabilitado(n, '[data-a="ia.devolver"]'), '#ia: conversa aguardando humano — "Assumir" ligado e "Devolver à IA" desligado');
