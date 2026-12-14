@@ -307,16 +307,19 @@ test('prazos.listar e prazos.obter: situação de hoje, dias úteis, ordem, filt
   assert.deepEqual(ids(S.prazos.listar(c.coord, { casoId: '2', advogadoId: RENATA })), []);
   assert.deepEqual(ids(S.prazos.listar(c.coord, { advogadoId: '', status: null, de: '', ate: null, casoId: 0 })), ids(S.prazos.listar(c.coord)), 'filtro vazio é filtro não informado');
 
-  // o advogado só vê os dele, qualquer que seja o filtro; quem só consulta vê todos
+  // o advogado só vê os dele, qualquer que seja o filtro; quem só consulta vê todos os dos funis que o perfil tem: a coordenação
+  // administrativa, os dois; o comercial, só o trabalhista — e estes são todos de Indicações
   assert.deepEqual(ids(S.prazos.listar(c.bia)), [cumprido, comSupervisor, atrasado, hojeP1, hojeP3, semData]);
   assert.deepEqual(ids(S.prazos.listar(c.bia, { advogadoId: RENATA })), [cumprido, comSupervisor, atrasado, hojeP1, hojeP3, semData]);
   assert.deepEqual(ids(S.prazos.listar(c.renata, { status: ['aberto', 'cancelado'] })), [cancelado, futuro]);
-  for (const quem of [c.adm, c.comercial]) assert.equal(S.prazos.listar(quem).length, 8);
+  assert.equal(S.prazos.listar(c.adm).length, 8);
+  assert.deepEqual(S.prazos.listar(c.comercial), [], 'o comercial não tem o módulo de Indicações');
 
   parte(S.prazos.obter(c.coord, atrasado), { id: atrasado, situacao: 'atrasado', diasUteis: 1, tipo: 'Réplica', advogado_nome: 'Dra. Beatriz Lopes', criado_por: 'teste' });
   parte(S.prazos.obter(c.bia, String(hojeP1)), { id: hojeP1, situacao: 'hoje', diasUteis: 16 });
   parte(S.prazos.obter(c.renata, futuro), { id: futuro, situacao: 'futuro', diasUteis: 2 });
-  parte(S.prazos.obter(c.comercial, cancelado), { id: cancelado, situacao: 'cancelado' });
+  parte(S.prazos.obter(c.adm, cancelado), { id: cancelado, situacao: 'cancelado' });
+  await c.recusa(() => S.prazos.obter(c.comercial, cancelado), 404, 'Prazo não encontrado.');
   assert.deepEqual(c.foto(), antes, 'ler não grava');
 
   await c.recusa(() => S.prazos.listar(c.fin), 403, SEM_ACESSO);
@@ -337,6 +340,92 @@ test('prazos.listar e prazos.obter: situação de hoje, dias úteis, ordem, filt
   c.irPara('2026-12-04T13:00:00.000Z');
   parte(S.prazos.obter(c.coord, hojeP1), { situacao: 'atrasado', diasUteis: 15 });
   parte(S.prazos.obter(c.coord, hojeP3), { situacao: 'atrasado', diasUteis: -1 });
+});
+
+// O "ver" de prazos do comercial (página 25) é o alcance dos funis que ele tem: o trabalhista. Indicações ele não tem (seção 7 do
+// contrato: nem as pastas), e o prazo não pode ser o caminho até o cliente, o processo e a parceira de um caso de lá.
+test('prazos.listar e prazos.obter: o "ver" de prazos vale nos funis cujo módulo o perfil tem — o comercial não vê os de Indicações', async (t) => {
+  const c = await cena(t);
+  const ind = c.novoCaso(), trab = c.novoCaso({ funil: 'Trabalhista', empresa: null, cliente: 'Marcos A. Silva', campos: { COMERCIAL: String(COMERCIAL) } });
+  const deIndicacoes = c.prazoNoBanco({ caso_id: ind, funil: 'Indicações', cliente: 'Ana Paula Ribeiro', processo: '5001234-59.2026.8.21.0001', parceira: 'Revisa Mais Consultoria' });
+  const trabalhista = c.prazoNoBanco({ caso_id: trab, funil: 'Trabalhista', cliente: 'Marcos A. Silva', tipo: 'Manifestação', nivel: 'N3' });
+  const daRenata = c.prazoNoBanco({ caso_id: trab, funil: 'Trabalhista', cliente: 'Marcos A. Silva', advogado_id: '907', advogado_nome: 'Dra. Renata Moura', status: 'cumprido', cumprido_em: AGORA });
+  // linha sem o funil (gravada antes dele, ou à mão): vale como Indicações, que é o funil que o comercial não tem
+  const semFunil = c.prazoNoBanco({ caso_id: ind, funil: null }), funilVazio = c.prazoNoBanco({ caso_id: ind, funil: '' });
+  const antes = c.foto();
+  const ids = (l) => l.map((p) => p.id).sort((a, b) => a - b);
+  const todos = [deIndicacoes, trabalhista, daRenata, semFunil, funilVazio];
+
+  // o comercial lê os prazos do funil trabalhista, de qualquer advogado; os de Indicações, para ele, não existem — nem por filtro
+  assert.deepEqual(ids(S.prazos.listar(c.comercial)), [trabalhista, daRenata]);
+  assert.deepEqual(ids(S.prazos.listar(c.comercial, { advogadoId: BEATRIZ, status: ['aberto', 'com_supervisor'], de: '2026-12-01', ate: '2026-12-31' })), [trabalhista]);
+  assert.deepEqual(S.prazos.listar(c.comercial, { casoId: ind }), []);
+  assert.deepEqual(ids(S.prazos.listar(c.comercial, { casoId: trab, status: 'cumprido' })), [daRenata]);
+  parte(S.prazos.obter(c.comercial, trabalhista), { id: trabalhista, funil: 'Trabalhista', cliente: 'Marcos A. Silva', situacao: 'futuro' });
+  parte(await S.prazos.ciencia(c.comercial, trabalhista), { id: trabalhista, ciencia_em: null }, 'quem só lê abre o prazo sem dar ciência');
+  for (const id of [deIndicacoes, semFunil, funilVazio]) {
+    await c.recusa(() => S.prazos.obter(c.comercial, id), 404, 'Prazo não encontrado.');
+    await c.recusa(() => S.prazos.ciencia(c.comercial, id), 404, 'Prazo não encontrado.');
+  }
+
+  // quem tem os dois módulos continua vendo como antes: diretoria, coordenações, a advogada (os dela, nos dois funis) e a automação
+  for (const quem of [c.diretor, c.coord, c.adm, c.sistema]) assert.deepEqual(ids(S.prazos.listar(quem)), todos);
+  assert.deepEqual(ids(S.prazos.listar(c.bia)), [deIndicacoes, trabalhista, semFunil, funilVazio]);
+  assert.deepEqual(ids(S.prazos.listar(c.renata)), [daRenata]);
+  for (const id of [deIndicacoes, semFunil, funilVazio]) parte(S.prazos.obter(c.adm, id), { id });
+  parte(S.prazos.obter(c.bia, deIndicacoes), { id: deIndicacoes, funil: 'Indicações' });
+  await c.recusa(() => S.prazos.obter(c.renata, trabalhista), 404, 'Prazo não encontrado.');
+  await c.recusa(() => S.prazos.listar(c.fin), 403, SEM_ACESSO);
+  assert.deepEqual(c.foto(), antes, 'ler não grava');
+});
+
+// Ponta a ponta: as rotas das telas de prazos (crm/modulos/prazo.js e prazos.js) começam por D.prazos.obter ou D.prazos.listar,
+// e é o domínio que fecha o caso de Indicações para o comercial — nenhuma delas confere o funil por conta própria.
+test('pelas telas de prazos, o comercial não chega ao caso de Indicações: nem o prazo aberto, o documento e o pacote, nem o painel, o selo e a agenda (.ics)', async (t) => {
+  const a = await montar({ modulos: ['prazo', 'prazos'], relogio: () => new Date(AGORA) });
+  t.after(() => a.fechar());
+  const RM = a.empresas['Revisa Mais Consultoria'];
+  const ana = a.f.contato({ nome: 'Ana Paula Ribeiro', cpf: '529.982.247-25' }), marcos = a.f.contato({ nome: 'Marcos A. Silva', cpf: '111.444.777-35' });
+  const ind = a.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: 'Ana Paula Ribeiro — caso 1', CONTACT_ID: ana, COMPANY_ID: RM, NUMERO: 'SOL-2026-0101', TESE: 'Revisão de veículos', ADVOGADO: '905' });
+  const trab = a.f.novo('Trabalhista', 'Protocolada · processo ativo', { TITLE: 'Marcos A. Silva — caso 2', CONTACT_ID: marcos, NUMERO: 'TRB-2026-0102', ADVOGADO: '905', COMERCIAL: '906' });
+  const prazo = (casoId, o) => a.db.ins('prazos', { caso_id: casoId, tipo: 'Réplica', nivel: 'N2', prioridade: 'P2', auto: 0, advogado_id: '905', advogado_nome: 'Dra. Beatriz Lopes',
+    inicio: '2026-11-25', data_interna: HOJE, data_fatal: '2026-12-10', status: 'aberto', criado_por: 'teste', criado_em: AGORA, ...o });
+  const pInd = prazo(ind, { funil: 'Indicações', cliente: 'Ana Paula Ribeiro', processo: '5001234-59.2026.8.21.0001', parceira: 'Revisa Mais Consultoria', tese: 'Revisão de veículos' });
+  const pTrab = prazo(trab, { funil: 'Trabalhista', cliente: 'Marcos A. Silva', processo: '', parceira: '', tese: 'Reclamação trabalhista', tipo: 'Manifestação', nivel: 'N3' });
+  // a advogada guarda a contestação do banco na pasta do caso de Indicações, pela tela do prazo
+  const up = await a.post('/api/prazo/documento', { id: pInd, categoria: 'Juízo e decisões', arquivo: { nome: 'Contestação do banco.pdf', base64: PDF } }, { usuario: BEATRIZ });
+  assert.equal(up.status, 200, JSON.stringify(up.corpo));
+  const arquivo = up.corpo.arquivo.id, lucia = { usuario: COMERCIAL }, patricia = { usuario: ADM };
+  const VAZA = ['Ana Paula', '529.982.247-25', '***.982.247-**', '5001234-59.2026.8.21.0001', 'Revisa Mais', 'Contestação do banco'];
+  const semVazar = (r, onde) => { const texto = r.bytes.toString('utf8'); for (const v of VAZA) assert.ok(!texto.includes(v), `${onde} levou "${v}" ao comercial`); };
+
+  for (const caminho of [`/api/prazo/abrir?id=${pInd}`, `/api/prazo/arquivo?id=${pInd}&arquivo=${arquivo}`, `/api/prazo/pacote?id=${pInd}`]) {
+    const r = await a.get(caminho, lucia);
+    assert.equal(r.status, 404, `${caminho}: ${r.status} ${r.cabecalhos['content-type']} ${r.bytes.length} bytes`);
+    assert.deepEqual(r.corpo, { erro: 'Prazo não encontrado.' }, caminho);
+  }
+  const painel = await a.get('/api/prazos/painel', lucia);
+  assert.equal(painel.status, 200, JSON.stringify(painel.corpo).slice(0, 300));
+  assert.deepEqual(painel.corpo.prazos.map((p) => p.id), [pTrab], 'o painel do comercial traz só o prazo trabalhista');
+  assert.deepEqual([painel.corpo.indicadores.hoje, painel.corpo.indicadores.semana], [1, 1]);
+  semVazar(painel, 'o painel');
+  assert.equal((await a.get('/api/selos', lucia)).corpo.prazos, 1, 'o selo conta só o prazo trabalhista');
+  const ics = await a.get('/api/prazos/agenda-ics', lucia);
+  assert.equal(ics.status, 200);
+  assert.ok(ics.bytes.toString('utf8').replace(/\r\n[ \t]/g, '').includes('SUMMARY:Prazo: Manifestação · Marcos A. Silva (P2)'), 'a agenda leva o prazo trabalhista');
+  semVazar(ics, 'a agenda (.ics)');
+  // o prazo trabalhista continua abrindo para ele, com o caso
+  const aberto = await a.get(`/api/prazo/abrir?id=${pTrab}`, lucia);
+  assert.equal(aberto.status, 200, JSON.stringify(aberto.corpo).slice(0, 300));
+  assert.equal(aberto.corpo.caso.id, trab);
+
+  // a coordenação administrativa, que tem Indicações (só lê), continua abrindo o prazo, o documento e o painel do caso de lá
+  const r = await a.get(`/api/prazo/abrir?id=${pInd}`, patricia);
+  assert.equal(r.status, 200, JSON.stringify(r.corpo).slice(0, 300));
+  assert.deepEqual([r.corpo.caso.id, r.corpo.caso.cliente, r.corpo.documentos.total], [ind, 'Ana Paula Ribeiro', 1]);
+  assert.equal((await a.get(`/api/prazo/arquivo?id=${pInd}&arquivo=${arquivo}`, patricia)).status, 200);
+  assert.deepEqual((await a.get('/api/prazos/painel', patricia)).corpo.prazos.map((p) => p.id).sort((x, y) => x - y), [pInd, pTrab]);
+  assert.equal((await a.get('/api/selos', patricia)).corpo.prazos, 2);
 });
 
 test('prazos.ciencia: só o advogado responsável dá ciência, e uma vez só', async (t) => {
@@ -1091,8 +1180,14 @@ test('historico.doCaso: quem vê o histórico; caso que não existe é 404; Bitr
   const trabDaRenata = c.novoCaso({ funil: 'Trabalhista', empresa: null, advogado: RENATA });
   const chamado = c.f.novo('Chamados', 'Aberto', { TITLE: 'Chamado', COMPANY_ID: c.RM });
   const ok = async (quem, caso, opcoes) => assert.ok(Array.isArray(await S.historico.doCaso(quem, caso, opcoes)));
-  // diretoria, coordenações e comercial (que consulta prazos) veem qualquer caso
-  for (const quem of [c.diretor, c.coord, c.adm, c.comercial]) for (const caso of [dela, daRenata, semDono, trabDaRenata]) await ok(quem, caso);
+  // diretoria e coordenações veem qualquer caso; o comercial (que consulta prazos) vê os do funil trabalhista, e os de Indicações,
+  // funil que o perfil dele não tem, para ele não existem — o "ver" de prazos não abre o histórico de um funil fora do perfil
+  for (const quem of [c.diretor, c.coord, c.adm]) for (const caso of [dela, daRenata, semDono, trabDaRenata]) await ok(quem, caso);
+  await ok(c.comercial, trabDaRenata);
+  for (const caso of [dela, daRenata, semDono]) {
+    await c.recusa(() => S.historico.doCaso(c.comercial, caso), 404, 'Caso não encontrado.');
+    await c.recusa(() => S.historico.doCaso(c.comercial, caso, { funil: 'Indicações' }), 404, 'Caso não encontrado.');
+  }
   // o financeiro não tem o módulo do caso nem o de prazos
   for (const caso of [dela, trabDaRenata, 999999]) await c.recusa(() => S.historico.doCaso(c.fin, caso), 403, SEM_ACESSO);
   // o advogado vê o caso dele; o dos outros, para ele, não existe…
@@ -1149,8 +1244,10 @@ test('historico.doCaso com o negócio já lido (o d de D.casoPorId): não relê 
   await c.recusa(() => S.historico.doCaso(c.renata, caso, { negocio: d }), 404, 'Caso não encontrado.');
   await c.recusa(() => S.historico.doCaso(c.bia, daRenata, { negocio: outro }), 404, 'Caso não encontrado.');
   await c.recusa(() => S.historico.doCaso(c.fin, caso, { negocio: d }), 403, SEM_ACESSO);
+  await c.recusa(() => S.historico.doCaso(c.comercial, caso, { negocio: d }), 404, 'Caso não encontrado.');
   assert.equal(c.chamadas('crm.deal.get'), 0);
   assert.ok(Array.isArray(await S.historico.doCaso(c.renata, daRenata, { negocio: outro })));
+  assert.deepEqual(await S.historico.doCaso(c.comercial, trab, { negocio: dTrab }), await S.historico.doCaso(c.coord, trab), 'o caso trabalhista o comercial vê');
 });
 
 test('historico.registrar: texto só com caracteres invisíveis é texto vazio, e nada sem algo para ler sai para a parceira', async (t) => {

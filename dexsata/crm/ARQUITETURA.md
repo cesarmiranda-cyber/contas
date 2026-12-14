@@ -270,7 +270,9 @@ await D.transicao(ctx, id, acao, dados) → { etapa }
 
 // prazos: valem os do banco do app; cada prazo tem uma tarefa-espelho no Bitrix24 (se a criação da tarefa falhar, o prazo vale do mesmo jeito)
 await D.prazos.criar(ctx, { casoId, tipo, prioridade, advogadoId, inicio, dataInterna, dataFatal, publicacaoId, auto }) → id
-D.prazos.listar(ctx, { advogadoId, status, de, ate, casoId }) → linhas        D.prazos.obter(ctx, id) → linha (404 se não existe e também se é `proprios` e não é dele)
+D.prazos.listar(ctx, { advogadoId, status, de, ate, casoId }) → linhas        D.prazos.obter(ctx, id) → linha (404 se não existe, se é `proprios` e não é dele
+    // e também se é de um funil cujo módulo o perfil não tem). Os dois só alcançam os funis do perfil (`indicacoes` dá Indicações, `leads` dá Trabalhista;
+    // prazo sem funil gravado vale como Indicações): o "ver" de prazos do comercial é só o do funil trabalhista. Quem tem os dois módulos vê como sempre
 await D.prazos.ciencia(ctx, id)        await D.prazos.reagendar(ctx, id, { data, motivo })   // nunca além do prazo fatal
 await D.prazos.cumprir(ctx, id, { arquivo:{nome, base64} } | { semProtocolo:'justificativa ≥ 10' })
 await D.prazos.transferir(ctx, id, advogadoId)     await D.prazos.cancelar(ctx, id, motivo)     // só diretor e coord_tecnico
@@ -281,6 +283,8 @@ D.prazos.nivelDe(tipo) → 'N1'|'N2'|'N3'            // regras.TIPOS_PRAZO
 await D.historico.registrar(ctx, { casoId, prazoId, tipo, titulo, texto, paraParceira })   // tipo: prazo|cliente|parceira|coordenador|processo|documento|anotacao|sistema
 await D.historico.doCaso(ctx, casoId, { funil, negocio }) → [{ quando, tipo, titulo, texto, quem }] (eventos + conversa da parceira + datas do negócio), do mais antigo ao mais novo
     // negocio: o negócio bruto já lido (o `d` de D.casoPorId) — o caso não é relido; tem de ser o deste caso (outro = Error), e quem vê continua conferido
+    // quem vê: quem tem o módulo do funil do caso (sem ele → 404, mesmo com o de prazos); com `proprios` no funil e nos prazos, só o dono do caso
+    // ou quem tem (ou teve) prazo nele (o advogado do prazo transferido); sem nenhum dos três módulos (indicacoes, leads, prazos) → 403
     // paraParceira: a mensagem (o texto; sem texto, o título) sem nada para ler não sai → 400
 D.historico.TIPOS          // ['prazo', 'cliente', 'parceira', 'coordenador', 'processo', 'documento', 'anotacao', 'sistema'] (congelada)
 D.historico.MARCA_INTERNA  // '[CRM DEXSATA · interno]': começo da cópia interna na linha do tempo do negócio — sempre antes do que a pessoa digitou,
@@ -487,7 +491,7 @@ O menu é o das páginas 11 a 25 do PDF com um item a mais: "Jurisprudências e 
 
 | grupo | item | rota | quem vê |
 |---|---|---|---|
-| OPERAÇÃO | Meus prazos (selo) | `#prazos` | quem tem o módulo `prazos` |
+| OPERAÇÃO | Meus prazos (selo) | `#prazos` | quem tem o módulo `prazos`, cada um nos funis do perfil (o comercial vê só os prazos do trabalhista: o domínio fecha os de Indicações) |
 | | Pastas dos clientes | `#pastas` | `indicacoes` (o comercial tem `prazos` mas não as pastas de Indicações: as rotas exigem `indicacoes`) |
 | | Jurisprudências e modelos | `#acervo` | módulo `acervo` (diretor, coord_tecnico, advogado). Não está no menu do PDF; quem não vê o item não abre a tela |
 | | Publicações e distribuição (selo) | `#publicacoes` | diretor, coord_tecnico |

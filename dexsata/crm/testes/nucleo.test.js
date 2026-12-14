@@ -1,7 +1,9 @@
 'use strict';
 // Testes do núcleo HTTP do CRM (crm/server.js). Nenhum usa o Bitrix24 de mentira: o cliente é sempre um objeto simples
-// e o modo de exemplo usa uma fábrica do próprio teste. O que vem do contrato (mapa de permissões da página 25 do PDF,
-// cabeçalhos da seção 2, tela inicial de cada perfil) está escrito aqui de novo, de propósito: o teste não copia o servidor.
+// e o modo de exemplo usa uma fábrica do próprio teste. A exceção são os testes da fila do Bitrix24 por pedido (desistência,
+// prazo e raia), que precisam do cliente de verdade (crm/bitrix.js) — sobre uma rede de mentira do próprio teste.
+// O que vem do contrato (mapa de permissões da página 25 do PDF, cabeçalhos da seção 2, tela inicial de cada perfil) está
+// escrito aqui de novo, de propósito: o teste não copia o servidor.
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,8 +25,9 @@ const isolado = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? {
 const criarApp = (o, ...resto) => Servidor.criarApp(isolado(o), ...resto);
 const montar = (o, ...resto) => Apoio.montar(isolado(o), ...resto);
 
+// Moldura: só o portal da DEXSATA e o invólucro do Vibe (que embrulha o app quando a altura automática está ligada), por endereço exato.
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
-  + 'frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com';
+  + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
 const SEGURANCA = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': CSP };
 const GENERICO = 'Não foi possível concluir. Tente de novo.';
 const SEM_ACESSO = 'Seu perfil não tem acesso a esta função.';
@@ -313,6 +316,8 @@ test('identidade: matriz dos cabeçalhos do Gateway', async (t) => {
     ['linha com perfil que não existe', { usuario: 951 }, 403, SEM_PERFIL],
     ['linha com perfil que não existe, administrador', { usuario: 951, papel: 'ADMIN' }, 200, 'diretor', true],
     ['linha com perfil de parceira (não é interno)', { usuario: 952 }, 403, SEM_PERFIL],
+    // A linha diz que a pessoa é de fora do escritório: o papel de administrador no Bitrix24 não a transforma em diretoria.
+    ['linha com perfil de parceira, mesmo sendo administrador', { usuario: 952, papel: 'ADMIN' }, 403, SEM_PERFIL],
   ];
   // Visitante sem usuário no Bitrix24 (o Gateway manda net_…, share:…, vibe:…) e qualquer id que não seja um número de usuário.
   const ESTRANHOS = ['net_8f3a2c', 'share:12', 'vibe:77', '12a', 'a12', '-5', '5.0', '1e3', '0x1F', '9 05', '905, 901', '905;901', '0', '00', '007', '0905', '1234567890123456', '+905', '905/', '../905', "905' OR '1'='1"];

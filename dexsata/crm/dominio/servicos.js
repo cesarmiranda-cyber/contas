@@ -13,6 +13,11 @@ const { Erro, dx } = B;
 
 const CASOS = Object.freeze(['Indicações', 'Trabalhista']);
 const FUNIL_POR_ID = new Map(CASOS.map((funil) => [IDS.funis[funil], funil]));
+// O módulo que dá alcance aos casos de cada funil. O "ver" de prazos e o histórico valem só nos funis cujo módulo o perfil tem
+// (o comercial consulta prazos e não tem Indicações). O que não é do trabalhista vale como Indicações — também o prazo
+// gravado sem o funil.
+const moduloDoFunil = (funil) => (funil === 'Trabalhista' ? 'leads' : 'indicacoes');
+const funisDoPerfil = (ctx) => CASOS.filter((funil) => ctx.nivel(moduloDoFunil(funil)));
 const DEFESA = 'Defesa da empresa';
 const GESTORES = Object.freeze(['diretor', 'coord_tecnico']);
 const PRIORIDADES = Object.freeze(['P1', 'P2', 'P3']);
@@ -172,11 +177,13 @@ async function registrarEvento(ctx, dados) {
   });
 }
 
-// Quem vê o histórico: quem tem o módulo do funil do caso ou o de prazos. Com `proprios` nos dois, só o dono do caso ou
-// quem tem (ou teve) prazo nele — para os outros o caso não existe.
+// Quem vê o histórico: quem tem o módulo do funil do caso. Sem ele o caso não existe para a pessoa, mesmo com o módulo de
+// prazos (o comercial consulta prazos, mas Indicações não é do perfil dele). Com `proprios` no funil e nos prazos, só o dono do
+// caso ou quem tem (ou teve) prazo nele — para os outros o caso também não existe.
 function exigeVerCaso(ctx, d, funil) {
-  const niveis = [funil === 'Trabalhista' ? 'leads' : 'indicacoes', 'prazos'].map((m) => ctx.nivel(m)).filter(Boolean);
-  if (!niveis.length) throw new Erro(403, T.semAcesso);
+  const doFunil = ctx.nivel(moduloDoFunil(funil));
+  if (!doFunil) throw new Erro(404, T.semCaso);
+  const niveis = [doFunil, ctx.nivel('prazos')].filter(Boolean);
   if (niveis.some((n) => n !== 'proprios') || ehDono(ctx, d)) return;
   if (!ctx.db.get('SELECT 1 AS ok FROM prazos WHERE caso_id = ? AND advogado_id = ? LIMIT 1', Number(d.ID), String(ctx.u.id))) throw new Erro(404, T.semCaso);
 }
@@ -419,10 +426,11 @@ function lerPrazo(ctx, id) {
   const n = inteiro(id);
   return n ? ctx.db.get('SELECT * FROM prazos WHERE id = ?', n) : undefined;
 }
-// 404 também para o prazo que existe e é de outro advogado: quem não pode ver não fica sabendo que ele existe.
+// 404 também para o prazo que existe e é de outro advogado, ou de um funil cujo módulo o perfil não tem (o prazo de Indicações
+// para o comercial): quem não pode ver não fica sabendo que ele existe.
 function prazoVisivel(ctx, id) {
   const p = lerPrazo(ctx, id);
-  if (!p || (ctx.proprios('prazos') && String(p.advogado_id ?? '') !== String(ctx.u.id))) throw new Erro(404, T.semPrazo);
+  if (!p || !ctx.nivel(moduloDoFunil(p.funil)) || (ctx.proprios('prazos') && String(p.advogado_id ?? '') !== String(ctx.u.id))) throw new Erro(404, T.semPrazo);
   return p;
 }
 function prazoEditavel(ctx, id) {
@@ -553,8 +561,9 @@ async function criarPrazo(ctx, dados) {
 }
 
 // listar(ctx, { advogadoId, status, de, ate, casoId }) → linhas + situacao + diasUteis. `de` e `ate` são pela data interna.
-// Com `proprios`, vale sempre o advogado que pede, qualquer que seja o filtro. Filtro de nome desconhecido é engano de quem
-// programa (calado, devolveria os prazos de todo mundo).
+// Com `proprios`, vale sempre o advogado que pede, qualquer que seja o filtro. Só vêm os prazos dos funis cujo módulo o perfil
+// tem (o comercial fica com os do trabalhista). Filtro de nome desconhecido é engano de quem programa (calado, devolveria os
+// prazos de todo mundo).
 const FILTROS_PRAZO = ['advogadoId', 'status', 'de', 'ate', 'casoId'];
 function listarPrazos(ctx, filtros) {
   ctx.exige('prazos', 'ver');
@@ -566,10 +575,13 @@ function listarPrazos(ctx, filtros) {
   const status = varios(f.status, STATUS, 'Status');
   const de = data(f.de, 'De', true), ate = data(f.ate, 'Até', true), casoId = ref(f.casoId, 'Caso', true);
   if (de && ate && de > ate) throw new Erro(400, 'Período: a data inicial é depois da final.');
-  if (status && !status.length) return [];
+  const funis = funisDoPerfil(ctx);
+  if ((status && !status.length) || !funis.length) return [];
 
   const onde = [], valores = [];
   const se = (condicao, ...v) => { onde.push(condicao); valores.push(...v); };
+  // a mesma regra de moduloDoFunil: o que não é do trabalhista (NULL incluído) é Indicações
+  if (funis.length < CASOS.length) se(`(CASE WHEN funil = 'Trabalhista' THEN 'Trabalhista' ELSE 'Indicações' END) IN (${funis.map(() => '?').join(', ')})`, ...funis);
   if (advogado) se('advogado_id = ?', String(advogado));
   if (status) se(`status IN (${status.map(() => '?').join(', ')})`, ...status);
   if (de) se('data_interna >= ?', de);
