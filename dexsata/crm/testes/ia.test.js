@@ -32,12 +32,12 @@ async function calado(fazer) {
 // Um pedido no funil Indicações. msg1Ha: há quantas horas a mensagem 1 saiu (sem ele, ainda não saiu).
 function pedido(a, o = {}) {
   const { etapa = ETAPA, funil = FUNIL, empresa = 'Crédito Justo Assessoria', cliente = 'João P. Lima', telefone = '51999990000', tese = 'Revisão de empréstimos',
-    numero = 'SOL-2026-0986', msg1Ha, lembretes, enviadoHa = 80, advogado } = o;
+    numero = 'SOL-2026-0986', msg1Ha, lembretes, enviadoHa = 80, advogado, respondeuHa } = o;
   const contato = cliente ? a.f.contato({ nome: cliente, telefone: telefone || undefined }) : undefined;
   return a.f.novo(funil, etapa, {
     TITLE: `${cliente || 'Sem cliente'} — ${tese}`, COMPANY_ID: empresa ? a.empresas[empresa] : undefined, CONTACT_ID: contato, DATE_CREATE: ha(enviadoHa + 1),
     NUMERO: numero, TESE: tese, ENVEM: ha(enviadoHa),
-    ...(funil === FUNIL ? { ANURESP: 'Sem resposta' } : {}),
+    ...(funil === FUNIL ? { ANURESP: etapa === 'Cliente respondeu NÃO' ? 'NÃO' : 'Sem resposta' } : {}), ...(respondeuHa === undefined ? {} : { ANUEM: ha(respondeuHa) }),
     ...(msg1Ha === undefined ? {} : { MSG1EM: ha(msg1Ha) }), ...(lembretes === undefined ? {} : { LEMBRETES: lembretes }), ...(advogado ? { ADVOGADO: String(advogado) } : {}),
   });
 }
@@ -268,24 +268,30 @@ test('CRM sem conversa e sem pedido: o painel vem vazio, com a régua dos parâm
 
 // ---------- painel: pedidos aguardando anuência ----------
 
-test('pedidos aguardando anuência: só os da etapa, com horas de espera, lembretes, próximo passo e a conversa do pedido', async (t) => {
+test('pedidos aguardando anuência: os da etapa e, por último, os que responderam NÃO (pendentes até o esclarecimento), com horas de espera, lembretes, próximo passo e a conversa do pedido', async (t) => {
   const a = await cena(t);
   const joao = pedido(a, { msg1Ha: 72.5, lembretes: 2 });
   const bruno = pedido(a, { cliente: 'Bruno C. Viana', empresa: 'Revisa Mais Consultoria', tese: 'Revisão de veículos', numero: 'SOL-2026-0902', msg1Ha: 26, lembretes: 1 });
   const nova = pedido(a, { cliente: 'Helena R. Duarte', empresa: 'Revisa Mais Consultoria', numero: 'SOL-2026-0990', enviadoHa: 3.2 });
   const atrasada = pedido(a, { cliente: 'Caio S. Nunes', numero: 'SOL-2026-0991', msg1Ha: 30, lembretes: 0 });
   pedido(a, { etapa: 'Aguardando distribuição', cliente: 'Vitória N. Lacerda', numero: 'SOL-2026-0905', msg1Ha: 40 });
-  pedido(a, { etapa: 'Cliente respondeu NÃO', cliente: 'Lia S. Prates', numero: 'SOL-2026-0910', msg1Ha: 60 });
+  const lia = pedido(a, { etapa: 'Cliente respondeu NÃO', cliente: 'Lia S. Prates', numero: 'SOL-2026-0910', msg1Ha: 60, respondeuHa: 20 });
+  pedido(a, { etapa: 'Contrato cancelado', cliente: 'Rui A. Teles', numero: 'SOL-2026-0911', msg1Ha: 300 });
   const cJoao = conversa(a, { casoId: joao, cliente: 'João P. Lima', estado: 'ativa' });
   const p = (await a.get('/api/ia/painel', { usuario: COORD_ADM })).corpo.anuencias;
   assert.deepEqual([p.avisoH, p.lembretesH], [72, [24, 48]]);
-  // Primeiro o pedido que nem recebeu a mensagem 1; depois, quem espera há mais tempo.
-  assert.deepEqual(p.itens.map((i) => i.id), [nova, joao, atrasada, bruno]);
-  const [iNova, iJoao, iAtrasada, iBruno] = p.itens;
+  // Primeiro o pedido que nem recebeu a mensagem 1; depois, quem espera há mais tempo; o NÃO, que aguarda o esclarecimento, por último.
+  assert.deepEqual(p.itens.map((i) => i.id), [nova, joao, atrasada, bruno, lia]);
+  const [iNova, iJoao, iAtrasada, iBruno, iLia] = p.itens;
   assert.deepEqual(iJoao, {
-    id: joao, numero: 'SOL-2026-0986', cliente: 'João P. Lima', parceira: 'Crédito Justo Assessoria', tese: 'Revisão de empréstimos',
+    id: joao, numero: 'SOL-2026-0986', cliente: 'João P. Lima', parceira: 'Crédito Justo Assessoria', tese: 'Revisão de empréstimos', nao: false, respondeuEm: '',
     msg1Em: ha(72.5), lembretes: 2, horas: 72, avisadaEm: '', conversa: { id: cJoao, estado: 'ativa' }, tom: 'vermelho', proximo: 'avisar a parceira', aviso: iJoao.aviso,
   });
+  // O NÃO não encerra o pedido (contrato, seção 4): ele fica no bloco, com a hora da resposta, e o aviso à parceira pede que ela converse com o cliente.
+  assert.deepEqual([iLia.nao, Date.parse(iLia.respondeuEm), iLia.msg1Em, iLia.horas, iLia.tom, iLia.proximo, iLia.parceira, iLia.conversa],
+    [true, Date.parse(ha(20)), ha(60), 60, 'vermelho', 'aguardar o esclarecimento do cliente', 'Crédito Justo Assessoria', null]);
+  assert.match(iLia.aviso, /^Olá! O cliente Lia S\. Prates \(SOL-2026-0910\) respondeu NÃO à mensagem de confirmação do escritório\..*o pedido segue pendente até ser esclarecido ou cancelado por vocês\.$/);
+  assert.ok([iNova, iJoao, iAtrasada, iBruno].every((i) => i.nao === false && i.respondeuEm === ''));
   assert.match(iJoao.aviso, /João P\. Lima \(SOL-2026-0986\).*há 72h/);
   assert.deepEqual([iBruno.horas, iBruno.lembretes, iBruno.tom, iBruno.proximo, iBruno.conversa, iBruno.parceira], [26, 1, 'laranja', 'lembrete 2 às 48h', null, 'Revisa Mais Consultoria']);
   assert.deepEqual([iAtrasada.horas, iAtrasada.proximo], [30, 'enviar o lembrete 1']);
@@ -826,9 +832,13 @@ test('modo de exemplo pela API: a coordenação vê a fila com quem aguarda prim
   assert.deepEqual(p.contagem.estado, { todos: 7, aguarda_humano: 2, humano: 1, ativa: 3, encerrada: 1 });
   assert.equal(p.aberta.cliente, 'Ana C. Prado');
   assert.deepEqual([p.aberta.caso.funil, p.aberta.caso.etapa, p.aberta.caso.advogado], [FUNIL, 'Protocolada · processo ativo', 'Dra. Beatriz Lopes']);
-  assert.deepEqual(p.anuencias.itens.map((i) => [i.cliente, i.parceira, i.horas, i.lembretes, i.proximo, i.conversa && i.conversa.estado]), [
+  assert.deepEqual(p.anuencias.itens.filter((i) => !i.nao).map((i) => [i.cliente, i.parceira, i.horas, i.lembretes, i.proximo, i.conversa && i.conversa.estado]), [
     ['João P. Lima', 'Crédito Justo Assessoria', 72, 2, 'avisar a parceira', 'ativa'], ['Bruno C. Viana', 'Revisa Mais Consultoria', 26, 1, 'lembrete 2 às 48h', 'ativa'],
   ]);
+  // Os do exemplo que responderam NÃO vêm depois, aguardando o esclarecimento.
+  const naos = p.anuencias.itens.slice(2);
+  assert.ok(naos.length >= 1 && naos.every((i) => i.nao && i.proximo === 'aguardar o esclarecimento do cliente' && i.tom === 'vermelho'), JSON.stringify(naos.map((i) => [i.cliente, i.nao])));
+  assert.ok(naos.some((i) => i.cliente === 'Lia S. Prates'));
   // A advogada do exemplo só vê as conversas dos casos dela, sem o bloco de pedidos.
   const adv = (await a.get('/api/ia/painel', { usuario: DIRETOR, demo: true, persona: BEATRIZ })).corpo;
   assert.equal(adv.anuencias, null);
