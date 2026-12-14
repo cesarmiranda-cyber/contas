@@ -112,8 +112,10 @@ async function financeiro() {
     c.ok(ordem.some((t) => /Pacote mensal · dez\./.test(t)), 'o pacote do mês aparece como "Pacote mensal · dez." (como no layout)');
     const pe = await texto(n, '#faturas-lista .dx-cartao-pe');
     c.ok(pe.startsWith('Vencidas:') && pe.includes('[MULTA]') && pe.includes('[JUROS]') && pe.includes('Sem o Asaas o boleto não é emitido'), 'rodapé da tabela: colchetes enquanto multa e juros não são definidos, e o Asaas desligado');
+    // O exemplo garante dois lembretes do dia, o D+3 e o D0 (crm/demo/faturas.js). Antes das 8h de Brasília há também o D-3 de uma
+    // fatura da base, que o exemplo só dá como enviado a partir dessa hora: o roteiro não depende da hora em que roda.
     const devido = d.faturas.filter((f) => f.regua && f.regua.devido);
-    c.ok(devido.length >= 3, 'o exemplo tem lembretes a enviar hoje');
+    c.ok(devido.length >= 2 && ['D+3', 'D0'].every((x) => devido.some((f) => f.regua.devido === x)), 'o exemplo tem lembretes a enviar hoje (D+3 e D0)');
     for (const f of devido) c.ok((await texto(n, linha(f.id))).includes(`${f.regua.devido} a enviar hoje`), `fatura ${f.id}: a coluna do lembrete diz "${f.regua.devido} a enviar hoje"`);
     c.igual(await quantos(n, '#faturas-lista tbody [data-a="faturas.lembrete"]'), devido.length, 'um botão "Enviar" por lembrete devido');
     const marcadoAntes = d.faturas.find((f) => f.regua && !f.regua.devido && f.regua.ultimo && f.regua.ultimo.quando);
