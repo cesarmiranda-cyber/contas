@@ -16,7 +16,6 @@ const ACESSO = { perfis: ['diretor', 'coord_tecnico', 'coord_adm', 'comercial'] 
 // O comercial cuida só da tese trabalhista.
 const SO_TRABALHISTA = ['comercial'];
 const PERFIS_RESPONSAVEIS = ['diretor', 'coord_tecnico', 'coord_adm', 'comercial', 'advogado'];
-const CPF_DO_CONTATO = IDS.camposReaproveitados.contatoCpf;
 const DEFESA = 'Defesa da empresa';
 const DIAS_DEFESA = 15;                          // prazo de defesa = AR + 15 dias úteis, como o Portal calcula (portal/bitrix.js, criarDefesa)
 const MODULO_DO_FUNIL = { 'Indicações': 'indicacoes', 'Trabalhista': 'leads' };
@@ -44,20 +43,8 @@ const ORIGENS = Object.freeze([
 // ---------- entrada do navegador ----------
 const objeto = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const vazio = (v) => v === undefined || v === null || (typeof v === 'string' && !v.trim());
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-// Passou do máximo é recusa, não corte calado. O que não se vê (largura zero, marca de direção) não conta para o mínimo.
-function textoDe(v, rotulo, { min = 0, max, linha = false }) {
-  if (v === undefined || v === null) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  const lido = t.replace(INVISIVEL, '').trim().length;
-  if (min > 0 && !lido) throw new Erro(400, `${rotulo}: preencha.`);
-  if (lido < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return lido ? t : '';
-}
+// Os textos digitados passam por D.texto (passou do máximo é recusa, não corte calado; o que não se lê não conta para o mínimo;
+// marcas de direção saem) e o número do processo por D.cnj.
 function umDe(v, lista, rotulo) {
   if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: escolha uma das opções da lista.`);
   return v;
@@ -93,7 +80,7 @@ function telefoneDe(v) {
   return `55${d}`;
 }
 function emailDe(v) {
-  const t = textoDe(v, 'E-mail', { max: 120, linha: true });
+  const t = D.texto(v, 'E-mail', { max: 120, linha: true });
   if (t && !/^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/.test(t)) throw new Erro(400, 'E-mail: confira o endereço.');
   return t.toLowerCase();
 }
@@ -107,13 +94,6 @@ function instanteDe(v, rotulo) {
   const m = typeof v === 'string' ? /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(v.trim()) : null;
   if (!m || D.dia(m[1]) !== m[1] || m[1] < '2000-01-01' || m[1] > '2099-12-31') throw new Erro(400, `${rotulo}: data e hora inválidas.`);
   return new Date(`${m[1]}T${m[2]}:${m[3]}:00-03:00`).toISOString();
-}
-// Número único do processo: dígitos verificadores conferidos; guardado na máscara do CNJ, como o advogado e a parceira leem.
-function cnjDe(v) {
-  const d = typeof v === 'string' && v.length <= 40 ? v.replace(/[\s.-]/g, '') : '';
-  if (!d) throw new Erro(400, 'Número do processo: informe o número CNJ (20 números).');
-  if (!D.cnjValido(d)) throw new Erro(400, 'Número do processo: confira o número CNJ (20 números, com os dígitos verificadores).');
-  return `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d.slice(13, 14)}.${d.slice(14, 16)}.${d.slice(16)}`;
 }
 const br = (dia) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
 
@@ -134,14 +114,8 @@ async function parceiraDe(ctx, v, rotulo) {
 }
 
 // ---------- o cliente já existe? (pasta única) ----------
-// O CPF tem a busca pronta no cliente do Bitrix24. O CNPJ de cliente pessoa jurídica fica no mesmo campo do contato e é
-// procurado do mesmo jeito, nas duas grafias que o campo pode ter.
-async function contatoDoDoc(ctx, doc) {
-  if (doc.length === 11) return ctx.bx.contatoPorDoc(doc);
-  const l = await ctx.bx.todos('crm.contact.list', { filter: { [CPF_DO_CONTATO]: [doc, R.fmtDoc(doc)] }, select: ['ID', CPF_DO_CONTATO], order: { ID: 'ASC' } }, 50);
-  const achado = l.find((c) => R.soDigitos(c[CPF_DO_CONTATO]) === doc);
-  return achado ? (await ctx.bx.contatos([achado.ID])).get(Number(achado.ID)) || null : null;
-}
+// O contato é achado por ctx.bx.contatoPorDoc: o CPF e o CNPJ do cliente pessoa jurídica ficam no mesmo campo do contato, e a
+// busca confere as duas grafias que o campo pode ter (só os números, ou com a pontuação).
 // Os casos do contato nos funis que este perfil enxerga (o comercial não vê o funil Indicações).
 async function casosDoContato(ctx, contatoId, funis = ['Indicações', 'Trabalhista']) {
   const visiveis = funis.filter((f) => ctx.nivel(MODULO_DO_FUNIL[f]));
@@ -194,16 +168,16 @@ async function criarDoCliente(ctx, b, base, nomes) {
     teseNome = umDe(b.teseRevisional, REVISIONAIS.filter((n) => nomes('TESE').includes(n)), 'Tese revisional');
     procedimento = umDe(b.procedimento, nomes('PROCED'), 'Procedimento');
   }
-  const nome = textoDe(b.nome, 'Nome completo', { min: 3, max: 120, linha: true });
+  const nome = D.texto(b.nome, 'Nome completo', { min: 3, max: 120, linha: true });
   const doc = docDe(b.doc), telefone = telefoneDe(b.whatsapp), email = emailDe(b.email);
   const lead = trabalhista ? {
     pedidos: variosDe(b.pedidos, nomes('TIPOPED'), 'Tipos de pedido'),
-    reclamada: textoDe(b.reclamada, 'Reclamada', { max: 200, linha: true }),
-    vinculo: textoDe(b.vinculo, 'Vínculo e cargo', { max: 200, linha: true }),
-    periodo: textoDe(b.periodo, 'Período trabalhado', { max: 100, linha: true }),
-    campanha: textoDe(b.campanha, 'Campanha', { max: 120, linha: true }),
+    reclamada: D.texto(b.reclamada, 'Reclamada', { max: 200, linha: true }),
+    vinculo: D.texto(b.vinculo, 'Vínculo e cargo', { max: 200, linha: true }),
+    periodo: D.texto(b.periodo, 'Período trabalhado', { max: 100, linha: true }),
+    campanha: D.texto(b.campanha, 'Campanha', { max: 120, linha: true }),
   } : null;
-  const resumo = textoDe(b.resumo, 'Resumo do caso', { min: 10, max: 2000 });
+  const resumo = D.texto(b.resumo, 'Resumo do caso', { min: 10, max: 2000 });
   if (b.anuencia !== true) throw new Erro(400, 'Marque a anuência do cliente e o termo de consentimento (LGPD) para cadastrar.');
   const responsavel = await responsavelDe(ctx, b.responsavelId);
   const parceira = trabalhista || vazio(b.parceiraId) ? null : await parceiraDe(ctx, b.parceiraId, 'Parceira que indicou');
@@ -213,7 +187,7 @@ async function criarDoCliente(ctx, b, base, nomes) {
   const etapa = trabalhista ? 'Novo lead' : orcamento ? 'Aguardando precificação' : 'Aguardando distribuição';
 
   return umPorVez(`doc:${doc}`, async () => {
-    const contato = await contatoDoDoc(ctx, doc);
+    const contato = await ctx.bx.contatoPorDoc(doc);
     if (contato && !base.confirmado) {
       const iguais = (await casosDoContato(ctx, contato.id, [funil])).filter((c) => ativo(c) && teseDoCaso(c) === teseNome);
       if (iguais.length) {
@@ -224,18 +198,20 @@ async function criarDoCliente(ctx, b, base, nomes) {
       }
     }
     const agora = ctx.agora();
-    // Contato: o que já existe é reaproveitado (só completa o que está vazio); o consentimento (LGPD) fica nele.
+    // Contato: o que já existe é reaproveitado (só completa o que está vazio); o consentimento (LGPD) fica nele. O novo já nasce
+    // com o consentimento; no que existe, WhatsApp, e-mail e consentimento vão numa gravação só.
     let contatoId, contatoNovo = false;
-    const completou = [], novosDados = {};
+    const completou = [];
     if (contato) {
       contatoId = contato.id;
-      if (!R.soDigitos(contato.telefone)) { novosDados.PHONE = [{ VALUE: telefone, VALUE_TYPE: 'MOBILE' }]; completou.push('WhatsApp'); }
-      if (email && !String(contato.email || '').trim()) { novosDados.EMAIL = [{ VALUE: email, VALUE_TYPE: 'WORK' }]; completou.push('e-mail'); }
+      const semWhatsapp = !R.soDigitos(contato.telefone), semEmail = !!email && !String(contato.email || '').trim();
+      if (semWhatsapp) completou.push('WhatsApp');
+      if (semEmail) completou.push('e-mail');
+      await ctx.bx.mudarContato(contatoId, { ...(semWhatsapp ? { telefone } : {}), ...(semEmail ? { email } : {}), lgpdEm: agora });
     } else {
-      contatoId = await ctx.bx.criarContato({ nome, cpf: doc, telefone, email });
+      contatoId = await ctx.bx.criarContato({ nome, cpf: doc, telefone, email, lgpdEm: agora });
       contatoNovo = true;
     }
-    await ctx.bx.chamar('crm.contact.update', { id: contatoId, fields: { ...novosDados, ...(await ctx.bx.campos({ LGPDEM: agora }, 'contato')) } });
 
     const nomeDoCliente = contato ? contato.nome || nome : nome;
     const uf = { TESE: teseNome, ORIGEM: trabalhista && origem.trafego ? 'Lead de tráfego' : 'Cadastro manual', RESUMO: resumo };
@@ -278,14 +254,14 @@ async function criarDoCliente(ctx, b, base, nomes) {
 async function criarDefesa(ctx, b, base, nomes) {
   const { origem } = base;
   const contra = umDe(b.contra, nomes('CONTRA'), 'Contra quem');
-  const processo = cnjDe(b.processo);
-  const tribunal = textoDe(b.tribunal, 'Tribunal e vara', { min: 3, max: 200, linha: true });
-  const autor = textoDe(b.autor, 'Autor da ação', { min: 3, max: 200, linha: true });
-  const tipoAcao = textoDe(b.tipoAcao, 'Tipo de ação', { min: 3, max: 200, linha: true });
+  const processo = D.cnj(b.processo, 'Número do processo');     // na máscara do CNJ, como o advogado e a parceira leem
+  const tribunal = D.texto(b.tribunal, 'Tribunal e vara', { min: 3, max: 200, linha: true });
+  const autor = D.texto(b.autor, 'Autor da ação', { min: 3, max: 200, linha: true });
+  const tipoAcao = D.texto(b.tipoAcao, 'Tipo de ação', { min: 3, max: 200, linha: true });
   const arEm = dataDe(b.arEm, 'Recebimento do AR');
   if (arEm > ctx.hoje()) throw new Erro(400, 'Recebimento do AR: a data não pode ser depois de hoje.');
   const audienciaEm = vazio(b.audienciaEm) ? '' : instanteDe(b.audienciaEm, 'Audiência');
-  const resumo = textoDe(b.resumo, 'Resumo do caso', { min: 10, max: 2000 });
+  const resumo = D.texto(b.resumo, 'Resumo do caso', { min: 10, max: 2000 });
   if (b.anuencia !== true) throw new Erro(400, 'Marque que o pedido da empresa foi registrado para cadastrar a defesa.');
   const responsavel = await responsavelDe(ctx, b.responsavelId);
   const empresa = await parceiraDe(ctx, b.empresaId, 'Empresa parceira');
@@ -353,7 +329,7 @@ module.exports = (app) => {
   app.get('/api/cadastro/consulta', ACESSO, async (ctx) => {
     const doc = docDe(ctx.q.get('doc'));
     const tipo = doc.length === 11 ? 'CPF' : 'CNPJ';
-    const contato = await contatoDoDoc(ctx, doc);
+    const contato = await ctx.bx.contatoPorDoc(doc);
     if (!contato) return { doc: R.fmtDoc(doc), tipo, contato: null, casos: [] };
     const casos = await casosDoContato(ctx, contato.id);
     return {

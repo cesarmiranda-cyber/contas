@@ -117,6 +117,10 @@ async function coordenacao() {
     c.ok(!!d && d.STAGE_ID === ex.f.etapa('Trabalhista', 'Novo lead'), 'Bitrix24 de exemplo: negócio em "Novo lead"');
     c.igual([d && d.ASSIGNED_BY_ID, uf(ex.f, trab, 'COMERCIAL'), uf(ex.f, trab, 'RECLAMADA'), uf(ex.f, trab, 'NUMERO')], ['906', '906', 'Comercial Sul Ltda.', `TRB-2026-${trab}`], 'responsável, comercial, dados do lead e número');
     c.igual(ex.f.contatos.size, contatos + 1, 'cliente novo: um contato criado');
+    const novo = ex.f.contatos.get(Number(d && d.CONTACT_ID)) || {};
+    const doNovo = ex.f.chamadas.filter((x) => (x.metodo === 'crm.contact.add' && (x.params.fields || {}).UF_CRM_HUB_CPF === CPF_NOVO)
+      || (x.metodo === 'crm.contact.update' && Number(x.params.id) === Number(novo.ID))).map((x) => x.metodo);
+    c.ok(!!novo.UF_CRM_DX_LGPDEM && doNovo.join() === 'crm.contact.add', `cliente novo: o contato nasce com o consentimento (LGPD), sem atualização depois (${doNovo.join(', ')})`);
     c.igual(titulos(ex.db, trab), ['Cliente cadastrado à mão', 'Anuência e consentimento (LGPD) registrados'], 'histórico do caso');
 
     // Revisional (#cadastro?tese=…): procedimento sugerido, parceira, precificação e o cliente que o exemplo já tem.
@@ -159,6 +163,8 @@ async function coordenacao() {
     const rev = await idDaRota(n);
     c.igual([(ex.f.negocios.get(rev) || {}).CONTACT_ID, (ex.f.negocios.get(rev) || {}).STAGE_ID], [String(ana.ID), ex.f.etapa('Indicações', 'Aguardando distribuição')], 'mesma pasta da Ana, em "Aguardando distribuição"');
     c.igual(ex.f.contatos.size, contatos + 1, 'cliente que já existe: nenhum contato novo');
+    const consentimento = Date.parse((ex.f.contatos.get(Number(ana.ID)) || {}).UF_CRM_DX_LGPDEM || '');
+    c.ok(Math.abs(Date.now() - consentimento) < 10 * 60 * 1000, 'cliente que já existe: o consentimento (LGPD) de agora fica no contato');
 
     // Defesa de empresa: some o cliente, entram o processo e o prazo do AR; o erro do CNJ volta embaixo do campo.
     await n.ir('#cadastro');
@@ -185,7 +191,7 @@ async function coordenacao() {
     await p.check(F('input[name=anuencia]'));
     const antesDaDefesa = ex.f.negocios.size;
     await clicar(n, ENVIAR);
-    c.ok(await erroNoCampo(n, 'processo', 'confira o número CNJ'), 'CNJ errado: o erro do servidor aparece embaixo do campo');
+    c.ok(await erroNoCampo(n, 'processo', 'confira o número CNJ (20 dígitos, com os dígitos verificadores)'), 'CNJ errado: o erro do servidor (D.cnj) aparece embaixo do campo');
     c.igual(ex.f.negocios.size, antesDaDefesa, 'CNJ errado não grava');
     await imagem(n, 'cadastro-903-defesa.png');
     await p.fill(F('input[name=processo]'), CNJ);

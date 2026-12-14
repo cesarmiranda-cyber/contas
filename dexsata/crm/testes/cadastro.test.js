@@ -307,6 +307,98 @@ test('defesa de empresa: captada em "Captado · novo", urgente, prazo AR + 15 di
   assert.deepEqual([uf(a, semAudiencia.id, 'AUDIENCIA'), uf(a, semAudiencia.id, 'AUDEM'), uf(a, semAudiencia.id, 'CONTRA')], ['0', '', lista(a, 'CONTRA', 'Sócio')]);
 });
 
+// ---------- contato (pasta única) e textos: o que vem da base ----------
+const doContato = (a, desde) => a.f.chamadas.slice(desde).filter((c) => c.metodo.startsWith('crm.contact.'));
+
+test('contato novo: nasce com o consentimento (LGPD) num crm.contact.add só, sem atualização depois', async (t) => {
+  const a = await cena(t);
+  const antes = a.f.chamadas.length;
+  const r = await criar(a, trab());
+  const gravou = doContato(a, antes).filter((c) => c.metodo !== 'crm.contact.list');
+  assert.deepEqual(gravou.map((c) => c.metodo), ['crm.contact.add']);
+  const f = gravou[0].params.fields;
+  assert.deepEqual([f.NAME, f.LAST_NAME, f[IDS.camposReaproveitados.contatoCpf], f.PHONE, f.EMAIL], [
+    'Fábio', 'L. Correia', CPF, [{ VALUE: '5551998201144', VALUE_TYPE: 'MOBILE' }], [{ VALUE: 'fabio.correia@email.com', VALUE_TYPE: 'WORK' }],
+  ]);
+  assert.equal(instante(f.UF_CRM_DX_LGPDEM), AGORA);
+  assert.equal(instante(a.f.contatos.get(Number(negocio(a, r.id).CONTACT_ID)).UF_CRM_DX_LGPDEM), AGORA);
+});
+
+test('cliente já cadastrado: WhatsApp e e-mail que faltavam e o consentimento vão num crm.contact.update só; o que já havia fica', async (t) => {
+  const a = await cena(t);
+  const semNada = a.f.contato({ nome: 'Fábio Luiz Correia', cpf: CPF });
+  let antes = a.f.chamadas.length;
+  const r1 = await criar(a, trab());
+  assert.deepEqual([r1.contatoNovo, r1.completou], [false, ['WhatsApp', 'e-mail']]);
+  let gravou = doContato(a, antes).filter((c) => c.metodo !== 'crm.contact.list');
+  assert.deepEqual(gravou.map((c) => [c.metodo, Number(c.params.id)]), [['crm.contact.update', semNada]]);
+  const f = gravou[0].params.fields;
+  assert.deepEqual(Object.keys(f).sort(), ['EMAIL', 'PHONE', 'UF_CRM_DX_LGPDEM']);
+  assert.deepEqual([f.PHONE, f.EMAIL, instante(f.UF_CRM_DX_LGPDEM)], [[{ VALUE: '5551998201144', VALUE_TYPE: 'MOBILE' }], [{ VALUE: 'fabio.correia@email.com', VALUE_TYPE: 'WORK' }], AGORA]);
+  const c1 = a.f.contatos.get(semNada);
+  assert.deepEqual([c1.PHONE.map((p) => p.VALUE), c1.EMAIL.map((e) => e.VALUE), instante(c1.UF_CRM_DX_LGPDEM)], [['5551998201144'], ['fabio.correia@email.com'], AGORA]);
+
+  // Com WhatsApp e e-mail no cadastro, só o consentimento é gravado.
+  const completo = a.f.contato({ nome: 'Maria Souza', cpf: CPF2, telefone: '5551912345678', email: 'maria@antigo.example' });
+  antes = a.f.chamadas.length;
+  const r2 = await criar(a, indic({ email: 'maria@novo.example' }));
+  assert.deepEqual([r2.contatoNovo, r2.completou], [false, []]);
+  gravou = doContato(a, antes).filter((c) => c.metodo !== 'crm.contact.list');
+  assert.deepEqual(gravou.map((c) => [c.metodo, Number(c.params.id), Object.keys(c.params.fields)]), [['crm.contact.update', completo, ['UF_CRM_DX_LGPDEM']]]);
+  const c2 = a.f.contatos.get(completo);
+  assert.deepEqual([c2.PHONE.map((p) => p.VALUE), c2.EMAIL.map((e) => e.VALUE), instante(c2.UF_CRM_DX_LGPDEM)], [['5551912345678'], ['maria@antigo.example'], AGORA]);
+  assert.match(eventosDe(a, r2.id)[0].texto, /Cliente já cadastrado: o caso entrou na mesma pasta\./);
+});
+
+test('pasta única pelo CNPJ: uma leitura só (a do contatoPorDoc) acha o contato gravado com a pontuação, na consulta e no cadastro', async (t) => {
+  const a = await cena(t);
+  const padaria = a.f.contato({ nome: 'Padaria Boa Ltda', cpf: R.fmtDoc(CNPJ), telefone: '5551933334444' });
+  let antes = a.f.chamadas.length;
+  const r = (await a.get(`/api/cadastro/consulta?doc=${CNPJ}`, { usuario: COORD_TEC })).corpo;
+  assert.deepEqual([r.doc, r.tipo, r.contato], [R.fmtDoc(CNPJ), 'CNPJ', { id: padaria, nome: 'Padaria Boa Ltda', temWhatsapp: true, temEmail: false }]);
+  assert.deepEqual(doContato(a, antes).map((c) => c.metodo), ['crm.contact.list'], 'a busca já traz o contato inteiro');
+  const outro = '19131243000197';                                     // CNPJ válido, sem cadastro
+  assert.equal(R.docValido(outro), true);
+  assert.deepEqual((await a.get(`/api/cadastro/consulta?doc=${outro}`, { usuario: COORD_TEC })).corpo, { doc: R.fmtDoc(outro), tipo: 'CNPJ', contato: null, casos: [] });
+  antes = a.f.chamadas.length;
+  const c = await criar(a, indic({ tese: 'outra', nome: 'Padaria Boa', doc: CNPJ, whatsapp: '(51) 3333-4444', email: 'contato@padariaboa.example' }));
+  assert.deepEqual([c.contatoNovo, c.completou, Number(negocio(a, c.id).CONTACT_ID)], [false, ['e-mail'], padaria]);
+  assert.deepEqual(doContato(a, antes).map((x) => x.metodo), ['crm.contact.list', 'crm.contact.update']);
+  assert.equal(a.f.contatos.size, 1);
+});
+
+test('textos do cadastro passam por D.texto (marcas de direção saem; o que não se lê não conta) e o processo por D.cnj', async (t) => {
+  const a = await cena(t);
+  const antes = foto(a);
+  const recusas = [
+    [trab({ nome: 'ㅤㅤㅤㅤ' }), 'Nome completo: preencha.'],
+    [trab({ nome: 'F​​a' }), 'Nome completo: escreva pelo menos 3 caracteres.'],
+    [trab({ resumo: '⁦⁩ ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀' }), 'Resumo do caso: preencha.'],
+    [trab({ reclamada: 7 }), 'Reclamada: texto inválido.'],
+  ];
+  for (const [corpo, msg] of recusas) {
+    const r = await a.post('/api/cadastro/criar', corpo, { usuario: COORD_ADM });
+    assert.equal(r.status, 400, msg);
+    assert.equal(r.corpo.erro, msg);
+  }
+  for (const [processo, msg] of [
+    ['', 'Número do processo: informe o número CNJ (20 dígitos).'], [5001234, 'Número do processo: informe o número CNJ (20 dígitos).'],
+    ['5001234-58.2026.8.21.0001', 'Número do processo: confira o número CNJ (20 dígitos, com os dígitos verificadores).'],
+  ]) {
+    const r = await a.post('/api/cadastro/criar', defesa(a, { processo }), { usuario: COORD_TEC });
+    assert.equal(r.status, 400, String(processo));
+    assert.equal(r.corpo.erro, msg);
+  }
+  assert.equal(foto(a), antes, 'nada gravado nas recusas');
+
+  const r = await criar(a, trab({ nome: 'Fábio‮ L. Correia', resumo: 'Trabalhou⁦ 2 anos como vendedor⁩ sem registro em carteira.', reclamada: '​⁧ ⁩', vinculo: 'Vendedor‫, sem registro' }));
+  const d = negocio(a, r.id), contato = a.f.contatos.get(Number(d.CONTACT_ID));
+  assert.deepEqual([contato.NAME, contato.LAST_NAME, d.TITLE], ['Fábio', 'L. Correia', 'Fábio L. Correia — Reclamação trabalhista']);
+  assert.deepEqual(['RESUMO', 'RECLAMADA', 'VINCULO'].map((c) => uf(a, r.id, c)), ['Trabalhou 2 anos como vendedor sem registro em carteira.', '', 'Vendedor, sem registro']);
+  const def = await criar(a, defesa(a, { processo: ' 5001234 59 2026 8 21 0001 ', autor: 'João‮ da Silva' }), COORD_TEC);
+  assert.deepEqual([uf(a, def.id, 'PROCESSO'), uf(a, def.id, 'AUTOR'), negocio(a, def.id).TITLE], [CNJ, 'João da Silva', `Defesa · ${CNJ} — João da Silva`]);
+});
+
 // ---------- recusas ----------
 
 test('validação do cliente: cada campo errado é recusado com a mensagem do campo e nada é gravado', async (t) => {
