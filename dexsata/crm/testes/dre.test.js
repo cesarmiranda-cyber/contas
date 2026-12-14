@@ -428,6 +428,23 @@ test('lançar despesa: cria no funil Despesas com categoria, favorecido, recorr�
   assert.equal(negocio(a, r2.corpo.id)[dx('COMPET')], '2026-12');
 });
 
+test('lançar: marcas de direção (U+202A–U+202E, U+2066–U+2069) no favorecido e na origem saem e não contam no limite', async (t) => {
+  const a = await cena(t);
+  const certo = { tipo: 'despesa', titulo: 'Aluguel de dezembro', valor: '2.500,00', vence: '2026-12-20', categoria: 'Aluguel e condomínio' };
+  const favorecido = `Imobiliária ${'F'.repeat(148)}`, origem = `Contrato ${'O'.repeat(111)}`;
+  assert.deepEqual([favorecido.length, origem.length], [160, 120]);
+  const r = await a.post('/api/dre/lancar', { ...certo, favorecido: `\u2066${favorecido}\u2069`, origem: `\u202E${origem}\u202C` }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const d = negocio(a, r.corpo.id);
+  assert.deepEqual([d[dx('FAVOREC')], d[dx('DESPORIG')]], [favorecido, origem]);
+  // O limite é o mesmo: o que se lê passou de 160 (ou de 120), recusado sem gravar.
+  const antes = foto(a);
+  for (const errado of [{ favorecido: `\u2066${favorecido}x\u2069` }, { origem: `\u202E${origem}x\u202C` }]) {
+    assert.equal((await a.post('/api/dre/lancar', { ...certo, ...errado }, { usuario: FINANCEIRO })).status, 400, JSON.stringify(errado));
+  }
+  assert.equal(foto(a), antes);
+});
+
 test('lançar receita avulsa: vira fatura sem tipo ("Outras receitas"), sem parceira; recebida aqui, entra na DRE do mês', async (t) => {
   const a = await cena(t);
   const r = await a.post('/api/dre/lancar', { tipo: 'receita', titulo: 'Palestra no sindicato', valor: '1.800,00', vence: '2026-12-18', categoria: 'Aluguel e condomínio', favorecido: 'ignorado' }, { usuario: FINANCEIRO });

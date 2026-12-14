@@ -17,8 +17,8 @@ const DOCX_BYTES = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.
 const DOCX = DOCX_BYTES.toString('base64');
 const CNJ = '5001234-59.2026.8.21.0001';
 
-async function cena(t) {
-  const a = await montar({ modulos: ['prazo'], relogio: () => new Date(AGORA) });
+async function cena(t, opcoes = {}) {
+  const a = await montar({ modulos: ['prazo'], relogio: () => new Date(AGORA), ...opcoes });
   t.after(() => a.fechar());
   const f = a.f, db = a.db, RM = a.empresas['Revisa Mais Consultoria'];
   let serie = 0;
@@ -549,6 +549,28 @@ test('modelos e jurisprudências: quem abandona o prazo no meio da leitura do ac
   assert.deepEqual([v.modelos.indisponivel, v.modelos.total, v.jurisprudencias.indisponivel], [false, 3, false], 'quem abre depois lê o acervo');
 });
 
+// O prazo do GET que passa no meio da leitura do acervo é o 503 do núcleo, com a linha dele no registro (ARQUITETURA.md,
+// seção 2: uma linha só). O acervo repassa o motivo do sinal do pedido: não escreve outra linha nem guarda "não deu para ler".
+test('modelos e jurisprudências: o prazo do pedido que passa no meio da leitura do acervo deixa uma linha só no registro', async (t) => {
+  const c = await cena(t, { prazoMs: { json: 150, arquivo: 150 } });
+  acervo(c);
+  const p = c.prazo(c.caso());
+  c.f.falhar('disk.folder.getchildren', 2, 'lento');        // as duas leituras (modelos e jurisprudências) ficam no ar até o prazo passar
+  const original = console.error, linhas = [];
+  console.error = (...x) => { linhas.push(x.map(String).join(' ')); };
+  let r;
+  try {
+    r = await c.abrir(p);
+    await ate(() => c.f.chamadas.filter((x) => x.falha === 'lento').length === 2, 'as leituras do acervo');
+    await esperar(60);                                       // o que o módulo ainda fizesse depois do 503 já teria escrito
+  } finally { console.error = original; }
+  assert.deepEqual([r.status, r.corpo], [503, { erro: 'O Bitrix24 está demorando. Tente de novo em instantes.' }]);
+  assert.equal(linhas.length, 1, linhas.join('\n'));
+  assert.match(linhas[0], /GET \/api\/prazo\/abrir 503 O Bitrix24 está demorando\./);
+  const v = (await c.abrir(p)).corpo;
+  assert.deepEqual([v.modelos.indisponivel, v.modelos.total, v.jurisprudencias.indisponivel], [false, 3, false], 'quem abre depois lê o acervo');
+});
+
 test('abrir o prazo: uma leitura do caso, sem chamada por item, e o dobro de negócios não muda o número de chamadas', async (t) => {
   const c = await cena(t);
   acervo(c);
@@ -718,6 +740,41 @@ test('caso movido à mão para outro funil: vale o funil de agora do negócio, n
   }
   for (const rota of rotas) assert.equal((await c.a.get(rota, { usuario: 905 })).status, 200, `a advogada do prazo (tem os dois funis) segue em ${rota}`);
   assert.equal((await c.abrir(p, { usuario: 905 })).corpo.caso.funil, 'Indicações', 'a tela mostra o funil de agora');
+});
+
+// As rotas que só passam pelo domínio (ciência, reagendar, revisão, consultas e o arquivo da revisão) conferem o funil gravado
+// no prazo, não o de agora do negócio. Hoje isso basta: o único perfil interno que não alcança os dois funis é o comercial, que
+// só vê prazos, e todas essas rotas pedem edição (a do arquivo da revisão, no domínio): ele é recusado antes, esteja o caso
+// onde estiver. Se o mapa de permissões um dia der edição de prazos a quem tem um funil só, o teste falha: essas rotas passam a
+// precisar da regra de casoDoPrazo (o funil de agora do negócio).
+test('rotas que só passam pelo domínio: quem edita prazos alcança os dois funis, e o comercial é recusado nelas antes e depois de o caso mudar de funil', async (t) => {
+  const R = require('../../lib/regras');
+  const funis = (perfil) => ['indicacoes', 'leads'].filter((m) => R.nivel(perfil, m)).length;
+  for (const perfil of R.INTERNOS) if (R.pode(perfil, 'prazos', 'editar')) assert.notEqual(funis(perfil), 1, `${perfil} edita prazos com um funil só`);
+  const c = await cena(t);
+  const casoId = c.caso({ funil: 'Trabalhista', cliente: 'Rui T. Campos' });
+  const p = c.prazo(casoId, { funil: 'Trabalhista', cliente: 'Rui T. Campos', tese: 'Trabalhista', tipo: 'Manifestação' });
+  const enviada = await c.post('revisao-enviar', { id: p, arquivo: { nome: 'manifestacao.docx', base64: DOCX } });
+  assert.equal(enviada.status, 200, JSON.stringify(enviada.corpo));
+  const consulta = c.db.ins('consultas', { prazo_id: p, caso_id: casoId, autor_id: '905', autor_nome: 'Dra. Beatriz Lopes', assunto: 'Dúvida', status: 'aguardando', criado_em: AGORA });
+  const rotas = [
+    ['GET', `/api/prazo/revisao?id=${p}`], ['POST', 'ciencia', { id: p }], ['POST', 'reagendar', { id: p, data: '2026-12-08', motivo: 'Aguardar o documento do cliente.' }],
+    ['POST', 'revisao-enviar', { id: p, arquivo: { nome: 'outra.docx', base64: DOCX } }], ['POST', 'revisao-validar', { id: p }], ['POST', 'revisao-ajuste', { id: p, nota: 'Incluir o pedido de perícia.' }],
+    ['POST', 'consultar', { id: p, assunto: 'Dúvida do comercial', texto: 'Pergunta longa o bastante.' }], ['POST', 'consulta-responder', { id: p, consulta, texto: 'Resposta do comercial.' }],
+  ];
+  const comoComercial = async (quando) => {
+    for (const [metodo, rota, corpo] of rotas) {
+      const r = await c.recusa(() => (metodo === 'GET' ? c.a.get(rota, { usuario: 906 }) : c.post(rota, corpo, 906)), 403);
+      assert.ok(!r.bytes.includes(DOCX_BYTES), `${rota} ${quando}: a peça saiu`);
+    }
+  };
+  await comoComercial('com o caso no Trabalhista');
+  const neg = c.f.negocios.get(casoId);
+  Object.assign(neg, { CATEGORY_ID: String(IDS.funis['Indicações']), STAGE_ID: c.f.etapa('Indicações', 'Protocolada · processo ativo') });
+  await comoComercial('depois de o caso ir para Indicações');
+  // quem alcança os dois funis segue igual
+  const baixada = await c.a.get(`/api/prazo/revisao?id=${p}`, { usuario: 905 });
+  assert.deepEqual([baixada.status, baixada.bytes], [200, DOCX_BYTES]);
 });
 
 test('entrada estranha do navegador: objeto, lista, __proto__, texto gigante, data impossível, base64 inválido e arquivo grande, sem gravar', async (t) => {

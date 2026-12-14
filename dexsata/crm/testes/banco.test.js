@@ -137,6 +137,39 @@ test('esquema: índices pedidos para as listas', () => comBanco((db) => {
   for (const [nome, colunas] of Object.entries(esperados)) assert.deepEqual(indiceDe(db, nome), colunas, nome);
 }));
 
+// Os follow-ups são lidos por caso (funil, trabalhista, rotina de follow-ups: D.followups.listar com casoId): índice em caso_id.
+test('esquema: followups(caso_id) tem índice, e a leitura por caso usa ele', () => {
+  comBanco((db) => {
+    const lista = db.all("SELECT name FROM pragma_index_list('followups') ORDER BY name").map((l) => l.name);
+    assert.ok(lista.includes('followups_caso'), lista.join(', '));
+    assert.deepEqual(indiceDe(db, 'followups_caso'), ['caso_id']);
+  });
+  const arquivo = arquivoNovo();
+  Banco.abrir(arquivo).fechar();
+  const plano = cru(arquivo, (bd) => linhas(bd, 'EXPLAIN QUERY PLAN SELECT id FROM followups WHERE caso_id = 1003 ORDER BY quando, id'));
+  assert.match(plano.map((l) => l.detail).join(' | '), /USING (COVERING )?INDEX followups_caso/);
+});
+
+test('migração: banco antigo, sem o índice de followups(caso_id), abre, ganha o índice e guarda os follow-ups', () => {
+  const arquivo = arquivoNovo();
+  Banco.abrir(arquivo).fechar();
+  cru(arquivo, (bd) => {
+    bd.exec('DROP INDEX IF EXISTS followups_caso');                 // como ficou o arquivo antes deste índice existir
+    const ins = bd.prepare("INSERT INTO followups (caso_id, cliente, quando, oque, responsavel_id, status, criado_em) VALUES (?, ?, ?, 'Ligar', '906', 'aberto', ?)");
+    ins.run(1003, 'Carla M. Ribeiro', '2026-12-15', '2026-12-14T12:00:00.000Z');
+    ins.run(1004, 'Rui T. Campos', '2026-12-16', '2026-12-14T12:00:00.000Z');
+  });
+  assert.deepEqual(cru(arquivo, (bd) => linhas(bd, "SELECT name FROM pragma_index_list('followups') WHERE name = 'followups_caso'")), [], 'o arquivo antigo não tinha o índice');
+  const db = Banco.abrir(arquivo);
+  try {
+    assert.deepEqual(indiceDe(db, 'followups_caso'), ['caso_id']);
+    assert.deepEqual(db.all('SELECT caso_id, cliente FROM followups ORDER BY id'), [{ caso_id: 1003, cliente: 'Carla M. Ribeiro' }, { caso_id: 1004, cliente: 'Rui T. Campos' }]);
+  } finally {
+    db.fechar();
+  }
+  assert.deepEqual(cru(arquivo, (bd) => linhas(bd, "SELECT name FROM pragma_index_list('followups') WHERE name = 'followups_caso'")), [{ name: 'followups_caso' }], 'o índice ficou no arquivo');
+});
+
 test('esquema: a lista de "meus prazos" usa o índice, não varre a tabela', () => {
   const arquivo = arquivoNovo();
   Banco.abrir(arquivo).fechar();

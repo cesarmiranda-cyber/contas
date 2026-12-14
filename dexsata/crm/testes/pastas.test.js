@@ -589,6 +589,25 @@ test('jurisprudências: quem abandona a pasta no meio da leitura do acervo não 
   assert.equal((await aberta(a, id, DIRETOR, 'jurisprudencias', '&base=0')).jurisprudencias.total, 1, 'quem abre depois lê o acervo');
 });
 
+// O prazo do GET que passa no meio da leitura do acervo é o 503 do núcleo, com a linha dele no registro (ARQUITETURA.md,
+// seção 2: uma linha só). O acervo repassa o motivo do sinal do pedido: não escreve outra linha nem guarda "não deu para ler".
+test('jurisprudências: o prazo do pedido que passa no meio da leitura do acervo deixa uma linha só no registro', async (t) => {
+  const a = await cena(t, { prazoMs: { json: 150, arquivo: 150 } });
+  a.f.arquivo(a.f.pasta(IDS.drive['Jurisprudências'], 'Revisão de veículos'), 'STJ · capitalização mensal.pdf', PDF_BYTES, { em: ha(400) });
+  const id = pasta(a);
+  a.f.falhar('disk.folder.getchildren', 1, 'lento');          // a leitura do acervo fica no ar até o prazo do pedido passar
+  const { r, linhas } = await calado(async () => {
+    const lento = await abrir(a, id, DIRETOR, 'jurisprudencias', '&base=0');
+    await ate(() => a.f.chamadas.some((c) => c.falha === 'lento'), 'a leitura do acervo');
+    await esperar(60);                                          // o que o módulo ainda fizesse depois do 503 já teria escrito
+    return lento;
+  });
+  assert.deepEqual([r.status, r.corpo], [503, { erro: 'O Bitrix24 está demorando. Tente de novo em instantes.' }]);
+  assert.equal(linhas.length, 1, linhas.join('\n'));
+  assert.match(linhas[0], /GET \/api\/pastas\/abrir 503 O Bitrix24 está demorando\./);
+  assert.equal((await aberta(a, id, DIRETOR, 'jurisprudencias', '&base=0')).jurisprudencias.total, 1, 'quem abre depois lê o acervo');
+});
+
 test('nenhuma rota GET altera nada: abrir todas as seções, listar e baixar não gravam no Bitrix24 nem no banco', async (t) => {
   const a = await cena(t);
   const d = drive(a, { Protocolos: ['protocolo.pdf'] });

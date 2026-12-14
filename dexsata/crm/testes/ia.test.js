@@ -242,6 +242,58 @@ test('advogado só vê as conversas dos casos dele (ou as que assumiu); a de out
   assert.equal((await a.get('/api/ia/painel', { usuario: DIRETOR })).corpo.contagem.total, 3);
 });
 
+// Páginas 13, 19 e 24: a advogada conversa com o cliente da pasta dela. A pasta que acabou de chegar (Carla M. Ribeiro, cenário
+// A da página 24, distribuída hoje à Dra. Beatriz) ainda não tem prazo: a conversa entra na fila pelo dono do caso no Bitrix24.
+test('advogada: a conversa do caso em que ela é a responsável no Bitrix24 entra na fila antes do primeiro prazo; a do caso de outra advogada não', async (t) => {
+  const a = await cena(t);
+  const daBeatriz = pedido(a, { etapa: 'Com o advogado · conferência', cliente: 'Carla M. Ribeiro', numero: 'SOL-2026-0981', advogado: BEATRIZ, msg1Ha: 30, respondeuHa: 29 });
+  const daRenata = pedido(a, { etapa: 'Com o advogado · conferência', cliente: 'Lia F. Couto', numero: 'SOL-2026-0982', advogado: RENATA, msg1Ha: 30, respondeuHa: 29 });
+  const trabDaRenata = pedido(a, { funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: '', cliente: 'Marcos A. Silva', tese: 'Trabalhista', numero: 'TRB-2026-0015', advogado: RENATA });
+  const semDono = pedido(a, { etapa: 'Aguardando distribuição', cliente: 'Bruno C. Viana', numero: 'SOL-2026-0983', msg1Ha: 40, respondeuHa: 39 });
+  const carla = conversa(a, { casoId: daBeatriz, cliente: 'Carla M. Ribeiro', mexidaHa: 2 });
+  const lia = conversa(a, { casoId: daRenata, cliente: 'Lia F. Couto', estado: 'aguarda_humano', aguardaHa: 1 });
+  const marcos = conversa(a, { casoId: trabDaRenata, ia: 'fernanda', cliente: 'Marcos A. Silva', mexidaHa: 3 });
+  const bruno = conversa(a, { casoId: semDono, cliente: 'Bruno C. Viana', mexidaHa: 4 });
+
+  const pB = (await a.get('/api/ia/painel', { usuario: BEATRIZ })).corpo;
+  assert.deepEqual([pB.contagem.total, pB.conversas.map((c) => c.id)], [1, [carla]]);
+  assert.equal(pB.aberta.id, carla);
+  assert.deepEqual(pB.aberta.caso, { id: daBeatriz, numero: 'SOL-2026-0981', funil: FUNIL, etapa: 'Com o advogado · conferência', advogado: 'Dra. Beatriz Lopes' });
+  assert.doesNotMatch(JSON.stringify(pB), /Lia F\. Couto|Marcos A\. Silva|Bruno C\. Viana/);
+  const pR = (await a.get('/api/ia/painel', { usuario: RENATA })).corpo;
+  assert.deepEqual(pR.conversas.map((c) => c.id).sort((x, y) => x - y), [lia, marcos].sort((x, y) => x - y));
+  assert.doesNotMatch(JSON.stringify(pR), /Carla M\. Ribeiro|Bruno C\. Viana/);
+
+  // A da outra advogada não abre pelo endereço nem nas ações; a dela, sim.
+  for (const id of [lia, marcos, bruno]) assert.notEqual((await a.get(`/api/ia/painel?conversa=${id}`, { usuario: BEATRIZ })).corpo.aberta.id, id);
+  const antes = foto(a);
+  for (const id of [lia, marcos, bruno]) {
+    assert.equal((await a.post('/api/ia/assumir', { id }, { usuario: BEATRIZ })).status, 404, `assumir ${id}`);
+    assert.equal((await a.post('/api/ia/responder', { id, texto: 'Olá' }, { usuario: BEATRIZ })).status, 404, `responder ${id}`);
+    assert.equal((await a.post('/api/ia/devolver', { id }, { usuario: BEATRIZ })).status, 404, `devolver ${id}`);
+  }
+  assert.equal(foto(a), antes);
+  assert.equal((await a.post('/api/ia/assumir', { id: carla }, { usuario: BEATRIZ })).status, 200);
+  assert.equal((await a.post('/api/ia/responder', { id: carla, texto: 'Olá, Carla! Sou a Dra. Beatriz.' }, { usuario: BEATRIZ })).status, 200);
+  assert.equal((await a.post('/api/ia/devolver', { id: carla }, { usuario: BEATRIZ })).status, 200);
+  assert.equal((await a.post('/api/ia/assumir', { id: marcos }, { usuario: RENATA })).status, 200);
+
+  // Uma leitura por funil, só dos casos dela, e só quando há conversa que o banco não liga a ela; a coordenação não lê nada a mais.
+  const pelaDona = async (x, usuario) => {
+    const antes = x.f.chamadas.length;
+    assert.equal((await x.get('/api/ia/painel', { usuario })).status, 200);
+    return x.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.deal.list' && JSON.stringify(c.params).includes(dx('ADVOGADO'))).map((c) => c.params.filter[dx('ADVOGADO')]);
+  };
+  assert.deepEqual(await pelaDona(a, BEATRIZ), [String(BEATRIZ), String(BEATRIZ)]);
+  assert.deepEqual(await pelaDona(a, COORD_TEC), []);
+  // Quando o banco já liga a ela todas as conversas que existem (prazo dela no caso), nada é lido a mais.
+  const b = await cena(t), comPrazo = pedido(b, { etapa: 'Protocolada · processo ativo', cliente: 'Ana C. Prado', advogado: BEATRIZ });
+  prazoDe(b, comPrazo, BEATRIZ);
+  const ana = conversa(b, { casoId: comPrazo, cliente: 'Ana C. Prado' });
+  assert.deepEqual(await pelaDona(b, BEATRIZ), []);
+  assert.deepEqual((await b.get('/api/ia/painel', { usuario: BEATRIZ })).corpo.conversas.map((c) => c.id), [ana]);
+});
+
 test('a conversa aberta traz o caso (número, funil e etapa) para o atalho da pasta, também no funil Trabalhista', async (t) => {
   const a = await cena(t);
   const lead = pedido(a, { funil: 'Trabalhista', etapa: 'Em qualificação', empresa: '', cliente: 'Juliana A. Neves', tese: 'Trabalhista', numero: 'TRB-2026-0015' });
@@ -847,6 +899,22 @@ test('modo de exemplo pela API: a coordenação vê a fila com quem aguarda prim
   // No modo de exemplo a comercial também só chega à simulação.
   assert.equal((await a.get('/api/ia/painel', { usuario: DIRETOR, demo: true, persona: COMERCIAL })).status, 403);
   assert.equal((await a.get('/api/ia/simulacao', { usuario: DIRETOR, demo: true, persona: COMERCIAL })).status, 200);
+});
+
+test('modo de exemplo: a conversa da Carla M. Ribeiro (caso 1003, distribuído hoje à Dra. Beatriz, ainda sem prazo) está na fila dela e não na da Dra. Renata', async (t) => {
+  const a = await cena(t, { demo: { criar: (o) => require('../demo').criar({ ...o, extensoes: ['ia'] }) } });
+  const fila = async (persona) => {
+    const r = await a.get('/api/ia/painel', { usuario: DIRETOR, demo: true, persona });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    return r.corpo.conversas.map((c) => c.cliente);
+  };
+  const daBeatriz = await fila(BEATRIZ);
+  assert.ok(daBeatriz.includes('Carla M. Ribeiro'), daBeatriz.join(', '));
+  assert.ok(daBeatriz.includes('Ana C. Prado'), daBeatriz.join(', '));
+  assert.ok(!(await fila(RENATA)).includes('Carla M. Ribeiro'));
+  const carla = (await a.get('/api/ia/painel', { usuario: DIRETOR, demo: true, persona: COORD_ADM })).corpo.conversas.find((c) => c.cliente === 'Carla M. Ribeiro');
+  const aberta = (await a.get(`/api/ia/painel?conversa=${carla.id}`, { usuario: DIRETOR, demo: true, persona: BEATRIZ })).corpo.aberta;
+  assert.deepEqual([aberta.id, aberta.caso && aberta.caso.id, aberta.caso && aberta.caso.etapa], [carla.id, 1003, 'Com o advogado · conferência']);
 });
 
 // ====================================================================================================================

@@ -231,6 +231,24 @@ test('follow-up: lead, data, texto, canal e responsável são conferidos no serv
   for (const q of ['?periodo=mes', '?escopo=equipe', '?periodo=HOJE']) assert.equal((await a.get(`/api/funil/followups${q}`, { usuario: COMERCIAL })).status, 400, q);
 });
 
+test('follow-up: marcas de direção (U+202A–U+202E, U+2066–U+2069) saem do texto digitado e não contam no limite', async (t) => {
+  const a = await cena(t);
+  const id = lead(a, 'Documentos pendentes', { faltam: ['ctps'] });
+  const oque = `Cobrar a CTPS ${'e o extrato do FGTS '.repeat(10)}`.slice(0, 200).trim(), detalhe = 'Ela pediu para ligar depois das 18h.';
+  const r = await a.post('/api/funil/followup-novo', { casoId: id, quando: '2026-12-15T10:30', oque: `\u2066${oque}\u2069\u202E`, detalhe: `\u202E${detalhe}\u202C`, canal: 'WhatsApp' }, { usuario: COMERCIAL });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const f = a.db.get('SELECT oque, detalhe FROM followups WHERE id = ?', r.corpo.id);
+  assert.deepEqual([f.oque, f.detalhe], [oque, detalhe]);
+  // O limite é o mesmo: o que se lê passou de 200, recusado sem gravar. Só marcas não valem como motivo.
+  const antes = foto(a);
+  assert.equal((await a.post('/api/funil/followup-novo', { casoId: id, quando: '2026-12-15T10:30', oque: `\u2066${oque}x\u2069`, canal: 'WhatsApp' }, { usuario: COMERCIAL })).status, 400);
+  assert.equal((await a.post('/api/funil/followup-adiar', { id: r.corpo.id, quando: '2026-12-16', motivo: '\u202E\u2067\u2066\u2069\u202C' }, { usuario: COMERCIAL })).status, 400);
+  assert.equal(foto(a), antes);
+  const adiado = await a.post('/api/funil/followup-adiar', { id: r.corpo.id, quando: '2026-12-16', motivo: `\u202ECliente pediu\u202C` }, { usuario: COMERCIAL });
+  assert.equal(adiado.status, 200, JSON.stringify(adiado.corpo));
+  assert.equal(JSON.parse(a.db.get("SELECT detalhe FROM auditoria WHERE acao = 'followups.adiar'").detalhe).motivo, 'Cliente pediu');
+});
+
 test('entrada estranha (objeto, lista, __proto__, número no lugar de texto, data impossível, texto gigante) volta 400 e não grava', async (t) => {
   const a = await cena(t);
   const id = lead(a, 'Em qualificação'), enviado = lead(a, 'Contrato enviado', { CONTENVEM: ha(30) });

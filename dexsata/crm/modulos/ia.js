@@ -176,6 +176,36 @@ const daFila = (ctx, c) => ({
 });
 const conta = (lista, campo, valores) => Object.fromEntries(valores.map((v) => [v, lista.filter((c) => c[campo] === v).length]));
 
+// A advogada vê também as conversas dos casos em que ela é a responsável no Bitrix24 (UF_CRM_DX_ADVOGADO), mesmo antes do
+// primeiro prazo dela: a pasta que acabou de chegar (páginas 13, 19 e 24). O banco só liga a conversa a ela pela conversa
+// assumida e pelo prazo; os casos das outras conversas são lidos aqui numa chamada por funil, só os dela (o filtro do dono vai
+// no pedido), e o domínio confere cada um de novo (D.ia com { casos }: dono e funil, como em { caso: d }). A diretoria e as
+// coordenações veem todas e não leem nada a mais.
+const CASOS = ['Indicações', 'Trabalhista'];
+async function casosDela(ctx, casoIds) {
+  const ids = [...new Set(casoIds.map(Number))].filter((n) => Number.isInteger(n) && n > 0);
+  if (ctx.u.perfil !== 'advogado' || !ids.length) return undefined;
+  const dela = { [D.dx('ADVOGADO')]: String(ctx.u.id) };
+  return { casos: (await Promise.all(CASOS.map((funil) => ctx.bx.negocios(funil, { ID: ids, ...dela })))).flat() };
+}
+// Os casos das conversas que a regra do banco ainda não deu a ela.
+function casosDeFora(ctx, vistas) {
+  if (ctx.u.perfil !== 'advogado') return [];
+  const ja = new Set(vistas.map((c) => Number(c.caso_id)));
+  return ctx.db.all('SELECT DISTINCT caso_id FROM ia_conversas WHERE caso_id IS NOT NULL').map((l) => Number(l.caso_id)).filter((n) => !ja.has(n));
+}
+// Assumir, devolver e responder: primeiro pela regra do banco; a conversa que ela não alcança por ela (404) é conferida de novo
+// com o caso da conversa, se ele é dela no Bitrix24.
+async function naConversa(ctx, id, fazer) {
+  try { return fazer(undefined); } catch (e) {
+    if (!e || e.status !== 404 || ctx.u.perfil !== 'advogado') throw e;
+    const c = ctx.db.get('SELECT caso_id FROM ia_conversas WHERE id = ?', id);
+    const op = c && c.caso_id ? await casosDela(ctx, [c.caso_id]) : undefined;
+    if (!op || !op.casos.length) throw e;
+    return fazer(op);
+  }
+}
+
 async function casoDaConversa(ctx, casoId, lidos) {
   if (!casoId) return null;
   let caso = lidos && lidos.get(Number(casoId));
@@ -280,7 +310,9 @@ module.exports = (app) => {
   app.get('/api/ia/painel', { perfis: TELA }, async (ctx) => {
     const filtros = { ia: opcional(ctx.q.get('ia'), Object.keys(IAS), 'IA'), estado: opcional(ctx.q.get('estado'), ESTADOS, 'Estado') };
     const pedida = ctx.q.get('conversa') ? idDe(ctx.q.get('conversa')) : 0;
-    const todas = D.ia.listar(ctx, {});
+    let todas = D.ia.listar(ctx, {});
+    const dela = await casosDela(ctx, casosDeFora(ctx, todas));
+    if (dela && dela.casos.length) todas = D.ia.listar(ctx, {}, dela);
     const doEstado = filtros.estado ? todas.filter((c) => c.estado === filtros.estado) : todas;
     const daIa = filtros.ia ? todas.filter((c) => c.ia === filtros.ia) : todas;
     const fila = doEstado.filter((c) => !filtros.ia || c.ia === filtros.ia).sort(naOrdemDaFila);
@@ -289,8 +321,8 @@ module.exports = (app) => {
 
     // Abre a conversa pedida; sem pedido (ou se ela não é mais da pessoa), a primeira da fila.
     let aberta = null;
-    if (pedida) { try { aberta = D.ia.conversa(ctx, pedida); } catch (e) { if (!e || e.status !== 404) throw e; } }
-    if (!aberta && fila.length) aberta = D.ia.conversa(ctx, fila[0].id);
+    if (pedida) { try { aberta = D.ia.conversa(ctx, pedida, dela); } catch (e) { if (!e || e.status !== 404) throw e; } }
+    if (!aberta && fila.length) aberta = D.ia.conversa(ctx, fila[0].id, dela);
     const gestor = ANUENCIA.includes(ctx.u.perfil);
     return {
       filtros,
@@ -312,11 +344,17 @@ module.exports = (app) => {
     };
   });
 
-  app.post('/api/ia/assumir', { perfis: TELA }, async (ctx) => ({ ok: true, estado: D.ia.assumir(ctx, idDe(ctx.corpo.id)) }));
-  app.post('/api/ia/devolver', { perfis: TELA }, async (ctx) => ({ ok: true, estado: D.ia.devolver(ctx, idDe(ctx.corpo.id)) }));
+  app.post('/api/ia/assumir', { perfis: TELA }, async (ctx) => {
+    const id = idDe(ctx.corpo.id);
+    return { ok: true, estado: await naConversa(ctx, id, (op) => D.ia.assumir(ctx, id, op)) };
+  });
+  app.post('/api/ia/devolver', { perfis: TELA }, async (ctx) => {
+    const id = idDe(ctx.corpo.id);
+    return { ok: true, estado: await naConversa(ctx, id, (op) => D.ia.devolver(ctx, id, op)) };
+  });
   app.post('/api/ia/responder', { perfis: TELA }, async (ctx) => {
     const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
-    return { ok: true, mensagemId: D.ia.responder(ctx, id, texto) };
+    return { ok: true, mensagemId: await naConversa(ctx, id, (op) => D.ia.responder(ctx, id, texto, op)) };
   });
 
   // O texto da mensagem 1 com os nomes do pedido, para copiar e enviar pelo WhatsApp do escritório. Só lê.

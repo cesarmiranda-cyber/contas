@@ -22,7 +22,8 @@
 //   pede (prazo, follow-up ou conversa assumida): fora disso, 404. Sem caso, nada muda.
 // - Caso conferido pelo módulo: followups.criar(ctx, dados, { caso: d }) e as operações de D.ia (a opção vem por último) aceitam
 //   o negócio bruto que o módulo leu com await D.casoPorId. Se d é um caso e quem pede é o dono dele no Bitrix24, o caso conta
-//   como dele (sem prazo nem follow-up no banco). Caso de outro dono ou outro caso: vale a regra de sempre.
+//   como dele (sem prazo nem follow-up no banco). Caso de outro dono ou outro caso: vale a regra de sempre. As de D.ia aceitam
+//   também { casos: [d, …] } (os negócios que o módulo leu do Bitrix24), cada um conferido do mesmo jeito.
 // - consultas.listar filtra também por prazoId, casoId e autorId (com `proprios`, o autor é sempre quem pede).
 // - anexos.baixar(ctx, tipo, negocioId, { modulo: 'acordos' }): o comprovante de repasse pela conferência dos acordos.
 // - D.avisos: criar, listar e encerrar os avisos de prioridade (tabela avisos), com a auditoria avisos.criar/avisos.encerrar.
@@ -186,6 +187,14 @@ function casoConferido(ctx, op, quem) {
   const d = op.caso, funil = objeto(d) ? FUNIL_DA_CATEGORIA.get(Number(d.CATEGORY_ID)) : undefined;
   if (!funil || !alcancaFunil(ctx, funil) || !ehDono(ctx, d)) return 0;
   return inteiro(d.ID);
+}
+// Nas operações de D.ia, também { casos: [d, …] }: os negócios brutos que o módulo leu do Bitrix24 (a fila de #ia lê os casos
+// da advogada numa chamada por funil, com o filtro do dono). Cada um passa pela mesma conferência de { caso: d }; o que não
+// passa fica de fora. Devolve os ids dos que passaram (nenhum: vale a regra de sempre).
+function casosConferidos(ctx, op, quem) {
+  if (!objeto(op) || !Object.hasOwn(op, 'casos')) { const um = casoConferido(ctx, op, quem); return um ? [um] : []; }
+  if (Object.keys(op).length !== 1 || !Array.isArray(op.casos)) throw new Error(`${quem}: a opção é { caso: d } ou { casos: [d, …] }, com os negócios lidos do Bitrix24.`);
+  return [...new Set(op.casos.map((d) => casoConferido(ctx, { caso: d }, quem)).filter(Boolean))];
 }
 
 // ---------- conversa com a parceira (as marcas são as do Portal) ----------
@@ -450,8 +459,9 @@ async function encerrarChamado(ctx, id, etapa, motivo) {
 }
 
 const chamados = {
-  // Uma chamada para os chamados e uma para os casos deles, em lote: nunca uma por item. Os casos vão juntos para o contexto,
-  // que é de onde saem o número do caso, o cliente e o advogado de cada chamado.
+  // Uma chamada para os chamados e uma por funil de caso, em lote: nunca uma por item. O caso pode estar nos dois funis (como em
+  // chamadoDe): primeiro Indicações, onde está a maioria, e no Trabalhista só os que faltaram (sem nenhum, a leitura nem sai).
+  // Os casos vão juntos para o contexto, que é de onde saem o número do caso, o cliente e o advogado de cada chamado.
   async listar(ctx, f) {
     const alcance = alcanceChamados(ctx), bx = ctx.bx, filtro = {}, proprios = alcance === 'casos';
     f = corpo(f);
@@ -462,8 +472,10 @@ const chamados = {
     if (empresaId) filtro.COMPANY_ID = empresaId;
     if (alcance === 'financeiro') filtro[dx('DESTINO')] = await bx.lista('DESTINO', 'Financeiro');
     const brutos = await bx.negocios(F.chamados, filtro);
-    const ids = [...new Set(brutos.map(casoDe).filter(Boolean))];
-    const casos = await bx.negocios('Indicações', { ID: ids, ...(proprios ? { [dx('ADVOGADO')]: String(ctx.u.id) } : {}) });
+    const ids = [...new Set(brutos.map(casoDe).filter(Boolean))], dono = proprios ? { [dx('ADVOGADO')]: String(ctx.u.id) } : {};
+    const indicacoes = await bx.negocios('Indicações', { ID: ids, ...dono }), achados = new Set(indicacoes.map((c) => Number(c.ID)));
+    const faltam = ids.filter((n) => !achados.has(n));
+    const casos = faltam.length ? indicacoes.concat(await bx.negocios('Trabalhista', { ID: faltam, ...dono })) : indicacoes;
     const porId = new Map(casos.map((c) => [Number(c.ID), c]));
     const visiveis = proprios ? brutos.filter((d) => ehDono(ctx, porId.get(casoDe(d)))) : brutos;
     const c = await D().contexto(ctx, [...visiveis, ...casos]);
@@ -1155,7 +1167,8 @@ const IAS = ['caroline', 'fernanda'], ESTADOS_IA = ['ativa', 'aguarda_humano', '
 // Fernanda (a dos leads trabalhistas), quando o caso tem follow-up dele. O follow-up é a agenda do comercial e se liga a
 // qualquer caso sem passar pelo dono do negócio no Bitrix24: não abre a conversa da IA Caroline com o cliente da parceira.
 // Com a opção { caso: d } (casoConferido), as conversas do caso que o módulo conferiu no Bitrix24 também são dele: é o caso
-// em que ele é o dono, ainda sem prazo nem follow-up (a advogada que acabou de receber a pasta).
+// em que ele é o dono, ainda sem prazo nem follow-up (a advogada que acabou de receber a pasta). Com { casos: [d, …] }
+// (casosConferidos), as de cada um desses casos.
 const IA_DELE = "(c.assumida_por_id = ? OR c.caso_id IN (SELECT caso_id FROM prazos WHERE advogado_id = ? AND caso_id IS NOT NULL) OR (c.ia = 'fernanda' AND c.caso_id IN (SELECT caso_id FROM followups WHERE responsavel_id = ? AND caso_id IS NOT NULL)))";
 function alcanceDaIa(ctx) {
   const p = ctx.u.perfil;
@@ -1165,9 +1178,10 @@ function alcanceDaIa(ctx) {
 }
 // A condição "é dele" (null para quem vê todas) e os valores dela.
 function soAsDele(ctx, op, quem) {
-  const dele = alcanceDaIa(ctx) === 'dele', conferido = casoConferido(ctx, op, quem), eu = String(ctx.u.id);
+  const dele = alcanceDaIa(ctx) === 'dele', conferidos = casosConferidos(ctx, op, quem), eu = String(ctx.u.id);
   if (!dele) return null;
-  return conferido ? { sql: `(${IA_DELE} OR c.caso_id = ?)`, args: [eu, eu, eu, conferido] } : { sql: IA_DELE, args: [eu, eu, eu] };
+  if (!conferidos.length) return { sql: IA_DELE, args: [eu, eu, eu] };
+  return { sql: `(${IA_DELE} OR c.caso_id IN (${conferidos.map(() => '?').join(', ')}))`, args: [eu, eu, eu, ...conferidos] };
 }
 function conversaDaIa(ctx, id, op, quem) {
   const dele = soAsDele(ctx, op, quem);
@@ -1178,7 +1192,7 @@ function conversaDaIa(ctx, id, op, quem) {
 const alvoIa = (id) => `ia:${id}`;
 const nomeDaIa = (c) => (c.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline');
 
-// Todas aceitam, por último, a opção { caso: d } (casoConferido). Sem ela, nada muda.
+// Todas aceitam, por último, a opção { caso: d } (casoConferido) ou { casos: [d, …] } (casosConferidos). Sem ela, nada muda.
 const ia = {
   listar(ctx, f, op) {
     const dele = soAsDele(ctx, op, 'ia.listar'), onde = [], args = [];

@@ -182,8 +182,10 @@ function moduloCtx() {
       u: ctx.u, q: [...ctx.q.entries()], corpo: ctx.corpo, ip: ctx.ip, agora: ctx.agora(), hoje: ctx.hoje(), bx: ctx.bx.nome,
       congelado: Object.isFrozen(ctx.u), consulta: ctx.q instanceof URLSearchParams,
       prazos: [ctx.nivel('prazos'), ctx.proprios('prazos')], faturas: [ctx.nivel('faturas'), ctx.proprios('faturas')],
+      sinal: ctx.sinal === null ? null : [ctx.sinal instanceof AbortSignal, ctx.sinal.aborted],
     }));
     app.post('/api/ctx/eco', { livre: true }, (ctx) => ({ corpo: ctx.corpo, chaves: Object.keys(ctx.corpo), q: [...ctx.q.entries()] }));
+    app.post('/api/ctx/sinal', { livre: true }, (ctx) => ({ sinal: ctx.sinal }));
     app.post('/api/ctx/gravar', { livre: true }, async (ctx) => {
       const id = ctx.db.ins('config', { k: String(ctx.corpo.k), v: String(ctx.corpo.v) });
       await ctx.bx.gravar(ctx.corpo.k);
@@ -897,6 +899,9 @@ test('ctx: o que o manipulador recebe', async (t) => {
   assert.equal(r.corpo.bx, 'real');
   assert.deepEqual(r.corpo.prazos, ['proprios', true]);
   assert.deepEqual(r.corpo.faturas, ['', false]);
+  // ctx.sinal: o do GET (dispara quando quem pediu vai embora ou o prazo passa; seção 2); POST não desiste: null.
+  assert.deepEqual(r.corpo.sinal, [true, false]);
+  assert.deepEqual((await a.post('/api/ctx/sinal', {}, { usuario: 905 })).corpo, { sinal: null });
   const dir = (await a.get('/api/ctx/ver')).corpo;
   assert.deepEqual([dir.prazos, dir.faturas, dir.q, dir.ip], [['total', false], ['total', false], [], '127.0.0.1']);
 
@@ -2184,6 +2189,7 @@ test('rotinas: armadas com setInterval sem prender o processo; primeira rodada l
   assert.deepEqual({ ...ctxDaRotina.u }, { id: '0', nome: 'Automação', admin: false, perfil: 'diretor', perfilReal: 'diretor', demo: false, como: false, persona: '', sistema: true });
   assert.equal(ctxDaRotina.bx, bx);
   assert.equal(ctxDaRotina.db, a.db);
+  assert.equal(ctxDaRotina.sinal, null, 'a rotina não desiste: sem sinal');
   assert.deepEqual([ctxDaRotina.agora(), ctxDaRotina.hoje(), ctxDaRotina.nivel('prazos'), ctxDaRotina.proprios('prazos')], ['2026-12-12T02:30:00.000Z', '2026-12-11', 'total', false]);
   assert.deepEqual(a.db.all('SELECT k, v FROM config'), [{ k: 'rotina.b', v: '2026-12-11' }]);
   assert.deepEqual(a.db.get('SELECT quem_id, quem_nome, acao, alvo FROM auditoria'), { quem_id: '0', quem_nome: 'Automação', acao: 'rotina.rodou', alvo: 'prazos.avisos' });

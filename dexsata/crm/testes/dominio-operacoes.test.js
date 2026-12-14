@@ -62,8 +62,10 @@ async function cena(t) {
           // A opção { caso: d } de followups.criar e de D.ia, como o módulo a monta: { $conferido: { id, modulo } } vira o negócio
           // lido aqui com D.casoPorId; { $negocio: id, funil } vira o negócio lido direto, sem conferir nada — é como o teste prova que
           // a operação confere o dono ela mesma.
+          // { $negocios: [id, …] } vira { casos: [d, …] } (a opção de D.ia com os negócios lidos pelo módulo), também sem conferir nada.
           const lidos = await Promise.all(args.map(async (x) => (x && x.$conferido ? { caso: (await Casos.casoPorId(ctx, x.$conferido.id, { modulo: x.$conferido.modulo })).d }
-            : x && x.$negocio ? { caso: await ctx.bx.negocio(x.$negocio, x.funil || ['Indicações', 'Trabalhista']) } : x)));
+            : x && x.$negocio ? { caso: await ctx.bx.negocio(x.$negocio, x.funil || ['Indicações', 'Trabalhista']) }
+            : x && x.$negocios ? { casos: await Promise.all(x.$negocios.map((id) => ctx.bx.negocio(id, x.funil || ['Indicações', 'Trabalhista']))) } : x)));
           const r = await O[grupo][operacao](ganchos.length ? comGanchos(ctx) : ctx, ...lidos);
           if (r && Buffer.isBuffer(r.bytes)) return { r: { nome: r.nome, base64: r.bytes.toString('base64') } };
           return { r: r === undefined ? null : r };
@@ -731,6 +733,43 @@ test('chamado: a lista e a ficha trazem o caso — número, cliente e advogado �
   await c.recusa(404, RENATA, 'chamados.obter', comCaso);
   assert.equal(await c.ok(COORD_ADM, 'chamados.responder', comCaso, 'O processo foi arquivado; seguimos por e-mail.'), 'Respondido');
   assert.deepEqual([c.linhas('eventos').length, c.auditoria('chamados.responder')[0].detalhe.semHistorico], [0, undefined]);
+});
+
+// O caso do chamado pode estar no funil Trabalhista (o negócio mudou de funil no Bitrix24, ou o chamado foi ligado a ele lá): a
+// lista traz o número, o cliente e o advogado dele, como a ficha já trazia — no máximo uma listagem por funil de caso (o
+// Trabalhista só para os casos que não estavam em Indicações), nunca uma leitura por item.
+test('chamado: caso do funil Trabalhista também vem na lista — número, cliente e advogado —, sem leitura por item', async (t) => {
+  const c = await cena(t);
+  const indic = c.novoCaso({ cliente: 'Paula Ramos Dias' });
+  const trab = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, cliente: 'Rui T. Campos' });
+  const chamadoDe = (caso, assunto) => c.f.novo(F.chamados, 'Aberto', { TITLE: assunto, COMPANY_ID: c.RM, CASO: caso.id, DESTINO: 'Dúvida técnica', ABERTOPOR: 'Ana da Revisa' });
+  const doIndic = chamadoDe(indic, 'Andamento da revisional'), doTrab = chamadoDe(trab, 'Andamento da reclamação');
+  const doCaso = (x) => [x.casoId, x.numeroCaso, x.cliente, x.advogadoId, x.advogado];
+  const daPaula = [indic.id, indic.numero, 'Paula Ramos Dias', String(BEATRIZ), 'Dra. Beatriz Lopes'];
+  const doRui = [trab.id, trab.numero, 'Rui T. Campos', String(BEATRIZ), 'Dra. Beatriz Lopes'];
+
+  c.f.chamadas.length = 0;
+  const porId = new Map((await c.ok(COORD_ADM, 'chamados.listar')).map((x) => [x.id, x]));
+  assert.deepEqual(doCaso(porId.get(doTrab)), doRui);
+  assert.deepEqual(doCaso(porId.get(doIndic)), daPaula);
+  assert.equal(c.chamadas('crm.deal.list').length, 3, 'os chamados, os casos em Indicações e, no Trabalhista, só os que faltaram');
+  assert.equal(c.chamadas('crm.deal.get').length, 0, 'nunca uma leitura por item');
+  assert.deepEqual(doCaso((await c.ok(COORD_ADM, 'chamados.obter', doTrab)).chamado), doRui, 'a ficha e a lista dizem o mesmo');
+  // A advogada do caso trabalhista vê o chamado dele na lista, como já via na ficha; a colega, não.
+  const porNumero = (a, b) => a[0] - b[0];
+  assert.deepEqual((await c.ok(BEATRIZ, 'chamados.listar')).map(doCaso).sort(porNumero), [daPaula, doRui].sort(porNumero));
+  assert.deepEqual(await c.ok(RENATA, 'chamados.listar'), []);
+  // O dobro de chamados de casos trabalhistas não muda o número de chamadas ao Bitrix24.
+  for (let i = 0; i < 6; i++) chamadoDe(c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, cliente: `Cliente ${i} Souza` }), `Chamado ${i}`);
+  c.f.chamadas.length = 0;
+  const todos = await c.ok(COORD_ADM, 'chamados.listar');
+  assert.equal(todos.length, 8);
+  assert.ok(todos.every((x) => x.cliente), 'todo chamado com caso traz o cliente');
+  assert.deepEqual([c.chamadas('crm.deal.list').length, c.chamadas('crm.deal.get').length], [3, 0]);
+  // Só casos de Indicações: a listagem do Trabalhista nem sai.
+  c.f.chamadas.length = 0;
+  await c.ok(DIRETOR, 'chamados.listar', { casoId: indic.id });
+  assert.equal(c.chamadas('crm.deal.list').length, 2);
 });
 
 test('histórico do caso: texto que passa do limite entra cortado, em vez de o fato ficar sem registro', async (t) => {
@@ -1711,6 +1750,53 @@ test('IA e follow-up com o caso conferido pelo módulo ({ caso: d }): a dona do 
   c.db.upd('ia_conversas', outra, { caso_id: chamado });
   await c.recusa(404, BEATRIZ, 'ia.conversa', outra, { $negocio: chamado, funil: 'Chamados' });
   assert.deepEqual(await ids(BEATRIZ, { casoId: chamado }, { $negocio: chamado, funil: 'Chamados' }), []);
+});
+
+// A fila de #ia lê os casos da advogada numa chamada por funil e passa a lista: { casos: [d, …] }. Cada negócio é conferido como
+// em { caso: d } (é caso, o funil é alcançado e quem pede é o dono); o que não passa fica de fora, sem derrubar os outros.
+test('IA com a lista de casos lidos pelo módulo ({ casos: [d, …] }): entram as conversas dos casos da dona; as de outro dono, de outro funil ou de negócio que não é caso, não', async (t) => {
+  const c = await cena(t);
+  const trab = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, comercial: COMERCIAL, cliente: 'Tatiane Rocha' });
+  const ind = c.novoCaso({ etapa: 'Com o advogado · conferência', comercial: COMERCIAL, cliente: 'Carla M. Ribeiro' });
+  const daRenata = c.novoCaso({ etapa: 'Com o advogado · conferência', advogado: RENATA, cliente: 'Paula Dias' });
+  const chamado = c.f.novo('Chamados', 'Aberto', { TITLE: 'Chamado', ADVOGADO: String(BEATRIZ) });
+  const conversaTrab = conversaDeIa(c, { caso_id: trab.id, ia: 'fernanda', cliente: 'Tatiane Rocha', atualizado_em: '2026-12-10T10:00:00.000Z' });
+  const conversaInd = conversaDeIa(c, { caso_id: ind.id, cliente: 'Carla M. Ribeiro', atualizado_em: '2026-12-10T11:00:00.000Z' });
+  const daOutra = conversaDeIa(c, { caso_id: daRenata.id, cliente: 'Paula Dias' });
+  const doChamado = conversaDeIa(c, { caso_id: chamado, cliente: 'Chamado' });
+  const lidos = (...ids) => ({ $negocios: ids });
+  const ids = async (usuario, f, op) => (await c.ok(usuario, 'ia.listar', f, op)).map((x) => x.id);
+  const todos = lidos(trab.id, ind.id, daRenata.id), comChamado = { $negocios: [ind.id, chamado], funil: ['Indicações', 'Chamados'] };
+
+  // sem a opção, nada no banco liga os casos a ela; com a lista, as dos casos dela (dos dois funis), e só essas
+  assert.deepEqual(await ids(BEATRIZ, {}), []);
+  assert.deepEqual(await ids(BEATRIZ, {}, todos), [conversaInd, conversaTrab]);
+  assert.deepEqual(await ids(BEATRIZ, {}, comChamado), [conversaInd], 'o negócio que não é caso fica de fora, sem derrubar o outro');
+  assert.deepEqual(await ids(BEATRIZ, {}, lidos()), [], 'lista vazia: a regra de sempre');
+  assert.deepEqual(await ids(RENATA, {}, todos), [daOutra]);
+  // o comercial dono dos dois: só o do funil que ele alcança (leads), mesmo com o de Indicações na lista
+  assert.deepEqual(await ids(COMERCIAL, {}, todos), [conversaTrab]);
+  await c.recusa(404, COMERCIAL, 'ia.conversa', conversaInd, todos);
+  // as outras operações com a mesma lista: a dela abre, assume, responde e devolve; a de outra advogada continua 404
+  assert.equal((await c.ok(BEATRIZ, 'ia.conversa', conversaInd, todos)).id, conversaInd);
+  assert.equal(await c.ok(BEATRIZ, 'ia.assumir', conversaInd, todos), 'humano');
+  await c.ok(BEATRIZ, 'ia.responder', conversaInd, 'Carla, aqui é a Dra. Beatriz.', todos);
+  assert.equal(await c.ok(BEATRIZ, 'ia.devolver', conversaInd, todos), 'ativa');
+  for (const op of ['conversa', 'assumir', 'devolver']) {
+    await c.recusa(404, BEATRIZ, `ia.${op}`, daOutra, todos);
+    await c.recusa(404, BEATRIZ, `ia.${op}`, doChamado, comChamado);
+  }
+  await c.recusa(404, BEATRIZ, 'ia.responder', daOutra, 'Resposta na conversa de outra advogada.', todos);
+  // quem vê todas continua vendo todas
+  assert.deepEqual((await ids(COORD_ADM, {}, todos)).sort((a, b) => a - b), [conversaTrab, conversaInd, daOutra, doChamado].sort((a, b) => a - b));
+  // opção com outra forma é engano de quem programa
+  t.mock.method(console, 'error', () => {});
+  for (const ruim of [{ casos: 'x' }, { casos: { 0: trab.id } }, { casos: [], caso: {} }, { casos: [], outra: 1 }]) {
+    await c.recusa(500, BEATRIZ, 'ia.listar', {}, ruim);
+    await c.recusa(500, BEATRIZ, 'ia.conversa', conversaInd, ruim);
+  }
+  // followups.criar continua só com { caso: d }
+  await c.recusa(500, BEATRIZ, 'followups.criar', { casoId: ind.id, quando: HOJE, oque: 'Ligar para a cliente' }, { casos: [] });
 });
 
 // O comercial tem o módulo de leads e não o de Indicações. Mesmo dono de um caso de Indicações no Bitrix24 (UF_CRM_DX_COMERCIAL),

@@ -52,16 +52,6 @@ function umDe(v, lista, rotulo) {
   return v;
 }
 const opcional = (v) => v === undefined || v === null || v === '';
-// Sem caracteres de controle; o mínimo conta o que se lê (caractere invisível não vale como texto).
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}\p{Z}]/gu;
-function textoDe(v, rotulo, { min = 0, max }) {
-  if (opcional(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  const t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '').trim();
-  if (t.replace(INVISIVEL, '').length < min) throw new Erro(400, min > 1 ? `${rotulo}: escreva pelo menos ${min} caracteres.` : `${rotulo}: preencha.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
 // Dia ('AAAA-MM-DD') ou dia e hora do campo do navegador ('AAAA-MM-DDTHH:MM', hora de Brasília).
 function quandoDe(v, rotulo) {
   const m = typeof v === 'string' ? /^(\d{4}-\d{2}-\d{2})(T([01]\d|2[0-3]):[0-5]\d)?$/.exec(v.trim()) : null;
@@ -417,9 +407,9 @@ module.exports = (app) => {
     }
     if (acao === 'enviar-pasta') dados.advogadoId = String(idDe(d.advogadoId, 'Advogada'));
     if (acao === 'desqualificar') {
-      Object.assign(dados, { motivo: umDe(d.motivo, MOTIVOS, 'Motivo'), detalhe: textoDe(d.detalhe, 'Detalhe', { max: 500 }) });
+      Object.assign(dados, { motivo: umDe(d.motivo, MOTIVOS, 'Motivo'), detalhe: D.texto(d.detalhe, 'Detalhe', { max: 500 }) });
       // "Outro" sem explicação não serve a quem revisa a desqualificação
-      if (dados.motivo === 'Outro' && dados.detalhe.replace(INVISIVEL, '').length < 5) throw new Erro(400, 'Detalhe: com o motivo "Outro", conte o motivo em poucas palavras.');
+      if (dados.motivo === 'Outro' && D.oQueSeLe(dados.detalhe).replace(/\s/g, '').length < 5) throw new Erro(400, 'Detalhe: com o motivo "Outro", conte o motivo em poucas palavras.');
     }
     const followupId = opcional(b.followupId) ? 0 : idDe(b.followupId, 'Follow-up');
     await D.casoPorId(ctx, id, { modulo: MODULO, funil: FUNIL });
@@ -442,8 +432,8 @@ module.exports = (app) => {
 
   app.post('/api/funil/followup-novo', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const b = ctx.corpo, casoId = idDe(b.casoId, 'Lead');
-    const quando = quandoDe(b.quando, 'Quando'), oque = textoDe(b.oque, 'O quê', { min: 3, max: 200 });
-    const detalhe = textoDe(b.detalhe, 'Detalhe', { max: 2000 }), canal = umDe(b.canal, CANAIS, 'Canal');
+    const quando = quandoDe(b.quando, 'Quando'), oque = D.texto(b.oque, 'O quê', { min: 3, max: 200 });
+    const detalhe = D.texto(b.detalhe, 'Detalhe', { max: 2000 }), canal = umDe(b.canal, CANAIS, 'Canal');
     const responsavelId = opcional(b.responsavelId) ? String(ctx.u.id) : String(idDe(b.responsavelId, 'Responsável'));
     if (!colaboradores(ctx, QUEM_AGENDA).some((c) => c.id === responsavelId)) throw new Erro(400, 'Responsável: escolha um colaborador do comercial, da advocacia ou da coordenação.');
     // O lead é conferido para quem pede (404 para o que não é dele). O negócio conferido vai junto: com `proprios`, a advogada
@@ -452,15 +442,15 @@ module.exports = (app) => {
     return { ok: true, id: D.followups.criar(ctx, { casoId, cliente: nomeNoFollowup(caso), quando, oque, detalhe, canal, responsavelId }, { caso: d }) };
   });
   app.post('/api/funil/followup-concluir', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
-    const id = idDe(ctx.corpo.id, 'Follow-up'), nota = textoDe(ctx.corpo.nota, 'Nota', { max: 1000 });
+    const id = idDe(ctx.corpo.id, 'Follow-up'), nota = D.texto(ctx.corpo.nota, 'Nota', { max: 1000 });
     return { ok: true, status: D.followups.concluir(ctx, id, { nota }) };
   });
   app.post('/api/funil/followup-adiar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
-    const id = idDe(ctx.corpo.id, 'Follow-up'), quando = quandoDe(ctx.corpo.quando, 'Nova data'), motivo = textoDe(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
+    const id = idDe(ctx.corpo.id, 'Follow-up'), quando = quandoDe(ctx.corpo.quando, 'Nova data'), motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
     return { ok: true, quando: D.followups.adiar(ctx, id, { quando, motivo }) };
   });
   app.post('/api/funil/followup-cancelar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
-    const id = idDe(ctx.corpo.id, 'Follow-up'), motivo = textoDe(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
+    const id = idDe(ctx.corpo.id, 'Follow-up'), motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
     return { ok: true, status: D.followups.cancelar(ctx, id, { motivo }) };
   });
 

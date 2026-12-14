@@ -593,6 +593,23 @@ test('marcar e desmarcar uma providência: grava quem e quando, registra no hist
   assert.equal((await a.post('/api/anuencias/providencia', { chave, feito: false }, { usuario: DIRETOR })).status, 409);
 });
 
+test('marcas de direção (U+202A–U+202E, U+2066–U+2069) saem do texto digitado: a nota grava limpa e as marcas não contam no tamanho', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 75 });
+  const chave = `anuencia:${id}:${HOJE}`, limpa = 'Liguei para a parceira às 10h.';
+  const r = await a.post('/api/anuencias/providencia', { chave, feito: true, nota: '\u202ELiguei para a parceira\u202C às \u206610h\u2069.\u2067' }, { usuario: COORD_ADM });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(a.db.get('SELECT nota FROM providencias WHERE chave = ?', chave).nota, limpa);
+  assert.equal(JSON.parse(auditoriaDe(a, 'anuencias.providencia')[0].detalhe).nota, limpa);
+  assert.deepEqual(item(await painel(a), chave).feito, { em: AGORA, por: 'Patrícia Rocha', nota: limpa });
+  // O limite é o mesmo (1000 caracteres para a parceira): as marcas em volta de uma mensagem de 1000 não fazem passar dele.
+  const longa = `Olá! ${'O cliente ainda não respondeu. '.repeat(40)}`.slice(0, 1000);
+  const m = await a.post('/api/anuencias/avisar-parceira', { id, assunto: 'anuencia', texto: `\u202B${longa}\u202C\u2068` }, { usuario: COORD_ADM });
+  assert.equal(m.status, 200, JSON.stringify(m.corpo));
+  assert.deepEqual(comentariosDe(a, id).filter((c) => c.startsWith(B.MARCA_DEXSATA)), [`${B.MARCA_DEXSATA} ${longa.trim()}`]);
+  assert.equal((await a.post('/api/anuencias/avisar-parceira', { id, assunto: 'anuencia', texto: `\u202B${longa}x` }, { usuario: COORD_ADM })).status, 400);
+});
+
 test('providência que não está na agenda de agora (outro dia, outro tipo, caso que saiu da etapa) é recusada sem gravar', async (t) => {
   const a = await cena(t);
   const id = pedido(a, { msg1Ha: 75 }), outro = pedido(a, { msg1Ha: 10, cliente: 'Bruno C. Viana' });
@@ -717,6 +734,65 @@ test('clique duplo (dois pedidos ao mesmo tempo): "Marquei como enviada", marcar
   assert.equal(bruto(a, outro).STAGE_ID, a.f.etapa('Indicações', 'Cliente respondeu NÃO'));
   assert.equal(eventosDe(a, outro).filter((e) => e.titulo.startsWith('Anuência do cliente')).length, 1, JSON.stringify(eventosDe(a, outro)));
   assert.equal(comentariosDe(a, outro).filter((c) => c.startsWith(B.MARCA_DEXSATA)).length, 1, 'a parceira recebe um aviso só');
+});
+
+// As mensagens: o mesmo pedido duas vezes (clique dobrado, duas abas) manda a mensagem uma vez só — à parceira pelo Portal, ao
+// comercial e ao advogado pelos avisos, a resposta do chamado. O segundo é recusado (409) e não grava nada; logo depois, o mesmo
+// pedido continua recusado, um texto diferente sai, e passados os minutos da sequência curta o mesmo texto sai de novo.
+test('clique duplo nas mensagens: avisar a parceira, cobrar o comercial, avisar o advogado e responder o chamado saem uma vez só', async (t) => {
+  const relogio = { agora: Date.parse(AGORA) };
+  const a = await cena(t, { relogio: () => new Date(relogio.agora) });
+  const id = pedido(a, { msg1Ha: 75 });
+  const trab = trabalhista(a, { cliente: 'Flávia L. Azevedo' }), fup = followup(a, { casoId: trab });
+  const caso = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: 'Marcos A. Silva', advogado: RENATA });
+  const parcela = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso, parcela: '3/10', vence: dia(-2) });
+  const ch = chamado(a, { horas: 3 });
+  const status = (rs) => rs.map((r) => r.status).sort().join(',');
+  const doPortal = (negocio) => comentariosDe(a, negocio).filter((c) => c.startsWith(B.MARCA_DEXSATA));
+  const dobrado = (caminho, corpo) => Promise.all([0, 1].map(() => a.post(caminho, corpo, { usuario: COORD_ADM })));
+
+  const aviso = { id, assunto: 'anuencia', texto: 'Olá! O cliente ainda não respondeu à mensagem do escritório. Por favor, falem com ele.' };
+  let rs = await dobrado('/api/anuencias/avisar-parceira', aviso);
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.match(rs.find((r) => r.status === 409).corpo.erro, /já foi enviada à parceira/);
+  assert.equal(doPortal(id).length, 1, 'a parceira recebe a mensagem uma vez só');
+  assert.equal(eventosDe(a, id).filter((e) => e.titulo === TITULO_AVISO).length, 1);
+
+  const cobranca = { id: fup, texto: 'Por favor, retome o contato hoje.' };
+  rs = await dobrado('/api/anuencias/cobrar-comercial', cobranca);
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM avisos WHERE alvo = ?', String(COMERCIAL)).n, 1, 'o comercial recebe um aviso só');
+  assert.equal(auditoriaDe(a, 'anuencias.cobrarComercial').length, 1);
+  assert.equal(eventosDe(a, trab).length, 1);
+
+  const doAdvogado = { id: parcela, texto: 'A reclamada não pagou a parcela 3/10.' };
+  rs = await dobrado('/api/anuencias/avisar-advogado', doAdvogado);
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM avisos WHERE alvo = ?', String(RENATA)).n, 1, 'o advogado recebe um aviso só');
+  assert.equal(auditoriaDe(a, 'anuencias.avisarAdvogado').length, 1);
+  assert.equal(eventosDe(a, caso).length, 1);
+
+  rs = await dobrado('/api/anuencias/responder-chamado', { id: ch, texto: 'Conferimos: o excedente é de 3 indicações de novembro.' });
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.equal(doPortal(ch).length, 1, 'a resposta do chamado sai uma vez só');
+
+  // Logo depois, o mesmo pedido continua sendo o mesmo: recusado, sem gravar nada. Texto diferente é outra mensagem.
+  const antes = foto(a);
+  for (const [caminho, corpo] of [['/api/anuencias/avisar-parceira', aviso], ['/api/anuencias/cobrar-comercial', cobranca], ['/api/anuencias/avisar-advogado', doAdvogado]]) {
+    const r = await a.post(caminho, corpo, { usuario: DIRETOR });
+    assert.equal(r.status, 409, `${caminho}: ${JSON.stringify(r.corpo)}`);
+  }
+  assert.equal(foto(a), antes, 'o pedido repetido não gravou nada');
+  assert.equal((await a.post('/api/anuencias/avisar-parceira', { ...aviso, texto: `${aviso.texto} Obrigado!` }, { usuario: COORD_ADM })).status, 200);
+  assert.equal(doPortal(id).length, 2);
+  // Passada a sequência curta, a mesma mensagem sai de novo (é um novo lembrete).
+  relogio.agora += 11 * 60000;
+  for (const [caminho, corpo] of [['/api/anuencias/avisar-parceira', aviso], ['/api/anuencias/cobrar-comercial', cobranca], ['/api/anuencias/avisar-advogado', doAdvogado]]) {
+    const r = await a.post(caminho, corpo, { usuario: COORD_ADM });
+    assert.equal(r.status, 200, `${caminho}: ${JSON.stringify(r.corpo)}`);
+  }
+  assert.equal(doPortal(id).length, 3);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM avisos').n, 4);
 });
 
 test('o que é interno não vai à parceira: providência com nota, envio manual, cobrança ao comercial, aviso ao advogado e o "como" do NÃO ficam fora do Portal', async (t) => {

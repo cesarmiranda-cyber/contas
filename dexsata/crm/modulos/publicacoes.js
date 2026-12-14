@@ -36,14 +36,6 @@ function dataDe(v, rotulo) {
   if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
   return v;
 }
-function textoDe(v, rotulo, { min = 0, max }) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  const t = v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
-  if (t.length < min) throw new Erro(400, t ? `${rotulo}: escreva pelo menos ${min} caracteres.` : `${rotulo}: preencha.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
 // Número único do processo: confere os dígitos e devolve na máscara do CNJ, que é como o caso guarda depois do protocolo.
 const mascaraCnj = (d) => `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d[13]}.${d.slice(14, 16)}.${d.slice(16)}`;
 function processoDe(v) {
@@ -509,7 +501,7 @@ module.exports = (app) => {
     const data = dataDe(e.data, 'Data da publicação');
     if (data > hoje) throw new Erro(400, 'Data da publicação: não pode ser futura.');
     if (data < R.somaDias(hoje, -730)) throw new Erro(400, 'Data da publicação: confira o ano.');
-    const processo = processoDe(e.processo), texto = textoDe(e.texto, 'Texto da publicação', { min: 10, max: 4000 });
+    const processo = processoDe(e.processo), texto = D.texto(e.texto, 'Texto da publicação', { min: 10, max: 4000 });
     // Uma de cada vez por processo e data: o clique dobrado (ou duas pessoas registrando a mesma intimação) não cria duas.
     return umPorVez(`registrar:${R.soDigitos(processo)}:${data}`, async () => {
       const [mesmas, bruto] = await Promise.all([
@@ -588,7 +580,7 @@ module.exports = (app) => {
 
   app.post('/api/publicacoes/revisao', QUEM, async (ctx) => {
     const id = idDe(ctx.corpo.id), decisao = umDe(ctx.corpo.decisao, ['validar', 'ajuste'], 'Decisão');
-    const nota = textoDe(ctx.corpo.nota, 'Nota', { min: decisao === 'ajuste' ? 10 : 0, max: 2000 });
+    const nota = D.texto(ctx.corpo.nota, 'Nota', { min: decisao === 'ajuste' ? 10 : 0, max: 2000 });
     const revisao = decisao === 'ajuste' ? await D.revisao.pedirAjuste(ctx, id, { nota }) : await D.revisao.validar(ctx, id, { nota });
     return { ok: true, revisao };
   });
@@ -607,7 +599,7 @@ module.exports = (app) => {
 
   app.get('/api/publicacoes/chamado', QUEM, async (ctx) => D.chamados.obter(ctx, idDe(ctx.q.get('id'))));
   app.post('/api/publicacoes/chamado-responder', QUEM, async (ctx) => {
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
     return { ok: true, etapa: await D.chamados.responder(ctx, id, texto) };
   });
 
@@ -631,7 +623,7 @@ module.exports = (app) => {
 
   // ----- consultas dos advogados -----
   app.post('/api/publicacoes/consulta-responder', QUEM, async (ctx) => {
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
     return { ok: true, status: D.consultas.responder(ctx, id, texto) };
   });
   app.post('/api/publicacoes/consulta-validar', QUEM, async (ctx) => ({ ok: true, status: D.consultas.validar(ctx, idDe(ctx.corpo.id)) }));
@@ -640,7 +632,7 @@ module.exports = (app) => {
   // Daqui só sai aviso para a equipe ou para um advogado ativo (o domínio aceita qualquer colaborador ativo), com 5 caracteres
   // ou mais. Gravar, encerrar, o 404 e o 409 são do domínio, com a auditoria dele; a do módulo fica junto, na mesma transação.
   app.post('/api/publicacoes/aviso', QUEM, async (ctx) => {
-    const texto = textoDe(ctx.corpo.texto, 'Aviso', { min: 5, max: 500 }), db = ctx.db;
+    const texto = D.texto(ctx.corpo.texto, 'Aviso', { min: 5, max: 500 }), db = ctx.db;
     let alvo = 'equipe';
     if (ctx.corpo.alvo !== 'equipe' && !vazio(ctx.corpo.alvo)) {
       alvo = String(idDe(ctx.corpo.alvo, 'Para'));

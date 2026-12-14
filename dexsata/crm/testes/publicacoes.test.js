@@ -316,6 +316,22 @@ test('registrar publicação: fonte fora da lista, data que não existe ou futur
   ]) await recusa(a, '/api/publicacoes/registrar', { ...bom, ...troca }, 400, trecho);
 });
 
+test('marcas de direção (U+202A–U+202E, U+2066–U+2069) saem do texto digitado: a publicação e o aviso gravam limpos, e elas não contam no limite', async (t) => {
+  const a = await cena(t), c = caso(a);
+  const texto = `${REPLICA}${' Prazo comum às partes.'.repeat(200)}`.slice(0, 3999) + '.';
+  assert.equal(texto.length, 4000);
+  const r = await a.post('/api/publicacoes/registrar', { fonte: 'DJEN', data: dia(-1), processo: c.processo, texto: `\u202E${texto}\u202C\u2066` }, { usuario: COORD });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(bruto(a, r.corpo.id)[dx('TEXTO')], texto);
+  // Sem as marcas é a mesma publicação; passou de 4000 com o que se lê, recusada como antes.
+  await recusa(a, '/api/publicacoes/registrar', { fonte: 'DJEN', data: dia(-1), processo: c.processo, texto }, 409, /já foi registrada/);
+  await recusa(a, '/api/publicacoes/registrar', { fonte: 'DJEN', data: dia(-2), processo: c.processo, texto: `\u2067${texto}x\u2069` }, 400, /no máximo 4000/);
+  const aviso = await a.post('/api/publicacoes/aviso', { texto: '\u2067Priorizar\u2069 as réplicas.\u202A', alvo: 'equipe' }, { usuario: COORD });
+  assert.equal(aviso.status, 200, JSON.stringify(aviso.corpo));
+  assert.deepEqual(auditoriaDe(a, 'publicacoes.aviso').map((l) => JSON.parse(l.detalhe).texto), ['Priorizar as réplicas.']);
+  await recusa(a, '/api/publicacoes/aviso', { texto: '\u202E\u202Eoi\u202C\u202C', alvo: 'equipe' }, 400, /pelo menos 5/);
+});
+
 test('corrigir o número do processo: a publicação passa a achar o caso; número inválido e publicação fora da caixa são recusados', async (t) => {
   const a = await cena(t), c = caso(a), p = pub(a, { processo: cnj(5151) }), distribuida = pub(a, { etapa: 'Distribuída · prazo criado' });
   assert.equal((await painel(a)).caixa.itens[0].caso, null);

@@ -53,16 +53,6 @@ function contagemDe(v, rotulo) {
   if (!/^\d{1,4}$/.test(s)) throw new Erro(400, `${rotulo}: valor inválido.`);
   return Number(s);
 }
-// O que não se vê não conta como texto: caractere de controle sai, e os de formatação não somam para o mínimo.
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-function textoDe(v, rotulo, { min = 0, max }) {
-  if (v === undefined || v === null) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  const t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '').trim();
-  if (t.replace(INVISIVEL, '').trim().length < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
 
 // ---------- datas e parâmetros ----------
 const diaDe = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? D.dia(new Date(t)) : ''; };
@@ -347,6 +337,18 @@ function avisar(ctx, alvo, texto, acao, alvoDaAuditoria, detalhe) {
     return id;
   });
 }
+// O mesmo pedido de novo em sequência curta (o clique duplo, a tela que reenvia): a mesma mensagem sobre o mesmo item, a menos
+// de REPETIDO_MS da anterior, não sai outra vez (409). Um pedido de cada vez por item (umPorVez) e, dentro da vez, a
+// conferência do que já saiu: o evento do caso (mensagem à parceira) ou o aviso que a auditoria da rota aponta (cobrança e
+// aviso ao advogado). Texto diferente é outra mensagem; passado o intervalo, a mesma sai de novo (é um novo lembrete).
+const REPETIDO_MS = 10 * 60000;
+const recente = (ctx, quando) => { const t = Date.parse(quando || ''); return Number.isFinite(t) && Date.parse(ctx.agora()) - t < REPETIDO_MS; };
+function jaSaiu(ctx, acao, alvoDaAuditoria, texto) {
+  const a = ctx.db.get('SELECT detalhe FROM auditoria WHERE acao = ? AND alvo = ? ORDER BY id DESC LIMIT 1', acao, alvoDaAuditoria);
+  const detalhe = a ? D.ler(a.detalhe, null) : null, avisoId = detalhe && Number(detalhe.aviso);
+  const v = Number.isInteger(avisoId) && avisoId > 0 ? ctx.db.get('SELECT texto, criado_em FROM avisos WHERE id = ?', avisoId) : null;
+  return !!v && recente(ctx, v.criado_em) && v.texto === D.texto(texto, 'Aviso', { max: 500 });
+}
 
 module.exports = (app) => {
   app.get('/api/anuencias/painel', { perfis: TELA }, async (ctx) => {
@@ -364,7 +366,7 @@ module.exports = (app) => {
     const partes = CHAVE.exec(chave);
     if (!partes || D.dia(partes[3]) !== partes[3]) throw new Erro(400, 'Providência: chave inválida.');
     if (ctx.corpo.feito !== true && ctx.corpo.feito !== false) throw new Erro(400, 'Feito: valor inválido.');
-    const feito = ctx.corpo.feito, nota = textoDe(ctx.corpo.nota, 'Nota', { max: 500 });
+    const feito = ctx.corpo.feito, nota = D.texto(ctx.corpo.nota, 'Nota', { max: 500 });
     const item = montar(ctx, await carregar(ctx), 'mes').agenda.itens.find((i) => i.chave === chave);
     if (!item) throw new Erro(404, 'Esta providência não está mais na agenda. Atualize a tela.');
     const db = ctx.db;
@@ -384,7 +386,7 @@ module.exports = (app) => {
   // Resposta do cliente: quem pode e de qual etapa, quem decide é a tabela de transições.
   app.post('/api/anuencias/anuencia', { perfis: ANUENCIA }, async (ctx) => {
     const id = idDe(ctx.corpo.id), resposta = umDe(ctx.corpo.resposta, ['sim', 'nao'], 'Resposta do cliente');
-    const como = textoDe(ctx.corpo.como, 'Como o cliente respondeu', { min: resposta === 'sim' ? 10 : 0, max: 1000 });
+    const como = D.texto(ctx.corpo.como, 'Como o cliente respondeu', { min: resposta === 'sim' ? 10 : 0, max: 1000 });
     await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
     const r = await D.transicao(ctx, id, resposta === 'sim' ? 'anuencia-sim' : 'anuencia-nao', { como });
     return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
@@ -428,56 +430,65 @@ module.exports = (app) => {
   app.post('/api/anuencias/avisar-parceira', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
     const id = idDe(ctx.corpo.id), assunto = umDe(ctx.corpo.assunto, ['anuencia', 'documentos'], 'Assunto');
-    const texto = textoDe(ctx.corpo.texto, 'Mensagem para a parceira', { min: 10, max: 1000 });
-    const { caso } = await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
-    if (assunto === 'anuencia' && caso.etapa !== AGUARDANDO && caso.etapa !== NAO) throw new Erro(409, 'Este pedido não está mais aguardando a anuência do cliente. Atualize a tela.');
-    if (assunto === 'documentos' && !COM_A_PARCEIRA.includes(caso.etapa) && !(await D.diligencias.listar(ctx, { etapas: DILIG_ABERTAS, casoId: id })).length) {
-      throw new Erro(409, 'Este caso não tem mais documentos pendentes com a parceira. Atualize a tela.');
-    }
-    if (!caso.empresaId) throw new Erro(409, 'Este caso não tem empresa parceira: não há quem avisar pelo Portal.');
-    // O domínio entrega o comentário com a marca do Portal, grava o evento e audita (historico.paraParceira) de uma vez.
-    await D.historico.registrar(ctx, { casoId: id, funil: IND, tipo: 'parceira', titulo: assunto === 'anuencia' ? TITULO_AVISO : TITULO_DOCS, texto, paraParceira: true });
-    return { ok: true };
+    const texto = D.texto(ctx.corpo.texto, 'Mensagem para a parceira', { min: 10, max: 1000 }), titulo = assunto === 'anuencia' ? TITULO_AVISO : TITULO_DOCS;
+    return umPorVez(`parceira:${id}`, async () => {
+      const { caso } = await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
+      if (assunto === 'anuencia' && caso.etapa !== AGUARDANDO && caso.etapa !== NAO) throw new Erro(409, 'Este pedido não está mais aguardando a anuência do cliente. Atualize a tela.');
+      if (assunto === 'documentos' && !COM_A_PARCEIRA.includes(caso.etapa) && !(await D.diligencias.listar(ctx, { etapas: DILIG_ABERTAS, casoId: id })).length) {
+        throw new Erro(409, 'Este caso não tem mais documentos pendentes com a parceira. Atualize a tela.');
+      }
+      if (!caso.empresaId) throw new Erro(409, 'Este caso não tem empresa parceira: não há quem avisar pelo Portal.');
+      const ultima = ctx.db.get('SELECT texto, quando FROM eventos WHERE caso_id = ? AND titulo = ? ORDER BY id DESC LIMIT 1', id, titulo);
+      if (ultima && ultima.texto === texto && recente(ctx, ultima.quando)) throw new Erro(409, 'Esta mensagem já foi enviada à parceira há instantes. Atualize a tela.');
+      // O domínio entrega o comentário com a marca do Portal, grava o evento e audita (historico.paraParceira) de uma vez.
+      await D.historico.registrar(ctx, { casoId: id, funil: IND, tipo: 'parceira', titulo, texto, paraParceira: true });
+      return { ok: true };
+    });
   });
 
   // Cobrar o responsável por um follow-up atrasado: um aviso para ele (aparece nas telas dele) e o registro no caso.
   app.post('/api/anuencias/cobrar-comercial', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem', { min: 10, max: MAX_MENSAGEM });
-    const l = D.followups.listar(ctx, { status: 'aberto' }).find((x) => x.id === id);
-    if (!l) throw new Erro(404, 'Este follow-up não está mais em aberto. Atualize a tela.');
-    if (l.situacao !== 'atrasado') throw new Erro(409, 'Este follow-up não está atrasado.');
-    if (!l.responsavel_id) throw new Erro(409, 'Este follow-up está sem responsável: não há quem cobrar.');
-    exigeAtivo(ctx, l.responsavel_id, l.responsavel_nome || 'O responsável por este follow-up', 'Peça à diretoria que confira o acesso em Perfis e permissões.');
-    const cliente = curto(l.cliente, 60);
-    const avisoId = avisar(ctx, l.responsavel_id, `Follow-up atrasado: ${curto(l.oque, 60)}${cliente ? ` · ${cliente}` : ''}. ${texto}`,
-      'anuencias.cobrarComercial', `followup:${l.id}`, { para: String(l.responsavel_id) });
-    const avisos = l.caso_id ? await noHistorico(ctx, [{ casoId: l.caso_id, tipo: 'coordenador', titulo: `Follow-up atrasado cobrado de ${l.responsavel_nome || 'responsável'}`.slice(0, 200), texto: `${l.oque} — ${texto}` }], []) : [];
-    return { ok: true, avisoId, avisos };
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Mensagem', { min: 10, max: MAX_MENSAGEM });
+    return umPorVez(`followup:${id}`, async () => {
+      const l = D.followups.listar(ctx, { status: 'aberto' }).find((x) => x.id === id);
+      if (!l) throw new Erro(404, 'Este follow-up não está mais em aberto. Atualize a tela.');
+      if (l.situacao !== 'atrasado') throw new Erro(409, 'Este follow-up não está atrasado.');
+      if (!l.responsavel_id) throw new Erro(409, 'Este follow-up está sem responsável: não há quem cobrar.');
+      exigeAtivo(ctx, l.responsavel_id, l.responsavel_nome || 'O responsável por este follow-up', 'Peça à diretoria que confira o acesso em Perfis e permissões.');
+      const cliente = curto(l.cliente, 60), mensagem = `Follow-up atrasado: ${curto(l.oque, 60)}${cliente ? ` · ${cliente}` : ''}. ${texto}`;
+      if (jaSaiu(ctx, 'anuencias.cobrarComercial', `followup:${l.id}`, mensagem)) throw new Erro(409, 'Esta cobrança já foi enviada há instantes. Atualize a tela.');
+      const avisoId = avisar(ctx, l.responsavel_id, mensagem, 'anuencias.cobrarComercial', `followup:${l.id}`, { para: String(l.responsavel_id) });
+      const avisos = l.caso_id ? await noHistorico(ctx, [{ casoId: l.caso_id, tipo: 'coordenador', titulo: `Follow-up atrasado cobrado de ${l.responsavel_nome || 'responsável'}`.slice(0, 200), texto: `${l.oque} — ${texto}` }], []) : [];
+      return { ok: true, avisoId, avisos };
+    });
   });
 
   // Avisar o advogado do caso de uma parcela de acordo vencida e não paga.
   app.post('/api/anuencias/avisar-advogado', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem', { min: 10, max: MAX_MENSAGEM });
-    const bx = ctx.bx, d = await bx.negocio(id, FAT), casoId = Number(d[dx('CASO')]) || 0;
-    const caso = casoId ? await bx.negocio(casoId, [IND, TRAB]).catch((e) => { if (e && e.status === 404) return null; throw e; }) : null;
-    const f = D.fatura(await D.contexto(ctx, caso ? [d, caso] : [d]), d);
-    if (f.tipo !== ACORDO) throw new Erro(409, 'Esta fatura não é parcela de acordo.');
-    if (D.faturas.situacao(f, ctx.hoje(), parametro(ctx, 'fatura_aviso_dias', 0) ?? 0) !== 'vencida') throw new Erro(409, 'Esta parcela não está vencida. Atualize a tela.');
-    if (!f.advogadoId) throw new Erro(409, 'O caso desta parcela está sem advogado responsável.');
-    exigeAtivo(ctx, f.advogadoId, f.advogado || 'O advogado responsável por este caso', 'Peça à coordenação que confira o advogado responsável pelo caso.');
-    const parcela = curto(f.parcela, 20), cliente = curto(f.cliente, 80);
-    const avisoId = avisar(ctx, f.advogadoId, `Parcela de acordo${parcela ? ` ${parcela}` : ''} em atraso${cliente ? ` · ${cliente}` : ''}. ${texto}`,
-      'anuencias.avisarAdvogado', `fatura:${f.id}`, { para: f.advogadoId });
-    const avisos = f.casoId && caso ? await noHistorico(ctx, [{ casoId: f.casoId, tipo: 'coordenador', titulo: `Parcela de acordo em atraso: ${f.advogado || 'advogado'} avisado(a)`.slice(0, 200), texto }], []) : [];
-    return { ok: true, avisoId, avisos };
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Mensagem', { min: 10, max: MAX_MENSAGEM });
+    return umPorVez(`fatura:${id}`, async () => {
+      const bx = ctx.bx, d = await bx.negocio(id, FAT), casoId = Number(d[dx('CASO')]) || 0;
+      const caso = casoId ? await bx.negocio(casoId, [IND, TRAB]).catch((e) => { if (e && e.status === 404) return null; throw e; }) : null;
+      const f = D.fatura(await D.contexto(ctx, caso ? [d, caso] : [d]), d);
+      if (f.tipo !== ACORDO) throw new Erro(409, 'Esta fatura não é parcela de acordo.');
+      if (D.faturas.situacao(f, ctx.hoje(), parametro(ctx, 'fatura_aviso_dias', 0) ?? 0) !== 'vencida') throw new Erro(409, 'Esta parcela não está vencida. Atualize a tela.');
+      if (!f.advogadoId) throw new Erro(409, 'O caso desta parcela está sem advogado responsável.');
+      exigeAtivo(ctx, f.advogadoId, f.advogado || 'O advogado responsável por este caso', 'Peça à coordenação que confira o advogado responsável pelo caso.');
+      const parcela = curto(f.parcela, 20), cliente = curto(f.cliente, 80);
+      const mensagem = `Parcela de acordo${parcela ? ` ${parcela}` : ''} em atraso${cliente ? ` · ${cliente}` : ''}. ${texto}`;
+      if (jaSaiu(ctx, 'anuencias.avisarAdvogado', `fatura:${f.id}`, mensagem)) throw new Erro(409, 'Este aviso já foi enviado ao advogado há instantes. Atualize a tela.');
+      const avisoId = avisar(ctx, f.advogadoId, mensagem, 'anuencias.avisarAdvogado', `fatura:${f.id}`, { para: f.advogadoId });
+      const avisos = f.casoId && caso ? await noHistorico(ctx, [{ casoId: f.casoId, tipo: 'coordenador', titulo: `Parcela de acordo em atraso: ${f.advogado || 'advogado'} avisado(a)`.slice(0, 200), texto }], []) : [];
+      return { ok: true, avisoId, avisos };
+    });
   });
 
   // Chamados das parceiras: a conversa, a resposta e o encerramento são do domínio (D.chamados).
   app.get('/api/anuencias/chamado', { perfis: TELA }, async (ctx) => D.chamados.obter(ctx, idDe(ctx.q.get('id'))));
   app.post('/api/anuencias/responder-chamado', { perfis: TELA }, async (ctx) => {
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
     return { ok: true, etapa: await D.chamados.responder(ctx, id, texto) };
   });
   app.post('/api/anuencias/resolver-chamado', { perfis: TELA }, async (ctx) => ({ ok: true, etapa: await D.chamados.resolver(ctx, idDe(ctx.corpo.id)) }));

@@ -156,8 +156,9 @@ async function jurisprudenciasDaTese(ctx, tese, fresco) {
     return { total: itens.length, itens: itens.map((j) => ({ nome: j.nome, em: j.em || '' })) };
   } catch (e) {
     if (e && e.status === 403) return null;
-    // Quem pediu foi embora no meio da leitura (499, crm/server.js): não é falha do acervo e não vai para o registro.
-    if (e && e.status === 499) throw e;
+    // O pedido desistiu no meio da leitura — quem pediu foi embora (499) ou o prazo do GET passou (503), o motivo do sinal do
+    // pedido (crm/server.js): não é falha do acervo e segue sem linha aqui (o 503 já tem a dele no registro; o 499, nenhuma).
+    if (e && ctx.sinal && ctx.sinal.aborted && e === ctx.sinal.reason) throw e;
     // A pasta abre mesmo com o acervo fora do ar: a tela diz que não deu para ler, em vez de mostrar zero.
     console.error(`${new Date().toISOString()} pastas: o acervo de jurisprudências não pôde ser lido — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
     return { indisponivel: true };

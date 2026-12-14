@@ -101,12 +101,6 @@ function dataDe(v, rotulo, opcional) {
   if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
   return v;
 }
-function textoDe(v, rotulo, max) {
-  if (vazio(v)) return '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  if (v.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return v;
-}
 function comprovanteDe(v) {
   if (vazio(v)) return undefined;
   if (typeof v !== 'object' || Array.isArray(v) || typeof v.nome !== 'string' || typeof v.base64 !== 'string') throw new Erro(400, 'Comprovante: envie o arquivo em PDF.');
@@ -596,7 +590,7 @@ module.exports = (app) => {
     if (tipo === 'receita') return { ok: true, tipo, id: await D.faturas.criar(ctx, { ...comum, tipo: '' }) };
     const id = await D.despesas.criar(ctx, {
       ...comum, categoria: b.categoria, recorrencia: vazio(b.recorrencia) ? 'Não repete' : b.recorrencia,
-      favorecido: textoDe(b.favorecido, 'Favorecido', 160), origem: textoDe(b.origem, 'Origem', 120),
+      favorecido: D.texto(b.favorecido, 'Favorecido', { max: 160, linha: true }), origem: D.texto(b.origem, 'Origem', { max: 120, linha: true }),
     });
     return { ok: true, tipo, id };
   });

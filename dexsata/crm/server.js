@@ -326,12 +326,14 @@ function criarApp(opcoes = {}) {
     return R.pode(u.perfil, regra.modulo, regra.acao);
   }
 
-  function criarCtx({ u, real, bx: cliente, db: banco, q, corpo, ip }) {
+  // sinal: o AbortSignal do GET (vigiar), que dispara quando quem pediu foi embora (motivo: Erro 499) ou o prazo passou (Erro 503);
+  // null no POST e nas rotinas, que não desistem.
+  function criarCtx({ u, real, bx: cliente, db: banco, q, corpo, ip, sinal = null }) {
     const visao = u.persona ? { persona: u.persona, nome: u.nome, perfil: u.perfil } : u.como ? { perfil: u.perfil } : null;
     const conhecido = (m) => { if (typeof m !== 'string' || !Object.hasOwn(R.MODULOS, m)) throw new Error(`ctx: módulo de permissão desconhecido (${mostra(m)}).`); };
     const nivel = (m) => { conhecido(m); return R.nivel(u.perfil, m); };
     return {
-      u, q, corpo, ip, bx: cliente, db: banco,
+      u, q, corpo, ip, bx: cliente, db: banco, sinal,
       nivel,
       proprios: (m) => nivel(m) === 'proprios',
       exige(m, acao = 'ver') {
@@ -599,9 +601,9 @@ function criarApp(opcoes = {}) {
       }
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60);
       // No modo de exemplo, Bitrix24 e banco são os da fábrica: nada do que o módulo faz chega aos reais.
-      const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip });
       vigia = metodo === 'GET' ? vigiar(req, res) : null;
-      bastidores.set(ctx, { real, inst, sinal: vigia && vigia.sinal });
+      const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip, sinal: vigia && vigia.sinal });
+      bastidores.set(ctx, { real, inst, sinal: ctx.sinal });
       trabalho = noPedido(vigia && vigia.sinal, () => rota.fn(ctx));
       trabalho.then(() => { terminou = true; }, () => { terminou = true; });
       const r = await (vigia ? vigia.ate(trabalho) : trabalho);

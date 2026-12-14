@@ -336,8 +336,9 @@ async function acervoDe(ctx, classe, fresco) {
     if (fresco || !g || g.ate <= Date.now()) { g = { itens: await D.acervo.listar(ctx, classe), ate: Date.now() + CINCO_MIN }; porClasse.set(classe, g); }
   } catch (e) {
     if (e && e.status === 403) return null;
-    // quem pediu foi embora no meio da leitura (499, crm/server.js): não é falha do acervo e não vai para o registro
-    if (e && e.status === 499) throw e;
+    // o pedido desistiu no meio da leitura — quem pediu foi embora (499) ou o prazo do GET passou (503), o motivo do sinal do
+    // pedido (crm/server.js): não é falha do acervo e segue sem linha aqui (o 503 já tem a dele no registro; o 499, nenhuma)
+    if (e && ctx.sinal && ctx.sinal.aborted && e === ctx.sinal.reason) throw e;
     // o prazo abre mesmo com o acervo fora do ar: a tela diz que não deu para ler, em vez de mostrar zero
     console.error(`${new Date().toISOString()} prazo: o acervo "${classe}" não pôde ser lido — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
     return { indisponivel: true };
