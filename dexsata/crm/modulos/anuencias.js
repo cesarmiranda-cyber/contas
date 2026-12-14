@@ -9,6 +9,8 @@ const IDS = require('../../bitrix/ids.json');
 const D = require('../dominio');
 const { textos } = require('./ia');
 const { Erro } = D;
+// A mensagem 1 é a mesma de #ia: o texto, a ação de cada tese, o primeiro nome e o número do wa.me vêm de lá, sem cópia aqui.
+const { ACAO_DA_TESE, primeiroNome, whats } = textos;
 
 const TELA = ['diretor', 'coord_adm'];
 // Os perfis que a tabela de transições deixa registrar a resposta do cliente (anuencia-sim e anuencia-nao).
@@ -72,18 +74,6 @@ const parametros = (ctx) => ({
 });
 
 // ---------- mensagem 1 (página 24) ----------
-const ACAO_DA_TESE = {
-  'Revisão de veículos': textos.REVISAO, 'Revisão de empréstimos': textos.REVISAO, 'Revisão de imóveis': textos.REVISAO,
-  'Exibição de documentos': 'uma *ação judicial de exibição de documentos*',
-  'Busca e apreensão': 'a sua *defesa na ação de busca e apreensão*',
-};
-const primeiroNome = (nome) => String(nome || '').trim().split(/\s+/)[0] || '';
-// Número para o endereço wa.me: só dígitos, com o 55. Formato que não dá para reconhecer fica sem número.
-function whats(telefone) {
-  const d = String(telefone || '').replace(/\D/g, '').replace(/^0+/, '');
-  if (d.length === 10 || d.length === 11) return `55${d}`;
-  return (d.length === 12 || d.length === 13) && d.startsWith('55') ? d : '';
-}
 const enviosDe = (caso) => (caso.anuencia.msg1Em ? 1 + (caso.anuencia.lembretes || 0) : 0);
 // Um registro de envio por pedido de cada vez: entre conferir os envios e gravar no Bitrix24 não entra o clique de outra pessoa.
 const naVez = new Map();
@@ -327,7 +317,28 @@ async function noHistorico(ctx, eventos, avisos) {
   }
   return [...new Set(avisos)];
 }
-const aviso = (ctx, alvo, texto) => ctx.db.ins('avisos', { autor_id: String(ctx.u.id), autor_nome: ctx.u.nome, alvo: String(alvo), texto, ativo: 1, criado_em: ctx.agora() });
+// Aviso de prioridade a quem cuida do item (cobrar o responsável pelo follow-up, avisar o advogado da parcela): grava
+// D.avisos.criar, que audita avisos.criar; a rota audita junto o motivo (anuencias.cobrarComercial, anuencias.avisarAdvogado).
+// O domínio só aceita colaborador ativo e texto de até 500 caracteres. Por isso quem saiu do escritório ou está bloqueado é
+// recusado antes, com o motivo; a mensagem digitada tem até MAX_MENSAGEM caracteres e vai inteira; e o começo do aviso (o quê
+// e de quem) leva os nomes cortados quando passam do tamanho: começo (até 145) + mensagem (até 350) cabem nos 500.
+const MAX_MENSAGEM = 350;
+const curto = (s, max) => {
+  const t = String(s || '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…` : t;
+};
+function exigeAtivo(ctx, id, quem, conferir) {
+  if (!ctx.db.get('SELECT 1 AS ok FROM colaboradores WHERE bitrix_id = ? AND ativo = 1', String(id))) {
+    throw new Erro(409, `${quem} não tem acesso ativo ao CRM, e o aviso não chegaria a ninguém. ${conferir}`);
+  }
+}
+function avisar(ctx, alvo, texto, acao, alvoDaAuditoria, detalhe) {
+  return ctx.db.tx(() => {
+    const id = D.avisos.criar(ctx, { alvo: String(alvo), texto });
+    ctx.auditar(acao, alvoDaAuditoria, { aviso: id, ...detalhe });
+    return id;
+  });
+}
 
 module.exports = (app) => {
   app.get('/api/anuencias/painel', { perfis: TELA }, async (ctx) => {
@@ -423,16 +434,15 @@ module.exports = (app) => {
   // Cobrar o responsável por um follow-up atrasado: um aviso para ele (aparece nas telas dele) e o registro no caso.
   app.post('/api/anuencias/cobrar-comercial', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem', { min: 10, max: 1000 });
+    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem', { min: 10, max: MAX_MENSAGEM });
     const l = D.followups.listar(ctx, { status: 'aberto' }).find((x) => x.id === id);
     if (!l) throw new Erro(404, 'Este follow-up não está mais em aberto. Atualize a tela.');
     if (l.situacao !== 'atrasado') throw new Erro(409, 'Este follow-up não está atrasado.');
     if (!l.responsavel_id) throw new Erro(409, 'Este follow-up está sem responsável: não há quem cobrar.');
-    const avisoId = ctx.db.tx(() => {
-      const n = aviso(ctx, l.responsavel_id, `Follow-up atrasado: ${l.oque}${l.cliente ? ` · ${l.cliente}` : ''}. ${texto}`);
-      ctx.auditar('anuencias.cobrarComercial', `followup:${l.id}`, { aviso: n, para: String(l.responsavel_id) });
-      return n;
-    });
+    exigeAtivo(ctx, l.responsavel_id, l.responsavel_nome || 'O responsável por este follow-up', 'Peça à diretoria que confira o acesso em Perfis e permissões.');
+    const cliente = curto(l.cliente, 60);
+    const avisoId = avisar(ctx, l.responsavel_id, `Follow-up atrasado: ${curto(l.oque, 60)}${cliente ? ` · ${cliente}` : ''}. ${texto}`,
+      'anuencias.cobrarComercial', `followup:${l.id}`, { para: String(l.responsavel_id) });
     const avisos = l.caso_id ? await noHistorico(ctx, [{ casoId: l.caso_id, tipo: 'coordenador', titulo: `Follow-up atrasado cobrado de ${l.responsavel_nome || 'responsável'}`.slice(0, 200), texto: `${l.oque} — ${texto}` }], []) : [];
     return { ok: true, avisoId, avisos };
   });
@@ -440,18 +450,17 @@ module.exports = (app) => {
   // Avisar o advogado do caso de uma parcela de acordo vencida e não paga.
   app.post('/api/anuencias/avisar-advogado', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem', { min: 10, max: 1000 });
+    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem', { min: 10, max: MAX_MENSAGEM });
     const bx = ctx.bx, d = await bx.negocio(id, FAT), casoId = Number(d[dx('CASO')]) || 0;
     const caso = casoId ? await bx.negocio(casoId, [IND, TRAB]).catch((e) => { if (e && e.status === 404) return null; throw e; }) : null;
     const f = D.fatura(await D.contexto(ctx, caso ? [d, caso] : [d]), d);
     if (f.tipo !== ACORDO) throw new Erro(409, 'Esta fatura não é parcela de acordo.');
     if (D.faturas.situacao(f, ctx.hoje(), parametro(ctx, 'fatura_aviso_dias', 0) ?? 0) !== 'vencida') throw new Erro(409, 'Esta parcela não está vencida. Atualize a tela.');
     if (!f.advogadoId) throw new Erro(409, 'O caso desta parcela está sem advogado responsável.');
-    const avisoId = ctx.db.tx(() => {
-      const n = aviso(ctx, f.advogadoId, `Parcela de acordo ${f.parcela || ''} em atraso${f.cliente ? ` · ${f.cliente}` : ''}. ${texto}`.replace(/\s+\./, '.'));
-      ctx.auditar('anuencias.avisarAdvogado', `fatura:${f.id}`, { aviso: n, para: f.advogadoId });
-      return n;
-    });
+    exigeAtivo(ctx, f.advogadoId, f.advogado || 'O advogado responsável por este caso', 'Peça à coordenação que confira o advogado responsável pelo caso.');
+    const parcela = curto(f.parcela, 20), cliente = curto(f.cliente, 80);
+    const avisoId = avisar(ctx, f.advogadoId, `Parcela de acordo${parcela ? ` ${parcela}` : ''} em atraso${cliente ? ` · ${cliente}` : ''}. ${texto}`,
+      'anuencias.avisarAdvogado', `fatura:${f.id}`, { para: f.advogadoId });
     const avisos = f.casoId && caso ? await noHistorico(ctx, [{ casoId: f.casoId, tipo: 'coordenador', titulo: `Parcela de acordo em atraso: ${f.advogado || 'advogado'} avisado(a)`.slice(0, 200), texto }], []) : [];
     return { ok: true, avisoId, avisos };
   });

@@ -5,6 +5,7 @@
 // e o custo: abrir o prazo não faz mais chamadas ao Bitrix24 quando o CRM tem o dobro de negócios.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const zlib = require('node:zlib');
 const { montar } = require('./apoio');
 const IDS = require('../../bitrix/ids.json');
 
@@ -219,6 +220,28 @@ test('revisão da peça: a advogada envia, o supervisor pede ajuste ou valida, e
   assert.ok(c.titulos(casoId).includes('Supervisor pediu ajuste na peça'));
 });
 
+test('consultas do prazo: o banco já devolve só as deste prazo, mesmo com mais de mil consultas mais novas em outro prazo', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId), outro = c.prazo(casoId, { tipo: 'Manifestação' });
+  const r = await c.post('consultar', { id: p, assunto: 'Réplica · perícia', texto: 'Peço perícia contábil nesta réplica?' });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  // A lista do domínio para em mil linhas: filtrar depois de listar perderia a consulta deste prazo.
+  c.db.tx(() => {
+    for (let i = 0; i < 1001; i += 1) {
+      const id = c.db.ins('consultas', { prazo_id: outro, caso_id: casoId, autor_id: '905', autor_nome: 'Dra. Beatriz Lopes', assunto: `Outra consulta ${i}`, status: 'aguardando', criado_em: AGORA });
+      c.db.ins('consulta_msgs', { consulta_id: id, autor_id: '905', autor_nome: 'Dra. Beatriz Lopes', texto: 'Dúvida sobre o outro prazo.', quando: AGORA });
+    }
+  });
+  for (const usuario of [905, 902]) {
+    const v = await c.abrir(p, { usuario });
+    assert.equal(v.status, 200, JSON.stringify(v.corpo).slice(0, 300));
+    assert.deepEqual(v.corpo.consultas.map((x) => [x.id, x.assunto]), [[r.corpo.consultaId, 'Réplica · perícia']], `${usuario}: a consulta deste prazo, e só ela`);
+    assert.deepEqual(v.corpo.consultas[0].mensagens.map((m) => m.texto), ['Peço perícia contábil nesta réplica?']);
+  }
+  assert.equal((await c.abrir(outro)).corpo.consultas.length, 1000, 'a lista do domínio para em mil');
+  assert.deepEqual((await c.abrir(p, { usuario: 903 })).corpo.consultas, [], 'quem só vê os prazos não recebe as consultas');
+});
+
 test('consultar o coordenador: a consulta nasce ligada ao prazo e a conversa segue por aqui', async (t) => {
   const c = await cena(t);
   const casoId = c.caso(), p = c.prazo(casoId), outro = c.prazo(casoId, { tipo: 'Manifestação' });
@@ -330,6 +353,27 @@ test('documentos: envio para a pasta do caso, os da peça na tela, download conf
   assert.ok(!zip.bytes.includes(Buffer.from('minuta da réplica.docx')), 'a minuta do escritório não é documento para a peça');
 });
 
+test('pacote .zip: nome repetido numerado, conteúdo íntegro e a data e a hora de Brasília do relógio do CRM', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId);
+  const up = await c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Decisão.pdf', base64: PDF } });
+  assert.equal(up.status, 200, JSON.stringify(up.corpo));
+  // Na mesma pasta, o mesmo nome em maiúsculas (o Drive aceita) e um nome com dois-pontos; os dois mais antigos que a decisão.
+  const pasta = Number(c.f.arquivos.get(up.corpo.arquivo.id).PARENT_ID);
+  const liminar = Buffer.concat([PDF_BYTES, Buffer.from('\n% liminar\n')]), despacho = Buffer.concat([PDF_BYTES, Buffer.from('\n% despacho\n')]);
+  c.f.arquivo(pasta, 'DECISÃO.pdf', liminar, { em: '2026-12-02T12:00:00.000Z' });
+  c.f.arquivo(pasta, 'Despacho: emenda.pdf', despacho, { em: '2026-12-01T12:00:00.000Z' });
+  const zip = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
+  assert.equal(zip.status, 200);
+  const entradas = lerZip(zip.bytes);
+  assert.deepEqual(entradas.map((e) => e.nome), ['Decisão.pdf', 'DECISÃO (2).pdf', 'Despacho emenda.pdf'], 'repetido sem contar maiúsculas vira "(2)"; o nome perde os dois-pontos');
+  assert.deepEqual(entradas.map((e) => e.dados), [PDF_BYTES, liminar, despacho]);
+  assert.ok(entradas.every((e) => e.crcOk && e.utf8), 'CRC conferido e nomes marcados como UTF-8');
+  // O relógio do CRM marca 2026-12-03T13:00Z: 10h de 03/12 em Brasília, no formato do MS-DOS (antes saía a hora UTC do relógio da máquina).
+  const hora = 10 << 11, data = ((2026 - 1980) << 9) | (12 << 5) | 3;
+  for (const e of entradas) assert.deepEqual([e.hora, e.data, e.horaCentral, e.dataCentral], [hora, data, hora, data], e.nome);
+});
+
 // O acervo do Drive com uma tese do caso e outra de fora.
 function acervo(c) {
   const sub = (classe, tese) => c.f.pasta(IDS.drive[classe], tese);
@@ -410,3 +454,68 @@ test('o que cada um pode fazer: prazo vencido, fatal hoje, caso que sumiu do Bit
   await c.recusa(() => c.post('documento', { id: sumido, categoria: 'Juízo e decisões', arquivo: { nome: 'a.pdf', base64: PDF } }), 409);
   assert.equal((await c.post('cumprir', { id: sumido, semProtocolo: 'O caso foi encerrado no Bitrix24.' })).status, 200);
 });
+
+test('abrir o prazo lê o negócio do caso uma vez só: o histórico usa o que já foi lido e continua conferindo quem vê', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId);
+  c.db.ins('eventos', { caso_id: casoId, prazo_id: p, quando: '2026-12-02T12:00:00.000Z', quem_id: '902', quem_nome: 'Carlos Mendes', tipo: 'coordenador', titulo: 'Orientação técnica', texto: 'Juntar o contrato original.' });
+  const antes = c.f.chamadas.length;
+  const r = await c.abrir(p);
+  assert.equal(r.status, 200, JSON.stringify(r.corpo).slice(0, 300));
+  const lidos = c.f.chamadas.slice(antes).filter((x) => x.metodo === 'crm.deal.get').map((x) => Number(x.params.id));
+  assert.deepEqual(lidos, [casoId], 'o caso é lido uma vez, e não de novo pelo histórico');
+  const orientacao = r.corpo.historico.find((h) => h.titulo === 'Orientação técnica');
+  assert.deepEqual([orientacao.tipo, orientacao.quem, orientacao.doPrazo], ['coordenador', 'Carlos Mendes', true]);
+  assert.ok(r.corpo.historico.some((h) => h.titulo === 'Caso criado'), 'as datas do negócio continuam no histórico');
+  // prazo transferido: o caso é de outra advogada, mas quem tem o prazo vê o histórico do caso dele
+  const daRenata = c.caso({ advogado: '907' }), transferido = c.prazo(daRenata);
+  c.db.ins('eventos', { caso_id: daRenata, quando: '2026-12-02T12:00:00.000Z', quem_id: '907', quem_nome: 'Dra. Renata Moura', tipo: 'anotacao', titulo: 'Anotação interna', texto: 'Cliente prefere contato à tarde.' });
+  const v = await c.abrir(transferido);
+  assert.equal(v.status, 200, JSON.stringify(v.corpo).slice(0, 300));
+  assert.ok(v.corpo.historico.some((h) => h.titulo === 'Anotação interna'));
+  assert.equal((await c.abrir(transferido, { usuario: 907 })).status, 404, 'o prazo é da Beatriz: a dona do caso não o abre por aqui');
+});
+
+test('conversas da IA no prazo: o comercial dono do caso trabalhista vê a conversa do cliente; a de caso de outro comercial não vem', async (t) => {
+  const c = await cena(t);
+  const trab = (comercial) => c.caso({ funil: 'Trabalhista', etapa: 'Protocolada · processo ativo', cliente: 'Marcos A. Silva', campos: { COMERCIAL: comercial } });
+  const dele = trab('906'), deOutro = trab('901');
+  const prazoTrab = (casoId) => c.prazo(casoId, { funil: 'Trabalhista', tese: 'Reclamação trabalhista', tipo: 'Manifestação' });
+  const p1 = prazoTrab(dele), p2 = prazoTrab(deOutro);
+  const conversa = (casoId, texto) => {
+    const id = c.db.ins('ia_conversas', { caso_id: casoId, ia: 'fernanda', cliente: 'Marcos A. Silva', telefone: '5551999990000', estado: 'aguarda_humano', aguarda_desde: AGORA, atualizado_em: AGORA });
+    c.db.ins('ia_mensagens', { conversa_id: id, de: 'cliente', texto, quando: AGORA });
+    return id;
+  };
+  const cv1 = conversa(dele, 'Quero falar com alguém do escritório.'), cv2 = conversa(deOutro, 'Tenho uma dúvida sobre a audiência.');
+  const comercial = (await c.abrir(p1, { usuario: 906 })).corpo;
+  assert.deepEqual(comercial.ia.conversas.map((x) => [x.id, x.iaNome, x.estado]), [[cv1, 'IA Fernanda', 'aguarda_humano']], 'o comercial do caso vê a conversa, sem prazo nem follow-up dele');
+  assert.deepEqual(comercial.ia.conversas[0].mensagens.map((m) => m.texto), ['Quero falar com alguém do escritório.']);
+  assert.deepEqual((await c.abrir(p2, { usuario: 906 })).corpo.ia.conversas, [], 'caso de outro comercial: a conversa não vem');
+  // a advogada do prazo e a coordenação continuam vendo cada uma a sua
+  assert.deepEqual((await c.abrir(p1)).corpo.ia.conversas.map((x) => x.id), [cv1]);
+  assert.deepEqual((await c.abrir(p2)).corpo.ia.conversas.map((x) => x.id), [cv2]);
+  assert.deepEqual((await c.abrir(p2, { usuario: 902 })).corpo.ia.conversas.map((x) => x.id), [cv2]);
+});
+
+// Lê o .zip gerado (sem compressão): nome, dados, CRC conferido, marca de UTF-8 e a data e a hora (MS-DOS) do cabeçalho
+// local e do diretório central.
+function lerZip(buf) {
+  const fim = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(fim >= 0, 'fim do diretório central');
+  const total = buf.readUInt16LE(fim + 10), lidas = [];
+  let pos = buf.readUInt32LE(fim + 16);
+  for (let k = 0; k < total; k++) {
+    assert.equal(buf.readUInt32LE(pos), 0x02014b50);
+    const crc = buf.readUInt32LE(pos + 16), tamanho = buf.readUInt32LE(pos + 20), nomeTam = buf.readUInt16LE(pos + 28), local = buf.readUInt32LE(pos + 42);
+    assert.equal(buf.readUInt32LE(local), 0x04034b50);
+    const inicio = local + 30 + buf.readUInt16LE(local + 26), dados = buf.subarray(inicio, inicio + tamanho);
+    lidas.push({
+      nome: buf.subarray(pos + 46, pos + 46 + nomeTam).toString('utf8'), dados, crcOk: (zlib.crc32(dados) >>> 0) === crc,
+      utf8: (buf.readUInt16LE(local + 6) & 0x0800) !== 0 && (buf.readUInt16LE(pos + 8) & 0x0800) !== 0,
+      hora: buf.readUInt16LE(local + 10), data: buf.readUInt16LE(local + 12), horaCentral: buf.readUInt16LE(pos + 12), dataCentral: buf.readUInt16LE(pos + 14),
+    });
+    pos += 46 + nomeTam;
+  }
+  return lidas;
+}

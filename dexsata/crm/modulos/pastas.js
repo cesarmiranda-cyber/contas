@@ -125,13 +125,15 @@ function prazosDaPasta(ctx, id) {
   return emCurso.concat(fechados.sort((a, b) => (fim(a) < fim(b) ? 1 : fim(a) > fim(b) ? -1 : b.id - a.id)));
 }
 
-// A conversa mais recente do caso (a lista do domínio já vem da mais nova para a mais antiga).
-function conversaDaPasta(ctx, casoId) {
+// A conversa mais recente do caso (a lista do domínio já vem da mais nova para a mais antiga). Toda chamada a D.ia leva o
+// negócio que naPasta acabou de ler ({ caso: d }): o advogado dono do caso no Bitrix24 alcança a conversa mesmo antes do
+// primeiro prazo dele no caso. Quem é o dono, o domínio confere.
+function conversaDaPasta(ctx, casoId, d) {
   let lista;
   // perfil que o domínio não atende nas conversas fica sem o bloco, em vez de perder a pasta inteira
-  try { lista = D.ia.listar(ctx, { casoId }); } catch (e) { if (e && e.status === 403) return null; throw e; }
+  try { lista = D.ia.listar(ctx, { casoId }, { caso: d }); } catch (e) { if (e && e.status === 403) return null; throw e; }
   if (!lista.length) return null;
-  const c = D.ia.conversa(ctx, lista[0].id), minha = c.estado === 'humano' && c.assumida_por_id === String(ctx.u.id);
+  const c = D.ia.conversa(ctx, lista[0].id, { caso: d }), minha = c.estado === 'humano' && c.assumida_por_id === String(ctx.u.id);
   return {
     id: c.id, iaNome: c.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline', cliente: c.cliente || '', estado: c.estado, aguardaDesde: c.aguarda_desde || '',
     assumidaPorNome: c.assumida_por_nome || '', assumidaEm: c.assumida_em || '', minha,
@@ -143,8 +145,8 @@ function conversaDaPasta(ctx, casoId) {
     },
   };
 }
-function conversaDestaPasta(ctx, casoId, conversaId) {
-  if (Number(D.ia.conversa(ctx, conversaId).caso_id) !== casoId) throw new Erro(404, 'Conversa não encontrada nesta pasta.');
+function conversaDestaPasta(ctx, casoId, d, conversaId) {
+  if (Number(D.ia.conversa(ctx, conversaId, { caso: d }).caso_id) !== casoId) throw new Erro(404, 'Conversa não encontrada nesta pasta.');
 }
 async function chamadoDestaPasta(ctx, casoId, chamadoId) {
   const d = await ctx.bx.negocio(chamadoId, 'Chamados');
@@ -198,7 +200,8 @@ async function outrosCasos(ctx, caso) {
     .map((c) => ({ id: c.id, funil: c.funil, numero: c.numero, tese: c.tese || (c.trabalhista ? 'Trabalhista' : ''), etapa: c.etapa, etapaTipo: c.etapaTipo, advogado: c.advogado }));
 }
 
-const eventosDe = async (ctx, id) => (await D.historico.doCaso(ctx, id, { funil: FUNIL }))
+// O histórico usa o negócio que naPasta já leu (d): o caso não é lido de novo, e quem vê continua conferido pelo domínio.
+const eventosDe = async (ctx, id, d) => (await D.historico.doCaso(ctx, id, { funil: FUNIL, negocio: d }))
   .map((e) => ({ quando: e.quando, tipo: e.tipo, titulo: e.titulo, texto: e.texto, quem: e.quem, origem: e.origem, paraParceira: e.paraParceira }));
 const daDiligencia = (g) => ({
   id: g.id, titulo: g.titulo, etapa: g.etapa, etapaTipo: g.etapaTipo, coluna: g.coluna, criadoEm: g.criadoEm, pedido: g.pedido,
@@ -220,12 +223,12 @@ async function documentosDe(x) {
 
 // O que cada seção busca além do que toda abertura da pasta traz.
 const SECAO = {
-  historico: async (x) => ({ historico: await eventosDe(x.ctx, x.id) }),
+  historico: async (x) => ({ historico: await eventosDe(x.ctx, x.id, x.d) }),
   resumo: async (x) => ({ outros: await outrosCasos(x.ctx, x.caso) }),
   prazos: async (x) => ({ diligencias: (await D.diligencias.listar(x.ctx, { casoId: x.id })).map(daDiligencia), tiposPrazo: x.pode.prazo ? Object.keys(R.TIPOS_PRAZO) : [] }),
   documentos: documentosDe,
   conferir: documentosDe,
-  processo: async (x) => ({ movimentacoes: (await eventosDe(x.ctx, x.id)).filter((e) => e.tipo === 'processo') }),
+  processo: async (x) => ({ movimentacoes: (await eventosDe(x.ctx, x.id, x.d)).filter((e) => e.tipo === 'processo') }),
   async chamados(x) {
     const lista = await D.chamados.listar(x.ctx, { casoId: x.id });
     // os que ainda esperam resposta ou solução vêm primeiro
@@ -331,7 +334,7 @@ module.exports = (app) => {
     return {
       id, secao, caso: daPasta(caso), acoes, pode, apoio,
       prazos, prazoEmCurso: emCurso ? { id: emCurso.id, tipo: emCurso.tipo } : null,
-      ia: conversaDaPasta(ctx, id),
+      ia: conversaDaPasta(ctx, id, d),
       // contagem para o menu da pasta; os arquivos em si só vão nas seções Documentos e Conferir
       documentos: lista ? { total: lista.reduce((n, c) => n + c.arquivos.length, 0), categorias: lista.map((c) => ({ categoria: c.categoria, total: c.arquivos.length })) } : undefined,
       jurisprudencias: jurisprudencias === undefined || secao === 'jurisprudencias' || !jurisprudencias || jurisprudencias.indisponivel
@@ -407,23 +410,24 @@ module.exports = (app) => {
   });
 
   // Conversa da IA Caroline deste caso. Só grava no banco do CRM: sem o WhatsApp conectado, nada chega ao cliente.
+  // O negócio lido por naPasta vai junto ({ caso: d }), como na abertura da pasta.
   app.post('/api/pastas/ia-assumir', { perfis: ATENDE }, async (ctx) => {
     const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa');
-    await naPasta(ctx, id);
-    conversaDestaPasta(ctx, id, conversa);
-    return { ok: true, estado: D.ia.assumir(ctx, conversa) };
+    const { d } = await naPasta(ctx, id);
+    conversaDestaPasta(ctx, id, d, conversa);
+    return { ok: true, estado: D.ia.assumir(ctx, conversa, { caso: d }) };
   });
   app.post('/api/pastas/ia-devolver', { perfis: ATENDE }, async (ctx) => {
     const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa');
-    await naPasta(ctx, id);
-    conversaDestaPasta(ctx, id, conversa);
-    return { ok: true, estado: D.ia.devolver(ctx, conversa) };
+    const { d } = await naPasta(ctx, id);
+    conversaDestaPasta(ctx, id, d, conversa);
+    return { ok: true, estado: D.ia.devolver(ctx, conversa, { caso: d }) };
   });
   app.post('/api/pastas/ia-responder', { perfis: ATENDE }, async (ctx) => {
     const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa'), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
-    await naPasta(ctx, id);
-    conversaDestaPasta(ctx, id, conversa);
-    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto) };
+    const { d } = await naPasta(ctx, id);
+    conversaDestaPasta(ctx, id, d, conversa);
+    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto, { caso: d }) };
   });
 
   // Chamados que a parceira abriu sobre este caso: a resposta vai para ela, no Portal.

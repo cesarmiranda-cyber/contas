@@ -821,6 +821,52 @@ test('conversa da IA na pasta: assumir pausa a IA, responder fica no histórico 
   assert.equal(a.db.get('SELECT estado FROM ia_conversas WHERE id = ?', alheia).estado, 'aguarda_humano');
 });
 
+test('conversa da IA na pasta da advogada dona do caso, ainda sem prazo nele: ela vê, assume, responde e devolve — o caso conferido vai ao domínio', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a, { etapa: 'Com o advogado · conferência' }), outra = pasta(a), daRenata = pasta(a, { advogado: RENATA });
+  const c = conversa(a, id, { mensagens: [['cliente', 'Recebi o contrato, e agora?', 3], ['cliente', 'Quero falar com a advogada', 2]] });
+  const alheia = conversa(a, outra), deRenata = conversa(a, daRenata);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM prazos').n, 0, 'nenhum prazo liga a advogada a estas conversas');
+  const p = await aberta(a, id, BEATRIZ, 'ia');
+  assert.equal(p.ia.id, c);
+  assert.deepEqual(p.ia.mensagens.map((m) => m.texto), ['Recebi o contrato, e agora?', 'Quero falar com a advogada']);
+  assert.deepEqual(p.ia.pode, { assumir: true, devolver: false, responder: false });
+  // a conversa de outra pasta dela não entra por esta; a pasta da colega nem abre para ela
+  for (const rota of ['ia-assumir', 'ia-devolver', 'ia-responder']) {
+    await recusa(a, 404, () => a.post(`/api/pastas/${rota}`, { id, conversa: alheia, texto: 'Olá!' }, { usuario: BEATRIZ }), `${rota} com a conversa de outra pasta`);
+    await recusa(a, 404, () => a.post(`/api/pastas/${rota}`, { id: daRenata, conversa: deRenata, texto: 'Olá!' }, { usuario: BEATRIZ }), `${rota} na pasta da colega`);
+  }
+  const assumida = await a.post('/api/pastas/ia-assumir', { id, conversa: c }, { usuario: BEATRIZ });
+  assert.deepEqual([assumida.status, assumida.corpo.estado], [200, 'humano'], JSON.stringify(assumida.corpo));
+  const resposta = await a.post('/api/pastas/ia-responder', { id, conversa: c, texto: 'Bom dia! Vou conferir a sua pasta hoje.' }, { usuario: BEATRIZ });
+  assert.equal(resposta.status, 200, JSON.stringify(resposta.corpo));
+  const depois = await aberta(a, id, BEATRIZ, 'ia');
+  assert.deepEqual([depois.ia.estado, depois.ia.minha, depois.ia.pode], ['humano', true, { assumir: false, devolver: true, responder: true }]);
+  assert.deepEqual(depois.ia.mensagens.map((m) => [m.de, m.texto]).pop(), ['humano', 'Bom dia! Vou conferir a sua pasta hoje.']);
+  const devolvida = await a.post('/api/pastas/ia-devolver', { id, conversa: c }, { usuario: BEATRIZ });
+  assert.deepEqual([devolvida.status, devolvida.corpo.estado], [200, 'ativa']);
+  assert.deepEqual(eventosDe(a, id).map((e) => e.titulo), ['Conversa da IA Caroline assumida (IA em pausa)', 'Resposta ao cliente na conversa da IA Caroline', 'Conversa devolvida à IA Caroline']);
+  assert.deepEqual(a.db.all('SELECT id, estado FROM ia_conversas WHERE id IN (?, ?) ORDER BY id', alheia, deRenata).map((x) => x.estado), ['aguarda_humano', 'aguarda_humano']);
+  // a coordenação continua vendo a conversa de qualquer pasta
+  assert.equal((await aberta(a, daRenata, COORD_TEC, 'ia')).ia.id, deRenata);
+});
+
+test('histórico e processo: a pasta lê o negócio uma vez só — o histórico usa o que já foi lido', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a, { PROCESSO: CNJ, FASE: 'Citação', FASEEM: ha(20), FASEDET: 'Carta de citação expedida.' });
+  a.db.ins('eventos', { caso_id: id, quando: ha(30), quem_id: String(COORD_TEC), quem_nome: 'Carlos Mendes', tipo: 'coordenador', titulo: 'Orientação técnica', texto: 'Juntar o contrato original.' });
+  a.f.comentario(id, `${D.MARCA_PARCEIRA} Ana da Revisa\nO cliente mandou o contrato.`, { quando: ha(10) });
+  for (const [secao, confere] of [
+    ['historico', (p) => ['Indicação recebida', 'Orientação técnica', 'Mensagem da parceira', 'Fase do processo: Citação'].every((titulo) => p.historico.some((e) => e.titulo === titulo))],
+    ['processo', (p) => p.movimentacoes.some((e) => e.titulo === 'Fase do processo: Citação' && e.texto === 'Carta de citação expedida.')],
+  ]) {
+    const antes = a.f.chamadas.length;
+    const p = await aberta(a, id, BEATRIZ, secao);
+    assert.ok(confere(p), `${secao}: ${JSON.stringify(p.historico || p.movimentacoes).slice(0, 400)}`);
+    assert.deepEqual(a.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.deal.get').map((c) => Number(c.params.id)), [id], `${secao}: o caso é lido uma vez`);
+  }
+});
+
 test('chamado da parceira na pasta: responder manda a mensagem para ela, resolver fecha — e chamado de outro caso não entra', async (t) => {
   const a = await cena(t);
   const id = pasta(a), outra = pasta(a);

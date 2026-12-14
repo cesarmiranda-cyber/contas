@@ -3,7 +3,6 @@
 // #trabalhista/<casoId>/<seção> (Pasta do cliente trabalhista, página 19 do layout). Contrato: crm/ARQUITETURA.md.
 // Acesso pelo módulo "leads": advogado só nos casos dele (nos outros, 404). O que muda o caso passa pelo domínio
 // (D.transicao, D.arquivos, D.prazos, D.ia, D.historico); o checklist é gravado no mesmo JSON que o Portal grava (seção 4).
-const zlib = require('node:zlib');
 const R = require('../../lib/regras');
 const D = require('../dominio');
 const { Erro } = D;
@@ -112,43 +111,38 @@ async function registrar(ctx, evento) {
 }
 
 // ---------- conversa da IA Fernanda ----------
-// A fila das IAs (D.ia) liga a conversa a advogado e comercial pelo prazo, pelo follow-up ou por quem assumiu. A advogada que
-// acabou de receber a pasta ainda não tem prazo nela: para quem vê o caso (já conferido por casoPorId), a conversa do caso é lida
-// do banco, só para mostrar. Assumir, devolver e responder passam sempre por D.ia.
-function conversaDoCaso(ctx, casoId) {
-  let pelaFila = null;
+// Tudo passa por D.ia, com o negócio que casoDaPasta acabou de ler ({ caso: d }): além de quem a fila já liga à conversa
+// (prazo, follow-up, quem assumiu) e da coordenação, a advogada e o comercial donos do caso no Bitrix24 — a advogada que
+// acabou de receber a pasta, ainda sem prazo nela, vê, assume e responde. Quem o domínio não liga à conversa não a recebe.
+function conversaDoCaso(ctx, casoId, d) {
+  let c = null;
   try {
-    const lista = D.ia.listar(ctx, { ia: 'fernanda', casoId });
-    if (lista.length) pelaFila = D.ia.conversa(ctx, lista[0].id);
+    const lista = D.ia.listar(ctx, { ia: 'fernanda', casoId }, { caso: d });
+    if (lista.length) c = D.ia.conversa(ctx, lista[0].id, { caso: d });
   } catch (e) { if (!e || (e.status !== 403 && e.status !== 404)) throw e; }
-  let c = pelaFila;
-  if (!c) {
-    const linha = ctx.db.get("SELECT * FROM ia_conversas WHERE caso_id = ? AND ia = 'fernanda' ORDER BY COALESCE(atualizado_em, '') DESC, id DESC LIMIT 1", casoId);
-    if (!linha) return null;
-    c = { ...linha, mensagens: ctx.db.all('SELECT de, texto, quando FROM ia_mensagens WHERE conversa_id = ? ORDER BY id', linha.id) };
-  }
+  if (!c) return null;
   const eu = String(ctx.u.id), minha = c.estado === 'humano' && c.assumida_por_id === eu;
   const gestor = ['diretor', 'coord_adm', 'coord_tecnico'].includes(ctx.u.perfil);
   let motivo = '';
   if (c.estado === 'encerrada') motivo = 'A IA Fernanda encerrou esta conversa ao terminar a qualificação: não há atendimento para assumir.';
   else if (c.estado === 'humano' && !minha) motivo = `Esta conversa já está com ${c.assumida_por_nome || 'outra pessoa'}.`;
-  else if (!pelaFila) motivo = 'A fila de conversas ainda não liga esta conversa a você (isso acontece com o primeiro prazo do caso): peça à coordenação para assumir.';
   return {
     id: c.id, estado: c.estado, cliente: c.cliente || '', aguardaDesde: c.aguarda_desde || '', assumidaPorNome: c.assumida_por_nome || '', assumidaEm: c.assumida_em || '', minha,
     mensagens: c.mensagens.map((m) => ({ de: m.de, texto: m.texto, quando: m.quando || '' })),
     pode: {
-      assumir: !!pelaFila && (c.estado === 'ativa' || c.estado === 'aguarda_humano'),
-      devolver: !!pelaFila && c.estado === 'humano' && (minha || gestor),
-      responder: !!pelaFila && minha,
+      assumir: c.estado === 'ativa' || c.estado === 'aguarda_humano',
+      devolver: c.estado === 'humano' && (minha || gestor),
+      responder: minha,
     },
     motivo,
   };
 }
+// A conversa pedida tem de ser deste caso. Devolve o id dela e o negócio lido, que vai junto para D.ia ({ caso: d }).
 async function conversaDaPasta(ctx, corpo) {
   const id = idDe(corpo.id, 'Caso'), conversa = idDe(corpo.conversa, 'Conversa');
-  await casoDaPasta(ctx, id);
-  if (Number(D.ia.conversa(ctx, conversa).caso_id) !== id) throw new Erro(404, 'Conversa não encontrada nesta pasta.');
-  return conversa;
+  const { d } = await casoDaPasta(ctx, id);
+  if (Number(D.ia.conversa(ctx, conversa, { caso: d }).caso_id) !== id) throw new Erro(404, 'Conversa não encontrada nesta pasta.');
+  return { conversa, op: { caso: d } };
 }
 
 // ---------- arquivos ----------
@@ -158,37 +152,6 @@ function itemDe(v) {
   if (typeof v !== 'string' || !i) throw new Erro(400, 'Documento: escolha um item do checklist.');
   return i;
 }
-// ZIP sem compressão (PDF já vem comprimido), com nomes em UTF-8.
-function zip(arquivos, quando) {
-  const t = new Date(Date.parse(quando) - 3 * 3600000);              // hora de Brasília no relógio do arquivo
-  const hora = (t.getUTCHours() << 11) | (t.getUTCMinutes() << 5) | Math.floor(t.getUTCSeconds() / 2);
-  const data = ((t.getUTCFullYear() - 1980) << 9) | ((t.getUTCMonth() + 1) << 5) | t.getUTCDate();
-  const partes = [], centrais = [];
-  let pos = 0;
-  for (const a of arquivos) {
-    const nome = Buffer.from(a.nome, 'utf8'), dados = a.bytes, crc = zlib.crc32(dados) >>> 0;
-    const local = Buffer.alloc(30), central = Buffer.alloc(46);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
-    local.writeUInt16LE(hora, 10); local.writeUInt16LE(data, 12); local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(dados.length, 18); local.writeUInt32LE(dados.length, 22); local.writeUInt16LE(nome.length, 26);
-    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(hora, 12); central.writeUInt16LE(data, 14); central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(dados.length, 20); central.writeUInt32LE(dados.length, 24); central.writeUInt16LE(nome.length, 28); central.writeUInt32LE(pos, 42);
-    partes.push(local, nome, dados);
-    centrais.push(central, nome);
-    pos += 30 + nome.length + dados.length;
-  }
-  const tamanho = centrais.reduce((s, b) => s + b.length, 0), fim = Buffer.alloc(22);
-  fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(arquivos.length, 8); fim.writeUInt16LE(arquivos.length, 10); fim.writeUInt32LE(tamanho, 12); fim.writeUInt32LE(pos, 16);
-  return Buffer.concat([...partes, ...centrais, fim]);
-}
-function nomeUnico(nome, usados) {
-  let n = nome, k = 2;
-  while (usados.has(n.toLowerCase())) n = nome.replace(/(\.[^.]+)?$/, (ext) => ` (${k++})${ext || ''}`);
-  usados.add(n.toLowerCase());
-  return n;
-}
-
 // ---------- montagem das respostas ----------
 function casoDaLista(caso) {
   return {
@@ -267,8 +230,9 @@ module.exports = (app) => {
     const id = idDe(ctx.q.get('id'), 'Caso');
     const { d, caso } = await casoDaPasta(ctx, id);
     const verAcordo = podeVerAcordo(ctx, caso), verPrazos = !!ctx.nivel('prazos');
+    // o histórico usa o negócio já lido: o caso não é lido duas vezes
     const [historico, arquivos, c, dic] = await Promise.all([
-      D.historico.doCaso(ctx, id, { funil: FUNIL }), D.arquivos.listar(ctx, d), D.contexto(ctx, [d]), ctx.bx.dic(),
+      D.historico.doCaso(ctx, id, { funil: FUNIL, negocio: d }), D.arquivos.listar(ctx, d), D.contexto(ctx, [d]), ctx.bx.dic(),
     ]);
     const parcelas = verAcordo ? await parcelasDoAcordo(ctx, c, id) : null;
     const itens = D.checklist(c, d);
@@ -296,7 +260,7 @@ module.exports = (app) => {
       })),
       docs: { total: itens.length, resolvidos: itens.filter((i) => i.situacao !== 'pendente').length },
       outrosArquivos: outros,
-      conversa: conversaDoCaso(ctx, id),
+      conversa: conversaDoCaso(ctx, id, d),
       prazos,
       historico: historico.map((h) => ({ quando: h.quando, tipo: h.tipo, titulo: h.titulo, texto: h.texto, quem: h.quem })),
       acordo: verAcordo ? { ...caso.trab.acordo, parcelasLancadas: parcelas } : null,
@@ -406,7 +370,8 @@ module.exports = (app) => {
     return { arquivo: { nome: f.nome, tipo: PDF, bytes: f.bytes } };
   });
 
-  // "Baixar todos em PDF": os PDFs do checklist juntos, num .zip.
+  // "Baixar todos em PDF": os PDFs do checklist juntos, num .zip sem compressão (PDF já vem comprimido). D.zip limpa os nomes,
+  // numera os repetidos e põe nos arquivos a data e a hora de Brasília de agora.
   app.get('/api/trabalhista/docs-zip', { modulo: MODULO }, async (ctx) => {
     const id = idDe(ctx.q.get('id'), 'Caso');
     const { d, caso } = await casoDaPasta(ctx, id);
@@ -423,8 +388,8 @@ module.exports = (app) => {
         lidos.push(f);
       }
     }
-    const usados = new Set();
-    const bytes = zip(lidos.map((f) => ({ nome: nomeUnico(D.nomeArquivo(f.nome) || 'documento.pdf', usados), bytes: f.bytes })), ctx.agora());
+    // o nome que a limpeza esvazia (só barras, por exemplo) sai "documento.pdf"
+    const bytes = D.zip(lidos.map((f) => ({ nome: D.nomeArquivo(f.nome) ? f.nome : 'documento.pdf', bytes: f.bytes })), ctx.agora());
     return { arquivo: { nome: `${caso.numero} - documentos do cliente.zip`, tipo: 'application/zip', bytes } };
   });
 
@@ -449,13 +414,19 @@ module.exports = (app) => {
     return { ok: true, id: prazoId };
   });
 
-  // Conversa da IA Fernanda: assumir pausa a IA; só quem assumiu responde. O domínio confere quem pode (D.ia); aqui a regra de
-  // acesso é ver o módulo, como na fila de #ia, onde a coordenação administrativa também assume conversas.
-  app.post('/api/trabalhista/ia-assumir', { modulo: MODULO, acao: 'ver' }, async (ctx) => ({ ok: true, estado: D.ia.assumir(ctx, await conversaDaPasta(ctx, ctx.corpo)) }));
-  app.post('/api/trabalhista/ia-devolver', { modulo: MODULO, acao: 'ver' }, async (ctx) => ({ ok: true, estado: D.ia.devolver(ctx, await conversaDaPasta(ctx, ctx.corpo)) }));
+  // Conversa da IA Fernanda: assumir pausa a IA; só quem assumiu responde. O domínio confere quem pode (D.ia, com o caso
+  // conferido); aqui a regra de acesso é ver o módulo, como na fila de #ia, onde a coordenação administrativa também assume conversas.
+  app.post('/api/trabalhista/ia-assumir', { modulo: MODULO, acao: 'ver' }, async (ctx) => {
+    const { conversa, op } = await conversaDaPasta(ctx, ctx.corpo);
+    return { ok: true, estado: D.ia.assumir(ctx, conversa, op) };
+  });
+  app.post('/api/trabalhista/ia-devolver', { modulo: MODULO, acao: 'ver' }, async (ctx) => {
+    const { conversa, op } = await conversaDaPasta(ctx, ctx.corpo);
+    return { ok: true, estado: D.ia.devolver(ctx, conversa, op) };
+  });
   app.post('/api/trabalhista/ia-responder', { modulo: MODULO, acao: 'ver' }, async (ctx) => {
     const texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
-    const conversa = await conversaDaPasta(ctx, ctx.corpo);
-    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto) };
+    const { conversa, op } = await conversaDaPasta(ctx, ctx.corpo);
+    return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto, op) };
   });
 };

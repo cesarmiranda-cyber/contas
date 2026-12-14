@@ -625,6 +625,18 @@ async function semExemplo() {
       if (secao === 'ia') c.ok(t.includes('não conectado') && !t.includes('dado de exemplo'), 'pasta nova, IA Caroline: "não conectado" e sem falar em exemplo');
       if (secao === 'resumo') await imagem(n, 'pasta-real-resumo-1500.png');
     }
+
+    // nome com "&" no texto dos formulários: a linha do caso é texto puro, escapado uma vez só
+    const comE = n.f.novo('Indicações', 'Com o advogado · conferência', {
+      TITLE: 'Rosa & Lima Comércio — Revisão de veículos', NUMERO: 'SOL-2026-0002', TESE: 'Revisão de veículos', COMPANY_ID: empresa, ADVOGADO: '905', ASSIGNED_BY_ID: 905,
+      CONTACT_ID: n.f.contato({ nome: 'Rosa & Lima Comércio', cpf: '52998224725' }), ENVEM: new Date().toISOString(),
+    });
+    await n.ir(`#pasta/${comE}/conferir`);
+    await p.click(acao('reprovar'));
+    c.ok(await comTexto(n, MODAL, 'Motivo da reprovação'), 'Reprovar a pasta de "Rosa & Lima": abre o formulário');
+    c.igual(await texto(n, `${MODAL} .dx-confirma`), 'SOL-2026-0002 · Rosa & Lima Comércio. O caso não segue.', 'Reprovar: o nome com "&" aparece como foi escrito (sem "&amp;")');
+    await p.click(`${MODAL} [data-dx-nao]`);
+    c.ok(await semModal(n) && n.f.negocios.get(comE).STAGE_ID === n.f.etapa('Indicações', 'Com o advogado · conferência'), 'Reprovar cancelado: nada muda');
     const problemas = await n.problemas([/status of 502/]);
     c.ok(!problemas.length, `sem exemplo: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }

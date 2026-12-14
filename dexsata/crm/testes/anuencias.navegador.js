@@ -181,6 +181,8 @@ async function coordenacao() {
     const avisosAntes = m.db.get('SELECT COUNT(*) AS n FROM avisos').n;
     await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${parcela.chave}"]`);
     c.ok(await comModal(n, `Avisar ${daParcela.advogado}`), `"${parcela.acao.rotulo}" abre o aviso para ${daParcela.advogado}`);
+    c.igual(await p.locator(`${MODAL} textarea`).getAttribute('maxlength'), '350', 'a mensagem do aviso tem até 350 caracteres (com o começo, o aviso cabe nos 500)');
+    c.ok((await p.locator(`${MODAL} textarea`).inputValue()).length <= 350, 'o texto sugerido cabe na mensagem');
     await enviarModal(n);
     c.ok(await avisou(n, `Aviso enviado a ${daParcela.advogado}.`), 'aviso à advogada enviado');
     await n.pronto();
@@ -188,6 +190,8 @@ async function coordenacao() {
     const fup = d.agenda.itens.find((i) => i.tipo === 'followup');
     await p.click(`${AGENDA} [data-a="anuencias.agir"][data-chave="${fup.chave}"]`);
     c.ok(await comModal(n, 'Cobrar comercial'), '"Cobrar comercial" abre o aviso');
+    c.igual(await p.locator(`${MODAL} textarea`).getAttribute('maxlength'), '350', 'a cobrança ao comercial também tem até 350 caracteres');
+    c.ok((await p.locator(`${MODAL} textarea`).inputValue()).length <= 350, 'o texto sugerido da cobrança cabe na mensagem');
     await enviarModal(n);
     const doFup = d.followups.find((l) => l.id === fup.acao.id);
     c.ok(await avisou(n, `Aviso enviado a ${doFup.responsavel}.`), 'aviso ao comercial enviado');

@@ -438,6 +438,30 @@ test('a mensagem 1 sai com os nomes do cliente e da parceira e o número para o 
   assert.equal((await a.get(`/api/anuencias/mensagem?id=${fora}`, { usuario: COORD_ADM })).status, 409);
 });
 
+test('a mensagem 1 é a mesma de #ia: o texto, a ação de cada tese, o primeiro nome e o número do wa.me vêm dos textos do módulo ia', async (t) => {
+  const { textos } = require('../modulos/ia');
+  const a = await cena(t);
+  const casos = [
+    ['Revisão de veículos', 'Ana Paula Prado', '(51) 99999-0000', CJ], ['Exibição de documentos', '  Bruno   C. Viana ', '055 51 3333-4444', RM],
+    ['Busca e apreensão', 'Carla M. Dias', '+55 (51) 98888-7777', null], ['Trabalhista', 'Diego F. Lima', '123', CJ],
+  ];
+  for (const [tese, cliente, telefone, empresa] of casos) {
+    const id = pedido(a, { tese, cliente, telefone, empresa, numero: `SOL-2026-0${900 + casos.findIndex((c) => c[0] === tese)}` });
+    const r = await a.get(`/api/anuencias/mensagem?id=${id}`, { usuario: COORD_ADM });
+    assert.equal(r.status, 200, `${tese}: ${JSON.stringify(r.corpo)}`);
+    const nome = cliente.trim().replace(/\s+/g, ' ');
+    assert.equal(r.corpo.telefone, textos.whats(telefone), `${tese}: telefone`);
+    assert.equal(r.corpo.texto, textos.mensagem1({ nome: textos.primeiroNome(nome), parceira: empresa || '', acao: textos.ACAO_DA_TESE[tese] || 'uma *ação judicial*', advogados: ['[ADVOGADO(A)]'] }), tese);
+  }
+  // A tabela das teses é a de #ia, não uma cópia: o que muda lá aparece aqui.
+  const original = textos.ACAO_DA_TESE['Exibição de documentos'];
+  textos.ACAO_DA_TESE['Exibição de documentos'] = 'uma *ação de teste*';
+  try {
+    const id = pedido(a, { tese: 'Exibição de documentos', cliente: 'Elisa R. Gomes', numero: 'SOL-2026-0950' });
+    assert.ok((await a.get(`/api/anuencias/mensagem?id=${id}`, { usuario: COORD_ADM })).corpo.texto.includes('para uma *ação de teste*.'));
+  } finally { textos.ACAO_DA_TESE['Exibição de documentos'] = original; }
+});
+
 test('"Marquei como enviada": o primeiro envio grava MSG1EM, o reenvio soma 1 em LEMBRETES; histórico diz que foi envio manual', async (t) => {
   const a = await cena(t);
   const id = pedido(a, {});
@@ -523,6 +547,80 @@ test('avisar o advogado da parcela de acordo vencida; fatura que não é parcela
   const pacote = fatura(a, { vence: dia(-2) }), futura = fatura(a, { etapa: 'A vencer', tipo: 'Parcela de acordo', empresa: null, caso, vence: dia(5) });
   for (const id of [pacote, futura]) assert.equal((await a.post('/api/anuencias/avisar-advogado', { id, texto: 'A reclamada não pagou a parcela.' }, { usuario: COORD_ADM })).status, 409);
   assert.equal(foto(a), antes);
+});
+
+test('os dois avisos saem pelo domínio (D.avisos.criar): a auditoria avisos.criar vem junto com a da rota, que guarda o motivo', async (t) => {
+  const a = await cena(t);
+  const trab = trabalhista(a, { cliente: 'Flávia L. Azevedo' }), atrasado = followup(a, { casoId: trab });
+  const caso = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: 'Marcos A. Silva', advogado: RENATA });
+  const parcela = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso, parcela: '3/10', vence: dia(-2) });
+  const r1 = await a.post('/api/anuencias/cobrar-comercial', { id: atrasado, texto: 'Por favor, retome o contato hoje.' }, { usuario: COORD_ADM });
+  const r2 = await a.post('/api/anuencias/avisar-advogado', { id: parcela, texto: 'A reclamada não pagou a parcela 3/10.' }, { usuario: DIRETOR });
+  assert.deepEqual([r1.status, r2.status], [200, 200], JSON.stringify([r1.corpo, r2.corpo]));
+  const doDominio = auditoriaDe(a, 'avisos.criar').map((l) => [l.quem_id, l.alvo, JSON.parse(l.detalhe).alvo]);
+  assert.deepEqual(doDominio, [['903', `aviso:${r1.corpo.avisoId}`, String(COMERCIAL)], ['901', `aviso:${r2.corpo.avisoId}`, String(RENATA)]]);
+  assert.deepEqual(auditoriaDe(a, 'anuencias.cobrarComercial').map((l) => [l.alvo, JSON.parse(l.detalhe)]), [[`followup:${atrasado}`, { aviso: r1.corpo.avisoId, para: String(COMERCIAL) }]]);
+  assert.deepEqual(auditoriaDe(a, 'anuencias.avisarAdvogado').map((l) => [l.alvo, JSON.parse(l.detalhe)]), [[`fatura:${parcela}`, { aviso: r2.corpo.avisoId, para: String(RENATA) }]]);
+  assert.deepEqual(a.db.all('SELECT autor_id, autor_nome, alvo, ativo FROM avisos ORDER BY id'), [
+    { autor_id: '903', autor_nome: 'Patrícia Rocha', alvo: String(COMERCIAL), ativo: 1 }, { autor_id: '901', autor_nome: 'Diretoria', alvo: String(RENATA), ativo: 1 }]);
+});
+
+test('aviso para quem não tem acesso ativo ao CRM (bloqueado ou fora de colaboradores) é recusado antes, com o motivo, sem gravar nada', async (t) => {
+  const a = await cena(t);
+  const trab = trabalhista(a, { cliente: 'Flávia L. Azevedo' });
+  const daRenata = followup(a, { casoId: trab, responsavel: RENATA }), deFora = followup(a, { casoId: trab });
+  a.db.run('UPDATE followups SET responsavel_id = ?, responsavel_nome = ? WHERE id = ?', '950', 'Ex-comercial', deFora);
+  const caso = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: 'Marcos A. Silva', advogado: RENATA });
+  const parcela = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso, parcela: '3/10', vence: dia(-2) });
+  const semCadastro = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: 'Rui T. Pena', advogado: 950 });
+  const parcelaSem = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso: semCadastro, parcela: '1/5', vence: dia(-3) });
+  a.db.run('UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = ?', String(RENATA));
+  const antes = foto(a);
+  const recusa = async (caminho, id, trecho) => {
+    const r = await a.post(caminho, { id, texto: 'Por favor, veja isso ainda hoje.' }, { usuario: COORD_ADM });
+    assert.equal(r.status, 409, `${caminho} ${id}: ${JSON.stringify(r.corpo)}`);
+    assert.match(r.corpo.erro, trecho);
+    assert.match(r.corpo.erro, /não tem acesso ativo ao CRM, e o aviso não chegaria a ninguém/);
+  };
+  await recusa('/api/anuencias/cobrar-comercial', daRenata, /^Dra\. Renata Moura não tem/);
+  await recusa('/api/anuencias/cobrar-comercial', deFora, /^Ex-comercial não tem/);
+  await recusa('/api/anuencias/avisar-advogado', parcela, /^Dra\. Renata Moura não tem/);
+  await recusa('/api/anuencias/avisar-advogado', parcelaSem, /^O advogado responsável por este caso não tem/);
+  assert.equal(foto(a), antes);
+  // de volta ao CRM, o aviso sai
+  a.db.run('UPDATE colaboradores SET ativo = 1 WHERE bitrix_id = ?', String(RENATA));
+  assert.equal((await a.post('/api/anuencias/avisar-advogado', { id: parcela, texto: 'Por favor, veja isso ainda hoje.' }, { usuario: COORD_ADM })).status, 200);
+});
+
+test('o aviso cabe nos 500 caracteres do domínio: a mensagem (até 350) vai inteira e os nomes longos do começo entram cortados', async (t) => {
+  const a = await cena(t);
+  const oque = `Cobrar ${'documentos '.repeat(17)}`.trim(), clienteLongo = `Maria ${'Aparecida '.repeat(12)}Souza`;
+  const trab = trabalhista(a, { cliente: 'Flávia L. Azevedo' });
+  const atrasado = followup(a, { casoId: trab, oque, cliente: clienteLongo });
+  const caso = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: clienteLongo, advogado: RENATA });
+  const parcela = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso, parcela: `3/10 ${'x'.repeat(40)}`, vence: dia(-2) });
+  const mensagem = `Por favor, retome o contato hoje ${'e confira a pasta '.repeat(17)}e me avise.`;
+  assert.equal(mensagem.length, 350);
+  const antes = foto(a);
+  for (const [caminho, id] of [['/api/anuencias/cobrar-comercial', atrasado], ['/api/anuencias/avisar-advogado', parcela]]) {
+    const r = await a.post(caminho, { id, texto: `${mensagem}!` }, { usuario: COORD_ADM });
+    assert.equal(r.status, 400, caminho);
+    assert.match(r.corpo.erro, /Mensagem: no máximo 350 caracteres/);
+  }
+  assert.equal(foto(a), antes, 'a mensagem longa demais não grava nada');
+  const r1 = await a.post('/api/anuencias/cobrar-comercial', { id: atrasado, texto: mensagem }, { usuario: COORD_ADM });
+  const r2 = await a.post('/api/anuencias/avisar-advogado', { id: parcela, texto: mensagem }, { usuario: COORD_ADM });
+  assert.deepEqual([r1.status, r2.status], [200, 200], JSON.stringify([r1.corpo, r2.corpo]));
+  const t1 = a.db.get('SELECT texto FROM avisos WHERE id = ?', r1.corpo.avisoId).texto, t2 = a.db.get('SELECT texto FROM avisos WHERE id = ?', r2.corpo.avisoId).texto;
+  for (const texto of [t1, t2]) {
+    assert.ok(texto.length <= 500, `${texto.length} caracteres`);
+    assert.ok(texto.endsWith(`. ${mensagem}`), 'a mensagem vai inteira, no fim');
+  }
+  assert.ok(t1.startsWith(`Follow-up atrasado: ${oque.slice(0, 59).trimEnd()}… · Maria Aparecida`), t1);
+  assert.match(t1, /^Follow-up atrasado: [^·]{1,60} · [^.]{1,60}\. /);
+  assert.ok(t2.startsWith('Parcela de acordo 3/10 xxxxxxxxxxxxxx… em atraso · Maria Aparecida'), t2);
+  // o histórico do caso continua com a mensagem inteira
+  assert.ok(eventosDe(a, caso).some((e) => e.texto === mensagem));
 });
 
 // ---------- chamados ----------

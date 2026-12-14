@@ -631,7 +631,8 @@ function concluir(r, texto) {
   return recarregar();
 }
 const advogadoComCarga = (x) => ({ valor: x.id, rotulo: x.nome, sub: `${fmt.plural(x.abertos, 'prazo em curso', 'prazos em curso')}${x.atrasados ? ` · ${x.atrasados} em atraso` : ''}` });
-const linhaDoCaso = () => DX.juntar([caso().numero, caso().cliente], ' · ');
+// Texto puro: entra em `…` dos formulários, que escapam uma vez só (com DX.juntar, o nome "A & B" apareceria "A &amp; B").
+const linhaDoCaso = () => DX.juntarTexto([caso().numero, caso().cliente], ' · ');
 
 const FORMULARIOS = {
   anuencia() {

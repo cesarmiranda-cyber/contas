@@ -31,6 +31,9 @@ DX.css(`
 
 let painel = null;
 const PERIODOS = [{ id: 'hoje', rotulo: 'Hoje' }, { id: 'mes', rotulo: 'Mês' }];
+// A mensagem do aviso ao responsável pelo follow-up e ao advogado da parcela: vai inteira para o aviso, que tem até 500
+// caracteres com o começo que o servidor põe (o mesmo MAX_MENSAGEM de crm/modulos/anuencias.js).
+const MAX_AVISO = 350;
 const diasEntre = (de, ate) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 864e5);
 const dias = (n) => fmt.plural(n, 'dia');
 // O que foi gravado com pendência (o servidor devolve em `avisos`) aparece para a pessoa.
@@ -55,7 +58,7 @@ function venceTexto(vence, hoje) {
 /* ───────────── a tela ───────────── */
 
 function cabecalho(d) {
-  const sobre = [DX.eu.perfilNome, d.financeiroLeitura ? 'financeiro somente leitura' : ''].filter(Boolean).join(' · ');
+  const sobre = DX.juntarTexto([DX.eu.perfilNome, d.financeiroLeitura ? 'financeiro somente leitura' : ''], ' · ');
   return ui.cabecalho({ sobre, titulo: 'Anuências, documentos e cobranças', acoes: ui.pilulas(PERIODOS, d.periodo, 'anuencias.periodo', { rotulo: 'Período da agenda' }) });
 }
 
@@ -303,7 +306,6 @@ function textoDosDocumentos(g) {
   return `Olá! O pedido ${g.numero} (${g.cliente || 'cliente'}) ${motivo} há ${dias(g.dias)}, e ainda não recebemos o que falta. Por favor, enviem pelo Portal do Parceiro.`;
 }
 
-const juntos = (lista) => lista.filter(Boolean).join(' · ');
 async function avisarParceira(casoId, assunto, g) {
   const a = assunto === 'anuencia' ? achar('anuencias', casoId) : null, x = a || g || {};
   const quem = x.parceira || 'a parceira';
@@ -311,7 +313,7 @@ async function avisarParceira(casoId, assunto, g) {
     { nome: 'texto', rotulo: `Mensagem para ${quem}`, tipo: 'area', valor: a ? textoDoAviso(a) : textoDosDocumentos(g), obrigatorio: true, min: 10, max: 1000, linhas: 6 },
   ], {
     botao: 'Enviar à parceira',
-    texto: `${juntos([x.numero, x.cliente]) || 'Pedido'}. A mensagem aparece para a parceira no Portal do Parceiro, na conversa do pedido, e fica no histórico do cliente.`,
+    texto: `${DX.juntarTexto([x.numero, x.cliente], ' · ') || 'Pedido'}. A mensagem aparece para a parceira no Portal do Parceiro, na conversa do pedido, e fica no histórico do cliente.`,
     enviar: (v) => DX.api('/api/anuencias/avisar-parceira', { id: casoId, assunto, texto: v.texto }),
   });
   if (!r) return;
@@ -330,7 +332,7 @@ async function registrarResposta(id) {
     { nome: 'como', rotulo: 'Como o cliente respondeu', tipo: 'area', max: 1000, linhas: 3, dica: 'Por onde, quando e com que palavras. Ex.: respondeu "1" no WhatsApp do escritório às 9h12; print salvo na pasta.', ajuda: 'Obrigatório no SIM (pelo menos 10 caracteres): é a prova da contratação e fica no histórico.' },
   ], {
     botao: 'Registrar resposta',
-    texto: juntos([a.numero, a.cliente, a.parceira]),
+    texto: DX.juntarTexto([a.numero, a.cliente, a.parceira], ' · '),
     enviar: async (v) => {
       if (v.resposta === 'sim' && String(v.como || '').trim().length < 10) throw new Error('No SIM, descreva como o cliente respondeu (pelo menos 10 caracteres).');
       feito = await DX.api('/api/anuencias/anuencia', { id: a.id, resposta: v.resposta, como: v.como });
@@ -349,7 +351,7 @@ async function cobrarComercial(id) {
   if (!l) return;
   const marcado = l.hora ? `${fmt.data(l.quando)} às ${fmt.hora(l.quando)}` : fmt.data(l.dia);
   const r = await DX.perguntar(l.comercial ? 'Cobrar comercial' : 'Cobrar responsável', [
-    { nome: 'texto', rotulo: `Mensagem para ${l.responsavel || 'o responsável'}`, tipo: 'area', obrigatorio: true, min: 10, max: 1000, linhas: 4,
+    { nome: 'texto', rotulo: `Mensagem para ${l.responsavel || 'o responsável'}`, tipo: 'area', obrigatorio: true, min: 10, max: MAX_AVISO, linhas: 4,
       valor: `O follow-up "${l.oque}"${l.cliente ? ` com ${l.cliente}` : ''} estava marcado para ${marcado}. Por favor, faça hoje e conclua na agenda de follow-up.` },
   ], {
     botao: 'Enviar aviso',
@@ -366,11 +368,11 @@ async function avisarAdvogado(id) {
   if (!f) return;
   if (!f.advogadoId) { DX.aviso('O caso desta parcela está sem advogado responsável: veja em Acordos e repasses.', true); return; }
   const r = await DX.perguntar(`Avisar ${f.advogado}`, [
-    { nome: 'texto', rotulo: 'Mensagem', tipo: 'area', obrigatorio: true, min: 10, max: 1000, linhas: 4,
+    { nome: 'texto', rotulo: 'Mensagem', tipo: 'area', obrigatorio: true, min: 10, max: MAX_AVISO, linhas: 4,
       valor: `A parcela ${f.parcela || ''} do acordo de ${f.cliente || 'cliente'}${f.reclamada ? ` com ${f.reclamada}` : ''}, de ${fmt.dinheiro(f.valor)}, venceu em ${fmt.data(f.vence)} e não foi paga. Por favor, verifique com a reclamada e, se for o caso, peça o cumprimento do acordo.`.replace('parcela  do', 'parcela do') },
   ], {
     botao: 'Enviar aviso',
-    texto: `${juntos([f.numeroCaso, f.cliente]) || 'Parcela de acordo'}. O aviso aparece para ${f.advogado} nas telas do CRM e fica no histórico do cliente.`,
+    texto: `${DX.juntarTexto([f.numeroCaso, f.cliente], ' · ') || 'Parcela de acordo'}. O aviso aparece para ${f.advogado} nas telas do CRM e fica no histórico do cliente.`,
     enviar: (v) => DX.api('/api/anuencias/avisar-advogado', { id: f.id, texto: v.texto }),
   });
   if (!r) return;

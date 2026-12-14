@@ -4,7 +4,7 @@
 // operação do domínio; cada arquivo sai por uma rota daqui, que confere de quem ele é.
 // Quem vê o prazo vê o caso dele — a mesma regra de D.historico.doCaso (o advogado alcança o caso em que tem prazo). Por isso
 // o caso é lido a partir do prazo, e não por D.casoPorId, que com "próprios" exige ser o advogado do caso (prazo transferido).
-const zlib = require('node:zlib');
+// O negócio lido uma vez segue para o histórico ({ negocio }) e para as conversas das IAs ({ caso }), que conferem de novo quem vê.
 const R = require('../../lib/regras');
 const D = require('../dominio');
 const { Erro } = D;
@@ -290,11 +290,13 @@ function revisaoDe(ctx, p, arquivos, hoje) {
   return { estado, etapas, arquivo: p.revisao_arquivo ? { nome: p.revisao_nome || 'peça' } : null };
 }
 
-function conversasDoCaso(ctx, casoId) {
+// As conversas das IAs com o cliente do caso. { caso: d }: o domínio põe também as conversas do caso de que a pessoa é a dona
+// no Bitrix24 (o comercial do caso trabalhista, que não tem prazo); ele mesmo confere o dono.
+function conversasDoCaso(ctx, casoId, d) {
   let lista;
-  try { lista = D.ia.listar(ctx, { casoId }); } catch (e) { if (e && e.status === 403) return []; throw e; }
+  try { lista = D.ia.listar(ctx, { casoId }, { caso: d }); } catch (e) { if (e && e.status === 403) return []; throw e; }
   return lista.slice(0, 10).map((c) => {
-    const inteira = D.ia.conversa(ctx, c.id);
+    const inteira = D.ia.conversa(ctx, c.id, { caso: d });
     return { id: c.id, ia: c.ia, iaNome: c.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline', cliente: c.cliente || '', estado: c.estado, atualizadoEm: c.atualizado_em || '',
       mensagens: inteira.mensagens.map((m) => ({ de: m.de, texto: m.texto, quando: m.quando || '' })) };
   });
@@ -345,13 +347,13 @@ async function abrir(ctx) {
   const hoje = ctx.hoje(), nivel = ctx.nivel('prazos'), acervo = R.pode(ctx.u.perfil, 'acervo', 'ver');
   const [arquivos, historico, modelos, juris] = await Promise.all([
     x ? D.arquivos.listar(ctx, x.d) : [],
-    x ? D.historico.doCaso(ctx, x.caso.id) : [],
+    x ? D.historico.doCaso(ctx, x.caso.id, { negocio: x.d }) : [],
     acervo ? acervoDe(ctx, MODELOS, false) : null,
     acervo ? acervoDe(ctx, JURIS, !!termo) : null,
   ]);
   const caso = x && x.caso, checklist = x ? D.checklist(x.c, x.d) : [];
   const alvo = alvoDe(p, caso);
-  const consultas = nivel === 'proprios' || nivel === 'total' ? D.consultas.listar(ctx, {}).filter((c) => Number(c.prazo_id) === p.id) : [];
+  const consultas = nivel === 'proprios' || nivel === 'total' ? D.consultas.listar(ctx, { prazoId: p.id }) : [];
   const ordenarModelos = (a, b) => b.aderencia - a.aderencia || String(b.em || '').localeCompare(String(a.em || ''));
   const listaJuris = Array.isArray(juris) ? juris : [];
   const doCaso = listaJuris.map((j) => relevancia(j, alvo)).filter(Boolean).sort((a, b) => b.pontos - a.pontos || String(b.em || '').localeCompare(String(a.em || '')));
@@ -373,43 +375,9 @@ async function abrir(ctx) {
     revisao: revisaoDe(ctx, p, arquivos, hoje),
     consultas: consultas.map((c) => ({ id: c.id, assunto: c.assunto, status: c.status, autor: c.autor_nome, criadoEm: c.criado_em, fechadoEm: c.fechado_em || '',
       mensagens: c.mensagens.map((m) => ({ autor: m.autor_nome, minha: String(m.autor_id) === String(ctx.u.id), texto: m.texto, quando: m.quando })) })),
-    ia: { conversas: caso ? conversasDoCaso(ctx, caso.id) : [] },
+    ia: { conversas: caso ? conversasDoCaso(ctx, caso.id, x.d) : [] },
     acoes: acoesDe(ctx, p, x, hoje),
   };
-}
-
-// ---------- pacote com os documentos da peça (ZIP sem compressão: PDF já vem comprimido) ----------
-function dataDos(d) {
-  return { hora: (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | (d.getUTCSeconds() >> 1), data: ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate() };
-}
-function zipar(arquivos, quando) {
-  const { hora, data } = dataDos(quando), partes = [], centrais = [];
-  let pos = 0;
-  for (const a of arquivos) {
-    const nome = Buffer.from(a.nome, 'utf8'), dados = Buffer.from(a.bytes), crc = zlib.crc32(dados);
-    const local = Buffer.alloc(30), central = Buffer.alloc(46);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
-    local.writeUInt16LE(hora, 10); local.writeUInt16LE(data, 12); local.writeUInt32LE(crc, 14); local.writeUInt32LE(dados.length, 18); local.writeUInt32LE(dados.length, 22);
-    local.writeUInt16LE(nome.length, 26); local.writeUInt16LE(0, 28);
-    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8); central.writeUInt16LE(0, 10);
-    central.writeUInt16LE(hora, 12); central.writeUInt16LE(data, 14); central.writeUInt32LE(crc, 16); central.writeUInt32LE(dados.length, 20); central.writeUInt32LE(dados.length, 24);
-    central.writeUInt16LE(nome.length, 28); central.writeUInt32LE(pos, 42);
-    partes.push(local, nome, dados); centrais.push(central, nome);
-    pos += 30 + nome.length + dados.length;
-  }
-  const diretorio = Buffer.concat(centrais), fim = Buffer.alloc(22);
-  fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(arquivos.length, 8); fim.writeUInt16LE(arquivos.length, 10); fim.writeUInt32LE(diretorio.length, 12); fim.writeUInt32LE(pos, 16);
-  return Buffer.concat([...partes, diretorio, fim]);
-}
-function nomesUnicos(lista) {
-  const usados = new Set();
-  return lista.map((a) => {
-    let nome = a.nome, n = 1;
-    const ponto = nome.lastIndexOf('.'), base = ponto > 0 ? nome.slice(0, ponto) : nome, ext = ponto > 0 ? nome.slice(ponto) : '';
-    while (usados.has(nome.toLowerCase())) nome = `${base} (${++n})${ext}`;
-    usados.add(nome.toLowerCase());
-    return { ...a, nome };
-  });
 }
 
 module.exports = (app) => {
@@ -509,6 +477,8 @@ module.exports = (app) => {
     const { d } = await casoOuRecusa(ctx, p);
     return { arquivo: await D.arquivos.baixar(ctx, d, arquivo) };
   });
+  // O pacote com os documentos da peça: ZIP sem compressão (PDF já vem comprimido). D.zip limpa os nomes, numera os repetidos
+  // e põe nos arquivos a data e a hora de Brasília de agora.
   app.get('/api/prazo/pacote', { modulo: 'prazos' }, async (ctx) => {
     const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
     const x = await casoOuRecusa(ctx, p);
@@ -516,7 +486,7 @@ module.exports = (app) => {
     if (!paraPeca.length) throw new Erro(404, 'Não há documentos para esta peça na pasta do caso.');
     if (paraPeca.reduce((n, a) => n + (Number(a.tamanho) || 0), 0) > PACOTE_MAX) throw new Erro(413, 'Os documentos passam de 60 MB juntos: baixe um a um.');
     const baixados = await Promise.all(paraPeca.map((a) => D.arquivos.baixar(ctx, x.d, a.id)));
-    const zip = zipar(nomesUnicos(baixados.map((b, i) => ({ nome: D.nomeArquivo(b.nome || paraPeca[i].nome) || `documento ${i + 1}.pdf`, bytes: b.bytes }))), new Date());
+    const zip = D.zip(baixados.map((b, i) => ({ nome: b.nome || paraPeca[i].nome || `documento ${i + 1}.pdf`, bytes: b.bytes })), ctx.agora());
     return { arquivo: { nome: `Documentos para ${p.tipo} - ${(x.caso.cliente || x.caso.numero || `caso ${x.caso.id}`)}.zip`, tipo: 'application/zip', bytes: zip } };
   });
   app.get('/api/prazo/modelo', { modulo: 'acervo' }, async (ctx) => ({ arquivo: await D.acervo.baixar(ctx, MODELOS, idDe(ctx.q.get('arquivo'), 'Modelo')) }));
