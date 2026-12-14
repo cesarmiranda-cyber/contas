@@ -714,6 +714,9 @@ test('automação "Dar andamento": o caso que já teve o prazo desde que parou n
   prazo(a, { ...andamento, casoId: deOutraVez.id, status: 'cumprido', criadoEm: as(dia(-200), '07:00') });                 // de quando parou da outra vez
   ligar(a, 'auto_andamento', true);
   ligar(a, 'dias_andamento', 5);
+  // Como no Bitrix24 de verdade, ler o caso leva um instante: o clique chega enquanto a rodada ainda está criando os prazos.
+  const lerCaso = a.f.bx.negocio;
+  a.f.bx.negocio = async (...args) => { await new Promise((ok) => setTimeout(ok, 5)); return lerCaso.apply(a.f.bx, args); };
   const [manual, r] = await Promise.all([a.post('/api/publicacoes/andamento', { id: clicado.id }, { usuario: COORD }), a.rotina('publicacoes.andamento')]);
   const quantos = (x) => a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE caso_id = ?', x.id).n;
   assert.deepEqual([aberto, cumprido, cancelado, deOutraVez, clicado].map(quantos), [1, 1, 1, 2, 1]);
