@@ -1,30 +1,38 @@
 'use strict';
 // CRM DEXSATA — módulo "executiva": #executiva (Visão executiva, página 21 do PDF). Contrato: crm/ARQUITETURA.md.
-// Só a diretoria entra e nada aqui grava: uma rota GET que lê os funis Indicações, Trabalhista, Faturas e Despesas inteiros
-// (uma leitura por funil, em paralelo — nunca uma por negócio), as parceiras e o índice de produtividade, e devolve a tela pronta.
+// Só a diretoria entra e nada aqui grava: uma rota GET que lê dos funis Indicações, Trabalhista, Faturas e Despesas só o que as
+// contas precisam — o período (os 6 meses do gráfico) ou as etapas em aberto, nunca o funil inteiro —, as parceiras e o índice de
+// produtividade, e devolve a tela pronta. Cada leitura é uma lista filtrada (nunca uma chamada por negócio), todas em paralelo.
+// O Bitrix24 devolve do mais novo para o mais antigo e cada leitura para em CORTE: a que bate no teto entra em `cortes` e a
+// tela avisa quais números podem estar incompletos.
 //
-// DE ONDE SAI CADA NÚMERO (hoje = dia de Brasília; "mês" = o período escolhido, por padrão o mês corrente)
+// DE ONDE SAI CADA NÚMERO (hoje = dia de Brasília; "mês" = o período escolhido, por padrão o mês corrente; janela = os 6 meses
+// que terminam no mês)
 //   Receita de uma fatura .. pacote, orçamento e outras receitas pelo valor; parcela de acordo só pelos honorários (o resto é do cliente). Cancelada não conta.
 //   Faturado no mês ........ receita das faturas com competência no mês (sem competência, o mês do vencimento); variação contra o mês anterior.
+//                            Lidas: as em aberto (etapa) e as pagas desde o começo da janela (fatura paga mais de 5 meses antes da competência fica de fora).
 //   Recebido ............... do faturado no mês, o que já foi pago (o valor pago; na parcela de acordo, os honorários); % sobre o faturado.
 //   Inadimplência .......... faturas de pacote, orçamento e outras receitas vencidas hoje (D.faturas.situacao) e quantas parceiras devem. Parcela de acordo vencida é conta de terceiros: fica em #acordos.
-//   Resultado do mês ....... faturado − despesas com competência no mês (pagas ou a pagar; canceladas não); margem = resultado ÷ faturado.
+//   Resultado do mês ....... faturado − despesas com competência no mês (as em aberto e as pagas desde o começo da janela; canceladas não); margem = resultado ÷ faturado.
 //   Faturamento por linha .. regime de caixa: o recebido em cada um dos 6 meses, pela data do pagamento (sem ela, a do recebimento), por tipo de fatura (sem tipo = outras receitas).
 //   Provisão 30 dias ....... entradas: receita das faturas em aberto que vencem de hoje a hoje + 30 (as já vencidas ficam na inadimplência);
 //                            saídas: despesas em aberto com pagamento previsto até hoje + 30 (data agendada ou vencimento; as atrasadas entram); saldo = entradas − saídas.
 //   Empresas parceiras ..... casos do funil Indicações de cada parceira, no mês em que foram recebidos (data de envio; sem ela, a de criação — rascunho,
 //                            captado sem confirmação e cancelado sem envio não contam). Total = indicações ainda sem o SIM do cliente + com anuência (SIM)
-//                            + defesas da empresa. Variação = total do mês contra o mês anterior inteiro. Faturado = receita das faturas da parceira na
-//                            competência; em aberto = faturas dela vencidas hoje. Taxa de aprovação = aceitas pelo advogado ÷ (aceitas + reprovadas).
+//                            + defesas da empresa. Variação = total do mês contra o mês anterior inteiro. Nova = primeiras indicações no mês (nenhuma
+//                            antes, nem na janela nem antes dela). Faturado = receita das faturas da parceira na competência; em aberto = faturas dela
+//                            vencidas hoje. Em 6 meses = recebidas na janela; taxa de aprovação = das recebidas na janela, aceitas pelo advogado ÷
+//                            (aceitas + reprovadas). Casos ativos = casos dela hoje numa etapa em andamento (rascunho e captado não contam).
 //   Alertas comerciais ..... um por parceira: queda (QUEDA_PCT ou mais abaixo do mês anterior; com o mês em curso, só se ela também está atrás do ritmo
 //                            dele: anterior × dias corridos ÷ dias do mês), fatura vencida, termos de conformidade vencidos, vencendo em TERMOS_AVISO dias
-//                            ou ainda sem aceite de quem já indica ou é faturada, e parceira nova (primeiras indicações no mês).
+//                            ou ainda sem aceite de quem já indica ou é faturada, e parceira nova.
 //   Concentração ........... participação de cada parceira no faturado das parceiras no mês; alerta quando a maior passa de LIMITE_CONCENTRACAO.
 //   Produtividade .......... D.tempo.indice (30 dias úteis). "Hoje": prazos com data interna hoje, quantos deles já cumpridos, e os atrasados (soma da coluna).
-//   Funil das indicações ... o que aconteceu no mês em cada passo: recebidas, SIM do cliente (ANUEM), aceite do advogado (ACEITEEM) e protocolo (PROTEM); % sobre as recebidas.
+//   Funil das indicações ... as indicações recebidas no mês e quantas delas já passaram de cada passo: anuência (SIM do cliente, ou já distribuída),
+//                            aceite do advogado (ACEITEEM) e protocolo (PROTEM); % sobre as recebidas — cada passo cabe no anterior, nunca passa de 100%.
 //   Tese trabalhista ....... leads criados no mês (os de origem "Lead de tráfego" à parte), contratos assinados no mês (CONTASSEM), custo por contrato =
-//                            despesas de tráfego pago da competência ÷ contratos,
-//                            ações protocoladas no mês, processos ativos e parcelas de acordo em aberto que vencem até hoje + 90 dias (valor cheio e honorários).
+//                            despesas de tráfego pago da competência ÷ contratos, ações protocoladas no mês (PROTEM), processos ativos (etapa) e
+//                            parcelas de acordo em aberto que vencem até hoje + 90 dias (valor cheio e honorários).
 const R = require('../../lib/regras');
 const IDS = require('../../bitrix/ids.json');
 const D = require('../dominio');
@@ -35,6 +43,7 @@ const PROVISAO_DIAS = 30, ACORDOS_DIAS = 90;
 const QUEDA_PCT = 30, TERMOS_AVISO = 30;
 // O layout não traz o limite e não há parâmetro do escritório para ele: fica fixo aqui e a tela mostra o número.
 const LIMITE_CONCENTRACAO = 40;
+const CORTE = 3000;                             // teto de cada leitura do Bitrix24 (o mesmo do cliente)
 const ACORDO = 'Parcela de acordo';
 const LINHAS = [['pacote', 'Pacote mensal'], ['honorarios', 'Honorários trabalhistas'], ['orcamento', 'Orçamentos e defesas'], ['outras', 'Outras receitas']];
 const LINHA_DO_TIPO = { 'Pacote mensal': 'pacote', 'Orçamento': 'orcamento', [ACORDO]: 'honorarios' };
@@ -48,6 +57,7 @@ const SAIDAS = [
   ['outros', 'Sistemas, contabilidade e outros', []],
 ];
 const DESPESA_ABERTA = ['A pagar', 'Agendada', 'Atrasada'];
+const PAGA = 'Paga';
 // Sem data de envio, nestas etapas o caso ainda não é um pedido da parceira (ou foi desfeito antes de ser).
 const NAO_RECEBIDA = ['Rascunho', 'Captado · novo', 'Não reconheço', 'Arquivado', 'Cancelada'];
 const PROCESSO_ATIVO = 'Protocolada · processo ativo', LEAD_DE_TRAFEGO = 'Lead de tráfego';
@@ -62,11 +72,11 @@ function somaMes(mes, n) {
   return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
 }
 const diasNoMes = (mes) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate();
-// O dia de Brasília de um instante. Guardado por hora cheia: os funis inteiros passam por aqui várias vezes.
+// O dia de Brasília de um instante. Guardado por hora cheia: os registros da janela passam por aqui várias vezes.
 function leitorDeDias() {
   const visto = new Map();
   return (iso) => {
-    if (!iso) return '';
+    if (!iso || typeof iso !== 'string') return '';
     const chave = iso.slice(0, 13);
     if (!visto.has(chave)) { const t = Date.parse(iso); visto.set(chave, Number.isNaN(t) ? '' : R.hojeBR(new Date(t))); }
     return visto.get(chave);
@@ -87,6 +97,8 @@ const receita = (f) => (f.tipo === ACORDO ? f.honorarios : f.valor);
 const entrou = (f) => (f.tipo === ACORDO ? f.honorarios : f.valorPago || f.valor);
 const saiu = (d) => d.valorPago || d.valor;
 const competencia = (x, diaDe) => (/^\d{4}-\d{2}$/.test(x.competencia) ? x.competencia : (x.vence || diaDe(x.criadoEm)).slice(0, 7));
+// O mês em que a parceira enviou o caso ('' = ainda não é um pedido dela).
+const mesRecebido = (k, diaDe) => (diaDe(k.enviadoEm) || (NAO_RECEBIDA.includes(k.etapa) ? '' : diaDe(k.criadoEm))).slice(0, 7);
 
 function termosDe(e, hoje) {
   if (!e.termosVenc) return { situacao: e.termosEm ? 'em_dia' : 'sem_aceite', venceEm: '', dias: null };
@@ -99,9 +111,13 @@ function quedasSeguidas(serie) {
   for (let i = serie.length - 1; i > 0 && serie[i] < serie[i - 1]; i--) n++;
   return n;
 }
+// Negócios brutos de mais de uma leitura, sem repetir (um registro pode mudar entre uma leitura e outra).
+const porId = (...listas) => [...new Map(listas.flat().map((d) => [String(d.ID), d])).values()];
 
 // ---------- o painel (contas puras sobre os registros já mapeados) ----------
-function calcular({ hoje, mes, aviso, empresas, casos, leads, faturas, despesas, diaDe }) {
+// casos: indicações recebidas na janela · ativos: Map(empresa → casos em andamento) · historico: parceiras com indicação antes da janela
+// leads: leads criados no mês · contratos, protocoladas, processos: contagens do funil Trabalhista
+function calcular({ hoje, mes, aviso, empresas, casos, ativos = new Map(), historico = new Set(), leads, contratos = 0, protocoladas = 0, processos = 0, faturas, despesas, diaDe, cortes = [] }) {
   const mesAtual = hoje.slice(0, 7), emCurso = mes === mesAtual, mesAnterior = somaMes(mes, -1);
   const meses = Array.from({ length: MESES }, (_, i) => somaMes(mes, i + 1 - MESES));
   const ate30 = R.somaDias(hoje, PROVISAO_DIAS), ate90 = R.somaDias(hoje, ACORDOS_DIAS);
@@ -109,39 +125,37 @@ function calcular({ hoje, mes, aviso, empresas, casos, leads, faturas, despesas,
 
   const parceiras = new Map(empresas.map((e) => [Number(e.id), {
     id: Number(e.id), nome: e.nome, codigo: e.codigo, sitPortal: e.sitPortal, indicacoes: 0, comAnuencia: 0, defesas: 0, total: 0, anterior: 0,
-    variacao: null, nova: false, serie: meses.map(() => 0), totalGeral: 0, antes: 0, ativos: 0, aceitas: 0, reprovadas: 0, taxaAprovacao: null,
+    variacao: null, nova: false, serie: meses.map(() => 0), seisMeses: 0, antes: 0, ativos: ativos.get(Number(e.id)) || 0, aceitas: 0, reprovadas: 0, taxaAprovacao: null,
     faturado: 0, recebido: 0, emAberto: 0, vencidas: 0, vencidaDesde: '', participacao: null, termos: termosDe(e, hoje),
   }]));
 
-  // ----- funil Indicações -----
+  // ----- funil Indicações (as recebidas na janela) -----
   const funil = { recebidas: 0, anuencia: 0, aceitas: 0, protocoladas: 0 };
   let semParceira = 0;
   for (const k of casos) {
-    if (k.anuencia.resposta === 'SIM' && mesDe(k.anuencia.em) === mes) funil.anuencia++;
-    if (mesDe(k.aceiteEm) === mes) funil.aceitas++;
-    if (mesDe(k.protocoladoEm) === mes) funil.protocoladas++;
-    const m = (diaDe(k.enviadoEm) || (NAO_RECEBIDA.includes(k.etapa) ? '' : diaDe(k.criadoEm))).slice(0, 7);
-    if (!m) continue;
-    if (m === mes) funil.recebidas++;
+    const m = mesRecebido(k, diaDe), i = meses.indexOf(m);
+    if (i < 0) continue;
+    const aceito = !!(k.aceiteEm || k.protocoladoEm);
+    if (m === mes) {
+      funil.recebidas++;
+      if (k.anuencia.resposta === 'SIM' || k.distribuidoEm || aceito) funil.anuencia++;
+      if (aceito) funil.aceitas++;
+      if (k.protocoladoEm) funil.protocoladas++;
+    }
     const p = parceiras.get(k.empresaId);
     if (!p) { if (m === mes) semParceira++; continue; }
-    p.totalGeral++;
-    if (k.etapaTipo === 'A') p.ativos++;
-    if (k.aceiteEm || k.protocoladoEm) p.aceitas++; else if (k.etapa === 'Reprovada') p.reprovadas++;
-    const i = meses.indexOf(m);
-    if (i >= 0) p.serie[i]++;
+    p.seisMeses++;
+    if (aceito) p.aceitas++; else if (k.etapa === 'Reprovada') p.reprovadas++;
+    p.serie[i]++;
     if (m < mes) p.antes++;
     if (m === mesAnterior) p.anterior++;
     if (m === mes) { p.total++; if (k.defesa) p.defesas++; else if (k.anuencia.resposta === 'SIM') p.comAnuencia++; else p.indicacoes++; }
   }
 
   // ----- funil Trabalhista -----
-  const trab = { leads: 0, leadsTrafego: 0, contratos: 0, protocoladas: 0, ativos: 0 };
+  const trab = { leads: 0, leadsTrafego: 0, contratos, protocoladas, ativos: processos };
   for (const k of leads) {
     if (mesDe(k.criadoEm) === mes) { trab.leads++; if (k.origem === LEAD_DE_TRAFEGO) trab.leadsTrafego++; }
-    if (mesDe(k.trab.contratoAssinadoEm) === mes) trab.contratos++;
-    if (mesDe(k.protocoladoEm) === mes) trab.protocoladas++;
-    if (k.etapa === PROCESSO_ATIVO) trab.ativos++;
   }
 
   // ----- funil Faturas -----
@@ -194,7 +208,7 @@ function calcular({ hoje, mes, aviso, empresas, casos, leads, faturas, despesas,
   const alertas = [];
   for (const p of lista) {
     p.variacao = variacao(p.total, p.anterior);
-    p.nova = p.total > 0 && p.antes === 0;
+    p.nova = p.total > 0 && p.antes === 0 && !historico.has(p.id);
     p.taxaAprovacao = pct(p.aceitas, p.aceitas + p.reprovadas);
     p.participacao = pct(p.faturado, base, 1);
     for (const k of ['faturado', 'recebido', 'emAberto']) p[k] = centavos(p[k]);
@@ -225,7 +239,9 @@ function calcular({ hoje, mes, aviso, empresas, casos, leads, faturas, despesas,
   return {
     hoje, mes, mesAtual, mesAnterior, emCurso, meses,
     periodos: Array.from({ length: PERIODOS }, (_, i) => somaMes(mesAtual, -i)),
-    vazio: !casos.length && !leads.length && !faturas.length && !despesas.length,
+    vazio: !casos.length && !leads.length && !faturas.length && !despesas.length && !contratos && !protocoladas && !processos && ![...ativos.values()].some(Boolean),
+    // leituras que bateram no teto: os números que dependem delas contam só os registros mais recentes
+    cortes, corte: CORTE,
     indicadores: {
       faturado: { valor: faturado, anterior: centavos(faturadoAntes), variacao: variacao(faturado, faturadoAntes) },
       recebido: { valor: centavos(recebido), pctDoFaturado: pct(recebido, faturado) },
@@ -276,21 +292,74 @@ function produtividade(ctx, hoje) {
   };
 }
 
+// ---------- leitura: só o que as contas precisam, cada lista com o seu teto ----------
+// inicio = 1º dia da janela; mesInicio = 1º dia do mês; fim = 1º dia do mês seguinte (exclusivo). Um dia sozinho no filtro é a
+// meia-noite de Brasília (o cliente acerta o fuso de cada tipo de campo). As contagens pedem só o id ("select"), sem mapear.
+async function ler(ctx, { mes, inicio, mesInicio, fim, diaDe }) {
+  const bx = ctx.bx, dx = (c) => bx.dx(c), dic = await bx.dic();
+  const etapas = (funil, quais) => (dic.etapas[funil] || []).filter(quais).map((e) => e.id);
+  const emAndamento = (funil, fora = []) => etapas(funil, (e) => e.tipo === 'A' && !fora.includes(e.nome));
+  const na = (funil, nome) => etapas(funil, (e) => e.nome === nome);
+  const faixa = (campo, de, ate) => ({ [`>=${campo}`]: de, [`<${campo}`]: ate });
+  const cortes = [];
+  const lista = async (rotulo, funil, filtro, select) => {
+    const l = await bx.negocios(funil, filtro, { max: CORTE, ...(select ? { select } : {}) });
+    if (l.length >= CORTE && !cortes.includes(rotulo)) cortes.push(rotulo);
+    return l;
+  };
+  const janela = 'indicações recebidas nos 6 meses', pagas = 'faturas pagas desde o começo dos 6 meses';
+  const [c, empresas, recebidas, semEnvio, ativas, leads, contratos, protocolos, processos, fatAbertas, fatPagas, fatSoRecebidas, despAbertas, despPagas] = await Promise.all([
+    D.contexto(ctx, []), bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }),
+    lista(janela, 'Indicações', faixa(dx('ENVEM'), inicio, fim)),
+    lista(janela, 'Indicações', { [dx('ENVEM')]: false, ...faixa('DATE_CREATE', inicio, fim) }),
+    lista('casos ativos das parceiras', 'Indicações', { STAGE_ID: emAndamento('Indicações', NAO_RECEBIDA) }, ['COMPANY_ID']),
+    lista('leads do mês', 'Trabalhista', faixa('DATE_CREATE', mesInicio, fim)),
+    lista('contratos trabalhistas do mês', 'Trabalhista', faixa(dx('CONTASSEM'), mesInicio, fim), ['ID']),
+    lista('ações trabalhistas protocoladas no mês', 'Trabalhista', faixa(dx('PROTEM'), mesInicio, fim), ['ID']),
+    lista('processos trabalhistas ativos', 'Trabalhista', { STAGE_ID: na('Trabalhista', PROCESSO_ATIVO) }, ['ID']),
+    lista('faturas em aberto', 'Faturas', { STAGE_ID: emAndamento('Faturas') }),
+    lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }),
+    lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [`>=${dx('RECEBEM')}`]: inicio }),
+    lista('despesas em aberto', 'Despesas', { STAGE_ID: emAndamento('Despesas') }),
+    lista('despesas pagas desde o começo dos 6 meses', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }),
+  ]);
+  const casos = porId(recebidas, semEnvio).map((d) => D.caso(c, d));
+
+  // "Nova" é quem nunca indicou antes do mês. Dentro da janela a conta já sabe; antes dela, uma leitura só (o id, a parceira e o
+  // envio) dos casos das candidatas, e só quando há candidata.
+  const ids = new Set(empresas.map((e) => Number(e.id))), noMes = new Set(), antes = new Set();
+  for (const k of casos) {
+    const m = mesRecebido(k, diaDe);
+    if (!ids.has(k.empresaId) || !m) continue;
+    if (m === mes) noMes.add(k.empresaId); else if (m < mes) antes.add(k.empresaId);
+  }
+  const candidatas = [...noMes].filter((id) => !antes.has(id)), historico = new Set();
+  if (candidatas.length) {
+    const nomeDa = new Map((dic.etapas['Indicações'] || []).map((e) => [e.id, e.nome]));
+    const velhos = await lista('histórico das parceiras novas', 'Indicações', { COMPANY_ID: candidatas, '<DATE_CREATE': inicio }, ['COMPANY_ID', dx('ENVEM')]);
+    for (const d of velhos) {
+      const enviado = diaDe(String(d[dx('ENVEM')] || ''));
+      if (enviado ? enviado.slice(0, 7) < mes : !NAO_RECEBIDA.includes(nomeDa.get(d.STAGE_ID))) historico.add(Number(d.COMPANY_ID));
+    }
+  }
+
+  const ativos = new Map();
+  for (const d of ativas) { const id = Number(d.COMPANY_ID); if (id > 0) ativos.set(id, (ativos.get(id) || 0) + 1); }
+  return {
+    empresas, casos, ativos, historico, cortes,
+    leads: leads.map((d) => D.caso(c, d)), contratos: contratos.length, protocoladas: protocolos.length, processos: processos.length,
+    faturas: porId(fatAbertas, fatPagas, fatSoRecebidas).map((d) => D.fatura(c, d)),
+    despesas: porId(despAbertas, despPagas).map((d) => D.despesa(c, d)),
+  };
+}
+
 module.exports = (app) => {
   app.get('/api/executiva/painel', { perfis: ['diretor'] }, async (ctx) => {
-    const hoje = ctx.hoje(), mes = mesPedido(ctx.q.get('mes'), hoje.slice(0, 7)), bx = ctx.bx;
-    // A tela não mostra cliente nenhum: o contexto vem sem negócios, só com etapas e listas, e a leitura dos contatos (a maior) não acontece.
-    const [c, empresas, indicacoes, trabalhistas, faturas, despesas] = await Promise.all([
-      D.contexto(ctx, []), bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }),
-      bx.negocios('Indicações'), bx.negocios('Trabalhista'), bx.negocios('Faturas'), bx.negocios('Despesas'),
-    ]);
+    const hoje = ctx.hoje(), mes = mesPedido(ctx.q.get('mes'), hoje.slice(0, 7)), diaDe = leitorDeDias();
+    const lido = await ler(ctx, { mes, inicio: `${somaMes(mes, 1 - MESES)}-01`, mesInicio: `${mes}-01`, fim: `${somaMes(mes, 1)}-01`, diaDe });
     const aviso = Number(D.param(ctx, 'fatura_aviso_dias'));
     return {
-      ...calcular({
-        hoje, mes, aviso: Number.isFinite(aviso) && aviso >= 0 ? aviso : 0, empresas, diaDe: leitorDeDias(),
-        casos: indicacoes.map((d) => D.caso(c, d)), leads: trabalhistas.map((d) => D.caso(c, d)),
-        faturas: faturas.map((d) => D.fatura(c, d)), despesas: despesas.map((d) => D.despesa(c, d)),
-      }),
+      ...calcular({ hoje, mes, aviso: Number.isFinite(aviso) && aviso >= 0 ? aviso : 0, diaDe, ...lido }),
       produtividade: produtividade(ctx, hoje),
     };
   });

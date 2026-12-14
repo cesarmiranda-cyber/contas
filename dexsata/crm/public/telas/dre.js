@@ -168,11 +168,10 @@ function cartaoDre(d) {
 // ---------- coluna lateral ----------
 function cartaoMeses(d) {
   const m = d.meses, mexeu = (x) => !!(x.entradas || x.saidas), algum = m.some(mexeu);
-  // As notas só ganham cor quando todos os meses com movimento têm o mesmo sinal (todos de lucro, ou todos de prejuízo).
-  const resultados = m.filter(mexeu).map((x) => x.resultado);
-  const tom = resultados.every((v) => v >= 0) ? 'verde' : resultados.every((v) => v < 0) ? 'vermelho' : '';
+  // A nota de cada mês tem a cor do resultado dele: verde no lucro, vermelho no prejuízo (como na página 22).
+  const tom = (v) => (v > 0 ? 'verde' : v < 0 ? 'vermelho' : '');
   const corpo = algum
-    ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? { texto: comSinal(x.resultado), tom } : '')),
+    ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? { texto: comSinal(x.resultado), tom: tom(x.resultado) } : '')),
       series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })
     : ui.vazio('Nenhuma entrada nem saída paga nestes seis meses. O gráfico aparece com as primeiras faturas recebidas e despesas pagas.', { icone: 'grafico' });
   return ui.cartao({ titulo: 'Entradas × saídas · 6 meses', acoes: H`<span class="dx-mt dx-pq">em R$</span>`, corpo,
@@ -300,9 +299,23 @@ function cartaoLancamentos(d) {
 }
 const anterior = (mes) => { const t = Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 2; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
 
+// A leitura do Bitrix24 para em c.teto registros por lista (do mais recente para o mais antigo): a tela diz o que pode ter ficado de fora.
+function avisoDeCorte(d) {
+  const c = d.corte;
+  if (!c) return '';
+  const partes = [`Há registros demais para uma leitura só do Bitrix24 (mais de ${fmt.numero(c.teto)} numa lista).`];
+  if (c.ate) partes.push(`Pagamentos e recebimentos até ${fmt.data(c.ate)} podem estar incompletos${c.periodo ? ', inclusive nesta DRE' : ' (no gráfico e no comparativo; a DRE do período está completa)'}.`);
+  if (c.abertos) partes.push('Faturas e despesas em aberto: as de vencimento mais antigo podem faltar nos lançamentos e no "a repassar".');
+  if (c.mes) partes.push(`Lançamentos de ${fmt.mes(d.lancamentos.mes)}: os de vencimento mais antigo podem faltar.`);
+  if (c.leads) partes.push('Leads de tráfego do período: a contagem pode estar incompleta.');
+  if (c.ate && d.periodo !== 'mes') partes.push('Escolha "Mês" para ler menos de uma vez.');
+  return H`<div class="dre-corte">${ui.nota(partes.join(' '), 'laranja')}</div>`;
+}
+
 function telaDre(d) {
   return H`${cabecalho(d)}
   ${d.vazio ? ui.nota('Ainda não há faturas nem despesas no Bitrix24. Os números aparecem assim que as faturas forem recebidas (Faturas e cobrança, Acordos e repasses) e as despesas forem lançadas e pagas aqui.', 'azul') : ''}
+  ${avisoDeCorte(d)}
   ${indicadores(d)}
   ${ui.duas([cartaoDre(d)], [cartaoMeses(d), cartaoCem(d), cartaoTrafego(d), cartaoTerceiros(d), cartaoComparativo(d)])}
   <div id="dre-lancamentos">${cartaoLancamentos(d)}</div>`;
@@ -512,6 +525,10 @@ DX.acao('dre.recorrentes', async () => {
   const mes = painel.lancamentos.mes, p = await DX.api(DX.url('/api/dre/recorrentes', { mes }));
   const novas = p.itens.filter((x) => !x.jaLancada), ja = p.itens.filter((x) => x.jaLancada);
   const titulo = `Despesas recorrentes · ${fmt.mes(mes)}`;
+  if (p.cortado) {
+    DX.modal(titulo, H`<div class="dx-pilha">${ui.nota(`Há despesas demais em ${fmt.mes(p.anterior)} e ${fmt.mes(mes)} para conferir quais já foram lançadas: a prévia não garantiria que nada sai repetido. Lance as recorrentes uma a uma, em "+ Lançar despesa ou receita".`, 'laranja')}</div>`, { largura: 'media' });
+    return;
+  }
   if (!novas.length) {
     DX.modal(titulo, H`<div class="dx-pilha">${ui.vazio(p.itens.length
       ? `Todas as despesas mensais de ${fmt.mes(p.anterior)} (${p.itens.length}) já estão lançadas em ${fmt.mes(mes)}. Nada a gerar.`

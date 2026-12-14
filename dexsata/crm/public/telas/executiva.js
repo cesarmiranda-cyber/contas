@@ -72,6 +72,15 @@ function avisoDoPeriodo(d) {
   return ui.nota(H`Você está vendo ${fmt.mes(d.mes)}. Inadimplência, provisão, alertas de mora e de termos e a produtividade são sempre os de hoje (${fmt.data(d.hoje)}). <a href="${DX.rota('executiva')}">Voltar ao mês atual</a>`);
 }
 
+// Leitura do Bitrix24 que bateu no teto (ele devolve do mais novo para o mais antigo): diz quais números podem estar incompletos.
+const emLista = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : l[0]);
+function textoDoCorte(d) {
+  if (!d.cortes || !d.cortes.length) return '';
+  const varias = d.cortes.length > 1;
+  return `${varias ? 'As leituras' : 'A leitura'} de ${emLista(d.cortes)} ${varias ? 'passaram' : 'passou'} de ${fmt.numero(d.corte)} registros e ${varias ? 'foram cortadas' : 'foi cortada'}: ficaram os mais recentes, e os números que dependem ${varias ? 'delas' : 'dela'} podem estar incompletos. Confira nas telas de detalhe.`;
+}
+const avisoDeCorte = (d) => (d.cortes && d.cortes.length ? H`<div class="executiva-corte">${ui.nota(textoDoCorte(d), 'laranja')}</div>` : '');
+
 function indicadores(d) {
   const i = d.indicadores, v = i.faturado.variacao, antes = nomeDoMes(d.mesAnterior), inad = i.inadimplencia;
   const mora = inad.parceiras ? `${fmt.plural(inad.parceiras, 'parceira')} em mora`
@@ -166,7 +175,7 @@ function cartaoParceiras(d) {
     linha: (p) => ({ acao: 'executiva.parceira', dados: { id: p.id } }),
   });
   // parceiras cadastradas que ainda não operaram: a tabela zerada diz o que vai preenchê-la
-  const parado = d.parceiras.every((p) => !p.totalGeral && !p.faturado && !p.emAberto);
+  const parado = d.parceiras.every((p) => !p.seisMeses && !p.ativos && !p.faturado && !p.emAberto);
   return ui.cartao({
     titulo,
     acoes: ui.pilulas(ORDENS, ordem, 'executiva.ordem', { rotulo: 'Ordenar as parceiras' }),
@@ -271,7 +280,7 @@ function cartaoProdutividade(d) {
 function cartaoFunil(d) {
   const titulo = `Funil das indicações · ${periodo(d)}`;
   if (!d.funil.some((e) => e.valor > 0)) {
-    return ui.cartao({ id: 'executiva-funil', titulo, corpo: ui.vazio('Mostra quantas indicações foram recebidas no mês e quantas chegaram ao SIM do cliente, ao aceite do advogado e ao protocolo. Aparece com a primeira indicação enviada pelo Portal ou cadastrada à mão.', { icone: 'filtro' }) });
+    return ui.cartao({ id: 'executiva-funil', titulo, corpo: ui.vazio('Mostra quantas indicações foram recebidas no mês e quantas delas já chegaram ao SIM do cliente, ao aceite do advogado e ao protocolo. Aparece com a primeira indicação enviada pelo Portal ou cadastrada à mão.', { icone: 'filtro' }) });
   }
   return ui.cartao({ id: 'executiva-funil',
     titulo,
@@ -316,8 +325,8 @@ DX.acao('executiva.parceira', ({ id }) => {
     { rotulo: 'Termos de conformidade', valor: termosEmTexto(t), tom: t.situacao === 'vencidos' ? 'vermelho' : t.situacao === 'em_dia' ? null : 'laranja' },
     { rotulo: `Indicações em ${fmt.mes(d.mes)}`, valor: fmt.numero(p.total), sub: `${p.indicacoes} aguardando o SIM do cliente · ${p.comAnuencia} com anuência · ${fmt.plural(p.defesas, 'defesa')}` },
     { rotulo: `Indicações em ${fmt.mes(d.mesAnterior)}`, valor: fmt.numero(p.anterior), sub: comparacao },
-    { rotulo: 'Indicações no total', valor: fmt.numero(p.totalGeral), sub: `${fmt.plural(p.ativos, 'caso ativo', 'casos ativos')} hoje` },
-    { rotulo: 'Taxa de aprovação', valor: p.taxaAprovacao === null ? '—' : fmt.pct(p.taxaAprovacao), sub: 'pastas aceitas pelo advogado ÷ aceitas e reprovadas' },
+    { rotulo: 'Indicações em 6 meses', valor: fmt.numero(p.seisMeses), sub: `${fmt.plural(p.ativos, 'caso ativo', 'casos ativos')} hoje` },
+    { rotulo: 'Taxa de aprovação · 6 meses', valor: p.taxaAprovacao === null ? '—' : fmt.pct(p.taxaAprovacao), sub: 'das recebidas em 6 meses: pastas aceitas pelo advogado ÷ aceitas e reprovadas' },
     { rotulo: 'Faturado no mês', valor: fmt.dinheiro(p.faturado), sub: p.participacao === null ? null : `${fmt.pct(p.participacao, 1)} do faturado das parceiras` },
     { rotulo: 'Recebido', valor: fmt.dinheiro(p.recebido) },
     { rotulo: 'Em aberto (vencido)', valor: p.emAberto > 0 ? fmt.dinheiro(p.emAberto) : '—', tom: p.emAberto > 0 ? 'vermelho' : null, sub: p.emAberto > 0 ? `a mais antiga venceu há ${dias(p.vencidaHaDias)}` : null },
@@ -355,9 +364,9 @@ DX.acao('executiva.exportar.parceiras', () => {
   if (!d) return;
   DX.csv(`parceiras-${d.mes}.csv`,
     ['Empresa', 'Código', 'Situação do portal', 'Termos de conformidade', 'Indicações', 'Com anuência', 'Defesas', `Total ${curto(d.mes).toLowerCase()}`, curto(d.mesAnterior), 'Variação (%)']
-      .concat(d.meses.map((m) => `${fmt.mesCurto(m)}/${m.slice(2, 4)}`), ['Indicações no total', 'Casos ativos', 'Taxa de aprovação (%)', 'Faturado no mês', 'Recebido', 'Em aberto', 'Participação no faturado (%)']),
+      .concat(d.meses.map((m) => `${fmt.mesCurto(m)}/${m.slice(2, 4)}`), ['Indicações em 6 meses', 'Casos ativos', 'Taxa de aprovação em 6 meses (%)', 'Faturado no mês', 'Recebido', 'Em aberto', 'Participação no faturado (%)']),
     ordenadas(d).map((p) => [p.nome, p.codigo, p.sitPortal, termosEmTexto(p.termos), p.indicacoes, p.comAnuencia, p.defesas, p.total, p.anterior, p.nova ? 'nova' : ouVazio(p.variacao)]
-      .concat(p.serie, [p.totalGeral, p.ativos, ouVazio(p.taxaAprovacao), p.faturado, p.recebido, p.emAberto, ouVazio(p.participacao)])));
+      .concat(p.serie, [p.seisMeses, p.ativos, ouVazio(p.taxaAprovacao), p.faturado, p.recebido, p.emAberto, ouVazio(p.participacao)])));
 });
 
 DX.acao('executiva.exportar.produtividade', () => {
@@ -374,6 +383,7 @@ DX.acao('executiva.exportar', () => {
   if (!d) return;
   const L = [], por = (bloco, item, valor, detalhe) => L.push([bloco, item, ouVazio(valor), detalhe || '']);
   const i = d.indicadores, p = d.provisao, c = d.concentracao, t = d.trabalhista, pr = d.produtividade;
+  if (d.cortes && d.cortes.length) por('Aviso', 'Leituras cortadas', '', textoDoCorte(d));
   por('Indicadores', 'Faturado no mês', i.faturado.valor, i.faturado.variacao === null ? '' : `${i.faturado.variacao}% sobre ${nomeDoMes(d.mesAnterior)} (${fmt.dinheiro(i.faturado.anterior)})`);
   por('Indicadores', 'Recebido', i.recebido.valor, i.recebido.pctDoFaturado === null ? '' : `${i.recebido.pctDoFaturado}% do faturado`);
   por('Indicadores', `Inadimplência em ${fmt.data(d.hoje)}`, i.inadimplencia.valor, `${fmt.plural(i.inadimplencia.faturas, 'fatura vencida', 'faturas vencidas')} · ${fmt.plural(i.inadimplencia.parceiras, 'parceira')} em mora`);
@@ -422,7 +432,7 @@ DX.tela('executiva', {
       return null;
     }
     painel = d;
-    return H`${topo(d)}${avisoDoPeriodo(d)}${indicadores(d)}
+    return H`${topo(d)}${avisoDeCorte(d)}${avisoDoPeriodo(d)}${indicadores(d)}
       <div class="executiva-topo">${ui.duas([cartaoFaturamento(d)], [cartaoProvisao(d)])}</div>
       <div class="executiva-par">${ui.duas([H`<div id="executiva-parceiras">${cartaoParceiras(d)}</div>`], [cartaoAlertas(d), cartaoConcentracao(d)], { estreita: true })}</div>
       <div class="executiva-par">${ui.duas([cartaoProdutividade(d)], [cartaoFunil(d), cartaoTrabalhista(d)], { estreita: true })}</div>`;

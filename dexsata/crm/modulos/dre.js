@@ -34,15 +34,19 @@
 //   Comparativo ............. o período e os dois anteriores: receita bruta e resultado.
 //   Lançamentos ............. faturas, despesas e repasses do mês `mes` (padrão: o corrente) pelo dia em que o dinheiro se move:
 //                             pagamento, dia agendado ou vencimento. No mês corrente entram também os em aberto de meses anteriores.
-// Leitura: duas listagens inteiras (Faturas e Despesas) e duas de leads, em paralelo, e o contexto de nomes em lote — nunca uma
-// chamada por item. O corte de 3000 registros por funil do cliente do Bitrix24 vale aqui (fica no registro do servidor se acontecer).
+// LEITURA — nunca o funil inteiro (o histórico só cresce). Faturas e Despesas são lidas pelo dia em que o dinheiro se moveu, só na
+// janela que a tela usa (os três períodos do comparativo, os seis meses do gráfico e o mês dos lançamentos): recebidas e pagas
+// (PAGOEM), repasses (REPEM), o que vence no mês dos lançamentos (VENCE) e, pela etapa, o que está em aberto hoje, de qualquer
+// data (atrasadas e "a repassar"). Leads de tráfego pela criação e pela assinatura no período. Tudo em paralelo, com o contexto de
+// nomes em lote — nunca uma chamada por item. Cada leitura para em TETO registros, do mais recente para o mais antigo pela data que
+// a filtrou; a que bate no teto vira aviso na tela (`corte`: até que dia os valores podem estar incompletos).
 const R = require('../../lib/regras');
 const CAMPOS = require('../../bitrix/campos.json');
 const D = require('../dominio');
 const { Erro } = D;
 
 const ACORDO = 'Parcela de acordo', LEAD_DE_TRAFEGO = 'Lead de tráfego';
-const FAT = { paga: 'Paga', repasse: 'Recebida · aguardando repasse', cancelada: 'Cancelada' };
+const FAT = { paga: 'Paga', repasse: 'Recebida · aguardando repasse', cancelada: 'Cancelada', abertas: ['A vencer', 'Vence em breve', 'Vencida'] };
 const DESP = { paga: 'Paga', agendada: 'Agendada', cancelada: 'Cancelada', abertas: ['A pagar', 'Agendada', 'Atrasada'] };
 const CAT = { remuneracao: 'Remuneração sobre honorários', impostos: 'Impostos e taxas', trafego: 'Tráfego pago', folha: 'Folha e encargos', prolabore: 'Pró-labore', aluguel: 'Aluguel e condomínio' };
 const PERIODOS = ['mes', 'trimestre', 'ano'];
@@ -61,6 +65,7 @@ const LINHA_DA_CATEGORIA = new Map(OPERACIONAIS.map(([id, , cat]) => [cat, id]))
 const VARIAVEIS = [CAT.impostos, CAT.remuneracao];
 const CATEGORIAS = CAMPOS.negocio.DESPCAT.lista;
 const MAX_IDS = 200;
+const TETO = 3000;                     // registros por leitura do Bitrix24 (ver LEITURA no topo)
 
 // ---------- contas ----------
 const centavos = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -312,20 +317,68 @@ function lancamentos(dados, mes, hoje, p) {
   return itens.sort((x, y) => (x.data < y.data ? -1 : x.data > y.data ? 1 : x.tipo === y.tipo ? x.id - y.id : x.tipo === 'entrada' ? -1 : 1));
 }
 
-// ---------- leitura ----------
-async function carregar(ctx, P) {
-  const bx = ctx.bx, origem = await bx.lista('ORIGEM', LEAD_DE_TRAFEGO), fim = R.somaDias(P.ate, 1);
-  const lead = (extra) => bx.negocios('Trabalhista', { [bx.dx('ORIGEM')]: origem, ...extra });
-  const [faturas, despesas, criados, assinados] = await Promise.all([
-    bx.negocios('Faturas'), bx.negocios('Despesas'),
-    lead({ '>=DATE_CREATE': P.de, '<DATE_CREATE': fim }),
-    lead({ [`>=${bx.dx('CONTASSEM')}`]: P.de, [`<${bx.dx('CONTASSEM')}`]: fim }),
+// ---------- leitura (ver LEITURA no topo) ----------
+// A janela: do começo do mais antigo dos períodos do comparativo e dos meses do gráfico até o fim do período. O mês dos
+// lançamentos entra junto quando encosta nela; longe dela (DRE de um ano antigo), é lido à parte.
+function janelasDe(f, atual) {
+  const P = periodoDe(f.tipo, f.ref), fimGrafico = P.fimMes < atual ? P.fimMes : atual;
+  const inicio = [periodoDe(f.tipo, f.ref, -2).de, `${somaMes(fimGrafico, -5)}-01`].sort()[0];
+  const mes = { de: `${f.mes}-01`, ate: ultimoDia(f.mes) };
+  const encosta = mes.de <= R.somaDias(P.ate, 1) && mes.ate >= R.somaDias(inicio, -1);
+  const janelas = encosta ? [{ de: inicio < mes.de ? inicio : mes.de, ate: P.ate > mes.ate ? P.ate : mes.ate }] : [{ de: inicio, ate: P.ate }, mes];
+  return { P, fimGrafico, mes, janelas };
+}
+
+async function carregar(ctx, P, mes, janelas) {
+  const bx = ctx.bx, dx = (c) => bx.dx(c);
+  const [origem, abertasF, abertasD] = await Promise.all([
+    bx.lista('ORIGEM', LEAD_DE_TRAFEGO),
+    Promise.all([...FAT.abertas, FAT.repasse].map((nome) => bx.etapa('Faturas', nome))),
+    Promise.all(DESP.abertas.map((nome) => bx.etapa('Despesas', nome))),
   ]);
+  const faixa = (campo, j) => ({ [`>=${dx(campo)}`]: j.de, [`<${dx(campo)}`]: R.somaDias(j.ate, 1) });
+  // [funil, filtro, campo de data da ordem, o que o corte afeta]. Sem grupo, o corte é por data (pagamentos e repasses).
+  const leituras = [
+    ...janelas.map((j) => ['Faturas', faixa('PAGOEM', j), 'PAGOEM']),
+    ...janelas.map((j) => ['Faturas', faixa('REPEM', j), 'REPEM']),
+    ...janelas.map((j) => ['Despesas', faixa('PAGOEM', j), 'PAGOEM']),
+    ['Faturas', faixa('VENCE', mes), 'VENCE', 'mes'], ['Despesas', faixa('VENCE', mes), 'VENCE', 'mes'],
+    ['Faturas', { STAGE_ID: abertasF }, 'VENCE', 'abertos'], ['Despesas', { STAGE_ID: abertasD }, 'VENCE', 'abertos'],
+  ];
+  // Do mais recente para o mais antigo pela data que filtrou: no teto, o que fica de fora é o mais antigo.
+  const ler = (funil, filtro, campo) => bx.negocios(funil, filtro, { ordem: { [dx(campo)]: 'DESC', ID: 'DESC' }, max: TETO });
+  const fim = R.somaDias(P.ate, 1), lead = (extra) => bx.negocios('Trabalhista', { [dx('ORIGEM')]: origem, ...extra }, { max: TETO });
+  const [criados, assinados, ...lidas] = await Promise.all([
+    lead({ '>=DATE_CREATE': P.de, '<DATE_CREATE': fim }),
+    lead({ [`>=${dx('CONTASSEM')}`]: P.de, [`<${dx('CONTASSEM')}`]: fim }),
+    ...leituras.map(([funil, filtro, campo]) => ler(funil, filtro, campo)),
+  ]);
+  const corte = { ate: '', mes: false, abertos: false, leads: criados.length >= TETO || assinados.length >= TETO };
+  leituras.forEach(([, , campo, grupo], i) => {
+    const l = lidas[i];
+    if (l.length < TETO) return;
+    if (grupo) { corte[grupo] = true; return; }
+    const dia = D.dia(l[l.length - 1][dx(campo)]);
+    if (dia > corte.ate) corte.ate = dia;
+  });
+  const juntar = (funil) => {
+    const porId = new Map();
+    leituras.forEach(([f], i) => { if (f === funil) for (const d of lidas[i]) porId.set(Number(d.ID), d); });
+    return [...porId.values()];
+  };
+  const faturas = juntar('Faturas'), despesas = juntar('Despesas');
+  // Nada na janela nem em aberto: só uma sonda de um registro por funil diz se o CRM está vazio ou se o período é que não tem nada.
+  let vazio = false;
+  if (!faturas.length && !despesas.length) {
+    const sonda = (funil) => bx.negocios(funil, {}, { max: 1, quieto: true, select: ['ID'] });
+    vazio = (await Promise.all([sonda('Faturas'), sonda('Despesas')])).every((l) => !l.length);
+  }
   const c = await D.contexto(ctx, [...faturas, ...despesas]);
-  const campanha = (d) => String(d[bx.dx('CAMPANHA')] || '').trim();
+  const campanha = (d) => String(d[dx('CAMPANHA')] || '').trim();
   return {
-    faturas: faturas.map((d) => D.fatura(c, d)), despesas: despesas.map((d) => D.despesa(c, d)),
+    faturas: faturas.map((d) => D.fatura(c, d)), despesas: despesas.map((d) => D.despesa(c, d)), vazio,
     leads: { criados: criados.map((d) => ({ campanha: campanha(d) })), assinados: assinados.map((d) => ({ campanha: campanha(d) })) },
+    corte: corte.ate || corte.mes || corte.abertos || corte.leads ? corte : null,
   };
 }
 
@@ -340,12 +393,12 @@ function filtrosDe(ctx, q) {
 }
 
 async function montarPainel(ctx, f) {
-  const hoje = ctx.hoje(), atual = hoje.slice(0, 7), p = parametros(ctx), P = periodoDe(f.tipo, f.ref);
-  const dados = await carregar(ctx, P);
+  const hoje = ctx.hoje(), atual = hoje.slice(0, 7), p = parametros(ctx);
+  const { P, fimGrafico, mes, janelas } = janelasDe(f, atual);
+  const dados = await carregar(ctx, P, mes, janelas);
   const a = apurar(dados, P.de, P.ate, p);
   const anteriores = [1, 2].map((k) => { const x = periodoDe(f.tipo, f.ref, -k); return { ...x, a: apurar(dados, x.de, x.ate, p) }; });
   const ant = anteriores[0];
-  const fimGrafico = P.fimMes < atual ? P.fimMes : atual;
   const meses = Array.from({ length: 6 }, (_, i) => somaMes(fimGrafico, i - 5)).map((m) => {
     const x = apurar(dados, `${m}-01`, ultimoDia(m), p);
     return { mes: m, entradas: x.receitaBruta, saidas: centavos(x.deducoes + x.totalDespesas), resultado: x.resultado };
@@ -365,7 +418,9 @@ async function montarPainel(ctx, f) {
     anterior: { rotulo: ant.rotulo, curto: ant.curto },
     refs: Array.from({ length: 24 }, (_, i) => somaMes(atual, -i)),
     parametros: { aliquota: p.aliquota, remAdvogada: p.remAdvogada, remComercial: p.remComercial, repasseDias: p.repasseDias },
-    vazio: !dados.faturas.length && !dados.despesas.length,
+    vazio: dados.vazio,
+    // periodo: o corte alcança o próprio período da DRE (não só o gráfico e o comparativo).
+    corte: dados.corte && { ...dados.corte, teto: TETO, periodo: !!dados.corte.ate && dados.corte.ate >= P.de },
     indicadores: {
       receitaBruta: { valor: a.receitaBruta, variacao: ant.a.receitaBruta > 0 ? Math.round(((a.receitaBruta - ant.a.receitaBruta) / ant.a.receitaBruta) * 100) : null },
       deducoes: { valor: a.deducoes, semAliquota: p.aliquota === null },
@@ -423,6 +478,18 @@ function mesDasRecorrentes(ctx, v) {
   const atual = ctx.hoje().slice(0, 7), mes = mesDe(v, 'Mês', atual);
   if (mes !== atual && mes !== somaMes(atual, 1)) throw new Erro(400, 'Mês: gere as recorrentes do mês corrente ou do próximo.');
   return mes;
+}
+// Só as despesas dos dois meses que a prévia compara (competência ou vencimento no mês anterior e no mês das recorrentes).
+// cortado: uma das leituras bateu no teto — sem ver todas as do mês, a prévia não garante que nada sai repetido.
+async function despesasDasRecorrentes(ctx, mes) {
+  const bx = ctx.bx, anterior = somaMes(mes, -1), opcoes = { ordem: { ID: 'DESC' }, max: TETO };
+  const [porCompetencia, porVencimento, c] = await Promise.all([
+    bx.negocios('Despesas', { [`=${bx.dx('COMPET')}`]: [anterior, mes] }, opcoes),
+    bx.negocios('Despesas', { [`>=${bx.dx('VENCE')}`]: `${anterior}-01`, [`<${bx.dx('VENCE')}`]: R.somaDias(ultimoDia(mes), 1) }, opcoes),
+    D.contexto(ctx, []),
+  ]);
+  const porId = new Map([...porCompetencia, ...porVencimento].map((d) => [Number(d.ID), d]));
+  return { despesas: [...porId.values()].map((d) => D.despesa(c, d)), cortado: porCompetencia.length >= TETO || porVencimento.length >= TETO };
 }
 
 // ---------- PDF da DRE (texto simples, fontes padrão do PDF, sem biblioteca) ----------
@@ -542,9 +609,8 @@ module.exports = (app) => {
 
   // Prévia das despesas recorrentes ("Mensal") do mês anterior que ainda não foram lançadas no mês. Só lê.
   app.get('/api/dre/recorrentes', { modulo: 'dre' }, async (ctx) => {
-    const mes = mesDasRecorrentes(ctx, ctx.q.get('mes'));
-    const c = await D.contexto(ctx, []), despesas = (await ctx.bx.negocios('Despesas')).map((d) => D.despesa(c, d));
-    return { mes, anterior: somaMes(mes, -1), itens: propostaDeRecorrentes(despesas, mes) };
+    const mes = mesDasRecorrentes(ctx, ctx.q.get('mes')), { despesas, cortado } = await despesasDasRecorrentes(ctx, mes);
+    return { mes, anterior: somaMes(mes, -1), itens: cortado ? [] : propostaDeRecorrentes(despesas, mes), cortado };
   });
   // Cria as escolhidas, sem duplicar: a prévia é refeita aqui, e o que já foi lançado no mês não sai de novo.
   app.post('/api/dre/recorrentes', { modulo: 'dre', acao: 'total' }, async (ctx) => {
@@ -552,11 +618,19 @@ module.exports = (app) => {
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_IDS) throw new Erro(400, 'Escolha as despesas que quer gerar.');
     const pedidas = new Set(ids.map((v) => idDe(v, 'Despesa')));
     return umPorVez(`recorrentes:${mes}`, async () => {
-      const c = await D.contexto(ctx, []), despesas = (await ctx.bx.negocios('Despesas')).map((d) => D.despesa(c, d));
+      const { despesas, cortado } = await despesasDasRecorrentes(ctx, mes);
+      if (cortado) throw new Erro(409, 'Há despesas demais nestes dois meses para conferir as que já foram lançadas: lance as recorrentes uma a uma, em "+ Lançar despesa ou receita".');
       const criar = propostaDeRecorrentes(despesas, mes).filter((x) => pedidas.has(x.id) && !x.jaLancada);
       const criadas = [];
-      for (const x of criar) {
-        criadas.push(await D.despesas.criar(ctx, { titulo: x.titulo, valor: x.valor, vence: x.vence, categoria: x.categoria, favorecido: x.favorecido, recorrencia: 'Mensal', competencia: mes, origem: x.origem }));
+      try {
+        for (const x of criar) {
+          criadas.push(await D.despesas.criar(ctx, { titulo: x.titulo, valor: x.valor, vence: x.vence, categoria: x.categoria, favorecido: x.favorecido, recorrencia: 'Mensal', competencia: mes, origem: x.origem }));
+        }
+      } catch (e) {
+        if (!criadas.length) throw e;
+        // Parou no meio: as que já foram criadas ficam (e não se repetem na próxima prévia) — a pessoa precisa saber disso.
+        const motivo = e && e.status ? ` (${String(e.message || '').replace(/\.$/, '')})` : '';
+        throw new Erro(e && e.status ? e.status : 502, `${criadas.length} de ${criar.length} despesas foram geradas antes da falha${motivo}. Abra a prévia de novo para gerar as que faltam: as já geradas não se repetem.`);
       }
       return { ok: true, mes, criadas, puladas: pedidas.size - criadas.length };
     });
@@ -564,4 +638,4 @@ module.exports = (app) => {
 };
 
 // Para os testes conferirem as regras sem passar pelo HTTP.
-module.exports.regras = { apurar, periodoDe, avancarMes, chaveDaDespesa, propostaDeRecorrentes, textoPdf };
+module.exports.regras = { apurar, periodoDe, janelasDe, avancarMes, chaveDaDespesa, propostaDeRecorrentes, textoPdf, TETO };
