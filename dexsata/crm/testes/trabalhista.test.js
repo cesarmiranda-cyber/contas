@@ -266,6 +266,24 @@ test('a lista filtra por etapa e busca sem acento por nome, número, reclamada o
   assert.deepEqual(linha.docs, { total: 9, resolvidos: 9 });
 });
 
+// O Bitrix24 devolve do negócio mais novo para o mais antigo e a leitura para em 3.000: os casos em andamento são lidos à parte
+// dos encerrados (desqualificados se acumulam), e a lista diz quando uma das leituras bateu no teto.
+test('lista: o caso em andamento mais antigo que os 3.000 encerrados mais novos continua na lista e na busca; no teto, a lista avisa', async (t) => {
+  const a = await cena(t);
+  const original = console.error;
+  console.error = () => {};                        // o cliente do Bitrix24 registra o corte da lista: aqui ele é esperado
+  t.after(() => { console.error = original; });
+  const antigo = caso(a, { cliente: 'Pessoa Antiga da Costa', etapa: 'Novo lead', advogado: null });
+  const lista = async (q = '') => { const r = await a.get(`/api/trabalhista/lista${q}`, { usuario: DIRETOR }); assert.equal(r.status, 200, JSON.stringify(r.corpo)); return r.corpo; };
+  assert.equal((await lista()).cortado, false);
+  for (let i = 0; i < 3001; i++) a.f.novo(FUNIL, 'Desqualificado', { TITLE: `Lead ${i} — Reclamação trabalhista` });
+  const achou = await lista(`?busca=${encodeURIComponent('pessoa antiga')}`);
+  assert.deepEqual([achou.encontrados, achou.casos.map((c) => c.id), achou.cortado], [1, [antigo], true]);
+  const tudo = await lista();
+  assert.equal(tudo.casos[0].id, antigo, 'na ordem do funil, o lead em andamento vem antes dos desqualificados');
+  assert.deepEqual([tudo.total, tudo.cortado], [3001, true]);
+});
+
 // ---------- transições da página ----------
 
 test('"Devolver ao comercial": a pasta volta a Documentos pendentes e o motivo fica no histórico; o comercial não faz isso', async (t) => {

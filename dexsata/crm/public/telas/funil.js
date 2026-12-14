@@ -205,6 +205,7 @@ function telaFunil(d) {
     acoes: H`${cadastro}${ui.botao({ rotulo: 'Agenda de follow-up', tipo: 'primario', href: DX.rota('followup') })}`,
   })}
   ${indicadores(d.indicadores)}
+  ${d.cortado ? ui.nota(`Leitura parcial do funil: com mais de ${fmt.numero(d.corte)} casos em andamento ou encerrados, o quadro e os números contam os ${fmt.numero(d.corte)} mais recentes de cada grupo.`, 'cinza') : ''}
   ${quadro(d)}
   ${ui.duas([cartaoDasFases(d.fases)], [cartaoDosDesqualificados(d.desqualificados)])}`;
 }

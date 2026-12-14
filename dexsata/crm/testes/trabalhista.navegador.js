@@ -443,6 +443,30 @@ async function real() {
     c.ok((await texto(n, 'main#tela')).includes('Os leads chegam pelo Funil trabalhista'), 'real, diretoria: estado vazio explica de onde vêm os casos');
     await semProblemas(n, 'real diretoria');
   } finally { await n.fechar(); }
+
+  // Histórico que passou do teto de uma leitura (3.000 encerrados mais novos que o lead): o caso em andamento mais antigo
+  // continua na lista e na busca, e a tela avisa que a leitura é parcial. O cliente do Bitrix24 registra o corte: calado aqui.
+  const original = console.error;
+  console.error = () => {};
+  try {
+    n = await abrir({
+      modulos: MODULOS, real: true, usuario: 901, rota: '#trabalhista',
+      antes: async (_pagina, t) => {
+        t.f.novo(FUNIL, 'Novo lead', { TITLE: 'Bruno Antigo — Reclamação trabalhista', CONTACT_ID: t.f.contato({ nome: 'Bruno Antigo da Costa' }), TESE: 'Trabalhista', COMERCIAL: '906' });
+        for (let i = 0; i < 3001; i++) t.f.novo(FUNIL, 'Desqualificado', { TITLE: `Lead ${i} — Reclamação trabalhista` });
+      },
+    });
+    try {
+      const p = n.pagina;
+      c.igual(await quantos(n, 'main#tela .dx-nota:has-text("Leitura parcial do funil")'), 1, 'mais de 3.000 encerrados: a lista avisa que a leitura é parcial');
+      c.ok((await textos(n, 'main#tela tr[data-a="trabalhista.abrir"]'))[0].includes('Bruno Antigo da Costa'), 'mais de 3.000 encerrados: o lead em andamento mais antigo abre a lista');
+      await p.fill('main#tela form[data-f="trabalhista.buscar"] [name="busca"]', 'bruno antigo');
+      c.ok(await navegar(n, () => p.click('main#tela form[data-f="trabalhista.buscar"] button[type=submit]'), 'busca=bruno antigo'), 'mais de 3.000 encerrados: a busca vai para o endereço');
+      c.igual(await quantos(n, 'main#tela tr[data-a="trabalhista.abrir"]'), 1, 'mais de 3.000 encerrados: a busca acha o lead em andamento');
+      c.ok(semLixo(await texto(n, 'main#tela')), 'mais de 3.000 encerrados: sem "undefined" nem "NaN"');
+      await semProblemas(n, 'real com histórico grande');
+    } finally { await n.fechar(); }
+  } finally { console.error = original; }
 }
 
 (async () => {

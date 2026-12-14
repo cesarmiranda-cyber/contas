@@ -17,7 +17,7 @@ const RESULTADOS = { true: ['Com êxito', 'Acordo'], false: ['Sem êxito', 'Sem 
 const ACOES = ['devolver-comercial', 'conferir-iniciar', 'protocolar', 'movimentar', 'encerrar'];
 // Um item com vários arquivos (holerites, provas) não cresce sem fim: o JSON do checklist mora num campo do negócio.
 const MAX_ARQUIVOS_ITEM = 36;
-const MAX_LISTA = 300;
+const MAX_LISTA = 300, CORTE = 3000;
 const ZIP_MAX_BYTES = 80 * 1024 * 1024, ZIP_MAX_ARQUIVOS = 120;
 
 // ---------- entrada do navegador ----------
@@ -204,9 +204,14 @@ module.exports = (app) => {
   app.get('/api/trabalhista/lista', { modulo: MODULO }, async (ctx) => {
     const busca = textoDe(ctx.q.get('busca'), 'Busca', { max: 80, linha: true });
     const pedida = ctx.q.get('etapa') || '';
-    const [dic, casos] = await Promise.all([ctx.bx.dic(), D.casos(ctx, { funil: FUNIL, modulo: MODULO })]);
-    const etapas = (dic.etapas[FUNIL] || []).map((e) => ({ nome: e.nome, tipo: e.tipo }));
+    const doFunil = (await ctx.bx.dic()).etapas[FUNIL] || [];
+    const etapas = doFunil.map((e) => ({ nome: e.nome, tipo: e.tipo }));
     if (pedida && !etapas.some((e) => e.nome === pedida)) throw new Erro(400, 'Etapa: escolha uma das opções.');
+    // O Bitrix24 devolve do negócio mais novo para o mais antigo e cada leitura para em CORTE: os casos em andamento são lidos à
+    // parte dos encerrados (os desqualificados só se acumulam), e o caso antigo que ainda anda não sai da lista nem da busca.
+    const grupos = [doFunil.filter((e) => e.tipo === 'A'), doFunil.filter((e) => e.tipo !== 'A')];
+    const lidos = await Promise.all(grupos.map((g) => (g.length ? D.casos(ctx, { funil: FUNIL, modulo: MODULO, filtro: { STAGE_ID: g.map((e) => e.id) }, max: CORTE }) : [])));
+    const casos = lidos.flat();
     const termo = semAcento(busca), digitos = busca.replace(/\D/g, '');
     const acha = (c) => !termo || [c.cliente, c.titulo, c.numero, c.trab.reclamada, c.trab.campanha, c.advogado, c.comercial].some((t) => semAcento(t).includes(termo))
       || (digitos.length >= 3 && c.cpf.includes(digitos));
@@ -217,6 +222,8 @@ module.exports = (app) => {
     return {
       filtro: { etapa: pedida, busca },
       proprios: ctx.proprios(MODULO),
+      // uma das leituras bateu no teto: a lista e a busca alcançam os CORTE casos mais recentes de cada grupo
+      cortado: lidos.some((l) => l.length >= CORTE), corte: CORTE,
       total: casos.length,
       encontrados: achados.length,
       etapas: etapas.map((e) => ({ ...e, total: achados.filter((c) => c.etapa === e.nome).length })),

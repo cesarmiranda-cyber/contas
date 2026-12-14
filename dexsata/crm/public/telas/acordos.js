@@ -54,8 +54,10 @@ const reais = (v) => fmt.dinheiro(v);
 const redondo = (v) => fmt.dinheiro(v, Number.isInteger(v) ? 0 : 2);
 const emReais = (v) => fmt.dinheiro(v).replace(/^R\$\s*/, '');          // valor inicial de campo de dinheiro, sem o "R$"
 const nomeDoMes = (mes) => (d && mes.slice(0, 4) === d.hoje.slice(0, 4) ? fmt.mes(mes).replace(/ de \d{4}$/, '') : fmt.mes(mes));
-// A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI), como aparece no calendário da página 20.
-const curta = (r) => String(r || '').replace(/[\s,]+(ltda|s\/?a|s\.a\.?|me|epp|eireli)\.?$/i, '').trim();
+// A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI), como aparece no calendário da página 20. O nome vem do
+// Bitrix24 sem limite de tamanho: a expressão só começa no início do texto ou logo depois de um caractere que não é separador
+// (que volta pelo $1), e o custo fica linear — sem isso, um nome com dezenas de milhares de vírgulas e espaços trava a tela.
+const curta = (r) => String(r || '').replace(/(^|[^\s,])[\s,]+(ltda|s\/?a|s\.a\.?|me|epp|eireli)\.?$/i, '$1').trim();
 const valor = (v) => H`<span class="acordos-valor dx-num">${reais(v)}</span>`;
 const acordoTxt = (a) => (a && a.valor ? `${redondo(a.valor)} · ${a.parcelas === 1 ? 'à vista' : `${a.parcelas}x`}` : '—');
 const dias = (n) => fmt.plural(n, 'dia');

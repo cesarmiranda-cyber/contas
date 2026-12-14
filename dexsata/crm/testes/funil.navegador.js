@@ -467,6 +467,19 @@ async function semExemplo() {
     c.ok(tela.includes('Tentar de novo'), `Bitrix24 fora do ar: a tela diz o que houve e oferece "Tentar de novo" (veio: ${tela.replace(/\n+/g, ' / ').slice(0, 140)})`);
     await p.click('main#tela .dx-erro-cx button');
     c.ok(await esperar(n, () => document.body.dataset.pronto === '1' && !!document.querySelector('.funil-quadro') && document.querySelector('.funil-quadro').textContent.includes('Bruno K. Dias')), 'Bitrix24 de volta: "Tentar de novo" abre o funil com o lead');
+    c.igual(await quantos(n, 'main#tela .dx-nota:has-text("Leitura parcial do funil")'), 0, 'funil pequeno: sem aviso de leitura parcial');
+
+    // Histórico que passou do teto de uma leitura (3.000 encerrados mais novos que o lead): o lead em aberto continua no quadro
+    // e na agenda, e a tela avisa que os números contam os mais recentes.
+    for (let i = 0; i < 3001; i++) n.f.novo('Trabalhista', 'Desqualificado', { TITLE: `Lead ${i} — Reclamação trabalhista` });
+    await calado(() => n.ir('#funil'));
+    c.ok((await texto(n, '.funil-quadro')).includes('Bruno K. Dias'), 'mais de 3.000 encerrados: o lead em aberto mais antigo continua no quadro');
+    c.ok((await texto(n, 'main#tela .dx-nota:has-text("Leitura parcial do funil")')).includes('contam os 3.000 mais recentes de cada grupo'), 'mais de 3.000 encerrados: a tela avisa que a leitura é parcial');
+    c.ok(await semLixo(n), 'mais de 3.000 encerrados: nenhum "undefined" ou "NaN" no funil');
+    await calado(() => n.ir('#followup'));
+    await p.click('[data-a="funil.fu.novo"]');
+    c.ok(await esperar(n, () => Array.from(document.querySelectorAll('.dx-modal select option')).some((o) => o.textContent.includes('Bruno K. Dias'))), 'mais de 3.000 encerrados: "+ Novo follow-up" oferece o lead em aberto');
+    await p.click('.dx-modal .dx-modal-x');
     const problemas = await n.problemas([/502|503/]);
     c.ok(!problemas.length, `sem dados: sem erro de JavaScript nem violação de CSP além da falha provocada: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }

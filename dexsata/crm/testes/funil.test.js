@@ -665,6 +665,64 @@ test('rotina: lead novo recebe o primeiro contato; parado 5 dias sem nada em abe
   assert.deepEqual(followupsDe(a, ocupado).map((f) => f.oque), ['Ligar amanhã']);
 });
 
+// A rotina roda a cada 30 minutos: lê do Bitrix24 as etapas em que age (as colunas do quadro) e, pelo id, os casos com
+// "Conferir a pasta" automático em aberto. O histórico (desqualificados e encerrados) só cresce e não entra nessa conta.
+test('rotina: lê só os leads em que age — o histórico de desqualificados e encerrados não aumenta as chamadas ao Bitrix24', async (t) => {
+  const a = await cena(t);
+  parametro(a, 'auto_followups', true);
+  const historico = (rodada) => {
+    for (let i = 0; i < 120; i++) lead(a, i % 3 ? 'Desqualificado' : 'Encerrada sem êxito', { cliente: `Cliente ${rodada}${i} da Silva`, criadoHa: 24 * 60 });
+  };
+  const rodar = async () => { const antes = a.f.chamadas.length, r = await a.rotina('funil.followups'); return { r, n: a.f.chamadas.length - antes }; };
+  historico('A');
+  await rodar();                                   // aquece o que o cliente do Bitrix24 guarda (dicionário e usuários)
+  const ana = lead(a, 'Novo lead', { cliente: 'Ana P. Souza', criadoHa: 1 });
+  const um = await rodar();
+  historico('B');
+  const bia = lead(a, 'Novo lead', { cliente: 'Bia R. Lima', criadoHa: 1 });
+  const dois = await rodar();
+  assert.deepEqual(um.r.criados.map((c) => [c.casoId, c.oque]), [[ana, 'Primeiro contato']]);
+  assert.deepEqual(dois.r.criados.map((c) => [c.casoId, c.oque]), [[bia, 'Primeiro contato']]);
+  assert.equal(dois.n, um.n, `com o dobro de histórico, a rotina passou de ${um.n} para ${dois.n} chamadas ao Bitrix24`);
+  assert.ok(um.n <= 2, `a rotina fez ${um.n} chamadas ao Bitrix24 para cuidar de um lead em aberto`);
+});
+
+// O Bitrix24 devolve do negócio mais novo para o mais antigo e a leitura para em 3.000: o que está em aberto é lido à parte do
+// histórico, para o lead antigo que ainda espera alguém não sair da rotina, do quadro nem da agenda.
+test('lead em aberto mais antigo que os 3.000 negócios mais novos do funil: a rotina cuida dele, o quadro e a agenda o mostram, e o painel avisa do corte', async (t) => {
+  const a = await cena(t);
+  const original = console.error;
+  console.error = () => {};                        // o cliente do Bitrix24 registra o corte da lista: aqui ele é esperado
+  t.after(() => { console.error = original; });
+  parametro(a, 'auto_followups', true);
+  const antigo = lead(a, 'Novo lead', { cliente: 'Pessoa Antiga', criadoHa: 2 });
+  let p = await painel(a, DIRETOR);
+  assert.equal(p.cortado, false);
+  for (let i = 0; i < 3001; i++) a.f.novo(FUNIL, 'Desqualificado', { TITLE: `Lead ${i} — Reclamação trabalhista`, DATE_CREATE: ha(1) });
+  const r = await a.rotina('funil.followups');
+  assert.deepEqual(r.criados.map((c) => [c.casoId, c.oque]), [[antigo, 'Primeiro contato']]);
+  p = await painel(a, DIRETOR);
+  assert.deepEqual(coluna(p, 'Novo lead').cartoes.map((k) => k.id), [antigo]);
+  assert.equal(p.cortado, true);
+  const ag = await agenda(a, COMERCIAL);
+  assert.deepEqual(ag.leads.map((l) => l.id), [antigo]);
+  assert.deepEqual(ag.itens.map((f) => [f.casoId, f.oque, f.caso && f.caso.etapa]), [[antigo, 'Primeiro contato', 'Novo lead']]);
+});
+
+// A agenda lê pelo id o caso de cada follow-up da lista que está fora das colunas (protocolado, desqualificado): a linha
+// continua com a etapa do caso, sem ler o funil inteiro.
+test('agenda: follow-up de caso fora das colunas (protocolado ou desqualificado) mostra a etapa do caso', async (t) => {
+  const a = await cena(t);
+  const protocolado = lead(a, 'Protocolada · processo ativo', { cliente: 'Carla M. Reis', advogado: RENATA });
+  const desqualificado = lead(a, 'Desqualificado', { cliente: 'Davi L. Prado' });
+  const novo = lead(a, 'Novo lead', { cliente: 'Ana P. Souza' });
+  for (const id of [protocolado, desqualificado, novo]) followup(a, id);
+  const ag = await agenda(a, COMERCIAL);
+  assert.deepEqual(ag.itens.map((f) => [f.casoId, f.caso && f.caso.etapa]).sort((x, y) => x[0] - y[0]),
+    [[protocolado, 'Protocolada · processo ativo'], [desqualificado, 'Desqualificado'], [novo, 'Novo lead']].sort((x, y) => x[0] - y[0]));
+  assert.deepEqual(ag.leads.map((l) => l.id), [novo]);
+});
+
 // ---------- modo de exemplo ----------
 
 test('modo de exemplo: a persona comercial vê o funil e a agenda da página 17 e 18 com os dados de exemplo', async (t) => {

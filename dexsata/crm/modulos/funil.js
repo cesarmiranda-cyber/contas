@@ -84,9 +84,26 @@ function curto(nome) {
 // ---------- casos do funil, lidos em lote ----------
 // D.casos aplica a regra do dono (com `proprios`, só os casos de quem pede: advogado pelo ADVOGADO, comercial pelo COMERCIAL)
 // e, com checklist: true, traz o checklist item a item; cada caso já vem com movidoEm (a hora em que entrou na etapa de agora).
-async function lerCasos(ctx) {
-  const casos = await D.casos(ctx, { modulo: MODULO, funil: FUNIL, checklist: true });
-  return casos.map((caso) => ({ caso, faltam: caso.checklist.filter((i) => i.situacao === 'pendente').map((i) => curto(i.nome)) }));
+// O funil nunca é lido inteiro numa leitura só: o Bitrix24 devolve do negócio mais novo para o mais antigo e cada leitura para
+// em CORTE, e o histórico (desqualificados e encerrados) só cresce. O painel lê o que está em andamento à parte do que acabou;
+// a rotina e a agenda leem só as colunas do quadro e, pelo id, os casos de que precisam fora delas.
+const CORTE = 3000;
+const comFaltas = (caso) => ({ caso, faltam: caso.checklist.filter((i) => i.situacao === 'pendente').map((i) => curto(i.nome)) });
+const lerCasos = (ctx, filtro, max) => D.casos(ctx, { modulo: MODULO, funil: FUNIL, checklist: true, filtro, ...(max ? { max } : {}) });
+// Casos das etapas que quais(etapa) escolhe ({ id, nome, tipo } do dicionário), até CORTE; cortado: a leitura bateu no teto.
+async function porEtapas(ctx, quais) {
+  const etapas = ((await ctx.bx.dic()).etapas[FUNIL] || []).filter(quais).map((e) => e.id);
+  const casos = etapas.length ? await lerCasos(ctx, { STAGE_ID: etapas }, CORTE) : [];
+  return { casos: casos.map(comFaltas), cortado: casos.length >= CORTE };
+}
+// As colunas do quadro e, fora delas, os casos destes ids (de 50 em 50). Mais de CORTE em aberto: ficam os mais recentes, e o
+// cliente do Bitrix24 registra o corte.
+async function colunasE(ctx, ids) {
+  const { casos } = await porEtapas(ctx, (e) => COLUNAS.includes(e.nome));
+  const lidos = new Set(casos.map((x) => x.caso.id)), faltam = [...new Set(ids.map(Number))].filter((id) => id > 0 && !lidos.has(id)), lotes = [];
+  for (let i = 0; i < faltam.length; i += 50) lotes.push(faltam.slice(i, i + 50));
+  const fora = (await Promise.all(lotes.map((lote) => lerCasos(ctx, { ID: lote })))).flat().map(comFaltas);
+  return casos.concat(fora);
 }
 
 // Quando o caso entrou na etapa: a data que a própria etapa grava ou a hora da última mudança de etapa, a mais recente.
@@ -170,7 +187,11 @@ function colaboradores(ctx, perfis) {
 async function painel(ctx) {
   const hoje = ctx.hoje(), mes = hoje.slice(0, 7), agoraMs = Date.parse(ctx.agora());
   const veCusto = !!ctx.nivel('dre');
-  const [casos, trafego] = await Promise.all([lerCasos(ctx), veCusto ? trafegoDoMes(ctx, mes) : null]);
+  // em andamento (o quadro e os processos) e encerrados (desqualificados e encerradas), cada leitura com o seu teto
+  const [andamento, encerrados, trafego] = await Promise.all([
+    porEtapas(ctx, (e) => e.tipo === 'A'), porEtapas(ctx, (e) => e.tipo !== 'A'), veCusto ? trafegoDoMes(ctx, mes) : null,
+  ]);
+  const casos = andamento.casos.concat(encerrados.casos);
   const extra = porCaso(ctx);
 
   const doMes = casos.filter((x) => diaBR(x.caso.criadoEm).slice(0, 7) === mes);
@@ -207,6 +228,8 @@ async function painel(ctx) {
 
   return {
     hoje, mes,
+    // uma das leituras bateu no teto: o quadro e os números contam os CORTE casos mais recentes de cada grupo
+    cortado: andamento.cortado || encerrados.cortado, corte: CORTE,
     indicadores: {
       leadsMes: doMes.length, leadsHoje: doMes.filter((x) => diaBR(x.caso.criadoEm) === hoje).length,
       qualificados, qualificadosPct: pct(qualificados, doMes.length), contratos,
@@ -243,14 +266,16 @@ async function agenda(ctx) {
   const escopo = !podeTodos ? 'meus' : pedido || (ctx.u.perfil === 'comercial' ? 'meus' : 'todos');
   const ate = periodo === 'hoje' ? hoje : R.somaDias(hoje, 6);
 
-  const casos = await lerCasos(ctx);
+  const lista = D.followups.listar(ctx, { status: 'aberto', ate, ...(escopo === 'meus' ? { responsavelId: eu } : {}) });
+  const linhas = lista.slice(0, MAX_LINHAS);
+  // as colunas do quadro (indicadores, documentos e a lista de leads) e, fora delas, o caso de cada linha da agenda
+  const casos = await colunasE(ctx, linhas.map((f) => f.caso_id).filter(Boolean));
   const porId = new Map(casos.map((x) => [x.caso.id, x]));
   const doEscopo = escopo === 'todos' ? casos : casos.filter((x) => x.caso.comercialId === eu || x.caso.advogadoId === eu);
   const naEtapa = (etapa) => doEscopo.filter((x) => x.caso.etapa === etapa);
 
-  const lista = D.followups.listar(ctx, { status: 'aberto', ate, ...(escopo === 'meus' ? { responsavelId: eu } : {}) });
   const perfilDe = new Map(colaboradores(ctx, R.INTERNOS).map((c) => [c.id, c.perfil]));
-  const itens = lista.slice(0, MAX_LINHAS).map((f) => {
+  const itens = linhas.map((f) => {
     const x = f.caso_id ? porId.get(Number(f.caso_id)) : null, acoes = x ? D.acoesPossiveis(ctx, x.caso) : [];
     return {
       id: f.id, casoId: Number(f.caso_id) || 0, cliente: f.cliente || (x ? x.caso.cliente : ''), quando: f.quando, dia: f.dia, comHora: String(f.quando || '').length > 10,
@@ -294,7 +319,9 @@ async function automatizar(ctx) {
   const criados = [], concluidos = [];
   if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criados, concluidos };
   const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora());
-  const casos = await lerCasos(ctx);
+  // as colunas do quadro e, fora delas, os casos com "Conferir a pasta" automático em aberto (o aceite o conclui em qualquer etapa)
+  const conferir = D.followups.listar(ctx, { status: 'aberto' }).filter((f) => f.auto && f.oque === AUTO.conferir && f.caso_id).map((f) => f.caso_id);
+  const casos = await colunasE(ctx, conferir);
   const todos = D.followups.listar(ctx, {});
   const doCaso = new Map();
   for (const f of todos) if (f.caso_id) (doCaso.get(Number(f.caso_id)) || doCaso.set(Number(f.caso_id), []).get(Number(f.caso_id))).push(f);

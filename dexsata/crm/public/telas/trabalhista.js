@@ -156,7 +156,9 @@ function telaLista(d) {
     linha: (c) => ({ acao: 'trabalhista.abrir', dados: { id: c.id } }),
   });
   const mais = d.foraDaLista ? H`<p class="dx-mt dx-pq">E mais ${fmt.plural(d.foraDaLista, 'caso')} fora desta lista: use a busca ou a etapa para chegar a eles.</p>` : '';
-  return H`${cab}${ui.cartao({ corpo: H`<div class="trab-filtros">${busca}${pilulas}</div>` })}${ui.cartao({ titulo: d.filtro.etapa || 'Casos', sub: fmt.plural(d.casos.length + d.foraDaLista, 'caso'), corpo: H`${tabela}${mais}` })}`;
+  // uma das leituras do funil bateu no teto: a lista e a busca alcançam os mais recentes de cada grupo
+  const cortado = d.cortado ? ui.nota(`Leitura parcial do funil: com mais de ${fmt.numero(d.corte)} casos em andamento ou encerrados, a lista e a busca alcançam os ${fmt.numero(d.corte)} mais recentes de cada grupo.`, 'cinza') : '';
+  return H`${cab}${ui.cartao({ corpo: H`<div class="trab-filtros">${busca}${pilulas}</div>${cortado}` })}${ui.cartao({ titulo: d.filtro.etapa || 'Casos', sub: fmt.plural(d.casos.length + d.foraDaLista, 'caso'), corpo: H`${tabela}${mais}` })}`;
 }
 
 DX.form('trabalhista.buscar', async (c) => { DX.ir(DX.rota('trabalhista', { etapa: lista ? lista.filtro.etapa : '', busca: c.busca })); });

@@ -342,6 +342,21 @@ async function semExemplo() {
     c.ok((await texto(r, 'main#tela')).includes('R$ 4.500 · à vista') || (await texto(r, 'main#tela')).includes('à vista'), 'real: acordo à vista aparece como "à vista"');
     await sem(r, 'real com caso');
   } finally { await r.fechar(); }
+  // Reclamada enorme gravada no Bitrix24 (o campo não tem limite de tamanho): a tela tira o sufixo societário em tempo linear e
+  // abre sem travar o navegador de quem olha.
+  const g = await abrir({ real: true, usuario: 904, rota: '#acordos', modulos: MODULOS, antes: async (pagina, t) => {
+    const id = t.f.novo('Trabalhista', 'Protocolada · processo ativo', { TITLE: 'Teste', CONTACT_ID: t.f.contato({ nome: 'Xavier R. Nunes' }), RECLAMADA: `Comércio Alfa${', '.repeat(40000)}x`, ADVOGADO: '907' });
+    const feito = await t.post('/api/acordos/registrar', { casoId: id, valor: '3.000,00', parcelas: 2, primeiroVencimento: '2027-02-10', honorariosPct: 25 }, { usuario: 904 });
+    if (feito.status !== 200) throw new Error(`registrar: ${feito.status} ${JSON.stringify(feito.corpo).slice(0, 200)}`);
+  } });
+  try {
+    const t0 = Date.now();
+    await g.ir('#acordos');
+    const ms = Date.now() - t0;
+    c.ok(ms < 3000, `reclamada enorme: a tela de acordos abre sem travar (levou ${ms} ms)`);
+    c.ok((await texto(g, 'main#tela')).includes('Xavier R. Nunes'), 'reclamada enorme: o acordo aparece na lista');
+    await sem(g, 'reclamada enorme');
+  } finally { await g.fechar(); }
 }
 
 (async () => {
