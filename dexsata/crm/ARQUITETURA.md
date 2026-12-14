@@ -12,7 +12,7 @@ A faixa escura no topo de cada página do PDF ("PERFIL · … / layout · 11/25"
 3. **Só o servidor fala com o Bitrix24.** Módulo nenhum importa o cliente do Bitrix nem abre banco: usa `ctx.bx` e `ctx.db`. É isso que garante que o modo de exemplo nunca grava no Bitrix24 real.
 4. **Permissão no servidor, em toda rota.** O menu escondido no navegador é só conforto. Nível `proprios` significa filtrar pelo dono (advogado ou comercial do caso) no servidor.
 5. **Nada inventado no modo real.** Integração que não existe (IA Caroline/Fernanda no WhatsApp, Asaas, captura de publicações dos diários, Google/Outlook, minuta com IA) aparece na tela como **"não conectado"**, com o que dá para fazer à mão. Nunca simular envio, nunca mostrar número de exemplo no modo real. Onde o PDF traz valor entre colchetes (`[DIAS]`, `[N]`, `[MULTA]`, `[JUROS]`, `[ALÍQUOTA]`, `[VALOR]`), é parâmetro do escritório: enquanto não for definido em Parâmetros, a tela mostra o colchete, como no PDF.
-6. **Segurança.** POST só com `Content-Type: application/json` e cabeçalho `X-DX: 1` (o núcleo confere). GET nunca altera nada. HTML só pelo molde `DX.H` (escapa sozinho). Nenhum link do Drive, endereço do webhook ou segredo vai para o navegador: arquivo sai sempre por rota do servidor que confere o dono. Erro 500 nunca devolve detalhe interno.
+6. **Segurança.** POST só com `Content-Type: application/json` e cabeçalho `X-DX: 1` (o núcleo confere). GET nunca altera nada. HTML só pelo molde `DX.H` (escapa sozinho). Nenhum link do Drive, endereço do webhook ou segredo vai para o navegador: arquivo sai sempre por rota do servidor que confere o dono. Erro 500 nunca devolve detalhe interno. E-mail que vai para link `mailto:` passa no servidor por um padrão estrito (letras, números, `.`, `_`, `+` e `-`; um `@`; domínio com ponto: a expressão `EMAIL` de `anuencias`, `cadastro` e `faturas`) e entra no link pela `paraMailto` da tela (`encodeURIComponent`, com o `@` de volta; telas `anuencias` e `faturas`): `?`, `&`, `#`, `,` e `%` no endereço virariam assunto, cópia oculta ou outro destinatário. Expressão regular sobre texto sem limite de tamanho não pode ter custo quadrático: confira o tamanho antes (o percentual de honorários de `POST /api/acordos/registrar`: até 20 caracteres, e o `%` do fim sai sem expressão) ou faça a expressão começar só no início de cada sequência que ela repete (`(?<![\s,])[\s,]+(…)$`, que tira o sufixo da empresa do nome que vem do Bitrix24 em `prazo` e `acordos`).
 7. **Histórico não se apaga.** `auditoria` e `eventos` só aceitam inclusão (gatilhos no banco).
 8. **Cada agente só escreve nos arquivos que são seus** (seção 9). Precisa de algo do núcleo? Não edite o núcleo: resolva no seu módulo e relate o pedido no retorno.
 
@@ -275,9 +275,12 @@ D.caso(c, d) → { id, funil:'Indicações'|'Trabalhista', numero, titulo, tese,
   docs:{total, resolvidos}, pastaId }
 D.checklist(c, d) → [{ n, item, nome, situacao, arquivos, justificativa, modelo, multiplo }]
 D.diligencia(c, d)  D.publicacao(c, d)  D.chamado(c, d)  D.fatura(c, d)  D.despesa(c, d)     // ver campos em bitrix/campos.json
-await D.casos(ctx, { funil, filtro, modulo, max, checklist }) → lista mapeada, respeitando `proprios` do módulo
+await D.casos(ctx, { funil, filtro, modulo, max, checklist }) → lista mapeada, respeitando `proprios` do módulo; [] para funil que o perfil não alcança
     // checklist: true → cada caso leva também `checklist` (o de D.checklist(c, d)), sem leitura a mais
-await D.casoPorId(ctx, id, { modulo }) → { d, caso }     // 404 também quando é `proprios` e não é dele
+await D.casoPorId(ctx, id, { modulo }) → { d, caso }     // 404 também quando é `proprios` e não é dele, e quando o perfil não alcança o funil do caso
+    // funis alcançados: quem tem o módulo de um funil e não o do outro só alcança o dele, por qualquer módulo e mesmo sendo o dono no Bitrix24
+    // (o comercial: `leads` sim, `indicacoes` não — nem por prazos, acordos ou desempenho). Sem módulo de funil nenhum (o financeiro): os dois.
+    // A opção { caso: d } de followups.criar e de D.ia segue a mesma regra
 await D.transicao(ctx, id, acao, dados) → { etapa }
 
 // prazos: valem os do banco do app; cada prazo tem uma tarefa-espelho no Bitrix24 (se a criação da tarefa falhar, o prazo vale do mesmo jeito)
@@ -326,6 +329,7 @@ Parâmetros: `dias_protocolo` (padrão 5), `dias_protocolo_trab`, `dias_andament
 
 Tela nenhuma reimplementa estas operações nem grava direto nessas tabelas e funis: chama `D.<grupo>.<operação>` na rota do próprio módulo.
 Toda operação confere perfil e dono, valida a entrada, registra no histórico do caso (quando há caso) e audita. Recusada, não grava nada.
+A mensagem para a parceira que acompanha uma mudança já gravada (a orientação de `diligencias.decidir`, o vencimento e a resposta de `diligencias.prorrogar`, o aviso de `diligencias.cancelar` e o de `chamados.cancelar`) não desfaz a mudança: se ela falha, o detalhe da auditoria da operação leva `semMensagem: true`.
 
 ```js
 // Diligências da parceira (funil 23): o que a DEXSATA pede à parceira; ela responde no Portal, em "Prazos e diligências".
@@ -373,6 +377,8 @@ D.followups.criar(ctx, { casoId, quando, oque, detalhe, responsavelId, canal }, 
     // com `proprios` (advogado), só em caso que o banco já liga a quem pede (prazo, follow-up, conversa assumida) — ou no caso conferido: a opção { caso: d }
     // (d = o negócio bruto que o módulo leu com await D.casoPorId, nunca dado do navegador) vale se d é este caso e quem pede é o dono dele no Bitrix24
 D.followups.listar(ctx, { status, responsavelId, de, ate, casoId }) → linhas + situacao ('atrasado' | 'hoje' | 'futuro' | 'feito' | 'cancelado')
+    // no máximo 5 000 linhas, por `quando` e `id` (as mais antigas primeiro): os follow-ups de um caso se leem com casoId — a lista do banco
+    // inteiro deixaria de fora os de agora
 D.followups.concluir(ctx, id, { nota })      D.followups.adiar(ctx, id, { quando, motivo })      D.followups.cancelar(ctx, id, { motivo })
 
 // Faturas (funil 29) e despesas (funil 31). O valor fica em OPPORTUNITY (é onde o Portal lê).
@@ -445,13 +451,16 @@ Permissões do arquivo: os dados são de clientes (CPF, contratos, valores), ent
 
 Chaves estrangeiras: o banco abre com `PRAGMA foreign_keys = ON` (e também `busy_timeout = 5000` e `recursive_triggers = ON`; em arquivo, `journal_mode = WAL`). Por isso o pai entra antes do filho: mensagem sem consulta (`consulta_msgs.consulta_id`) ou sem conversa (`ia_mensagens.conversa_id`) dá erro `FOREIGN KEY` (e sem o id, `NOT NULL`), e consulta ou conversa que já tem mensagem não se apaga. Grave a consulta (ou a conversa) e a primeira mensagem no mesmo `ctx.db.tx`, a mensagem depois.
 
-`providencias`: a agenda diária de providências da coordenação administrativa (módulo `anuencias`, tela `#anuencias`) **não fica gravada** — é recalculada dos dados (Bitrix24 e banco) a cada abertura, e cada item tem uma chave estável `'<tipo>:<id>:<dia>'`: tipo `anuencia`, `documentos`, `diligencia`, `followup`, `parcela`, `fatura`, `chamado`, `repasse` ou `termos`; id do registro (o negócio, o follow-up ou a empresa parceira; no `repasse`, que junta os clientes de um dia, o próprio dia em `AAAAMMDD`); dia = o vencimento do item (`AAAA-MM-DD`). Só a marca de feito é gravada: uma linha por item marcado (quem, quando e a nota); reabrir o item apaga a linha. A chave só é aceita se o item está na agenda de agora (crm/modulos/anuencias.js: cabeçalho e a expressão `CHAVE`).
+`providencias`: a agenda diária de providências da coordenação administrativa (módulo `anuencias`, tela `#anuencias`) **não fica gravada** — é recalculada dos dados (Bitrix24 e banco) a cada abertura, e cada item tem uma chave estável `'<tipo>:<id>:<dia>'`: tipo `anuencia`, `documentos`, `diligencia`, `followup`, `parcela`, `fatura`, `chamado`, `repasse` ou `termos`; id do registro (o negócio, o follow-up ou a empresa parceira; no `repasse`, que junta os clientes de um dia, o próprio dia em `AAAAMMDD`); dia = o vencimento do item (`AAAA-MM-DD`). Só a marca de feito é gravada: uma linha por item marcado (quem, quando e a nota); reabrir o item apaga a linha. A chave só é aceita se o dia dela existe no calendário (`D.dia(dia) === dia`; senão 400 "Providência: chave inválida.") e o item está na agenda de agora (crm/modulos/anuencias.js: cabeçalho e a expressão `CHAVE`).
 
 ## 7. Navegador (`public/base.js`) — objeto global `DX`
 
 ```js
 DX.eu                                   // resposta de /api/eu
 await DX.api(caminho, corpo?)           // GET, ou POST quando há corpo; já manda X-DX e os cabeçalhos de exemplo/persona; erro → throw Error(mensagem)
+                                        // com e.status (o do servidor; 0 em "Sem conexão com o servidor." e em "O servidor demorou para responder…")
+                                        // e e.dx = true. Para mostrar a mensagem na tela, teste typeof e.status === 'number' (!e.status deixaria de
+                                        // fora os de status 0); erro sem status é defeito de código e sobe
 DX.H`<b>${nome}</b>`                    // molde que ESCAPA toda interpolação; aceita outro DX.H, array, null/false (vira vazio)
 DX.cru(html)                            // HTML de confiança (só ícones e constantes; nunca dado do servidor)
 DX.juntar(lista, separador)             // junta pulando vazios (null, undefined, false, ''); devolve DX.H, que é sempre verdadeiro (DX.juntar([…]) || 'outro' nunca usa o 'outro')
@@ -570,6 +579,87 @@ Cada módulo é dono de `crm/modulos/<m>.js`, `crm/public/telas/<m>.js`, `crm/te
 Uma tela só chama a API do próprio módulo (`/api/<módulo>/…`). Para ir a outra tela, usa o endereço dela (tabela acima), nunca a API dela.
 Cada módulo tem também `crm/testes/<m>.navegador.js`: roteiro no navegador que abre a tela no modo de exemplo e exercita cada botão.
 
+### Regras de cada módulo (revisão de segurança e revisão das telas)
+O que cada módulo garante além das seções acima; o porquê de cada regra está no comentário junto do código. As filas de "uma de cada vez" dos módulos (`umPorVez`, `naVez`) valem dentro de um processo do servidor: seguram o clique dobrado e as duas abas, não duas instâncias do app.
+
+**perfis**
+- A diretoria é só de quem é diretor de verdade (`ctx.u.perfilReal === 'diretor'`: o administrador do Bitrix24 sem perfil no CRM entra assim; o administrador com outro perfil, não). Só ela dá ou tira o perfil `diretor` (403 "Só a diretoria dá ou tira o perfil de diretoria."), bloqueia ou desbloqueia quem é, ou pode ser, da diretoria — perfil `diretor`, ou sem perfil (sem linha, perfil vazio ou que o CRM não conhece), porque pode ser administrador do Bitrix24 (403) — e dá perfil a quem foi bloqueado sem perfil (403). O resto da gestão continua `{ gestao: true }`.
+- Ninguém troca o próprio perfil (400, também para tirar a própria diretoria): só quem ainda não tem perfil do escritório se cadastra. Ninguém bloqueia o próprio acesso (400).
+- `POST /api/perfis/bloquear` de quem não tem linha: a pessoa tem de estar entre os usuários ativos do Bitrix24 (senão 404); a linha nasce com `perfil: ''`, `ativo: 0` e o nome do Bitrix24 (auditoria `perfis.bloquear` com `perfil: null`). É assim que a diretoria tira o acesso do administrador do Bitrix24 sem perfil. `POST /api/perfis/desbloquear` devolve essa linha a "sem perfil".
+- `GET /api/perfis/painel?aba=colaboradores` traz `diretoria` (quem pede é diretor de verdade), e a tela esconde o que o servidor recusaria. A `situacao` de cada pessoa é `bloqueado` (linha com `ativo = 0`, com ou sem perfil) antes de `sem_perfil` e de `ativo`.
+- Aba `parametros`: cada automação traz `aviso` com o que a impede de gravar mesmo ligada, lido dos mesmos parâmetros que a rotina confere. Hoje só `auto_andamento` tem: `dias_andamento` ou `parado_dias` sem um inteiro maior que zero, ou `dias_andamento` que leva a data interna a mais de um ano — os motivos `sem dias_andamento`, `sem parado_dias` e `dias_andamento passa de um ano` da rotina `publicacoes.andamento`.
+
+**prazo**
+- `GET /api/prazo/pacote`: até 120 documentos (mais → 413 "São mais de 120 documentos para um arquivo só: baixe um a um.") e até 60 MB juntos, conferidos pela soma dos tamanhos da lista e de novo pelos bytes de verdade, baixados de 4 em 4 (passou → 413 "Os documentos passam de 60 MB juntos: baixe um a um."). O que a listagem da pasta do caso trouxe sai por `ctx.bx.baixar`; o id que só o checklist cita passa por `D.arquivos.baixar` (confere que está debaixo da pasta do caso). Documento que saiu da pasta recusa o pacote inteiro com 404 dizendo qual ("… não está mais na pasta do caso. Atualize a tela e baixe os outros um a um."): nunca sai .zip pela metade. Nome do arquivo: `Documentos para <tipo> - <cliente>.zip`.
+- Além do funil gravado no prazo (`D.prazos.obter`), o caso é conferido pelo funil em que o negócio está agora (`CATEGORY_ID`): num funil cujo módulo o perfil não tem → 404 "Prazo não encontrado." (`abrir`, `cumprir`, `devolver`, `documento`, `arquivo` e `pacote`). Negócio que não existe mais (ou saiu dos funis de caso): `abrir` mostra o prazo sem o caso; `devolver`, `documento`, `arquivo` e `pacote` → 409 "O caso deste prazo não está mais no Bitrix24.".
+
+**prazos**
+- "Conferir pasta" (cartão das pastas distribuídas): `POST /api/prazos/pasta-ciencia { id }` (`prazos: editar`) grava a ciência da pasta — evento `prazo` "Ciência da pasta distribuída" no histórico do caso e auditoria `prazos.pasta-ciencia` — só quando quem pede é o advogado do caso (perfil `advogado`), com a pasta na conferência (Indicações em "Com o advogado · conferência"; Trabalhista em "Pasta com a advogada", sem aceite), uma vez por distribuição (vale a ciência dada desde `distribuidoEm`: a redistribuição pede outra). O caso é conferido antes pelo módulo de prazos e pelo do funil (404). Devolve `{ ok, ciencia }` (o instante ISO da ciência, ou `''` sem ela). No painel, cada item de `pastas` traz `ciencia` e `daCiencia`; a tela chama a rota só com `daCiencia` e abre `#pasta/<id>/conferir` (Indicações) ou `#trabalhista/<id>`; quem não edita prazos vê "Ver pasta".
+- `cumpridosMes` do painel conta como `D.prazos.listar`: só os funis do perfil (prazo sem funil gravado vale como Indicações; o comercial conta só os do trabalhista) e, com `proprios`, só os de quem pede; o mês é o de Brasília.
+- `POST /api/prazos/diligencia-decidir` e `/diligencia-prorrogar`: com `semMensagem` no detalhe da auditoria da operação (seção 5), a resposta traz `avisos` ('A mudança foi gravada, mas a mensagem não entrou na conversa da parceira no Portal: envie de novo por "Responder".'), e a tela não diz que a parceira foi avisada.
+- Na tela, o número do link `https://wa.me/` entra só com os dígitos.
+
+**pastas**
+- `GET /api/pastas/abrir`: com a ação `aceitar-pasta` possível, `apoio` traz a prévia do aceite — `diasProtocolo` (null sem valor), `diasDefinido` (a diretoria gravou `dias_protocolo` em Parâmetros), `limitePrevisto`, `pelaDefesa` (o prazo da defesa vence antes e passa a ser o limite) e `prazoDoAceite`. A tela mostra `[DIAS]` sem valor e o número entre colchetes enquanto ele é só o padrão (princípio 5).
+- `POST /api/pastas/ia-responder` devolve `enviada: false` (a resposta fica no banco e no histórico); a tela só diz "Resposta enviada." com `enviada === true`.
+- A busca de `GET /api/pastas/lista` precisa de 2 caracteres que se leem (`D.oQueSeLe`); senão 400 "Busca: escreva pelo menos 2 caracteres.".
+
+**publicacoes**
+- `POST /api/publicacoes/registrar`: uma de cada vez por processo (os dígitos) e data; a mesma publicação (mesmo processo, mesma data e mesmo texto) → 409.
+- `POST /api/publicacoes/distribuir`: o prazo que uma tentativa anterior já criou para a publicação (`publicacao_id`, status diferente de `cancelado`) é aproveitado, com aviso, e a resposta usa o tipo e o advogado dele: `{ ok, prazoId, advogadoId, advogado, tipo, reaproveitado, avisos }`. Se a publicação não sai da caixa depois do prazo criado, o erro começa com "O prazo foi criado (<tipo> para <nome>), mas…" (404 quando a publicação sumiu do Bitrix24; senão o mesmo 4xx, ou 502), e "Distribuir" de novo aproveita o mesmo prazo.
+- `POST /api/publicacoes/ciente` com o prazo de uma distribuição que não terminou → 409.
+- `POST /api/publicacoes/aceitar-todas`: erro que não é 4xx para a rodada (as publicações seguintes vão para `fora` como "Não processada…"); a mensagem dele vai para `fora` quando ele tem status (o "O prazo foi criado…, mas…" inclusive) e, sem status, sai "O Bitrix24 não respondeu ao distribuir esta publicação. Tente de novo.".
+- A regra de citação casa a palavra inteira (`cite-se`, `citem-se`, `citação`, `citado`, `citada`), nunca "cit" solto ("explicitar", "solicitação", "licitação").
+
+**anuencias**
+- `GET /api/anuencias/painel`: a agenda traz o que venceu e o que vence até o 2º dia útil depois de hoje (`periodo=hoje`, por `R.somaUteis`: na sexta-feira, o que vence na segunda não some) ou até 30 dias corridos (`periodo=mes`).
+- O repasse do dia: "Repasse a N cliente(s)", com "trabalhista(s)" quando todos os casos do dia são do funil Trabalhista.
+- O e-mail do financeiro da parceira (`finEmail`) fora do padrão estrito (princípio 6) sai `''`.
+
+**cadastro**
+- E-mail fora do padrão estrito → 400 "E-mail: confira o endereço." (o que passa é gravado em minúsculas).
+- `GET /api/cadastro/painel` do comercial (que só cadastra trabalhista): `parceiras: []`, sem ler as empresas.
+- Falha 5xx do Bitrix24 ao criar o negócio depois do contato gravado: o mesmo status, com a mensagem de que o contato já foi criado (ou atualizado) e de que tentar de novo é seguro; a defesa tem a sua.
+- Cliente que já tem cadastro só ganha o WhatsApp e o e-mail que faltam; `GET /api/cadastro/consulta` diz o que ele já tem (`temWhatsapp`, `temEmail`) e a tela avisa o que fica como está.
+
+**funil** (`#funil` e `#followup`)
+- O funil trabalhista é lido por grupo de etapas, cada leitura até `CORTE` (3000; seção 11). `GET /api/funil/painel` lê as etapas em andamento (tipo `A`) à parte das encerradas e devolve `cortado` (uma das leituras bateu no teto) e `corte`; a tela avisa a leitura parcial.
+- A agenda (`GET /api/funil/followups`) e a rotina `funil.followups` (de 30 em 30 min) leem só as 6 colunas do quadro e, fora delas, pelo id (de 50 em 50), os casos de que precisam.
+- Os follow-ups de um caso são lidos por caso (seção 5: o teto de 5 000): o painel conta os avisos já mandados só em "Documentos pendentes" e só nos cartões que vão à tela (até 60); o resto do painel usa só os follow-ups em aberto. A rotina relê cada caso do mesmo jeito.
+- A rotina `funil.followups` devolve `{ motivo, criados, concluidos, falhas: [{ casoId, erro }] }`: o caso que o domínio recusa (4xx) é pulado e anotado no registro; erro sem status ou 5xx para a rodada.
+- O cliente gravado no follow-up é cortado em 120 caracteres (com "…"), o tamanho que `D.followups.criar` aceita.
+- `POST /api/funil/transicao` com `followupId`: depois de a etapa mudar, a falha ao concluir o follow-up vira o aviso "O follow-up não foi marcado como feito: marque à mão na agenda." — nunca erro.
+
+**trabalhista**
+- `GET /api/trabalhista/lista` lê as etapas em andamento à parte das encerradas, cada leitura até 3000, e devolve `cortado` e `corte`; a tela avisa que a lista e a busca alcançam os mais recentes de cada grupo.
+- Checklist: a auditoria `trabalhista.checklist` só entra depois de o Bitrix24 aceitar o JSON. Em `POST /api/trabalhista/doc-enviar`, PDF guardado e checklist não gravado → 502 dizendo que o PDF está em "Outros arquivos da pasta" e que o item continua como estava.
+- `POST /api/trabalhista/qualificacao` e `/reuniao`: uma de cada vez por caso, com o caso relido na vez dele; o mesmo dado de novo responde `mudou: false`, sem gravar nem registrar (a tela diz que a reunião já estava marcada).
+- Exemplo: `crm/demo/trabalhista.js` deixa `ativa` a conversa da IA Fernanda da pasta da vitrine (`VITRINE.conversaTrabId`, do caso `VITRINE.casoTrabId`), como na página 19; se a conversa não for desse caso, lança erro.
+
+**acordos**
+- Cada linha de `remuneracao.linhas` do painel traz `lancado` (a soma das despesas não canceladas dessa pessoa e mês na categoria "Remuneração sobre honorários") e `falta` (o que a remuneração de agora passa disso); `despesa` é a mais recente.
+- `POST /api/acordos/remuneracao`: a pessoa nunca recebe mais que a remuneração do mês. Já lançada e sem `falta` → 409; com `falta` maior que zero, lança a diferença como complemento (título terminado em " · complemento", valor = `falta`, origem "Diferença de …") e devolve `{ ok, id, valor, complemento }`; a auditoria leva `total` e `jaLancado`. A tela oferece "Lançar a diferença".
+
+**executiva**
+- `GET /api/executiva/painel` lê só a janela dos 6 meses ou as etapas em aberto, cada leitura até `CORTE` (3000), e devolve `cortes` (os rótulos das leituras que bateram no teto) e `corte`; a tela diz quais números podem estar incompletos.
+- Cada item de `parceiras` traz `seisMeses` (indicações recebidas na janela), `ativos` (casos dela hoje numa etapa em andamento; rascunho e captado não contam) e `nova` (primeiras indicações no mês: nenhuma antes, nem na janela nem antes dela).
+- Funil das indicações: das recebidas no mês, quantas já passaram de cada passo (anuência, aceite, protocolo); cada passo cabe no anterior, nunca passa de 100%.
+
+**dre**
+- `GET /api/dre/painel` lê Faturas e Despesas só na janela que a tela usa, pelo dia em que o dinheiro se moveu (`PAGOEM`, ou `RECEBEM` quando só ele foi preenchido; `REPEM`), pelo que vence no mês dos lançamentos (`VENCE`) e, pela etapa, pelo que está em aberto; cada leitura até `TETO` (3000). Devolve `corte: { ate, mes, abertos, leads, teto, periodo }` (até que dia os valores podem estar incompletos e o que mais foi cortado) ou `null`, e `vazio` (nada nos dois funis, por uma sonda de um registro quando a janela e o em aberto vêm vazios).
+- `GET /api/dre/recorrentes` lê só as despesas dos dois meses (por `COMPET` ou por `VENCE`); com uma leitura cortada, `cortado: true` e `itens: []`, e o `POST` → 409. Parou no meio: o erro diz quantas já foram geradas ("N de M despesas foram geradas antes da falha… Abra a prévia de novo…"), e as geradas não se repetem.
+- `regras` (para os testes) exporta também `janelasDe` e `TETO`.
+
+**faturas**
+- `GET /api/faturas/painel`: as em aberto (etapas tipo `A`) e as encerradas em leituras separadas, cada uma até `TETO` (3000); com as encerradas cortadas, as pagas (`PAGOEM`) e as repassadas (`REPEM`) no mês são lidas à parte, pelas datas. Devolve `cortado: { abertas, encerradas }` e `corte`. Os casos são lidos só para as faturas da tabela e as em aberto, de 50 em 50.
+- `opcoes.parceiras[].parceira` é `false` para empresa que só aparece em fatura antiga (vale no filtro; a fatura nova só oferece as parceiras). `POST /api/faturas/nova` com `empresaId` que não é parceira do cadastro → 400 "Parceira: escolha uma parceira do cadastro.".
+- `lembretes` trazem a linha inteira, com `passo`: o lembrete do dia abre com qualquer filtro na tabela.
+- O e-mail da parceira (`finEmail`) e o do cliente fora do padrão estrito (princípio 6) saem `''`.
+
+**ia**
+- O bloco de anuências de `GET /api/ia/painel` inclui os pedidos em "Cliente respondeu NÃO" (por último, em vermelho): cada item traz `nao` e `respondeuEm`.
+- Com o NÃO, `GET /api/ia/mensagem1` e `POST /api/ia/msg1-enviada` → 409 ("O cliente já respondeu NÃO a este pedido: a mensagem 1 não é mais enviada…"); `POST /api/ia/avisar-parceira` continua valendo; a tela oferece só o SIM.
+
 ## 10. Interfaces internas da fundação
 
 ```js
@@ -591,7 +681,9 @@ f.novo(funil, etapaNome, campos) → id      // campos com código curto e valor
 f.pasta(paiId, nome) → id                  f.arquivo(pastaId, nome, conteudo /*Buffer ou texto*/, { em }) → id
 f.comentario(negocioId, texto, { autorId, quando }) → id
 f.negocios  f.contatos  f.empresas  f.pastas  f.arquivos  f.tarefas  f.comentarios      // Map id → registro bruto, para os testes conferirem
-f.chamadas                                 // [{ metodo, params }] de tudo que foi pedido
+f.chamadas                                 // [{ metodo, params }] de tudo que foi pedido, inclusive o que f.falhar fez falhar: esse leva
+                                           // falha: '<tipo>' (conte as gravações sem ele). Texto de mais de 4096 caracteres (conteúdo de arquivo) fica
+                                           // resumido; passou de 20 000 chamadas, as 10 000 mais antigas saem
 f.falhar(metodoOuRegex, vezes = 1)         // os próximos pedidos desse método dão erro — para testar "Bitrix24 fora do ar"
 // Método que o falso não conhece → erro ERROR_METHOD_NOT_FOUND (o teste tem de quebrar, não passar calado).
 
@@ -635,6 +727,7 @@ Testes de módulo
 
 Cliente do Bitrix24 (conferido contra o portal real)
 - Liste negócios e empresas sempre por `bx.negocios()` e `bx.empresas()`, nunca por `bx.todos('crm.deal.list')` com dado vindo de fora: o Bitrix24 real IGNORA calado um filtro com valor `""`, com lista vazia ou com campo que não existe, e devolve tudo. O cliente protege: `""` e `undefined` no filtro são erro de quem chamou; lista vazia devolve `[]` sem chamar o Bitrix24; campo vazio se filtra com `null` ou `false`.
+- Lista que só cresce (o histórico de um funil, Faturas, Despesas) nunca é lida inteira numa leitura só: `bx.negocios` sem `ordem` vem por `ID` decrescente (o negócio mais novo primeiro) e para em `max` (3000), e o que fica de fora é o mais antigo. Leia por grupo de etapas (as em andamento à parte das encerradas) ou por janela de datas, cada leitura com o seu teto de 3000, e diga à tela quando uma bateu nele — `cortado` e `corte` (`funil`, `trabalhista`, `faturas`), `cortes` e `corte` (`executiva`), `corte` (`dre`) —, para ela avisar que os números contam só os registros mais recentes. `dre` e `faturas` leem um a mais que o teto para separar "passou do teto" de "tem exatamente o teto"; `funil`, `trabalhista` e `executiva` tratam a lista cheia como cortada.
 - Datas em filtro: um dia sozinho é o começo dele ("até o dia 10 inclusive" se escreve `'<…': '2026-12-11'`). O cliente cuida dos fusos. Faixa de valor (`>`, `<`) em campo de dinheiro do projeto tem de ser filtrada no código (o Bitrix24 compara como texto).
 - Mudar etapa: sempre `bx.moverNegocio` (404 se o negócio não é do funil pedido; o Bitrix24 real aceitaria calado e gravaria só os outros campos). `bx.mudarNegocio` não confere funil.
 - Ids: negócio, contato, empresa, pasta, arquivo, tarefa e comentário saem como número; id de usuário sai como texto. O `Map` de `bx.contatos()` aceita a chave em número ou em texto.
