@@ -375,9 +375,9 @@ test('parametros: todos os de D.PARAMS, com rótulo, explicação e valor (ou nu
   for (const x of d.automacoes) { assert.equal(x.descrita, true, x.chave); assert.ok(x.crm.length > 20, x.chave); }
   // O que cada uma grava no Bitrix24 é dito com todas as letras; a que só grava no CRM diz que lá não grava nada.
   assert.match(d.automacoes[0].bitrix, /"Com o advogado · conferência".*"Advogado responsável" e "Distribuído em"/);
-  assert.equal(d.automacoes[1].bitrix, '');
-  assert.match(d.automacoes[1].crm, /Ainda não há rotina que leia esta chave/);
-  assert.match(d.automacoes[1].aviso, /"Dar andamento".*ainda não é criado sozinho/);
+  assert.match(d.automacoes[1].bitrix, /tarefa do prazo "Dar andamento".*"Prazo criado"/);
+  assert.match(d.automacoes[1].crm, /"Dar andamento" \(prioridade P2/);
+  assert.match(d.automacoes[1].aviso, /"dias_andamento" e "parado_dias"/);
   assert.match(d.automacoes[2].bitrix, /muda só a etapa.*Nenhum outro campo é alterado/);
   // auto_followups (separada de auto_andamento): a agenda de follow-up do funil, que só grava no CRM.
   assert.equal(d.automacoes[3].bitrix, '');
@@ -433,6 +433,10 @@ test('automação: liga e desliga pela mesma rota; a última gravação mostrada
   registro(a, { quando: '2026-12-14T11:00:00.000Z', quem_id: '0', quem_nome: 'Automação', acao: 'followups.criar', alvo: 'followup:3' });
   let d = await painel(a, 'parametros');
   assert.deepEqual(d.automacoes.map((x) => [x.chave, x.ligada, x.ultimaGravacao]), [['auto_distribuir', false, ''], ['auto_andamento', false, ''], ['auto_faturas_etapa', true, '2026-12-13T10:00:00.000Z'], ['auto_followups', false, '2026-12-14T11:00:00.000Z']]);
+  // O prazo que a Automação cria (rotina publicacoes.andamento) é a última gravação de auto_andamento; o da pessoa (acima) não conta.
+  registro(a, { quando: '2026-12-14T12:00:00.000Z', quem_id: '0', quem_nome: 'Automação', acao: 'prazos.criar', alvo: 'prazo:9' });
+  d = await painel(a, 'parametros');
+  assert.equal(d.automacoes.find((x) => x.chave === 'auto_andamento').ultimaGravacao, '2026-12-14T12:00:00.000Z');
   assert.deepEqual((await a.post('/api/perfis/parametro', { chave: 'auto_faturas_etapa', valor: false })).corpo, { ok: true, valor: false });
   d = await painel(a, 'parametros');
   assert.equal(d.automacoes[2].ligada, false);

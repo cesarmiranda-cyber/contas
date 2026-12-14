@@ -320,7 +320,7 @@ async function parametros(n) {
   const autos = await p.$$eval('.perfis-auto', (l) => l.map((x) => ({ chave: x.querySelector('input').dataset.chave, ligada: x.querySelector('input').checked, texto: x.innerText })));
   c.igual(autos.map((x) => [x.chave, x.ligada]), [['auto_distribuir', true], ['auto_andamento', true], ['auto_faturas_etapa', true], ['auto_followups', true]], '#perfis/parametros: as quatro automações, ligadas no exemplo');
   c.ok(autos.every((x) => x.texto.includes('O que grava sozinha no Bitrix24:') && x.texto.includes('No CRM:')), '#perfis/parametros: cada automação diz o que grava no Bitrix24 e no CRM');
-  c.ok(autos[0].texto.includes('"Com o advogado · conferência"') && autos[1].texto.includes('O que grava sozinha no Bitrix24: nada.') && autos[1].texto.includes('ainda não é criado sozinho')
+  c.ok(autos[0].texto.includes('"Com o advogado · conferência"') && autos[1].texto.includes('"Dar andamento"') && autos[1].texto.includes('"Prazo criado"') && autos[1].texto.includes('"dias_andamento" e "parado_dias"')
     && autos[2].texto.includes('Nenhum outro campo é alterado') && autos[3].texto.includes('Agenda de follow-up'), '#perfis/parametros: o que cada automação grava, dito com todas as letras');
   c.ok(autos[3].texto.includes('Última gravação registrada na auditoria:'), '#perfis/parametros: a última gravação da automação, lida da auditoria');
   const chave = '.perfis-auto input[data-chave="auto_faturas_etapa"]';

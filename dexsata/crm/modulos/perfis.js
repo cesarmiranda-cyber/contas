@@ -131,7 +131,7 @@ const SOBRE = {
   repasse_dias: { grupo: 2, unidade: 'dias', explicacao: 'Prazo para repassar ao cliente a parcela de acordo depois de recebida.' },
 };
 // O que cada automação passa a gravar sozinha, tirado das rotinas que leem a chave (publicacoes.distribuir lê auto_distribuir;
-// funil.followups lê auto_followups; a das faturas chama D.faturas.sincronizarEtapas; auto_andamento ainda não tem rotina).
+// funil.followups lê auto_followups; a das faturas chama D.faturas.sincronizarEtapas; publicacoes.andamento lê auto_andamento).
 // `bitrix` vazio = não grava nada no Bitrix24. `acoes` são as ações que essas rotinas deixam na auditoria em nome da
 // Automação (daí a última gravação de cada uma).
 const AUTOMACOES = {
@@ -141,10 +141,10 @@ const AUTOMACOES = {
     crm: 'Os mesmos fatos no histórico do caso e na auditoria.',
   },
   auto_andamento: {
-    titulo: 'Criar sozinho o prazo "Dar andamento" nos processos parados', acoes: [],
-    bitrix: '',
-    crm: 'Ainda não há rotina que leia esta chave: ligada ou desligada, hoje nada é gravado sozinho.',
-    aviso: 'O prazo "Dar andamento" dos processos parados ainda não é criado sozinho: a coordenação cria à mão, em Publicações e distribuição (cartão "Parados há [N] dias").',
+    titulo: 'Criar sozinho o prazo "Dar andamento" nos processos parados', acoes: ['prazos.criar'],
+    bitrix: 'De hora em hora, para cada caso com processo ativo, advogado responsável e sem movimentação há mais dos dias definidos em "parado_dias", cria a tarefa do prazo "Dar andamento" para o advogado do caso e o comentário "Prazo criado" na linha do tempo do negócio. Não repete enquanto houver um "Dar andamento" em aberto.',
+    crm: 'O prazo "Dar andamento" (prioridade P2, marcado como automático) para o advogado do caso, com a data interna em "dias_andamento" dias úteis, o registro no histórico do caso e a linha na auditoria.',
+    aviso: 'Só cria prazo com "dias_andamento" e "parado_dias" definidos acima. Sem eles, mesmo ligada, não grava nada.',
   },
   auto_followups: {
     titulo: 'Agendar sozinho os follow-ups do funil trabalhista', acoes: ['followups.criar'],
