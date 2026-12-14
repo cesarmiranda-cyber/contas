@@ -8,6 +8,9 @@ Ficam aqui para não se perderem se o contêiner da sessão for reciclado. **Nen
 | `wf-telas.js` | Fluxo de agentes que constrói (`modo: 'construir'`) ou revisa contra o PDF (`modo: 'revisar'`) cada tela. |
 | `wf-integracao.js` | Tria os pedidos deixados pelos agentes e aplica na base comum e nos módulos. |
 | `wf-seguranca.js` | Revisão de segurança da base comum (procura por dimensão, corrige só com teste que prova o defeito). |
+| `wf-revisao-final.js` | Verificação adversarial da base, revisão de cada tela contra o PDF (chama `wf-telas.js`), contrato e conferência com relógio falso. |
+| `wf-fechamento.js` | Fecha as pontas deixadas pelas revisões e confere com um agente que não escreveu as mudanças. |
+| `extrair-revisoes.js` | Resume os diários dos fluxos de revisão em `seguranca-resumo.json` e `revisao-resumo.json`. |
 | `relatos.js` | Junta os relatos dos agentes em `relatos/<módulo>.json` e `pedidos-agentes.json`. |
 | `contar-tudo.sh` | Roda a suíte e todos os roteiros de navegador (3 por vez) e grava as contagens em `numeros.json` no rascunho. |
 | `pacote-crm.sh` | Monta o pacote de publicação (sem testes, sem `.env`, sem banco) e procura segredos dentro dele. |
@@ -15,7 +18,9 @@ Ficam aqui para não se perderem se o contêiner da sessão for reciclado. **Nen
 | `publicar-crm.sh` | Publica o pacote no servidor do CRM no Vibe com o ambiente completo. |
 | `conferir-producao.js` | Confere o servidor publicado (pedidos a cada rota, registro do serviço). |
 | `vigia.sh` | Acompanha o diário de um fluxo de agentes. |
-| `gerar-relatorio.js` | Gera o relatório de entrega em DOCX (lê `triagem-itens.json`, `integracao-resumo.json` e as imagens das telas). |
+| `gerar-relatorio.js` | Gera o relatório de entrega da v15 em DOCX (lê `triagem-itens.json`, `integracao-resumo.json` e as imagens das telas). |
+| `gerar-relatorio-v18.js` | Gera o relatório de entrega da v18 em DOCX (lê `numeros.json`, `publicacao.json`, `triagem-itens.json` e as imagens das telas). |
+| `imagens-relatorio.sh` | Tira as 16 imagens das telas (modo de exemplo, perfil de cada página) para o anexo do relatório. |
 | `ESTADO.md` | Notas de estado: histórico de publicações e plano de retomada. |
 
 ## Antes de usar
