@@ -2,11 +2,13 @@
 // Roteiro de navegador da base do CRM: a casca (menu, roteador, modo de exibição) e a biblioteca DX.
 //
 //   node crm/testes/base.navegador.js [--saida <pasta das imagens>] [--porta 4160] [--so <trecho do nome da seção>]
+//   DX_RELOGIO=2027-01-04T13:00:00Z node crm/testes/base.navegador.js     o roteiro e o Chromium nesse relógio (crm/testes/relogio.js)
 //
 // Sobe um servidor de arquivos só para o teste (com os cabeçalhos do servidor de verdade e o <!--TELAS--> trocado),
 // simula /api dentro do navegador e registra as próprias telas: não depende do servidor do CRM nem das telas dos módulos.
 // Termina com "N verificações, M falhas" e sai com código diferente de zero se algo falhar.
 
+require('./relogio');                // primeiro (DX_RELOGIO): o roteiro e o Playwright já nascem no relógio deslocado
 const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');

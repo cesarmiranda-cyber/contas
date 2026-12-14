@@ -3,6 +3,7 @@
 // Sobe o CRM em memória, abre a tela no Chromium como uma persona do modo de exemplo e junta as verificações.
 // Nada aqui fala com o Bitrix24 de verdade: o modo de exemplo usa os dados de crm/demo.js e o modo "real"
 // usa um Bitrix24 de mentira vazio (é como o CRM do cliente está hoje).
+// Outro dia: DX_RELOGIO=2027-01-04T13:00:00Z node crm/testes/<módulo>.navegador.js — servidor, exemplo, roteiro e Chromium andam juntos nesse relógio (relogio.js); sem a variável, nada muda.
 //
 //   const { abrir, conferidor, pdfMinimo, wordMinimo } = require('./navegador');
 //   const c = conferidor();
@@ -33,6 +34,7 @@
 //        [--largura 1500] [--altura 950] [--janela] [--real] [--usuario 905] [--como advogado] [--modulos prazos,prazo] [--clicar 'seletor']... [--esperar 300]
 //        [--tolerar 'expressão regular']...       mensagem esperada que não conta como PROBLEMA (sai como "tolerado:"), ex.: o console do
 //                                                  Chromium num 404 que a tela espera: --real --usuario 905 --rota '#pasta/1001' --tolerar 'status of 404'
+require('./relogio');                // primeiro: com DX_RELOGIO, tudo o que o roteiro carrega e calcula depois já nasce no relógio deslocado
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
