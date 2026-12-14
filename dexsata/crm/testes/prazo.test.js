@@ -5,6 +5,7 @@
 // e o custo: abrir o prazo não faz mais chamadas ao Bitrix24 quando o CRM tem o dobro de negócios.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const zlib = require('node:zlib');
 const { montar } = require('./apoio');
 const IDS = require('../../bitrix/ids.json');
@@ -484,6 +485,54 @@ test('modelos e jurisprudências: aderência por regra explicada, pasta da tese,
   const adm = (await c.abrir(p, { usuario: 903 })).corpo;
   assert.deepEqual([adm.modelos.acesso, adm.jurisprudencias.acesso], [false, false]);
   assert.equal((await c.a.get(`/api/prazo/modelo?arquivo=${x.melhor}`, { usuario: 903 })).status, 403);
+});
+
+// Pedido que quem pediu larga no meio (aba fechada, tela trocada). largar() derruba a conexão e espera o servidor perceber;
+// o resto da desistência (crm/bitrix.js, noPedido) são promessas que correm logo em seguida.
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function ate(condicao, oQue, ms = 4000) {
+  const limite = Date.now() + ms;
+  while (!condicao()) {
+    if (Date.now() > limite) throw new Error(`${oQue}: não aconteceu em ${ms} ms`);
+    await esperar(3);
+  }
+}
+function abandonavel(a, caminho, usuario) {
+  let percebeu;
+  const noServidor = new Promise((ok) => { percebeu = ok; });
+  const ouvir = (req, res) => res.once('close', percebeu);
+  a.app.servidor.on('request', ouvir);
+  const req = http.request({ host: '127.0.0.1', port: a.porta, method: 'GET', path: caminho, agent: false,
+    headers: { 'x-vibe-user-id': String(usuario), 'x-vibe-user-role': 'MEMBER', accept: 'application/json' } });
+  req.on('error', () => {});                       // a conexão derrubada aqui mesmo
+  req.end();
+  return {
+    async largar() {
+      req.destroy();
+      await noServidor;
+      a.app.servidor.removeListener('request', ouvir);
+      await esperar(20);
+    },
+  };
+}
+
+// Quem foi embora no meio da leitura do acervo não é falha do acervo: nada vai para o registro (ARQUITETURA.md, seção 2) e
+// nada fica guardado como "não deu para ler" — quem abre o prazo depois lê o acervo.
+test('modelos e jurisprudências: quem abandona o prazo no meio da leitura do acervo não deixa linha no registro', async (t) => {
+  const c = await cena(t);
+  acervo(c);
+  const p = c.prazo(c.caso());
+  c.f.falhar('disk.folder.getchildren', 2, 'lento');        // as duas leituras (modelos e jurisprudências) ficam no ar até quem pediu desistir
+  const original = console.error, linhas = [];
+  console.error = (...x) => { linhas.push(x.map(String).join(' ')); };
+  try {
+    const pedido = abandonavel(c.a, `/api/prazo/abrir?id=${p}`, 905);
+    await ate(() => c.f.chamadas.filter((x) => x.falha === 'lento').length === 2, 'as leituras do acervo');
+    await pedido.largar();
+  } finally { console.error = original; }
+  assert.deepEqual(linhas, [], 'quem foi embora não é falha: nada no registro');
+  const v = (await c.abrir(p)).corpo;
+  assert.deepEqual([v.modelos.indisponivel, v.modelos.total, v.jurisprudencias.indisponivel], [false, 3, false], 'quem abre depois lê o acervo');
 });
 
 test('abrir o prazo: uma leitura do caso, sem chamada por item, e o dobro de negócios não muda o número de chamadas', async (t) => {

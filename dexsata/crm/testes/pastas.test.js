@@ -4,6 +4,7 @@
 // Bitrix24 de mentira e no banco, cada recusa sem gravar nada, e a conta de chamadas que não cresce com o número de pastas.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const { montar, USUARIOS } = require('./apoio');
 const D = require('../dominio');
 const R = require('../../lib/regras');
@@ -541,6 +542,51 @@ test('jurisprudências: acervo fora do ar não derruba a pasta — ela abre e di
   assert.deepEqual(r.corpo.jurisprudencias, { indisponivel: true });
   assert.equal(r.corpo.caso.id, id);
   assert.ok(linhas.some((l) => l.includes('pastas: o acervo de jurisprudências não pôde ser lido')));
+});
+
+// Pedido que quem pediu larga no meio (aba fechada, tela trocada). largar() derruba a conexão e espera o servidor perceber;
+// o resto da desistência (crm/bitrix.js, noPedido) são promessas que correm logo em seguida.
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function ate(condicao, oQue, ms = 4000) {
+  const limite = Date.now() + ms;
+  while (!condicao()) {
+    if (Date.now() > limite) throw new Error(`${oQue}: não aconteceu em ${ms} ms`);
+    await esperar(3);
+  }
+}
+function abandonavel(a, caminho, usuario) {
+  let percebeu;
+  const noServidor = new Promise((ok) => { percebeu = ok; });
+  const ouvir = (req, res) => res.once('close', percebeu);
+  a.app.servidor.on('request', ouvir);
+  const req = http.request({ host: '127.0.0.1', port: a.porta, method: 'GET', path: caminho, agent: false,
+    headers: { 'x-vibe-user-id': String(usuario), 'x-vibe-user-role': 'MEMBER', accept: 'application/json' } });
+  req.on('error', () => {});                       // a conexão derrubada aqui mesmo
+  req.end();
+  return {
+    async largar() {
+      req.destroy();
+      await noServidor;
+      a.app.servidor.removeListener('request', ouvir);
+      await esperar(20);
+    },
+  };
+}
+
+// Quem foi embora no meio da leitura do acervo não é falha do acervo: nada vai para o registro (ARQUITETURA.md, seção 2) e
+// nada fica guardado como "não deu para ler" — quem abre a pasta depois lê o acervo.
+test('jurisprudências: quem abandona a pasta no meio da leitura do acervo não deixa linha no registro', async (t) => {
+  const a = await cena(t);
+  a.f.arquivo(a.f.pasta(IDS.drive['Jurisprudências'], 'Revisão de veículos'), 'STJ · capitalização mensal.pdf', PDF_BYTES, { em: ha(400) });
+  const id = pasta(a);
+  a.f.falhar('disk.folder.getchildren', 1, 'lento');          // a leitura do acervo fica no ar até quem pediu desistir
+  const { linhas } = await calado(async () => {
+    const pedido = abandonavel(a, `/api/pastas/abrir?id=${id}&secao=jurisprudencias&base=0`, DIRETOR);
+    await ate(() => a.f.chamadas.some((c) => c.falha === 'lento'), 'a leitura do acervo');
+    await pedido.largar();
+  });
+  assert.deepEqual(linhas, [], 'quem foi embora não é falha: nada no registro');
+  assert.equal((await aberta(a, id, DIRETOR, 'jurisprudencias', '&base=0')).jurisprudencias.total, 1, 'quem abre depois lê o acervo');
 });
 
 test('nenhuma rota GET altera nada: abrir todas as seções, listar e baixar não gravam no Bitrix24 nem no banco', async (t) => {
