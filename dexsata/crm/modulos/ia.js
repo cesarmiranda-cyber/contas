@@ -7,7 +7,7 @@ const R = require('../../lib/regras');
 const D = require('../dominio');
 const { Erro } = D;
 
-const FUNIL = 'Indicações', ETAPA = 'Aguardando anuência do cliente';
+const FUNIL = 'Indicações', ETAPA = 'Aguardando anuência do cliente', NAO = 'Cliente respondeu NÃO';
 const TELA = ['diretor', 'coord_adm', 'coord_tecnico', 'advogado'];
 // Os perfis que a tabela de transições deixa registrar a resposta do cliente (anuencia-sim e anuencia-nao): só eles veem os
 // pedidos sem anuência — "não aparece para nenhum advogado até o cliente responder SIM" (página 24).
@@ -35,17 +35,6 @@ function contagemDe(v, rotulo) {
   const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
   if (!/^\d{1,4}$/.test(s)) throw new Erro(400, `${rotulo}: valor inválido.`);
   return Number(s);
-}
-// O que não se vê não conta como texto: o caractere de controle sai (o histórico do domínio também o tira, e doze deles
-// chegariam à parceira como aviso sem mensagem) e os de formatação (largura zero, marcas de direção) não somam para o mínimo.
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-function textoDe(v, rotulo, { min = 0, max }) {
-  if (v === undefined || v === null) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  const t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '').trim();
-  if (t.replace(INVISIVEL, '').trim().length < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
 }
 
 // ---------- parâmetros do escritório ----------
@@ -93,10 +82,13 @@ function whats(telefone) {
 }
 
 // ---------- pedidos aguardando anuência ----------
-// O pedido é lido agora, não como a tela o mostrava: se já saiu da etapa, nada é gravado.
-async function pedidoEmAnuencia(ctx, id) {
+// O pedido é lido agora, não como a tela o mostrava: se já saiu da etapa, nada é gravado. O NÃO não encerra o pedido (contrato,
+// seção 4): ele fica pendente até o cliente esclarecer ou a parceira pedir o cancelamento. Nele a parceira ainda pode ser
+// avisada (comNao), mas a mensagem 1 não é mais enviada.
+async function pedidoEmAnuencia(ctx, id, { comNao = false } = {}) {
   const { caso } = await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: FUNIL });
-  if (caso.etapa !== ETAPA) throw new Erro(409, 'Este pedido não está mais aguardando a anuência do cliente. Atualize a tela.');
+  if (caso.etapa === NAO && !comNao) throw new Erro(409, 'O cliente já respondeu NÃO a este pedido: a mensagem 1 não é mais enviada. Se ele esclarecer e concordar, registre o SIM.');
+  if (caso.etapa !== ETAPA && caso.etapa !== NAO) throw new Erro(409, 'Este pedido não está mais aguardando a anuência do cliente. Atualize a tela.');
   return caso;
 }
 // Quantos envios da mensagem 1 o pedido já tem registrados: o primeiro e um por lembrete.
@@ -113,6 +105,7 @@ function umPorVez(chave, fazer) {
 const horasDesde = (ctx, iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? Math.max(0, Math.floor((Date.parse(ctx.agora()) - t) / 3600000)) : 0; };
 
 function proximoPasso(p, r) {
+  if (p.nao) return 'aguardar o esclarecimento do cliente';
   if (!p.msg1Em) return 'enviar a mensagem 1';
   if (r.avisoH !== null && p.horas >= r.avisoH && !p.avisadaEm && p.parceira) return 'avisar a parceira';
   if (p.lembretes < r.lembretesH.length) {
@@ -123,6 +116,10 @@ function proximoPasso(p, r) {
   return 'aguardar a resposta do cliente';
 }
 function textoDoAviso(p) {
+  if (p.nao) {
+    return `Olá! O cliente ${p.cliente || 'deste pedido'} (${p.numero}) respondeu NÃO à mensagem de confirmação do escritório. Se foi engano ou se ele ainda tem dúvidas, `
+      + 'por favor, converse com ele: o pedido segue pendente até ser esclarecido ou cancelado por vocês.';
+  }
   const desde = p.msg1Em ? `ainda não respondeu à mensagem de confirmação que o escritório enviou há ${p.horas}h` : 'ainda não confirmou a contratação do escritório';
   return `Olá! O cliente ${p.cliente || 'deste pedido'} (${p.numero}) ${desde}. Sem o SIM dele a indicação não segue para o advogado. `
     + 'Por favor, fale com o cliente, explique que o escritório DEXSATA é parceiro de vocês e peça que ele responda à nossa mensagem.';
@@ -130,7 +127,9 @@ function textoDoAviso(p) {
 
 async function anuencias(ctx, conversas) {
   const r = regua(ctx);
-  const casos = await D.casos(ctx, { funil: FUNIL, filtro: { STAGE_ID: await ctx.bx.etapa(FUNIL, ETAPA) }, modulo: 'indicacoes' });
+  // Os que responderam NÃO continuam no bloco: aguardam o esclarecimento, e o SIM ainda vale (contrato, seção 4).
+  const etapas = await Promise.all([ETAPA, NAO].map((e) => ctx.bx.etapa(FUNIL, e)));
+  const casos = await D.casos(ctx, { funil: FUNIL, filtro: { STAGE_ID: etapas }, modulo: 'indicacoes' });
   // Só os avisos dos pedidos do bloco, pelo índice do caso: a tabela de eventos só cresce e não é lida inteira a cada abertura.
   const avisos = new Map(), ids = casos.map((c) => Number(c.id));
   for (let i = 0; i < ids.length; i += 400) {
@@ -142,19 +141,19 @@ async function anuencias(ctx, conversas) {
   const conversaDe = new Map();
   for (const c of conversas) if (c.caso_id && !conversaDe.has(Number(c.caso_id))) conversaDe.set(Number(c.caso_id), { id: c.id, estado: c.estado });
   const itens = casos.map((c) => {
-    const msg1Em = c.anuencia.msg1Em || '';
+    const msg1Em = c.anuencia.msg1Em || '', nao = c.etapa === NAO;
     const p = {
-      id: c.id, numero: c.numero, cliente: c.cliente, parceira: c.empresaId ? c.empresa : '', tese: c.tese,
+      id: c.id, numero: c.numero, cliente: c.cliente, parceira: c.empresaId ? c.empresa : '', tese: c.tese, nao, respondeuEm: nao ? c.anuencia.em || '' : '',
       msg1Em, lembretes: c.anuencia.lembretes || 0, horas: horasDesde(ctx, msg1Em || c.enviadoEm || c.criadoEm),
       avisadaEm: avisos.get(Number(c.id)) || '', conversa: conversaDe.get(Number(c.id)) || null,
     };
-    p.tom = !msg1Em || (r.avisoH !== null && p.horas >= r.avisoH) ? 'vermelho' : 'laranja';
+    p.tom = nao || !msg1Em || (r.avisoH !== null && p.horas >= r.avisoH) ? 'vermelho' : 'laranja';
     p.proximo = proximoPasso(p, r);
     p.aviso = p.parceira ? textoDoAviso(p) : '';
     return p;
   });
-  // Primeiro o que nem recebeu a mensagem 1; depois, quem espera há mais tempo.
-  itens.sort((a, b) => (a.msg1Em ? 1 : 0) - (b.msg1Em ? 1 : 0) || b.horas - a.horas || a.id - b.id);
+  // Primeiro o que nem recebeu a mensagem 1; depois, quem espera há mais tempo; por último, os que aguardam o esclarecimento do NÃO.
+  itens.sort((a, b) => a.nao - b.nao || (a.msg1Em ? 1 : 0) - (b.msg1Em ? 1 : 0) || b.horas - a.horas || a.id - b.id);
   return { ...r, itens, casos: new Map(casos.map((c) => [Number(c.id), c])) };
 }
 
@@ -316,7 +315,7 @@ module.exports = (app) => {
   app.post('/api/ia/assumir', { perfis: TELA }, async (ctx) => ({ ok: true, estado: D.ia.assumir(ctx, idDe(ctx.corpo.id)) }));
   app.post('/api/ia/devolver', { perfis: TELA }, async (ctx) => ({ ok: true, estado: D.ia.devolver(ctx, idDe(ctx.corpo.id)) }));
   app.post('/api/ia/responder', { perfis: TELA }, async (ctx) => {
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
     return { ok: true, mensagemId: D.ia.responder(ctx, id, texto) };
   });
 
@@ -365,18 +364,20 @@ module.exports = (app) => {
 
   // "Avisar parceira agora": mensagem que a parceira lê no Portal, na conversa do pedido. O pedido continua na mesma etapa.
   app.post('/api/ia/avisar-parceira', { perfis: ANUENCIA }, async (ctx) => {
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Mensagem para a parceira', { min: 10, max: 1000 });
-    const caso = await pedidoEmAnuencia(ctx, id);
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Mensagem para a parceira', { min: 10, max: 1000 });
+    const caso = await pedidoEmAnuencia(ctx, id, { comNao: true });
     if (!caso.empresaId) throw new Erro(409, 'Este pedido não veio de uma empresa parceira: não há quem avisar pelo Portal.');
     // O domínio entrega o comentário com a marca do Portal, grava o evento e audita (historico.paraParceira) de uma vez.
     await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'parceira', titulo: TITULO_AVISO, texto, paraParceira: true });
     return { ok: true };
   });
 
-  // "Registrar resposta do cliente": quem pode e de qual etapa, quem decide é a tabela de transições.
+  // "Registrar resposta do cliente": quem pode e de qual etapa (o SIM também depois de um NÃO), quem decide é a tabela de
+  // transições. Antes dela, o acesso ao módulo e ao funil do pedido (contrato, seção 11).
   app.post('/api/ia/resposta-cliente', { perfis: ANUENCIA }, async (ctx) => {
     const id = idDe(ctx.corpo.id), resposta = umDe(ctx.corpo.resposta, ['sim', 'nao'], 'Resposta do cliente');
-    const como = textoDe(ctx.corpo.como, 'Como respondeu', { min: resposta === 'sim' ? 10 : 0, max: 1000 });
+    const como = D.texto(ctx.corpo.como, 'Como respondeu', { min: resposta === 'sim' ? 10 : 0, max: 1000 });
+    await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: FUNIL });
     const r = await D.transicao(ctx, id, resposta === 'sim' ? 'anuencia-sim' : 'anuencia-nao', { como });
     return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
   });

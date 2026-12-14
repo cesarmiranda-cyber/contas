@@ -697,3 +697,66 @@ test('Bitrix24 fora do ar: o painel responde 502 com mensagem clara; na geraçã
   assert.deepEqual([etapaDe(a, id), bruto(a, id)[dx('PAGOEM')] || ''], [a.f.etapa('Faturas', 'Vencida'), '']);
   assert.deepEqual([auditoriaDe(a, 'faturas.receber').length, a.db.get('SELECT COUNT(*) AS n FROM eventos').n], [0, eventos]);
 });
+
+// O dia do escritório é o de Brasília (UTC-3): às 23h30 de 14/12 o relógio UTC já está em 15/12. Vencimento, régua, data do
+// recebimento, mês da separação de valores e competências da geração seguem o dia de Brasília, não o UTC.
+test('virada do dia em Brasília: situação, régua, recebimento, separação do mês e competências da geração', async (t) => {
+  let agora = '2026-12-15T02:30:00.000Z';                       // 14/12, 23h30 em Brasília
+  const a = await cena(t, { relogio: () => new Date(agora) });
+  const hoje = fatura(a, { etapa: 'Vence em breve', vence: '2026-12-14', titulo: 'Pacote mensal · dezembro de 2026' });
+  const sexta = fatura(a, { etapa: 'Vence em breve', vence: '2026-12-17' });
+  let c = await painel(a);
+  const de = (id) => c.faturas.find((f) => f.id === id);
+  assert.deepEqual([c.hoje, c.mesAtual], ['2026-12-14', '2026-12']);
+  assert.deepEqual([de(hoje).situacao, de(hoje).atraso, de(hoje).regua.devido, de(sexta).regua.devido], ['vence_em_breve', 0, 'D0', 'D-3']);
+  const antes = foto(a);
+  const amanha = await a.post('/api/faturas/receber', { id: hoje, pagoEm: '2026-12-15' }, { usuario: FINANCEIRO });
+  assert.deepEqual([amanha.status, amanha.corpo.erro], [400, 'Pago em: a data ainda não chegou.'], 'em Brasília ainda é 14/12');
+  assert.equal(foto(a), antes);
+  const d0 = await a.post('/api/faturas/lembrete', { id: hoje, passo: 'D0' }, { usuario: FINANCEIRO });
+  assert.equal(d0.status, 200, JSON.stringify(d0.corpo));
+  assert.deepEqual(bruto(a, hoje)[dx('REGUA')], ['D0 · 2026-12-15T02:30:00.000Z · Setor financeiro']);
+
+  agora = '2026-12-15T03:00:00.000Z';                           // 15/12, 0h em Brasília
+  c = await painel(a);
+  assert.equal(c.hoje, '2026-12-15');
+  assert.deepEqual([de(hoje).situacao, de(hoje).atraso, de(hoje).regua.devido, de(hoje).regua.proximo], ['vencida', 1, '', { passo: 'D+3', dia: '2026-12-17' }]);
+  assert.equal(de(sexta).regua.devido, 'D-3', 'o D-3 não marcado continua o da vez até o D0');
+  assert.equal(c.desatualizadas, 1, 'a de ontem ficou na etapa "Vence em breve"');
+  const pago = await a.post('/api/faturas/receber', { id: hoje, pagoEm: '2026-12-15' }, { usuario: FINANCEIRO });
+  assert.equal(pago.status, 200, JSON.stringify(pago.corpo));
+  assert.equal(String(bruto(a, hoje)[dx('PAGOEM')]).slice(0, 10), '2026-12-15');
+
+  // virada do mês: às 23h30 de 31/12 o mês ainda é dezembro (separação de valores e competências da geração)
+  agora = '2027-01-01T02:30:00.000Z';
+  c = await painel(a);
+  assert.deepEqual([c.hoje, c.separacao.mes], ['2026-12-31', '2026-12']);
+  assert.equal(c.separacao.escritorio.recebido, 2500, 'o recebido de 15/12 conta em dezembro');
+  let p = (await a.get('/api/faturas/previa', { usuario: FINANCEIRO })).corpo;
+  assert.deepEqual([p.competencia, p.competencias], ['2026-12', ['2026-12', '2027-01']]);
+  agora = '2027-01-01T03:00:00.000Z';
+  c = await painel(a);
+  assert.deepEqual([c.hoje, c.separacao.mes, c.separacao.escritorio.recebido], ['2027-01-01', '2027-01', 0]);
+  p = (await a.get('/api/faturas/previa', { usuario: FINANCEIRO })).corpo;
+  assert.deepEqual([p.competencia, p.competencias], ['2027-01', ['2027-01', '2027-02']]);
+  const fora = foto(a);
+  const velha = await a.post('/api/faturas/gerar', { competencia: '2026-12', empresas: [a.empresas[RM]] }, { usuario: FINANCEIRO });
+  assert.equal(velha.status, 400, 'dezembro saiu da lista de competências da geração');
+  assert.equal(foto(a), fora);
+});
+
+test('clique duplo: dois "Marquei como enviado", dois recebimentos ou dois cancelamentos ao mesmo tempo gravam uma vez só', async (t) => {
+  const a = await cena(t);
+  const id = fatura(a, { etapa: 'Vencida', vence: '2026-12-11', regua: ['D-3', 'D0'] });
+  const lembretes = await Promise.all([1, 2].map(() => a.post('/api/faturas/lembrete', { id, passo: 'D+3' }, { usuario: FINANCEIRO })));
+  assert.deepEqual(lembretes.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual(bruto(a, id)[dx('REGUA')], ['D-3', 'D0', `D+3 · ${AGORA} · Setor financeiro`]);
+  assert.equal(auditoriaDe(a, 'faturas.lembrete').length, 1);
+  const recebimentos = await Promise.all([1, 2].map(() => a.post('/api/faturas/receber', { id, pagoEm: '2026-12-14' }, { usuario: FINANCEIRO })));
+  assert.deepEqual(recebimentos.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(auditoriaDe(a, 'faturas.receber').length, 1);
+  const outra = fatura(a, { vence: '2026-12-28' });
+  const cancelamentos = await Promise.all([1, 2].map(() => a.post('/api/faturas/cancelar', { id: outra, motivo: 'Lançada em duplicidade.' }, { usuario: FINANCEIRO })));
+  assert.deepEqual(cancelamentos.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(auditoriaDe(a, 'faturas.cancelar').length, 1);
+});
