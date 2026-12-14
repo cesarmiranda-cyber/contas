@@ -80,10 +80,41 @@ test('sem perfil, financeiro e advogada recebem 403 em todas as rotas e nada é 
   assert.equal(foto(a), antes);
 });
 
+// Cada rota com cada um dos seis perfis, sem perfil e sem a identidade do Gateway; e o "ver como", que só a diretoria usa.
+test('acesso por tabela: cada rota com os seis perfis, sem perfil, sem identidade e no "ver como"', async (t) => {
+  const a = await cena(t);
+  const rotas = [['GET', '/api/cadastro/painel'], ['GET', `/api/cadastro/consulta?doc=${CPF}`], ['GET', '/api/cadastro/prazo?ar=2026-12-10'], ['POST', '/api/cadastro/criar']];
+  const pedir = (metodo, caminho, op, corpo = trab({ confirmado: true })) => (metodo === 'GET' ? a.get(caminho, op) : a.post(caminho, corpo, op));
+  const esperado = [[DIRETOR, 200], [COORD_TEC, 200], [COORD_ADM, 200], [FINANCEIRO, 403], [BEATRIZ, 403], [COMERCIAL, 200], [SEM_PERFIL, 403], [null, 401]];
+  for (const [usuario, status] of esperado) {
+    for (const [metodo, caminho] of rotas) assert.equal((await pedir(metodo, caminho, { usuario })).status, status, `${usuario} ${metodo} ${caminho}`);
+  }
+  assert.equal(a.f.negocios.size, 4, 'só os quatro perfis com acesso gravaram');
+  assert.deepEqual(auditoria(a).map((l) => l.quem_id).sort(), ['901', '902', '903', '906']);
+
+  // Diretoria vendo como advogada: fora; vendo como comercial: só a tese trabalhista.
+  for (const [metodo, caminho] of rotas) assert.equal((await pedir(metodo, caminho, { usuario: DIRETOR, como: 'advogado' })).status, 403, `como advogado ${caminho}`);
+  const comoComercial = { usuario: DIRETOR, como: 'comercial' };
+  assert.equal((await a.get('/api/cadastro/painel', comoComercial)).corpo.soTrabalhista, true);
+  assert.equal((await a.post('/api/cadastro/criar', indic({ confirmado: true }), comoComercial)).status, 403);
+  // Quem não é da diretoria não troca de perfil pelo cabeçalho: o comercial que pede "como diretor" continua comercial.
+  assert.equal((await a.post('/api/cadastro/criar', indic({ confirmado: true }), { usuario: COMERCIAL, como: 'diretor' })).status, 403);
+  assert.equal((await a.get('/api/cadastro/painel', { usuario: COMERCIAL, como: 'diretor' })).corpo.soTrabalhista, true);
+  assert.equal(a.f.negocios.size, 4, 'as recusas não gravaram');
+});
+
 test('POST sem o cabeçalho X-DX é recusado (403) e não grava nada', async (t) => {
   const a = await cena(t);
   const antes = foto(a);
   assert.equal((await a.post('/api/cadastro/criar', trab(), { usuario: COORD_ADM, semXDX: true })).status, 403);
+  assert.equal(foto(a), antes);
+});
+
+test('GET não cadastra: o endereço do POST pedido por GET, com os campos na query, é 404 e nada é gravado', async (t) => {
+  const a = await cena(t);
+  const antes = foto(a);
+  const query = new URLSearchParams({ ...trab(), anuencia: 'true', confirmado: 'true' }).toString();
+  for (const usuario of [DIRETOR, COORD_ADM, COMERCIAL]) assert.equal((await a.get(`/api/cadastro/criar?${query}`, { usuario })).status, 404, String(usuario));
   assert.equal(foto(a), antes);
 });
 
@@ -120,6 +151,15 @@ test('painel do comercial: só a tese trabalhista fica liberada', async (t) => {
   const p = (await a.get('/api/cadastro/painel', { usuario: COMERCIAL })).corpo;
   assert.equal(p.soTrabalhista, true);
   assert.deepEqual(p.teses.filter((x) => x.permitida).map((x) => x.id), ['trabalhista']);
+});
+
+test('painel do comercial: a lista das empresas parceiras não vai para quem só cadastra o trabalhista', async (t) => {
+  const a = await cena(t);
+  const antes = a.f.chamadas.length;
+  const p = (await a.get('/api/cadastro/painel', { usuario: COMERCIAL })).corpo;
+  assert.deepEqual(p.parceiras, []);
+  assert.equal(a.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.company.list').length, 0, 'nem é lida no Bitrix24');
+  assert.equal((await a.get('/api/cadastro/painel', { usuario: COORD_ADM })).corpo.parceiras.length, 2);
 });
 
 // ---------- consulta do documento ----------
@@ -307,6 +347,30 @@ test('defesa de empresa: captada em "Captado · novo", urgente, prazo AR + 15 di
   assert.deepEqual([uf(a, semAudiencia.id, 'AUDIENCIA'), uf(a, semAudiencia.id, 'AUDEM'), uf(a, semAudiencia.id, 'CONTRA')], ['0', '', lista(a, 'CONTRA', 'Sócio')]);
 });
 
+test('virada do dia em Brasília: o ano do número, a data da anuência e o limite do AR seguem o dia de Brasília, não o de UTC', async (t) => {
+  const a = await cena(t, { relogio: () => new Date('2027-01-01T02:30:00.000Z') });      // 23h30 de 31/12 em Brasília; em UTC já é 1º de janeiro
+  assert.equal((await a.get('/api/cadastro/painel', { usuario: COORD_ADM })).corpo.hoje, '2026-12-31');
+  const r = await criar(a, trab());
+  assert.equal(r.numero, `TRB-2026-${r.id}`);
+  assert.match(eventosDe(a, r.id)[1].texto, /pessoalmente em 31\/12\/2026\./);
+  assert.equal((await a.get('/api/cadastro/prazo?ar=2026-12-31', { usuario: COORD_TEC })).corpo.futuro, false);
+  assert.equal((await a.get('/api/cadastro/prazo?ar=2027-01-01', { usuario: COORD_TEC })).corpo.futuro, true);
+  const antes = foto(a);
+  const amanha = await a.post('/api/cadastro/criar', defesa(a, { arEm: '2027-01-01' }), { usuario: COORD_TEC });
+  assert.deepEqual([amanha.status, amanha.corpo.erro], [400, 'Recebimento do AR: a data não pode ser depois de hoje.']);
+  assert.equal(foto(a), antes);
+  const d = await criar(a, defesa(a, { arEm: '2026-12-31' }), COORD_TEC);
+  assert.deepEqual([d.numero, d.prazoDefesa], [`SOL-2026-${d.id}`, R.somaUteis('2026-12-31', 15)]);
+
+  const b = await cena(t, { relogio: () => new Date('2027-01-01T03:30:00.000Z') });      // 0h30 de 1º/1 em Brasília
+  assert.equal((await b.get('/api/cadastro/painel', { usuario: COORD_ADM })).corpo.hoje, '2027-01-01');
+  const r2 = await criar(b, trab());
+  assert.equal(r2.numero, `TRB-2027-${r2.id}`);
+  assert.match(eventosDe(b, r2.id)[1].texto, /pessoalmente em 01\/01\/2027\./);
+  const d2 = await criar(b, defesa(b, { arEm: '2027-01-01' }), COORD_TEC);
+  assert.deepEqual([d2.numero, d2.prazoDefesa], [`SOL-2027-${d2.id}`, R.somaUteis('2027-01-01', 15)]);
+});
+
 // ---------- contato (pasta única) e textos: o que vem da base ----------
 const doContato = (a, desde) => a.f.chamadas.slice(desde).filter((c) => c.metodo.startsWith('crm.contact.'));
 
@@ -457,6 +521,50 @@ test('validação da defesa: CNJ, AR no futuro, audiência, empresa que não é 
   assert.equal(foto(a), antes);
 });
 
+test('entrada estranha: id negativo, objeto, lista, __proto__, tipo trocado, data impossível e texto gigante são recusados sem gravar', async (t) => {
+  const a = await cena(t);
+  const antes = foto(a);
+  const recusas = [
+    [trab({ tese: { id: 'trabalhista' } }), /^Tese: escolha/], [trab({ tese: '__proto__' }), /^Tese: escolha/], [trab({ tese: 'constructor' }), /^Tese: escolha/],
+    [trab({ origem: ['Atendimento direto'] }), /^Origem: escolha/], [trab({ origem: 'toString' }), /^Origem: escolha/],
+    [trab({ responsavelId: -906 }), /^Responsável:/], [trab({ responsavelId: '-906' }), /^Responsável:/], [trab({ responsavelId: { id: '906' } }), /^Responsável:/],
+    [trab({ responsavelId: ['906'] }), /^Responsável:/], [trab({ responsavelId: '906 OR 1=1' }), /^Responsável:/], [trab({ responsavelId: 906.5 }), /^Responsável:/],
+    [trab({ nome: { nome: 'Fábio' } }), /^Nome completo: texto inválido/], [trab({ nome: ['Fábio L. Correia'] }), /^Nome completo: texto inválido/],
+    [trab({ doc: { cpf: CPF } }), /^CPF ou CNPJ: informe/], [trab({ doc: [CPF] }), /^CPF ou CNPJ: informe/], [trab({ doc: '508.221.347-48<script>' }), /^CPF ou CNPJ: use só/],
+    [trab({ whatsapp: 51998201144 }), /^WhatsApp: informe/], [trab({ whatsapp: '(51) 99820-1144; DROP' }), /^WhatsApp: use só/],
+    [trab({ email: ['fabio@email.com'] }), /^E-mail: texto inválido/], [trab({ email: '<img src=x onerror=alert(1)>@x.com' }), /^E-mail: confira/],
+    [trab({ pedidos: 'Horas extras' }), /^Tipos de pedido:/], [trab({ pedidos: [{}] }), /^Tipos de pedido:/], [trab({ pedidos: ['__proto__'] }), /^Tipos de pedido:/],
+    [trab({ anuencia: 1 }), /^Marque a anuência/], [trab({ anuencia: {} }), /^Marque a anuência/], [trab({ anuencia: [true] }), /^Marque a anuência/],
+    [trab({ resumo: 'x'.repeat(200000) }), /^Resumo do caso: no máximo 2000/], [trab({ vinculo: 'v'.repeat(201) }), /^Vínculo e cargo: no máximo 200/],
+    [indic({ parceiraId: -1 }), /^Parceira que indicou:/], [indic({ parceiraId: { id: a.empresas[CJ] } }), /^Parceira que indicou:/], [indic({ parceiraId: '1e3' }), /^Parceira que indicou:/],
+    [indic({ teseRevisional: ['Revisão de veículos'] }), /^Tese revisional:/], [indic({ procedimento: { nome: 'Financiamento veicular' } }), /^Procedimento:/],
+    [defesa(a, { empresaId: -3 }), /^Empresa parceira:/], [defesa(a, { empresaId: '__proto__' }), /^Empresa parceira:/], [defesa(a, { contra: ['Sócio'] }), /^Contra quem:/],
+    [defesa(a, { arEm: '2026-02-29' }), /^Recebimento do AR: data inválida/], [defesa(a, { arEm: 20261210 }), /^Recebimento do AR: data inválida/],
+    [defesa(a, { arEm: '1999-12-31' }), /^Recebimento do AR: data inválida/], [defesa(a, { audienciaEm: '2027-02-30T10:00' }), /^Audiência: data e hora inválidas/],
+    [defesa(a, { audienciaEm: '2027-01-20T24:00' }), /^Audiência: data e hora inválidas/], [defesa(a, { processo: { cnj: CNJ } }), /^Número do processo:/],
+    [defesa(a, { tribunal: 't'.repeat(201) }), /^Tribunal e vara: no máximo 200/],
+  ];
+  for (const [corpo, msg] of recusas) {
+    const r = await a.post('/api/cadastro/criar', corpo, { usuario: COORD_TEC });
+    assert.equal(r.status, 400, JSON.stringify(corpo).slice(0, 160));
+    assert.match(r.corpo.erro, msg, JSON.stringify(corpo).slice(0, 160));
+  }
+  // "__proto__" como chave do JSON fica como campo comum: não vira protótipo nem traz a anuência por herança.
+  const { anuencia, ...semAnuencia } = trab();
+  assert.equal(anuencia, true);
+  const cru = JSON.stringify(semAnuencia).replace(/^\{/, '{"__proto__":{"anuencia":true,"confirmado":true},');
+  const r = await a.post('/api/cadastro/criar', cru, { usuario: COORD_TEC });
+  assert.deepEqual([r.status, r.corpo.erro], [400, 'Marque a anuência do cliente e o termo de consentimento (LGPD) para cadastrar.']);
+  assert.equal((await a.post('/api/cadastro/criar', '[]', { usuario: COORD_TEC })).status, 400);
+  assert.equal((await a.post('/api/cadastro/criar', 'null', { usuario: COORD_TEC })).status, 400);
+  // Consulta e prazo: documento e data só no formato certo.
+  for (const doc of ['%3Cimg%20src%3Dx%3E', `${CPF}&doc=${CPF2}x`, '1'.repeat(30), '11111111111']) {
+    assert.equal((await a.get(`/api/cadastro/consulta?doc=${doc}`, { usuario: COORD_TEC })).status, doc.includes('&') ? 200 : 400, doc);
+  }
+  for (const ar of ['2026-13-01', '2026-12-32', 'amanha', '2026-12-1', '0000-00-00']) assert.equal((await a.get(`/api/cadastro/prazo?ar=${ar}`, { usuario: COORD_TEC })).status, 400, ar);
+  assert.equal(foto(a), antes, 'nada gravado');
+});
+
 test('o comercial cadastra só a tese trabalhista', async (t) => {
   const a = await cena(t);
   const antes = foto(a);
@@ -537,6 +645,63 @@ test('número que não grava no negócio vira aviso, sem desfazer o cadastro', a
   assert.equal(conta(a, 'auditoria'), 1);
 });
 
+test('histórico que não grava vira aviso, sem desfazer o cadastro; a cópia na linha do tempo do negócio que falha não tira o evento do CRM', async (t) => {
+  const a = await cena(t);
+  a.f.falhar('crm.timeline.comment.add', 2);
+  const r = await calado(() => criar(a, trab()));
+  assert.deepEqual(r.avisos, []);
+  assert.deepEqual(eventosDe(a, r.id).map((e) => e.titulo), ['Cliente cadastrado à mão', 'Anuência e consentimento (LGPD) registrados']);
+  assert.equal(comentariosDe(a, r.id).length, 0);
+
+  const D = require('../dominio');
+  const original = D.historico.registrar;
+  D.historico.registrar = async (ctx, ev) => { if (ev.titulo === 'Cliente cadastrado à mão') throw new Error('banco indisponível'); return original(ctx, ev); };
+  let r2;
+  try { r2 = await calado(() => criar(a, indic())); } finally { D.historico.registrar = original; }
+  assert.equal(r2.ok, true);
+  assert.deepEqual(r2.avisos, ['O caso foi criado, mas "Cliente cadastrado à mão" não entrou no histórico. Registre como anotação na pasta do caso.']);
+  assert.deepEqual(eventosDe(a, r2.id).map((e) => e.titulo), ['Anuência do cliente: SIM']);
+  assert.equal(uf(a, r2.id, 'NUMERO'), r2.numero);
+  assert.deepEqual(auditoria(a).map((l) => l.alvo), [`caso:${r.id}`, `caso:${r2.id}`]);
+});
+
+test('Bitrix24 fora no meio: a mensagem diz que o contato ficou gravado e que tentar de novo é seguro; na defesa, que pode repetir', async (t) => {
+  const a = await cena(t);
+  a.f.falhar('crm.deal.add', 1);
+  const novo = await calado(() => a.post('/api/cadastro/criar', trab(), { usuario: COORD_ADM }));
+  assert.equal(novo.status, 502);
+  assert.equal(novo.corpo.erro, 'O Bitrix24 não confirmou a criação do caso. O contato do cliente já foi criado: tente de novo em instantes — o CRM usa o mesmo contato e, se o caso tiver sido criado, mostra antes de criar outro.');
+  assert.deepEqual([a.f.contatos.size, a.f.negocios.size, conta(a, 'eventos'), conta(a, 'auditoria')], [1, 0, 0, 0]);
+
+  a.f.falhar('crm.deal.add', 1);
+  const existente = await calado(() => a.post('/api/cadastro/criar', indic({ doc: CPF }), { usuario: COORD_ADM }));
+  assert.equal(existente.status, 502);
+  assert.match(existente.corpo.erro, /O contato do cliente já foi atualizado: tente de novo/);
+
+  a.f.falhar('crm.deal.add', 1);
+  const def = await calado(() => a.post('/api/cadastro/criar', defesa(a), { usuario: COORD_TEC }));
+  assert.deepEqual([def.status, def.corpo.erro], [502, 'O Bitrix24 não confirmou a criação da defesa. Tente de novo em instantes: se ela tiver sido criada, o CRM mostra antes de criar outra do mesmo processo.']);
+  assert.deepEqual([a.f.contatos.size, a.f.negocios.size, conta(a, 'eventos'), conta(a, 'auditoria')], [1, 0, 0, 0]);
+  assert.equal((await criar(a, trab())).contatoNovo, false, 'a nova tentativa usa o mesmo contato');
+});
+
+test('Bitrix24 fora antes do negócio (busca ou gravação do contato): erro e nada criado nem registrado', async (t) => {
+  const a = await cena(t);
+  for (const metodo of ['crm.contact.list', 'crm.contact.add']) {
+    a.f.falhar(metodo, 1);
+    const r = await calado(() => a.post('/api/cadastro/criar', trab(), { usuario: COORD_ADM }));
+    assert.ok(r.status >= 500, `${metodo}: ${r.status}`);
+    assert.ok(typeof r.corpo.erro === 'string' && r.corpo.erro.length > 10, metodo);
+    assert.deepEqual([a.f.contatos.size, a.f.negocios.size, conta(a, 'eventos'), conta(a, 'auditoria')], [0, 0, 0, 0], metodo);
+  }
+  const contato = a.f.contato({ nome: 'Fábio L. Correia', cpf: CPF });
+  a.f.falhar('crm.contact.update', 1);
+  const r = await calado(() => a.post('/api/cadastro/criar', trab(), { usuario: COORD_ADM }));
+  assert.ok(r.status >= 500);
+  assert.deepEqual([a.f.negocios.size, conta(a, 'eventos'), conta(a, 'auditoria')], [0, 0, 0]);
+  assert.equal(a.f.contatos.get(contato).UF_CRM_DX_LGPDEM || '', '', 'o consentimento não foi gravado pela metade');
+});
+
 // ---------- modo de exemplo e desempenho ----------
 
 test('modo de exemplo: o cadastro acha o cliente do exemplo e grava só no Bitrix24 de exemplo', async (t) => {
@@ -579,4 +744,22 @@ test('chamadas ao Bitrix24: o painel e a consulta não crescem com o dobro de ne
   encher(20);
   assert.equal(await medir(), com40);
   assert.ok(com40 <= 8, `chamadas: ${com40}`);
+});
+
+test('chamadas ao Bitrix24: cadastrar quem já tem muitos casos não cresce com o dobro deles', async (t) => {
+  const a = await cena(t);
+  const medir = async (doc, casos) => {
+    const contato = a.f.contato({ nome: `Cliente ${doc}`, cpf: doc, telefone: '5551912345678' });
+    for (let i = 0; i < casos; i += 1) {
+      a.f.novo('Indicações', i % 2 ? 'Aguardando distribuição' : 'Encerrada sem êxito', { TITLE: `Caso ${i}`, CONTACT_ID: contato, TESE: 'Revisão de imóveis', ADVOGADO: i % 3 ? '905' : '909' });
+    }
+    const antes = a.f.chamadas.length;
+    assert.equal((await criar(a, indic({ doc, nome: `Cliente ${doc}` }), COORD_TEC)).ok, true);
+    return a.f.chamadas.slice(antes).map((c) => c.metodo);
+  };
+  await medir('52998224725', 3);                                        // aquece o que o cliente do Bitrix24 guarda
+  const com15 = await medir(CPF2, 15);
+  const com30 = await medir('11144477735', 30);
+  assert.deepEqual(com30, com15);
+  assert.ok(com15.length <= 12, com15.join(', '));
 });

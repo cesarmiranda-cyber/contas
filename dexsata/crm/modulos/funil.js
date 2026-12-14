@@ -137,10 +137,13 @@ function alertaDe(k, x, hoje, agoraMs) {
   }
 }
 
-// Follow-ups e conversas da IA Fernanda por caso: só banco, uma leitura de cada.
+// Os follow-ups de um caso, todos (abertos, feitos e cancelados). Sem filtro de caso, D.followups.listar devolve no máximo
+// 5.000 linhas, as mais antigas: com o tempo, os follow-ups de agora ficariam de fora de uma lista do banco inteiro.
+const doCaso = (ctx, casoId) => D.followups.listar(ctx, { casoId });
+// Follow-ups em aberto e conversas da IA Fernanda por caso: só banco, uma leitura de cada.
 function porCaso(ctx) {
   const followups = new Map(), conversas = new Map();
-  for (const f of D.followups.listar(ctx, {})) {
+  for (const f of D.followups.listar(ctx, { status: 'aberto' })) {
     if (!f.caso_id) continue;
     const k = Number(f.caso_id);
     (followups.get(k) || followups.set(k, []).get(k)).push(f);
@@ -159,7 +162,7 @@ function cartao(ctx, x, extra, hoje, agoraMs) {
     etapa: k.etapa, desde: desdeDe(x, agoraMs), comercialId: k.comercialId, comercial: k.comercial, advogadoId: k.advogadoId, advogado: k.advogado,
     docs: k.docs, faltam: x.faltam, qualificacao: qualificacaoQueFalta(k), vinculo: t.vinculo,
     contratoEnviadoEm: t.contratoEnviadoEm, reuniaoEm: t.reuniaoEm, aceiteEm: k.aceiteEm, limiteProtocolo: k.limiteProtocolo,
-    conversa: extra.conversas.get(k.id) || '', proximo: proximoDe(fups), avisos: fups.filter(ehCobrancaDeDocumentos).length,
+    conversa: extra.conversas.get(k.id) || '', proximo: proximoDe(fups), avisos: 0,
     acoes: D.acoesPossiveis(ctx, k).filter((a) => ACOES.includes(a)),
   };
   item.alerta = alertaDe(k, { ...x, desde: item.desde, conversa: item.conversa, proximo: item.proximo }, hoje, agoraMs);
@@ -204,7 +207,11 @@ async function painel(ctx) {
 
   const colunas = COLUNAS.map((etapa) => {
     const itens = casos.filter((x) => x.caso.etapa === etapa).map((x) => cartao(ctx, x, extra, hoje, agoraMs)).sort(naOrdem(etapa));
-    return { etapa, total: itens.length, cartoes: itens.slice(0, MAX_CARTOES), foraDaLista: Math.max(0, itens.length - MAX_CARTOES) };
+    const cartoes = itens.slice(0, MAX_CARTOES);
+    // os avisos já mandados (feitos ou em aberto) só aparecem em "Documentos pendentes": o caso é relido inteiro, e só o dos
+    // cartões que vão para a tela (uma leitura do banco por cartão, no máximo MAX_CARTOES)
+    if (etapa === 'Documentos pendentes') for (const i of cartoes) i.avisos = doCaso(ctx, i.id).filter(ehCobrancaDeDocumentos).length;
+    return { etapa, total: itens.length, cartoes, foraDaLista: Math.max(0, itens.length - MAX_CARTOES) };
   });
 
   const protocoladas = casos.filter((x) => x.caso.etapa === PROTOCOLADA).map((x) => x.caso);
@@ -322,14 +329,13 @@ async function automatizar(ctx) {
   // as colunas do quadro e, fora delas, os casos com "Conferir a pasta" automático em aberto (o aceite o conclui em qualquer etapa)
   const conferir = D.followups.listar(ctx, { status: 'aberto' }).filter((f) => f.auto && f.oque === AUTO.conferir && f.caso_id).map((f) => f.caso_id);
   const casos = await colunasE(ctx, conferir);
-  const todos = D.followups.listar(ctx, {});
-  const doCaso = new Map();
-  for (const f of todos) if (f.caso_id) (doCaso.get(Number(f.caso_id)) || doCaso.set(Number(f.caso_id), []).get(Number(f.caso_id))).push(f);
   const ativos = new Set(colaboradores(ctx, R.INTERNOS).map((c) => c.id));
   const comercialPadrao = (colaboradores(ctx, ['comercial'])[0] || {}).id || '';
 
   for (const x of casos) {
-    const k = x.caso, fups = doCaso.get(k.id) || [], desde = desdeDe(x, agoraMs);
+    // caso a caso: a lista do banco inteiro para nos 5.000 follow-ups mais antigos, e o que a regra já agendou ficaria de fora
+    // (ela agendaria de novo a cada rodada)
+    const k = x.caso, fups = doCaso(ctx, k.id), desde = desdeDe(x, agoraMs);
     const horas = (iso) => (ms(iso) === null ? -1 : (agoraMs - ms(iso)) / HORA);
     const depois = (iso) => fups.filter((f) => ms(f.criado_em) !== null && ms(iso) !== null && ms(f.criado_em) >= ms(iso));
     const daRegra = (lista, oque) => lista.filter((f) => f.auto && f.oque === oque);
@@ -408,8 +414,9 @@ module.exports = (app) => {
     const r = await D.transicao(ctx, id, acao, dados);
     const avisos = [...(r.avisos || [])];
     if (followupId) {
+      // A etapa já mudou: falha daqui em diante vira aviso, nunca erro (repetida, a ação daria 409 e a pessoa não saberia que andou).
       try { D.followups.concluir(ctx, followupId, { nota: `Feito pela agenda: ${r.etapa}` }); } catch (e) {
-        if (!e || !e.status || e.status >= 500) throw e;
+        if (!e || !e.status || e.status >= 500) console.error(`${ctx.agora()} funil: follow-up ${followupId} não concluído depois de ${acao} no lead ${id} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
         avisos.push('O follow-up não foi marcado como feito: marque à mão na agenda.');
       }
     }

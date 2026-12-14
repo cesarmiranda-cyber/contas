@@ -3,8 +3,9 @@
 // Modo de exemplo como coordenação administrativa (903): cada botão de tese, os campos de escolha, a consulta do documento
 // enquanto se digita (inválido, cliente novo e cliente do exemplo com caso ativo da mesma tese), os dados do lead, a defesa
 // com o prazo do AR e o erro do CNJ embaixo do campo, a confirmação de caso repetido, o Cancelar e o envio de cada caminho,
-// conferidos no Bitrix24 de exemplo. Depois o comercial (906, só trabalhista), a advogada (905, sem acesso) e o CRM sem
-// dados (Bitrix24 de mentira, 903), com e sem empresa parceira.
+// conferidos no Bitrix24 de exemplo. Depois o comercial (906, só trabalhista), a advogada (905, sem acesso), o CRM sem
+// dados (Bitrix24 de mentira, 903), com e sem empresa parceira, HTML nos dados do Bitrix24 (aparece como texto) e o Bitrix24
+// fora na hora de criar o caso (mensagem clara; a nova tentativa, com duplo clique, cria um caso só).
 //   node crm/testes/cadastro.navegador.js            CADASTRO_IMAGENS=/pasta guarda imagens das telas
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
@@ -49,6 +50,25 @@ const idDaRota = async (n) => Number((await n.pagina.evaluate(() => location.has
 const sair = (n, nome) => n.pagina.locator(F(`[name=${nome}]`)).first().press('Tab');
 const uf = (f, id, curto) => (f.negocios.get(Number(id)) || {})[`UF_CRM_DX_${curto}`];
 const titulos = (db, id) => db.all('SELECT titulo FROM eventos WHERE caso_id = ? ORDER BY id', id).map((e) => e.titulo);
+// O número do caso leva o ano de hoje em Brasília (o roteiro roda com o relógio de verdade).
+const numero = (prefixo, hoje, id) => `${prefixo}-${hoje.slice(0, 4)}-${String(id).padStart(4, '0')}`;
+// CPF válido que o Bitrix24 (de exemplo ou de mentira) ainda não tem: o roteiro não depende de qual CPF o exemplo sorteou.
+function cpfLivre(f, de) {
+  const usados = new Set([...f.contatos.values()].map((x) => String(x.UF_CRM_HUB_CPF || '').replace(/\D/g, '')));
+  for (let base = de; ; base += 7) {
+    const d = String(base).padStart(9, '0').split('').map(Number);
+    for (const t of [9, 10]) { let s = 0; for (let i = 0; i < t; i += 1) s += d[i] * (t + 1 - i); d.push(((s * 10) % 11) % 10); }
+    const cpf = d.join('');
+    if (R.docValido(cpf) && !usados.has(cpf)) return cpf;
+  }
+}
+// Ordem dos blocos como na página 16: cada seletor tem de vir depois do anterior no formulário.
+const emOrdem = (n, seletores) => n.pagina.evaluate((l) => l.every((s, i) => {
+  const el = document.querySelector(s), antes = i ? document.querySelector(l[i - 1]) : null;
+  return !!el && (!antes || !!(antes.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+}), seletores);
+// Nenhum elemento da página com atributo de evento (onerror, onload…): HTML vindo de dado virou texto.
+const semAtributoDeEvento = (n) => n.pagina.evaluate(() => !Array.from(document.querySelectorAll('*')).some((el) => Array.from(el.attributes).some((a) => /^on/i.test(a.name))));
 
 // O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
 function comExemplo(opcoes) {
@@ -75,6 +95,10 @@ async function coordenacao() {
     c.ok((await texto(n, '#cadastro-depois')).includes('Se o CPF já existir, o caso é vinculado à mesma pasta'), 'quadro: a regra da pasta única');
     c.ok((await texto(n, '#cadastro-consulta')).includes('Digite o CPF ou CNPJ'), 'nota da consulta antes de digitar');
     c.ok(!(await visivel(n, '#cadastro-defesa')) && !(await visivel(n, '#cadastro-revisional')) && !(await visivel(n, '#cadastro-parceira')), 'trabalhista: sem campos de defesa, de revisional e de parceira');
+    c.ok(await emOrdem(n, [F('input[name=tese]'), F('select[name=origem]'), F('select[name=responsavelId]'), F('input[name=nome]'), F('input[name=doc]'), F('input[name=whatsapp]'),
+      F('input[name=email]'), F('textarea[name=resumo]'), '#cadastro-consulta', F('input[name=anuencia]'), CANCELAR, ENVIAR]), 'os blocos na ordem da página 16 (tese, origem e responsável, cliente, resumo, nota, anuência, botões)');
+    c.ok(await emOrdem(n, ['#cadastro-form', '#cadastro-depois']), '"Depois do cadastro" ao lado do formulário');
+    c.ok(await emOrdem(n, ['#cadastro-consulta', '#cadastro-lead', F('input[name=anuencia]')]), 'os dados opcionais do lead ficam depois da nota: o e-mail segue direto para o resumo, como no PDF');
     await imagem(n, 'cadastro-903-1500.png');
 
     // Enviar vazio: a casca aponta cada campo obrigatório e nada é gravado.
@@ -115,7 +139,7 @@ async function coordenacao() {
     c.ok(await avisou(n, 'Cadastro feito: TRB-'), 'aviso com o número do caso');
     const trab = await idDaRota(n), d = ex.f.negocios.get(trab);
     c.ok(!!d && d.STAGE_ID === ex.f.etapa('Trabalhista', 'Novo lead'), 'Bitrix24 de exemplo: negócio em "Novo lead"');
-    c.igual([d && d.ASSIGNED_BY_ID, uf(ex.f, trab, 'COMERCIAL'), uf(ex.f, trab, 'RECLAMADA'), uf(ex.f, trab, 'NUMERO')], ['906', '906', 'Comercial Sul Ltda.', `TRB-2026-${trab}`], 'responsável, comercial, dados do lead e número');
+    c.igual([d && d.ASSIGNED_BY_ID, uf(ex.f, trab, 'COMERCIAL'), uf(ex.f, trab, 'RECLAMADA'), uf(ex.f, trab, 'NUMERO')], ['906', '906', 'Comercial Sul Ltda.', numero('TRB', hoje, trab)], 'responsável, comercial, dados do lead e número');
     c.igual(ex.f.contatos.size, contatos + 1, 'cliente novo: um contato criado');
     const novo = ex.f.contatos.get(Number(d && d.CONTACT_ID)) || {};
     const doNovo = ex.f.chamadas.filter((x) => (x.metodo === 'crm.contact.add' && (x.params.fields || {}).UF_CRM_HUB_CPF === CPF_NOVO)
@@ -144,7 +168,9 @@ async function coordenacao() {
     await p.fill(F('input[name=doc]'), ana.UF_CRM_HUB_CPF);
     c.ok(await esperarNota(n, 'CPF já cadastrado: Ana Carolina Prado.'), 'cliente do exemplo: o nome aparece');
     c.ok(await esperarNota(n, 'Já existe caso ativo de Revisão de veículos'), 'aviso de caso ativo da mesma tese');
-    c.igual(await p.getAttribute('#cadastro-consulta a', 'href'), '#pasta/1001', 'o caso da pasta tem link');
+    c.igual(await p.getAttribute('#cadastro-consulta a', 'href'), `#pasta/${Demo.VITRINE.casoId}`, 'o caso da pasta tem link');
+    const ativoDaAna = ((await texto(n, '#cadastro-consulta')).match(/Já existe caso ativo de Revisão de veículos \(([^)]+)\)/) || [])[1] || '';
+    c.ok(/^SOL-\d{4}-\d{4}/.test(ativoDaAna), `o aviso cita o número do caso ativo (${ativoDaAna})`);
     c.igual(await p.inputValue(F('input[name=nome]')), 'Ana Carolina Prado', 'o nome vem do cadastro');
     await imagem(n, 'cadastro-903-cliente-existente.png');
     await p.fill(F('input[name=whatsapp]'), '(51) 99999-0000');
@@ -153,7 +179,7 @@ async function coordenacao() {
     const antes = ex.f.negocios.size;
     await clicar(n, ENVIAR);
     c.ok(await comModal(n, 'Caso ativo da mesma tese'), 'caso repetido: pergunta antes de gravar');
-    c.ok((await texto(n, `${MODAL} .dx-confirma`)).includes('SOL-2026-0674'), 'a pergunta cita o caso ativo');
+    c.ok(!!ativoDaAna && (await texto(n, `${MODAL} .dx-confirma`)).includes(ativoDaAna.split(',')[0]), 'a pergunta cita o caso ativo');
     await desistir(n);
     c.ok(await semModal(n), '"Cancelar" fecha a pergunta');
     c.igual(ex.f.negocios.size, antes, 'desistir não grava');
@@ -235,6 +261,25 @@ async function coordenacao() {
     await tese(n, 'trabalhista');
     c.igual(await valor(n, 'responsavelId'), '907', 'o responsável escolhido à mão não muda com a tese');
 
+    // Exibição de documentos com a parceira que indicou: vai para a precificação, com a parceira no negócio.
+    await tese(n, 'exibicao');
+    c.igual(await escolhido(n, 'parceiraId'), 'Crédito Justo Assessoria', 'a parceira escolhida continua ao voltar para a exibição');
+    await p.fill(F('input[name=doc]'), cpfLivre(ex.f, 123456700));
+    c.ok(await esperarNota(n, 'CPF não encontrado'), 'exibição: cliente novo');
+    await p.fill(F('input[name=nome]'), 'Teresa M. Quadros');
+    await p.fill(F('input[name=whatsapp]'), '(51) 98888-7777');
+    await p.fill(F('textarea[name=resumo]'), 'O banco não entrega a cópia do contrato de empréstimo pedida há dois meses.');
+    await p.check(F('input[name=anuencia]'));
+    await clicar(n, ENVIAR);
+    c.ok(await hashFoi(n, /^#pasta\/\d+$/), 'exibição com parceira: vai para a pasta');
+    c.ok(await avisou(n, 'Aguardando precificação'), 'o aviso diz a etapa: Aguardando precificação');
+    const exib = await idDaRota(n), de = ex.f.negocios.get(exib) || {};
+    const cj = [...ex.f.empresas.values()].find((e) => e.TITLE === 'Crédito Justo Assessoria') || {};
+    c.igual([de.STAGE_ID, String(de.COMPANY_ID), de.ASSIGNED_BY_ID, uf(ex.f, exib, 'NUMERO'), String(uf(ex.f, exib, 'ANURESP')), String(uf(ex.f, exib, 'ORCSIT'))],
+      [ex.f.etapa('Indicações', 'Aguardando precificação'), String(cj.ID), '907', numero('SOL', hoje, exib), String(ex.f.lista('ANURESP', 'SIM')), String(ex.f.lista('ORCSIT', 'Aguardando'))],
+      'exibição com parceira: "Aguardando precificação", a parceira e o responsável no negócio, número SOL, anuência SIM e orçamento aguardando');
+
+    await n.ir('#cadastro');
     await n.largura(1070);
     c.ok(await semTransbordo(n), '1070 px: nada transborda');
     await imagem(n, 'cadastro-903-1070.png');
@@ -265,7 +310,7 @@ async function comercial() {
     await p.fill(F('input[name=doc]'), marcos.UF_CRM_HUB_CPF);
     c.ok(await esperarNota(n, 'CPF já cadastrado: Marcos Antônio Silva.'), 'comercial: acha o cliente trabalhista');
     c.ok(await esperarNota(n, 'Já existe caso ativo de Trabalhista'), 'comercial: caso trabalhista ativo avisado');
-    c.igual(await p.getAttribute('#cadastro-consulta a', 'href'), '#trabalhista/1002', 'comercial: link para a pasta trabalhista');
+    c.igual(await p.getAttribute('#cadastro-consulta a', 'href'), `#trabalhista/${Demo.VITRINE.casoTrabId}`, 'comercial: link para a pasta trabalhista');
     await imagem(n, 'cadastro-906.png');
     const problemas = await n.problemas();
     c.ok(!problemas.length, `comercial: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
@@ -327,8 +372,106 @@ async function realSemParceira() {
   }
 }
 
+// Texto com HTML no Bitrix24 (nome do cliente, número e processo dos casos, nome da parceira e do colaborador) aparece como
+// texto: nenhum elemento ganha atributo de evento, nenhum diálogo abre, nem na pergunta de caso repetido.
+const ISCA = '<img src=x onerror=alert(1)>', ISCA2 = '"><script>alert(2)</script>';
+async function injecao() {
+  let dialogos = 0;
+  const cpf = '11144477735';
+  const n = await abrir({
+    real: true, usuario: 903, rota: '#cadastro', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      pagina.on('dialog', (d) => { dialogos += 1; d.dismiss().catch(() => {}); });
+      const contato = t.f.contato({ nome: `Ana ${ISCA}`, cpf, telefone: '5551999990000' });
+      t.f.novo('Trabalhista', 'Contrato enviado', { TITLE: `Lead ${ISCA}`, CONTACT_ID: contato, NUMERO: `TRB${ISCA2}` });
+      t.f.novo('Indicações', 'Aguardando distribuição', { TITLE: `Caso ${ISCA}`, CONTACT_ID: contato, TESE: 'Revisão de veículos', NUMERO: `SOL${ISCA}`, PROCESSO: ISCA2 });
+      t.f.empresa({ nome: `Parceira ${ISCA2}`, cnpj: '19131243000197', codigo: 'XS' });
+      t.f.usuario({ id: '911', nome: `Colega ${ISCA}` });
+      t.db.run('INSERT INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES (?, ?, ?, 1, ?, ?)', '911', `Colega ${ISCA}`, 'coord_tecnico', new Date().toISOString(), 'teste');
+    },
+  });
+  const p = n.pagina;
+  try {
+    await p.fill(F('input[name=doc]'), cpf);
+    c.ok(await esperarNota(n, `CPF já cadastrado: Ana ${ISCA}.`), 'injeção: o nome do cliente com HTML aparece como texto');
+    c.ok(await esperarNota(n, 'completa o e-mail, sem duplicar o cliente; o WhatsApp do cadastro fica como está.'), 'a nota diz o que o cadastro completa e o que fica como está');
+    c.ok(await esperarNota(n, `TRB${ISCA2}`), 'injeção: o número do caso com HTML aparece como texto');
+    c.ok((await p.locator(F('select[name=responsavelId] option')).allInnerTexts()).includes(`Colega ${ISCA} · coordenação técnica`), 'injeção: o nome do colaborador com HTML aparece como texto');
+    await tese(n, 'outra');
+    c.ok((await p.locator(F('select[name=parceiraId] option')).allInnerTexts()).includes(`Parceira ${ISCA2}`), 'injeção: o nome da parceira com HTML aparece como texto');
+    await tese(n, 'revisional');
+    await p.selectOption(F('select[name=teseRevisional]'), 'Revisão de veículos');
+    c.ok(await esperarNota(n, `Já existe caso ativo de Revisão de veículos (SOL${ISCA})`), 'injeção: o aviso de caso repetido cita o número como texto');
+    c.ok(await esperarNota(n, `Aguardando distribuição · ${ISCA2}`), 'injeção: o processo com HTML aparece como texto');
+    c.ok((await p.getAttribute('#cadastro-consulta a', 'href') || '').startsWith('#'), 'injeção: o link do caso é a rota do CRM');
+    await p.fill(F('input[name=nome]'), 'Ana Prado');
+    await p.fill(F('input[name=whatsapp]'), '(51) 99999-0000');
+    await p.fill(F('textarea[name=resumo]'), 'Segundo financiamento de veículo com juros acima da média.');
+    await p.check(F('input[name=anuencia]'));
+    await clicar(n, ENVIAR);
+    c.ok(await comModal(n, 'Caso ativo da mesma tese'), 'injeção: a pergunta de caso repetido abre');
+    c.ok((await texto(n, `${MODAL} .dx-confirma`)).includes(`Ana ${ISCA} já tem um caso ativo de Revisão de veículos: SOL${ISCA}`), 'injeção: a pergunta mostra o nome e o número como texto');
+    await imagem(n, 'cadastro-injecao.png');
+    c.ok(await semAtributoDeEvento(n), 'injeção: nenhum elemento com onerror/onload na página');
+    c.igual(await quantos(n, 'main#tela img, main#tela script, .dx-modal img, .dx-modal script'), 0, 'injeção: nenhuma imagem nem script criado a partir dos dados');
+    await desistir(n);
+    c.igual(dialogos, 0, 'injeção: nenhum diálogo disparou');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `injeção: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+// Bitrix24 fora na hora de criar o negócio: a mensagem diz o que aconteceu e o formulário fica como estava; a nova tentativa
+// (com duplo clique) usa o mesmo contato e cria um caso só.
+async function falhaEDuploClique() {
+  // A primeira gravação do número (crm.deal.update) também falha: o caso criado sem número tem de ser avisado na tela.
+  const n = await abrir({ real: true, usuario: 903, rota: '#cadastro', modulos: MODULOS, antes: async (pagina, t) => { t.f.falhar('crm.deal.add', 1); t.f.falhar('crm.deal.update', 1); } });
+  const p = n.pagina;
+  try {
+    await p.fill(F('input[name=doc]'), CPF_NOVO);
+    c.ok(await esperarNota(n, 'CPF não encontrado'), 'falha: CPF novo');
+    await p.fill(F('input[name=nome]'), 'Fábio L. Correia');
+    await p.fill(F('input[name=whatsapp]'), '(51) 99820-1144');
+    await p.fill(F('textarea[name=resumo]'), 'Trabalhou 2 anos como vendedor sem registro em carteira.');
+    await p.check(F('input[name=anuencia]'));
+    await clicar(n, ENVIAR);
+    c.ok(await avisou(n, 'O Bitrix24 não confirmou a criação do caso. O contato do cliente já foi criado'), 'falha: a mensagem diz que o caso não foi confirmado e que o contato ficou');
+    c.igual(await p.evaluate(() => location.hash), '#cadastro', 'falha: a tela fica no cadastro');
+    c.igual(await p.inputValue(F('input[name=nome]')), 'Fábio L. Correia', 'falha: o que foi digitado continua no formulário');
+    c.igual([n.f.contatos.size, n.f.negocios.size], [1, 0], 'falha: o contato ficou, o caso não');
+    await limparAvisos(n);
+    await p.dblclick(ENVIAR);
+    c.ok(await hashFoi(n, /^#trabalhista\/\d+$/), 'nova tentativa com duplo clique: cadastrado');
+    c.igual([n.f.contatos.size, n.f.negocios.size], [1, 1], 'nova tentativa: o mesmo contato e um caso só');
+    const id = await idDaRota(n), hoje = await p.evaluate(() => window.DX.hoje());
+    c.ok(await avisou(n, `O caso foi criado, mas o número ${numero('TRB', hoje, id)} não foi gravado no Bitrix24`), 'número que não gravou: a tela avisa, sem desfazer o cadastro');
+    c.igual(uf(n.f, id, 'NUMERO') || '', '', 'número que não gravou: o caso existe sem o número, como o aviso diz');
+    const problemas = (await n.problemas()).filter((x) => !/status of 502/.test(x));
+    c.ok(!problemas.length, `falha: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+// Bitrix24 fora ao abrir: a tela diz o que houve, sem formulário pela metade; "Tentar de novo" abre quando ele volta.
+async function painelFora() {
+  const n = await abrir({ real: true, usuario: 903, rota: '#cadastro', modulos: MODULOS, antes: async (pagina, t) => t.f.falhar('crm.company.list', 1) });
+  try {
+    c.ok(await comTexto(n, 'main#tela .dx-erro-cx', 'O Bitrix24 não respondeu'), 'Bitrix24 fora ao abrir: a tela diz o que houve');
+    c.igual(await quantos(n, '#cadastro-form'), 0, 'Bitrix24 fora ao abrir: nenhum formulário pela metade');
+    await n.pagina.click('main#tela .dx-erro-cx [data-a="dx.recarregar"]');
+    c.ok(await comTexto(n, 'main#tela h1', 'Cadastro manual de cliente') && await esperar(n, () => !!document.getElementById('cadastro-form')), '"Tentar de novo" abre o formulário quando o Bitrix24 volta');
+    const problemas = (await n.problemas()).filter((x) => !/status of 502/.test(x));
+    c.ok(!problemas.length, `Bitrix24 fora ao abrir: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
 (async () => {
-  for (const etapa of [coordenacao, comercial, semAcesso, real, realSemParceira]) {
+  for (const etapa of [coordenacao, comercial, semAcesso, real, realSemParceira, injecao, falhaEDuploClique, painelFora]) {
     try { await etapa(); } catch (e) { c.ok(false, `${etapa.name}: ${(e && e.stack) || e}`); }
   }
   c.fim();

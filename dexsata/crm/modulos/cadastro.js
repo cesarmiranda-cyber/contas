@@ -151,8 +151,7 @@ const anotar = (oQue, e) => console.error(`${new Date().toISOString()} cadastro:
 async function criarNegocioOuAvisar(ctx, funil, etapa, campos, mensagem) {
   try { return await ctx.bx.criarNegocio(funil, etapa, campos); } catch (e) {
     if (!(Number(e && e.status) >= 500)) throw e;
-    anotar(`o negócio não foi criado no funil ${funil}`, e);
-    throw new Erro(e.status, mensagem);
+    throw new Erro(e.status, mensagem);         // o cliente do Bitrix24 já anotou o detalhe no registro, e o núcleo anota esta resposta
   }
 }
 

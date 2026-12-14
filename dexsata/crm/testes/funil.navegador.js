@@ -1,12 +1,13 @@
 'use strict';
 // Roteiro de navegador do módulo "funil": #funil (Funil trabalhista, página 17) e #followup (Agenda de follow-up, página 18).
-// Modo de exemplo como comercial (906), diretoria (901), advogada (907) e coordenação administrativa (903, só lê), e o CRM
-// sem dados de exemplo (Bitrix24 de mentira). Cada botão, pílula, formulário e link é exercitado; o que a tela grava é
+// Modo de exemplo como comercial (906), diretoria (901), advogada (907) e coordenação administrativa (903, só lê), o CRM
+// sem dados de exemplo (Bitrix24 de mentira) e HTML no dado. Cada botão, pílula, formulário e link é exercitado; o que a tela grava é
 // conferido no Bitrix24 de mentira e no banco.
 //   node crm/testes/funil.navegador.js            FUNIL_IMAGENS=/pasta guarda imagens das telas
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
 const Demo = require('../demo');
+const R = require('../../lib/regras');
 
 const MODULOS = ['funil'];
 const IMAGENS = process.env.FUNIL_IMAGENS || '';
@@ -360,6 +361,23 @@ async function comercialAgenda() {
     c.ok(!!novo && novo.responsavel_id === '906' && novo.canal === 'Telefone' && novo.auto === 0 && Date.parse(novo.quando) === Date.parse(`${hoje}T18:30:00-03:00`), '+ Novo follow-up: gravado no banco com o lead, a hora de Brasília, o canal e a responsável');
     c.ok(await comTexto(n, '.funil-agenda', 'Cobrar o extrato do FGTS'), '+ Novo follow-up: aparece na agenda de hoje');
 
+    // ----- "Enviar pasta" de lead com documento faltando: a janela diz por que não dá e nada é gravado -----
+    await pronta(n);
+    await p.click('[data-a="funil.fu.novo"]');
+    await comTexto(n, '.dx-modal h2', 'Novo follow-up');
+    await p.selectOption('.dx-modal select[name="casoId"]', { label: aline });
+    await p.fill('.dx-modal input[name="oque"]', 'Enviar a pasta à advogada');
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await avisou(n, 'Follow-up agendado.') && await comTexto(n, '.funil-agenda', 'Enviar a pasta à advogada · Aline D. Pereira'), 'Enviar pasta (incompleta): o follow-up entra na agenda com o botão "Enviar pasta"');
+    await pronta(n);
+    antes = retrato(m);
+    await linhaDe(n, 'Enviar a pasta à advogada · Aline D. Pereira').locator('[data-a="funil.fu.pasta"]').click();
+    c.ok(await comTexto(n, '.dx-modal', 'a pasta só vai para a advogada completa'), 'Enviar pasta (incompleta): a janela diz que faltam documentos');
+    c.ok((await p.locator('.dx-modal a', { hasText: 'Abrir a pasta' }).getAttribute('href')).startsWith('#trabalhista/'), 'Enviar pasta (incompleta): "Abrir a pasta" leva à pasta do lead');
+    await p.click('.dx-modal [data-a="funil.fechar"]');
+    c.ok(await semModal(n), 'Enviar pasta (incompleta): "Fechar" fecha');
+    c.igual(retrato(m), antes, 'Enviar pasta (incompleta): nada gravado');
+
     await n.largura(1070);
     c.ok(await semTransbordo(n), '#followup 1070 px: a página não rola de lado');
     await imagem(n, 'followup-906-1070.png');
@@ -480,13 +498,67 @@ async function semExemplo() {
     await p.click('[data-a="funil.fu.novo"]');
     c.ok(await esperar(n, () => Array.from(document.querySelectorAll('.dx-modal select option')).some((o) => o.textContent.includes('Bruno K. Dias'))), 'mais de 3.000 encerrados: "+ Novo follow-up" oferece o lead em aberto');
     await p.click('.dx-modal .dx-modal-x');
+
+    // Coluna com mais leads do que cabem nela (60 cartões): o resto é contado e o link leva à lista das pastas trabalhistas.
+    for (let i = 0; i < 60; i++) n.f.novo('Trabalhista', 'Novo lead', { TITLE: `Lead novo ${i} — Reclamação trabalhista`, COMERCIAL: '906' });
+    await calado(() => n.ir('#funil'));
+    const novos = colunaDe(n, 'Novo lead');
+    c.ok((await novos.locator('h3').innerText()).includes('61'), 'mais de 60 leads na etapa: o título da coluna conta todos');
+    c.igual(await novos.locator('.dx-ficha').count(), 60, 'mais de 60 leads na etapa: a coluna mostra 60 cartões');
+    c.ok((await novos.locator('.funil-mais').innerText()).includes('+ 1 lead nesta etapa'), 'mais de 60 leads na etapa: a coluna diz quantos ficaram de fora');
+    c.igual(await novos.locator('.funil-mais a').getAttribute('href'), '#trabalhista', 'mais de 60 leads na etapa: "Pasta trabalhista" leva à lista das pastas');
     const problemas = await n.problemas([/502|503/]);
     c.ok(!problemas.length, `sem dados: sem erro de JavaScript nem violação de CSP além da falha provocada: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }
 
+/* ───────────── HTML no dado (CRM sem exemplo, diretoria de verdade) ───────────── */
+
+// Nome de cliente, título, campanha, follow-up e responsável com HTML no Bitrix24 e no banco: tudo aparece como texto, nenhum
+// elemento é criado e nenhum diálogo dispara. A diretoria de verdade (fora do exemplo) vê também "Ver os parâmetros".
+async function injecao() {
+  const XSS = ['<img src=x onerror=alert(1)>', '"><script>alert(1)</script>'];
+  let dialogos = 0;
+  const n = await abrir({
+    real: true, usuario: 901, rota: '#funil', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      pagina.on('dialog', () => { dialogos++; });
+      const contato = (nome) => t.f.contato({ nome });
+      const novo = t.f.novo('Trabalhista', 'Novo lead', { TITLE: `${XSS[1]} — Reclamação trabalhista`, CONTACT_ID: contato(XSS[0]), COMERCIAL: '906', CAMPANHA: `${XSS[1]} · Rescisão` });
+      t.f.novo('Trabalhista', 'Documentos pendentes', { TITLE: 'Pasta — Reclamação trabalhista', CONTACT_ID: contato(`Docs ${XSS[1]}`), COMERCIAL: '906', CAMPANHA: XSS[0] });
+      t.f.novo('Trabalhista', 'Desqualificado', { TITLE: XSS[0], CONTACT_ID: contato(`Desq ${XSS[0]}`), MOTDESQ: 'Outro' });
+      t.db.ins('followups', { caso_id: novo, cliente: XSS[0], quando: R.hojeBR(), oque: `Ligar ${XSS[1]}`, detalhe: XSS[0], responsavel_id: '901', responsavel_nome: `${XSS[1]} Diretoria`, canal: XSS[0], auto: 0, status: 'aberto', criado_em: new Date().toISOString() });
+    },
+  });
+  try {
+    const p = n.pagina, injetado = 'main#tela img[src="x"], main#tela script, .dx-modal img[src="x"], .dx-modal script';
+    const quadro = await texto(n, '.funil-quadro');
+    c.ok(quadro.includes(XSS[0]) && quadro.includes(XSS[1]) && quadro.includes(`Docs ${XSS[1]}`), 'HTML no dado: nome e campanha com HTML aparecem como texto nos cartões');
+    c.igual(await quantos(n, injetado), 0, 'HTML no dado: nenhuma imagem nem script criado no funil');
+    await p.click('[data-a="funil.desq"][data-motivo="Outro"]');
+    c.ok(await comTexto(n, '.dx-modal', `Desq ${XSS[0]}`), 'HTML no dado: o desqualificado aparece como texto na lista do motivo');
+    c.igual(await quantos(n, injetado), 0, 'HTML no dado: nada criado na lista dos desqualificados');
+    await p.click('.dx-modal .dx-modal-x');
+    await semModal(n);
+    await n.ir('#followup');
+    const agenda = await texto(n, '.funil-agenda');
+    c.ok(agenda.includes(`Ligar ${XSS[1]}`) && agenda.includes(XSS[0]), 'HTML no dado: o follow-up com HTML aparece como texto na agenda');
+    c.ok((await texto(n, '.funil-esperando')).includes(`Docs ${XSS[1]}`), 'HTML no dado: o lead esperando documentos aparece como texto');
+    c.igual(await quantos(n, injetado), 0, 'HTML no dado: nenhuma imagem nem script criado na agenda');
+    await linhaDe(n, 'Ligar').locator('[data-a="funil.fu.contato"]').click();
+    c.ok(await comTexto(n, '.dx-modal', `Ligar ${XSS[1]}`), 'HTML no dado: a janela de "Registrar contato" mostra o texto como texto');
+    c.igual(await quantos(n, injetado), 0, 'HTML no dado: nada criado na janela');
+    await p.click('.dx-modal [data-dx-nao]');
+    await semModal(n);
+    c.igual(await p.locator('.dx-cartao a', { hasText: 'Ver os parâmetros' }).getAttribute('href'), '#perfis/parametros', 'diretoria de verdade: "Ver os parâmetros" leva aos parâmetros do escritório');
+    c.igual(dialogos, 0, 'HTML no dado: nenhum diálogo disparou');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `HTML no dado: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, parte] of [['comercial #funil', comercialFunil], ['comercial #followup', comercialAgenda], ['diretoria', diretoria], ['advogada', advogada], ['coordenação administrativa', coordenacaoAdm], ['sem exemplo', semExemplo]]) {
+  for (const [nome, parte] of [['comercial #funil', comercialFunil], ['comercial #followup', comercialAgenda], ['diretoria', diretoria], ['advogada', advogada], ['coordenação administrativa', coordenacaoAdm], ['sem exemplo', semExemplo], ['HTML no dado', injecao]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   c.fim();

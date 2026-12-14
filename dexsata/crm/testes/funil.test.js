@@ -114,6 +114,32 @@ test('a coordenação administrativa lê o funil e a agenda, mas não muda nada'
   assert.equal(foto(a), antes);
 });
 
+// Cada rota com cada perfil (e sem perfil, e sem identidade): 200 = entra e lê; 400 = entra, e o corpo vazio é recusado na
+// validação; 403 = barrado pela regra de acesso. A coordenação administrativa só lê; o advogado entra (os dele).
+test('regra de acesso de cada rota, perfil a perfil (tabela); GET em rota de POST (e o contrário) não acha rota; nada é gravado', async (t) => {
+  const a = await cena(t);
+  const id = lead(a, 'Novo lead');
+  followup(a, id);
+  const antes = foto(a);
+  const LER = { [DIRETOR]: 200, [COORD_TEC]: 200, [COORD_ADM]: 200, [FINANCEIRO]: 403, [BEATRIZ]: 200, [COMERCIAL]: 200, [SEM_PERFIL]: 403 };
+  const MUDAR = { [DIRETOR]: 400, [COORD_TEC]: 400, [COORD_ADM]: 403, [FINANCEIRO]: 403, [BEATRIZ]: 400, [COMERCIAL]: 400, [SEM_PERFIL]: 403 };
+  for (const [usuario, esperado] of Object.entries(LER)) {
+    for (const caminho of GETS) assert.equal((await a.get(caminho, { usuario })).status, esperado, `GET ${caminho} como ${usuario}`);
+  }
+  for (const [usuario, esperado] of Object.entries(MUDAR)) {
+    for (const [caminho] of POSTS) assert.equal((await a.post(caminho, {}, { usuario })).status, esperado, `POST ${caminho} como ${usuario}`);
+  }
+  for (const caminho of GETS) {
+    assert.equal((await a.get(caminho, { usuario: null })).status, 401, `GET ${caminho} sem identidade`);
+    assert.ok([404, 405].includes((await a.post(caminho, {}, { usuario: DIRETOR })).status), `POST ${caminho}`);
+  }
+  for (const [caminho, corpo] of POSTS) {
+    assert.equal((await a.post(caminho, corpo, { usuario: null })).status, 401, `POST ${caminho} sem identidade`);
+    assert.ok([404, 405].includes((await a.get(caminho, { usuario: DIRETOR })).status), `GET ${caminho}`);
+  }
+  assert.equal(foto(a), antes);
+});
+
 test('POST sem o cabeçalho X-DX é recusado antes de qualquer gravação; GET não grava nada', async (t) => {
   const a = await cena(t);
   const id = lead(a, 'Novo lead');
@@ -203,6 +229,41 @@ test('follow-up: lead, data, texto, canal e responsável são conferidos no serv
   assert.equal((await a.post('/api/funil/followup-cancelar', { id: f, motivo: 'não' }, { usuario: COMERCIAL })).status, 400);
   assert.equal(foto(a), antes);
   for (const q of ['?periodo=mes', '?escopo=equipe', '?periodo=HOJE']) assert.equal((await a.get(`/api/funil/followups${q}`, { usuario: COMERCIAL })).status, 400, q);
+});
+
+test('entrada estranha (objeto, lista, __proto__, número no lugar de texto, data impossível, texto gigante) volta 400 e não grava', async (t) => {
+  const a = await cena(t);
+  const id = lead(a, 'Em qualificação'), enviado = lead(a, 'Contrato enviado', { CONTENVEM: ha(30) });
+  const f = followup(a, id);
+  const proto = (json) => JSON.parse(json);      // "__proto__" como chave própria, do jeito que chega pela rede
+  const novo = { casoId: id, quando: '2026-12-15', oque: 'Ligar para a cliente', canal: 'WhatsApp' };
+  const antes = foto(a);
+  const recusas = [
+    ['/api/funil/transicao', { id: { id }, acao: 'enviar-contrato' }], ['/api/funil/transicao', { id: [id], acao: 'enviar-contrato' }],
+    ['/api/funil/transicao', proto(`{"__proto__": {"id": ${id}, "acao": "enviar-contrato"}}`)],
+    ['/api/funil/transicao', { id, acao: { toString: 'enviar-contrato' } }], ['/api/funil/transicao', { id, acao: 'constructor' }],
+    ['/api/funil/transicao', { id, acao: 'desqualificar', dados: ['Outro', 'Trabalhava como autônoma'] }],
+    ['/api/funil/transicao', { id, acao: 'desqualificar', dados: proto('{"__proto__": {"motivo": "Sem vínculo de emprego"}}') }],
+    ['/api/funil/transicao', { id, acao: 'desqualificar', dados: { motivo: ['Outro'], detalhe: 'Trabalhava como autônoma' } }],
+    ['/api/funil/transicao', { id, acao: 'desqualificar', dados: { motivo: 'Outro', detalhe: 12345 } }],
+    ['/api/funil/transicao', { id: enviado, acao: 'contrato-assinado', dados: { reuniaoEm: '2026-12-32T10:00' } }],
+    ['/api/funil/transicao', { id: enviado, acao: 'contrato-assinado', dados: { reuniaoEm: { dia: '2026-12-16' } } }],
+    ['/api/funil/transicao', { id, acao: 'enviar-contrato', followupId: { id: f } }], ['/api/funil/transicao', { id, acao: 'enviar-contrato', followupId: -f }],
+    ['/api/funil/followup-novo', { ...novo, casoId: { id } }], ['/api/funil/followup-novo', { ...novo, quando: ['2026-12-15'] }],
+    ['/api/funil/followup-novo', { ...novo, quando: '2026-02-29' }], ['/api/funil/followup-novo', { ...novo, quando: '2026-12-15T10:60' }],
+    ['/api/funil/followup-novo', { ...novo, oque: 12345 }], ['/api/funil/followup-novo', { ...novo, canal: ['WhatsApp'] }],
+    ['/api/funil/followup-novo', { ...novo, responsavelId: { id: '906' } }], ['/api/funil/followup-novo', { ...novo, detalhe: { texto: 'x' } }],
+    ['/api/funil/followup-novo', proto(`{"__proto__": {"casoId": ${id}, "quando": "2026-12-15", "oque": "Ligar", "canal": "WhatsApp"}}`)],
+    ['/api/funil/followup-concluir', { id: f, nota: { texto: 'feito' } }], ['/api/funil/followup-concluir', { id: -f }],
+    ['/api/funil/followup-adiar', { id: f, quando: '2026-02-30', motivo: 'Cliente pediu' }],
+    ['/api/funil/followup-adiar', { id: f, quando: '2026-12-16', motivo: 'x'.repeat(501) }],
+    ['/api/funil/followup-cancelar', { id: [f], motivo: 'Cliente desistiu' }], ['/api/funil/followup-cancelar', { id: f, motivo: 'x'.repeat(100000) }],
+  ];
+  for (const [caminho, corpo] of recusas) {
+    const r = await a.post(caminho, corpo, { usuario: COMERCIAL });
+    assert.equal(r.status, 400, `${caminho} ${JSON.stringify(corpo).slice(0, 120)} → ${r.status} ${JSON.stringify(r.corpo)}`);
+  }
+  assert.equal(foto(a), antes);
 });
 
 // ---------- caminho feliz das transições ----------
@@ -302,6 +363,36 @@ test('follow-up que já estava feito não impede a transição: ela anda e o avi
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
   assert.equal(r.corpo.etapa, 'Pasta com a advogada');
   assert.deepEqual(r.corpo.avisos, ['O follow-up não foi marcado como feito: marque à mão na agenda.']);
+});
+
+test('a etapa já mudou e o follow-up não pôde ser concluído por falha interna: a resposta é 200 com o aviso, nunca erro', async (t) => {
+  const a = await cena(t);
+  const D = require('../dominio');
+  const id = lead(a, 'Em qualificação');
+  const f = followup(a, id, { oque: 'Mandar o contrato' });
+  const concluir = D.followups.concluir, erro = console.error;
+  const restaurar = () => { D.followups.concluir = concluir; console.error = erro; };
+  t.after(restaurar);
+  D.followups.concluir = () => { throw new Error('banco travado'); };
+  console.error = () => {};
+  const r = await transicao(a, { id, acao: 'enviar-contrato', followupId: f });
+  restaurar();
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.deepEqual([r.corpo.etapa, r.corpo.avisos], ['Contrato enviado', ['O follow-up não foi marcado como feito: marque à mão na agenda.']]);
+  assert.equal(etapaDe(a, id), idDaEtapa(a, 'Contrato enviado'));
+  assert.equal(a.db.get('SELECT status FROM followups WHERE id = ?', f).status, 'aberto');
+});
+
+test('duplo clique: a mesma transição ou a mesma conclusão duas vezes ao mesmo tempo — uma passa, a outra volta 409, e o histórico registra uma vez', async (t) => {
+  const a = await cena(t);
+  const id = lead(a, 'Novo lead');
+  const duas = await Promise.all([transicao(a, { id, acao: 'qualificar' }), transicao(a, { id, acao: 'qualificar' })]);
+  assert.deepEqual(duas.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(eventosDe(a, id).filter((e) => e.titulo === 'Lead em qualificação').length, 1);
+  const f = followup(a, id);
+  const concluir = () => a.post('/api/funil/followup-concluir', { id: f, nota: 'Liguei' }, { usuario: COMERCIAL });
+  assert.deepEqual((await Promise.all([concluir(), concluir()])).map((r) => r.status).sort(), [200, 409]);
+  assert.equal(eventosDe(a, id).filter((e) => e.titulo === 'Follow-up concluído').length, 1);
 });
 
 test('Bitrix24 fora do ar na transição: o erro volta, a etapa não muda e o follow-up continua em aberto', async (t) => {
@@ -490,6 +581,44 @@ test('painel e agenda carregam em lote: com o dobro de negócios, o número de c
   assert.ok(um[0] <= 8, `chamadas do painel: ${um[0]}`);
 });
 
+// O CRM recém-ligado, sem nenhum lead: a despesa de tráfego do mês, sem lead nem contrato, não vira custo por lead nem por
+// contrato, e a porcentagem de qualificados fica vazia (nada dividido por zero).
+test('painel, agenda e rotina sem nenhum lead: zeros e listas vazias, sem divisão por zero', async (t) => {
+  const a = await cena(t);
+  a.f.novo('Despesas', 'Paga', { TITLE: 'Meta Ads', OPPORTUNITY: 3000, VLPAGO: 3000, DESPCAT: 'Tráfego pago', COMPET: '2026-12' });
+  const p = await painel(a, DIRETOR);
+  assert.deepEqual(p.colunas.map((c) => [c.total, c.cartoes.length, c.foraDaLista]), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+  const i = p.indicadores;
+  assert.deepEqual([i.leadsMes, i.leadsHoje, i.qualificados, i.qualificadosPct, i.contratos, i.pastas, i.followupsHoje, i.followupsAtrasados], [0, 0, 0, null, 0, 0, 0, 0]);
+  assert.deepEqual(i.trafego, { total: 3000, porLead: null, porContrato: null });
+  assert.deepEqual([p.fases.total, p.fases.semFase, p.fases.itens.every((f) => f.n === 0), p.desqualificados.total, p.desqualificados.motivos, p.cortado], [0, 0, true, 0, [], false]);
+  const g = await agenda(a, DIRETOR, '?periodo=semana&escopo=todos');
+  assert.deepEqual([g.itens, g.mais, g.indicadores, g.documentos.casos, g.leads], [[], 0, { assinatura: 0, reunioes: 0, documentos: 0, prontas: 0 }, [], []]);
+  parametro(a, 'auto_followups', true);
+  await a.rotina('funil.followups');
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM followups').n, 0);
+});
+
+// Os avisos de cobrança já mandados saem do banco caso a caso: só os dos cartões que vão para a tela, nunca a coluna inteira.
+test('painel: coluna com mais de 60 leads mostra 60 cartões e conta os de fora; os avisos são lidos só para os cartões na tela', async (t) => {
+  const a = await cena(t);
+  const D = require('../dominio');
+  for (let i = 0; i < 64; i++) lead(a, 'Documentos pendentes', { cliente: `Cliente ${i} da Silva`, faltam: ['ctps'] });
+  const diego = lead(a, 'Documentos pendentes', { cliente: 'Diego F. Lima', faltam: ['ctps'] });
+  followup(a, diego, { oque: 'Cobrar documentos', status: 'feito', quando: '2026-12-10', auto: 1 });
+  followup(a, diego, { oque: 'Cobrar documentos', quando: HOJE, auto: 1 });
+  const listar = D.followups.listar;
+  t.after(() => { D.followups.listar = listar; });
+  let porCaso = 0;
+  D.followups.listar = (ctx, f) => { if (f && f.casoId) porCaso++; return listar(ctx, f); };
+  const docs = coluna(await painel(a, COMERCIAL), 'Documentos pendentes');
+  D.followups.listar = listar;
+  assert.deepEqual([docs.total, docs.cartoes.length, docs.foraDaLista], [65, 60, 5]);
+  assert.ok(porCaso <= 60, `leituras do banco por caso: ${porCaso}`);
+  // o follow-up de hoje deixa o cartão laranja, e ele sobe para o começo da coluna
+  assert.deepEqual([docs.cartoes[0].cliente, docs.cartoes[0].alerta, docs.cartoes[0].avisos], ['Diego F. Lima', 'laranja', 2]);
+});
+
 // ---------- selo ----------
 
 test('selo do menu: atrasados e de hoje — os da comercial para ela, os de todos para quem cuida da equipe', async (t) => {
@@ -663,6 +792,55 @@ test('rotina: lead novo recebe o primeiro contato; parado 5 dias sem nada em abe
   // sem comercial no caso, a tarefa vai para a primeira comercial ativa
   assert.deepEqual(followupsDe(a, parado).filter((f) => f.auto).map((f) => [f.oque, f.responsavel_id]), [['Última tentativa de contato', String(COMERCIAL)]]);
   assert.deepEqual(followupsDe(a, ocupado).map((f) => f.oque), ['Ligar amanhã']);
+});
+
+// D.followups.listar sem filtro de caso devolve no máximo 5.000 linhas, as mais antigas. Com o banco cheio de follow-ups
+// antigos, o que a regra acabou de agendar ficaria de fora da lista e ela agendaria de novo a cada rodada.
+test('com mais de 5.000 follow-ups antigos no banco, a rotina não agenda em dobro e o cartão mostra o próximo follow-up e os avisos', async (t) => {
+  const a = await cena(t);
+  parametro(a, 'auto_followups', true);
+  const velho = lead(a, 'Desqualificado', { cliente: 'Lead Antigo', MOTDESQ: 'Outro', criadoHa: 24 * 400 });
+  a.db.tx(() => {
+    for (let i = 0; i < 5001; i++) {
+      a.db.ins('followups', { caso_id: velho, cliente: 'Lead Antigo', quando: '2025-11-01', oque: 'Ligar', detalhe: '', responsavel_id: String(COMERCIAL), responsavel_nome: 'Lúcia Andrade', canal: 'WhatsApp', auto: 0, status: 'feito', criado_em: '2025-11-01T12:00:00.000Z' });
+    }
+  });
+  const contrato = lead(a, 'Contrato enviado', { cliente: 'Bruno K. Dias', CONTENVEM: ha(30), criadoHa: 40 });
+  const novo = lead(a, 'Novo lead', { cliente: 'Carla M. Reis', criadoHa: 1 });
+  const docs = lead(a, 'Documentos pendentes', { cliente: 'Diego F. Lima', faltam: ['ctps'], criadoHa: 24 * 10 });
+  followup(a, docs, { oque: 'Cobrar documentos', status: 'feito', quando: '2026-12-08', auto: 1, criado: ha(24 * 6) });
+  followup(a, docs, { oque: 'Cobrar documentos', quando: HOJE, auto: 1, criado: ha(2) });
+  for (let i = 0; i < 3; i++) await a.rotina('funil.followups');
+  assert.deepEqual(followupsDe(a, contrato).map((f) => [f.oque, f.status]), [['Cobrar assinatura', 'aberto']]);
+  assert.deepEqual(followupsDe(a, novo).map((f) => [f.oque, f.status]), [['Primeiro contato', 'aberto']]);
+  assert.equal(followupsDe(a, docs).length, 2, 'a cobrança em aberto não se repete');
+  const p = await painel(a, COMERCIAL);
+  assert.equal(coluna(p, 'Novo lead').cartoes[0].proximo.oque, 'Primeiro contato');
+  assert.equal(coluna(p, 'Contrato enviado').cartoes[0].proximo.oque, 'Cobrar assinatura');
+  const diego = coluna(p, 'Documentos pendentes').cartoes[0];
+  assert.deepEqual([diego.proximo.oque, diego.avisos], ['Cobrar documentos', 2]);
+});
+
+// Perto da meia-noite o dia é o de Brasília: às 23h30 ainda é hoje; meia hora depois da meia-noite, o follow-up de ontem está
+// atrasado, o lead de ontem já não é "de hoje" e o que a rotina agenda vale para o dia novo.
+test('virada do dia em Brasília: quadro, agenda e rotina contam pelo dia de Brasília, não pelo de Greenwich', async (t) => {
+  const a = await cena(t, { relogio: relogio('2026-12-15T02:30:00.000Z') });      // 14/12, 23h30 em Brasília
+  const noite = lead(a, 'Novo lead', { cliente: 'Lead da Noite', DATE_CREATE: '2026-12-15T01:00:00.000Z' });   // 14/12, 22h
+  followup(a, noite, { quando: '2026-12-14', oque: 'Ligar hoje', criado: '2026-12-15T01:10:00.000Z' });
+  followup(a, noite, { quando: '2026-12-15', oque: 'Ligar amanhã', criado: '2026-12-15T01:10:00.000Z' });
+  let p = await painel(a, COMERCIAL);
+  assert.deepEqual([p.hoje, p.mes, p.indicadores.leadsMes, p.indicadores.leadsHoje, p.indicadores.followupsHoje, p.indicadores.followupsAtrasados], ['2026-12-14', '2026-12', 1, 1, 1, 0]);
+  assert.deepEqual((await agenda(a, COMERCIAL)).itens.map((f) => [f.oque, f.situacao]), [['Ligar hoje', 'hoje']]);
+  assert.equal((await a.get('/api/selos', { usuario: COMERCIAL })).corpo.followup, 1);
+
+  a.relogio.ir('2026-12-15T03:30:00.000Z');                                        // 15/12, 0h30 em Brasília
+  p = await painel(a, COMERCIAL);
+  assert.deepEqual([p.hoje, p.indicadores.leadsHoje, p.indicadores.followupsHoje, p.indicadores.followupsAtrasados], ['2026-12-15', 0, 1, 1]);
+  assert.deepEqual((await agenda(a, COMERCIAL)).itens.map((f) => [f.oque, f.situacao]), [['Ligar hoje', 'atrasado'], ['Ligar amanhã', 'hoje']]);
+  parametro(a, 'auto_followups', true);
+  const outro = lead(a, 'Novo lead', { cliente: 'Lead da Madrugada', DATE_CREATE: '2026-12-15T03:20:00.000Z' });
+  await a.rotina('funil.followups');
+  assert.deepEqual(followupsDe(a, outro).map((f) => [f.oque, f.quando]), [['Primeiro contato', '2026-12-15']]);
 });
 
 // A rotina roda a cada 30 minutos: lê do Bitrix24 as etapas em que age (as colunas do quadro) e, pelo id, os casos com

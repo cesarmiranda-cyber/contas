@@ -99,9 +99,9 @@ function depois(st) {
       ? `vai para “Aguardando precificação”: o coordenador técnico faz o orçamento e a ${parceira.nome} aprova no Portal.`
       : `vai para “Aguardando distribuição” e segue para contrato e documentos; a ${parceira.nome} acompanha no Portal.`;
   const passos = [
-    { id: 'trabalhista', rotulo: 'Trabalhista', texto: 'entra no funil em “Novo lead”, com o responsável escolhido, e segue para qualificação, contrato, reunião e documentos.' },
+    { id: 'trabalhista', rotulo: 'Trabalhista', texto: 'entra no funil em “Novo lead” e segue para qualificação, contrato, reunião e documentos.' },
     { id: 'indicacao', rotulo: INDICACAO[st.tese] || INDICACAO.revisional, texto: indicacao },
-    { id: 'defesa', rotulo: 'Defesa de empresa', texto: `nasce urgente em “Captado · novo”, com o prazo de ${painel.diasDefesa} dias úteis contado do AR. A parceira decide no Portal se envia a defesa; aí vem o orçamento do coordenador técnico.` },
+    { id: 'defesa', rotulo: 'Defesa de empresa', texto: `nasce urgente em “Captado · novo”, com prazo de ${painel.diasDefesa} dias úteis contado do AR; a parceira decide no Portal e segue para orçamento do coordenador técnico.` },
   ];
   const atual = st.tese === 'trabalhista' || st.tese === 'defesa' ? st.tese : 'indicacao';
   const vistos = painel.soTrabalhista ? passos.filter((p) => p.id === 'trabalhista') : passos;
@@ -119,13 +119,16 @@ function notaDaConsulta(st) {
   if (!r.contato) return ui.nota(`${r.tipo} não encontrado: será criada uma pasta nova.`, 'verde');
   const tese = teseNome(st), iguais = tese ? r.casos.filter((x) => x.ativo && x.tese === tese) : [];
   const completa = [!r.contato.temWhatsapp && 'o WhatsApp', !r.contato.temEmail && 'o e-mail'].filter(Boolean);
+  // O cadastro só completa o que falta: o número ou o e-mail digitados não trocam os que o contato já tem.
+  const mantem = [r.contato.temWhatsapp && 'o WhatsApp', r.contato.temEmail && 'o e-mail'].filter(Boolean);
+  const fica = mantem.length ? `; ${mantem.join(' e ')} do cadastro ${mantem.length > 1 ? 'ficam como estão' : 'fica como está'}` : '';
   const casos = r.casos.slice(0, MAX_CASOS).map((x) => ({
     rotulo: H`<a href="${DX.rota(x.rota, x.id)}">${x.numero}</a> · ${x.tese}`, sub: x.processo ? `${x.etapa} · ${x.processo}` : x.etapa,
     chip: x.ativo ? 'Ativo' : 'Encerrado', chipTom: x.ativo ? (iguais.includes(x) ? 'laranja' : 'azul') : 'cinza',
   }));
   const mais = r.casos.length - casos.length;
   return H`<div class="cadastro-achado">
-    ${ui.nota(H`<b>${r.tipo} já cadastrado: ${r.contato.nome}.</b> O caso novo entra na mesma pasta${completa.length ? ` e completa ${completa.join(' e ')}` : ''}, sem duplicar o cliente.`, 'azul')}
+    ${ui.nota(H`<b>${r.tipo} já cadastrado: ${r.contato.nome}.</b> O caso novo entra na mesma pasta${completa.length ? ` e completa ${completa.join(' e ')}` : ''}, sem duplicar o cliente${fica}.`, 'azul')}
     ${iguais.length ? ui.nota(`Já existe caso ativo de ${tese} (${iguais.map((x) => x.numero).join(', ')}). Antes de cadastrar outro, o CRM pede confirmação.`, 'laranja') : ''}
     ${casos.length ? ui.lista(casos.concat(mais > 0 ? [{ rotulo: `e mais ${fmt.plural(mais, 'caso')} na pasta` }] : [])) : ''}
   </div>`;
