@@ -369,7 +369,7 @@ DX.acao('publicacoes.fatal', (dados, el) => {
 DX.form('publicacoes.distribuir', async (c) => {
   const r = await DX.api('/api/publicacoes/distribuir', { id: c.id, tipo: c.tipo, advogadoId: c.advogadoId, inicio: c.inicio, dataInterna: c.dataInterna, dataFatal: c.dataFatal, prioridade: c.prioridade });
   aberta = 0;
-  avisar(`Prazo criado: ${r.tipo}.`, r);
+  avisar(r.reaproveitado ? 'Publicação distribuída.' : `Prazo criado: ${r.tipo}.`, r);
   await DX.recarregar();
 });
 // O clique em "Distribuir" na linha fechada grava exatamente a sugestão que estava na tela, não a que a regra daria agora.
@@ -377,7 +377,7 @@ DX.acao('publicacoes.aceitar', async ({ id }) => {
   const p = achar(painel.caixa.itens, id), s = p && p.sugestao;
   if (!s || !s.completa) return;
   const r = await DX.api('/api/publicacoes/distribuir', { id: p.id, tipo: s.tipo, advogadoId: s.advogadoId, inicio: s.inicio, dataInterna: s.dataInterna, dataFatal: s.dataFatal, prioridade: s.prioridade });
-  avisar(`Prazo criado para ${s.advogado}: ${r.tipo}.`, r);
+  avisar(r.reaproveitado ? 'Publicação distribuída.' : `Prazo criado para ${r.advogado || s.advogado}: ${r.tipo}.`, r);
   await DX.recarregar();
 });
 DX.acao('publicacoes.ciente', async ({ id }) => {
