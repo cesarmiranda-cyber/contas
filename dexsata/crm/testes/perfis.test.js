@@ -48,7 +48,8 @@ const auditoriaDe = (a, acao) => a.db.all('SELECT quem_id, quem_nome, alvo, deta
 const painel = async (a, aba, o) => { const r = await a.get(`/api/perfis/painel?aba=${aba}`, o); assert.equal(r.status, 200, JSON.stringify(r.corpo)); return r.corpo; };
 const registro = (a, o = {}) => a.db.ins('auditoria', { quando: AGORA, quem_id: '901', quem_nome: 'Diretoria', acao: 'prazos.criar', alvo: 'prazo:1', detalhe: null, ...o });
 
-const GETS = ['/api/perfis/painel', '/api/perfis/painel?aba=colaboradores', '/api/perfis/painel?aba=auditoria', '/api/perfis/auditoria-exportar', '/api/perfis/cnpj?n=11222333000181', '/api/perfis/cep?n=90010000'];
+const ABAS = ['permissoes', 'colaboradores', 'termos', 'parametros', 'auditoria', 'estrutura', 'consultas', 'conexoes'];
+const GETS = ['/api/perfis/painel', ...ABAS.map((aba) => `/api/perfis/painel?aba=${aba}`), '/api/perfis/auditoria-exportar', '/api/perfis/cnpj?n=11222333000181', '/api/perfis/cep?n=90010000'];
 const POSTS = [
   ['/api/perfis/colaborador', { id: '999', perfil: 'advogado' }], ['/api/perfis/bloquear', { id: '905' }], ['/api/perfis/desbloquear', { id: '905' }],
   ['/api/perfis/termos-vencimento', { id: 501, vencimento: '2027-06-30' }], ['/api/perfis/parametro', { chave: 'multa_pct', valor: 2 }],
@@ -105,6 +106,19 @@ test('POST sem X-DX é 403 e sem JSON é 415, sem gravar nada', async (t) => {
     assert.equal((await a.post(caminho, JSON.stringify(corpo), { tipo: 'text/plain' })).status, 415, caminho);
   }
   assert.equal(foto(a), antes);
+});
+
+test('o papel de administrador do Bitrix24 não abre a gestão para quem tem linha de parceira ou está bloqueado; visitante também é 403', async (t) => {
+  const a = await cena(t), saidas = redeFalsa(t, () => resposta(200, {}));
+  a.db.run("INSERT INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES ('999', 'Usuário sem perfil', 'parceira', 1, ?, 'teste')", AGORA);
+  a.db.run("UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = ?", String(COORD_TEC));
+  const antes = foto(a);
+  for (const o of [{ usuario: SEM_PERFIL, papel: 'ADMIN' }, { usuario: COORD_TEC, papel: 'ADMIN' }, { usuario: 'net_123', papel: 'ADMIN' }, { usuario: 'share:abc' }]) {
+    for (const caminho of GETS) assert.equal((await a.get(caminho, o)).status, 403, `${JSON.stringify(o)} GET ${caminho}`);
+    for (const [caminho, corpo] of POSTS) assert.equal((await a.post(caminho, corpo, o)).status, 403, `${JSON.stringify(o)} POST ${caminho}`);
+  }
+  assert.equal(foto(a), antes);
+  assert.equal(saidas.length, 0);
 });
 
 // ---------- permissões ----------
@@ -198,6 +212,59 @@ test('colaboradores: entrada inválida é 400, pessoa fora do Bitrix24 é 404, e
   const fora = await a.post('/api/perfis/bloquear', { id: '12345' });
   assert.deepEqual([fora.status, fora.corpo.erro], [404, 'Esta pessoa não está entre os usuários ativos do Bitrix24.'], 'bloquear: quem não está no Bitrix24');
   assert.equal(foto(a), antes);
+});
+
+test('entrada hostil em todas as rotas (objeto, lista, __proto__, número negativo, texto gigante, data impossível, valor fora da lista) é 400, sem gravar nem sair para a rede', async (t) => {
+  const a = await cena(t), saidas = redeFalsa(t, () => resposta(200, {}));
+  const empresa = a.f.empresa({ nome: 'Agro Direito', termosEm: '2026-03-10T10:00:00-03:00', termosVenc: '2027-03-10' });
+  const antes = foto(a), gigante = '9'.repeat(100000);
+  const corpos = {
+    colaborador: [
+      { id: { toString: '999' }, perfil: 'advogado' }, { id: -999, perfil: 'advogado' }, { id: true, perfil: 'advogado' }, { id: 1e21, perfil: 'advogado' }, { id: '9'.repeat(16), perfil: 'advogado' },
+      { id: gigante, perfil: 'advogado' }, { id: '999', perfil: '__proto__' }, { id: '999', perfil: 'constructor' }, { id: '999', perfil: 'toString' }, { id: '999', perfil: { perfil: 'advogado' } },
+      { id: '999', perfil: 'diretor'.repeat(20000) }, { id: '999', perfil: null },
+    ],
+    bloquear: [{ id: -905 }, { id: [905] }, { id: { id: '905' } }, { id: null }, { id: false }, { id: gigante }, { id: "905' OR '1'='1" }, { id: '０９０５' }],
+    desbloquear: [{ id: -905 }, { id: [905] }, { id: { id: '905' } }, { id: null }, { id: gigante }, { id: '905.0' }],
+    'termos-vencimento': [
+      { id: -empresa, vencimento: '2027-06-30' }, { id: [empresa], vencimento: '2027-06-30' }, { id: { id: empresa }, vencimento: '2027-06-30' }, { id: empresa, vencimento: '2027-02-29' },
+      { id: empresa, vencimento: ['2027-06-30'] }, { id: empresa, vencimento: { data: '2027-06-30' } }, { id: empresa, vencimento: '2027-06-30'.repeat(5000) }, { id: empresa, vencimento: true },
+      { id: empresa, vencimento: '2027-06-31' }, { id: empresa, vencimento: '+02027-06-30' },
+    ],
+    parametro: [
+      { chave: 'constructor', valor: 1 }, { chave: 'toString', valor: 1 }, { chave: 'hasOwnProperty', valor: 1 }, { chave: { chave: 'multa_pct' }, valor: 1 }, { chave: 'parado_dias', valor: -5 },
+      { chave: 'parado_dias', valor: '1e3' }, { chave: 'parado_dias', valor: gigante }, { chave: 'parado_dias', valor: 100001 }, { chave: 'auto_distribuir', valor: 2 }, { chave: 'auto_distribuir', valor: 'sim' },
+      { chave: 'multa_pct', valor: true }, { chave: 'multa_pct', valor: '2,5%' },
+    ],
+  };
+  for (const [rota, lista] of Object.entries(corpos)) {
+    for (const corpo of lista) {
+      const r = await a.post(`/api/perfis/${rota}`, corpo);
+      assert.equal(r.status, 400, `${rota} ${JSON.stringify(corpo).slice(0, 80)}`);
+      assert.equal(typeof r.corpo.erro, 'string');
+    }
+  }
+  // "__proto__" no JSON cru não chega ao módulo (o núcleo tira a chave): o corpo fica sem os campos e é recusado
+  for (const [rota, dentro] of [['colaborador', '{"id": "999", "perfil": "diretor"}'], ['bloquear', '{"id": "905"}'], ['desbloquear', '{"id": "905"}'],
+    ['termos-vencimento', `{"id": ${empresa}, "vencimento": "2027-06-30"}`], ['parametro', '{"chave": "multa_pct", "valor": 2}']]) {
+    assert.equal((await a.post(`/api/perfis/${rota}`, `{"__proto__": ${dentro}}`)).status, 400, `${rota} com __proto__`);
+  }
+  assert.equal(Object.prototype.perfil, undefined);
+  assert.equal(Object.prototype.chave, undefined);
+  const gets = [
+    '/api/perfis/painel?aba=__proto__', '/api/perfis/painel?aba=constructor', '/api/perfis/painel?aba=toString', `/api/perfis/painel?aba=${'x'.repeat(5000)}`, '/api/perfis/painel?aba=Permissoes',
+    '/api/perfis/painel?aba=auditoria&quem=-1', `/api/perfis/painel?aba=auditoria&quem=${'9'.repeat(16)}`, '/api/perfis/painel?aba=auditoria&de=2027-02-29', '/api/perfis/painel?aba=auditoria&ate=%2B02026-12-01',
+    `/api/perfis/painel?aba=auditoria&acao=${'a'.repeat(5000)}`, '/api/perfis/auditoria-exportar?de=2026-02-29', '/api/perfis/auditoria-exportar?quem=__proto__',
+    '/api/perfis/cnpj?n=__proto__', `/api/perfis/cnpj?n=${'1'.repeat(5000)}`, '/api/perfis/cnpj?n=11222333000181-1', '/api/perfis/cnpj?n=%2B11222333000181', '/api/perfis/cnpj?n=11222333000181%00', '/api/perfis/cnpj?n=11222333000181/../../x',
+    '/api/perfis/cep?n=-9001000', '/api/perfis/cep?n=9001000%00', `/api/perfis/cep?n=${'9'.repeat(5000)}`, '/api/perfis/cep?n=90010000%3Fx%3D1', '/api/perfis/cep?n=%EF%BC%99%EF%BC%90%EF%BC%90%EF%BC%91%EF%BC%90%EF%BC%90%EF%BC%90%EF%BC%90',
+  ];
+  for (const caminho of gets) {
+    const r = await a.get(caminho);
+    assert.equal(r.status, 400, caminho.slice(0, 120));
+    assert.equal(typeof r.corpo.erro, 'string');
+  }
+  assert.equal(foto(a), antes);
+  assert.equal(saidas.length, 0);
 });
 
 test('bloquear e desbloquear: gravam, auditam, e quem está bloqueado deixa de entrar; repetir não grava de novo', async (t) => {
@@ -505,12 +572,47 @@ test('parametros: todos os de D.PARAMS, com rótulo, explicação e valor (ou nu
   assert.match(d.automacoes[0].bitrix, /"Com o advogado · conferência".*"Advogado responsável" e "Distribuído em"/);
   assert.match(d.automacoes[1].bitrix, /tarefa do prazo "Dar andamento".*"Prazo criado"/);
   assert.match(d.automacoes[1].crm, /"Dar andamento" \(prioridade P2/);
-  assert.match(d.automacoes[1].aviso, /"dias_andamento" e "parado_dias"/);
+  // a tela fala pelo nome que o parâmetro tem na tela, nunca pela chave interna; o aviso diz o que falta (aqui, os dias do prazo)
+  assert.ok(d.automacoes[1].bitrix.includes(`“${D.PARAMS.parado_dias.rotulo}”`) && d.automacoes[1].crm.includes(`“${D.PARAMS.dias_andamento.rotulo}”`));
+  assert.equal(d.automacoes[1].aviso, `Falta definir acima “${D.PARAMS.dias_andamento.rotulo}”, com um número maior que zero. Sem isso, mesmo ligada, ela não cria nenhum prazo.`);
+  const chaves = new RegExp(Object.keys(D.PARAMS).join('|'));
+  for (const x of d.automacoes) for (const texto of [x.titulo, x.bitrix, x.crm, x.aviso]) assert.doesNotMatch(texto, chaves, x.chave);
+  for (const i of itens) assert.doesNotMatch(i.explicacao, chaves, i.chave);
   assert.match(d.automacoes[2].bitrix, /muda só a etapa.*Nenhum outro campo é alterado/);
   // auto_followups (separada de auto_andamento): a agenda de follow-up do funil, que só grava no CRM.
   assert.equal(d.automacoes[3].bitrix, '');
   assert.match(d.automacoes[3].crm, /Agenda de follow-up/);
   assert.equal(d.automacoes[3].aviso, '');
+});
+
+test('automação "Dar andamento": o aviso diz o que falta para ela gravar, pelos mesmos números que a rotina confere', async (t) => {
+  const a = await cena(t);
+  const aviso = async () => (await painel(a, 'parametros')).automacoes.find((x) => x.chave === 'auto_andamento').aviso;
+  const definir = async (chave, valor) => assert.equal((await a.post('/api/perfis/parametro', { chave, valor })).status, 200, `${chave} = ${valor}`);
+  const dias = `“${D.PARAMS.dias_andamento.rotulo}”`, parado = `“${D.PARAMS.parado_dias.rotulo}”`;
+  const falta = (o) => `Falta definir acima ${o}, com um número maior que zero. Sem isso, mesmo ligada, ela não cria nenhum prazo.`;
+  const longe = `O valor de ${dias} leva a data interna para mais de um ano. Com ele, mesmo ligada, ela não cria nenhum prazo.`;
+  assert.equal(await aviso(), falta(dias));
+  await definir('dias_andamento', 5);
+  assert.equal(await aviso(), '', 'com os dois números, nada impede');
+  await definir('parado_dias', 0);
+  assert.equal(await aviso(), falta(parado));
+  await definir('dias_andamento', 0);
+  assert.equal(await aviso(), falta(`${dias} e ${parado}`));
+  await definir('parado_dias', '');                 // volta ao padrão do CRM
+  // o limite da rotina (data interna até um ano depois de hoje): o último número que cabe e o primeiro que passa
+  let cabe = 1;
+  while (R.somaUteis(HOJE, cabe + 1) <= R.somaDias(HOJE, 365)) cabe++;
+  await definir('dias_andamento', cabe);
+  assert.equal(await aviso(), '');
+  await definir('dias_andamento', cabe + 1);
+  assert.equal(await aviso(), longe);
+  await definir('dias_andamento', 100000);
+  assert.equal(await aviso(), longe);
+  // o aviso vale com a automação ligada ou desligada
+  await definir('auto_andamento', true);
+  assert.equal(await aviso(), longe);
+  for (const x of (await painel(a, 'parametros')).automacoes.filter((y) => y.chave !== 'auto_andamento')) assert.equal(x.aviso, '', x.chave);
 });
 
 test('definir parâmetro: grava pela regra do domínio e audita; vazio volta ao padrão; valor inválido e chave desconhecida não gravam', async (t) => {
@@ -627,6 +729,24 @@ test('auditoria: filtro inválido é 400; a leitura não grava nada (nem um regi
   await painel(a, 'auditoria');
   await a.get('/api/perfis/auditoria-exportar');
   assert.equal(foto(a), antes);
+});
+
+test('nenhum GET grava: abrir cada aba (também "vendo como" e pelo administrador do Bitrix24), exportar e consultar só leem o Bitrix24 e o banco', async (t) => {
+  const a = await cena(t);
+  redeFalsa(t, (url) => resposta(200, url.includes('/cnpj/') ? { razao_social: 'Empresa' } : { street: 'Rua' }));
+  a.f.empresa({ nome: 'Agro Direito', termosEm: '2026-03-10T10:00:00-03:00', termosVenc: '2026-12-20' });
+  registro(a);
+  const antes = foto(a), chamadas = a.f.chamadas.length;
+  const quem = [{}, { como: 'advogado' }, { usuario: BEATRIZ, papel: 'ADMIN' }, { usuario: SEM_PERFIL, papel: 'ADMIN' }];
+  for (const o of quem) {
+    for (const caminho of [...GETS, '/api/perfis/painel?aba=auditoria&de=2026-01-01&ate=2026-12-31&quem=901&acao=prazos.criar&pagina=2']) {
+      assert.equal((await a.get(caminho, o)).status, 200, `${JSON.stringify(o)} ${caminho}`);
+    }
+  }
+  assert.equal(foto(a), antes);
+  // o que o módulo pede ao Bitrix24 ao abrir as abas é só leitura
+  assert.deepEqual([...new Set(a.f.chamadas.slice(chamadas).map((c) => c.metodo))].filter((m) => !/\.(list|get)$/.test(m)), []);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM colaboradores WHERE bitrix_id = ?', String(SEM_PERFIL)).n, 0, 'o administrador sem linha só olhou: nenhuma linha nasce');
 });
 
 test('auditoria: o detalhe vai em pares de texto, com "vendo como" à parte; o que não é JSON aparece como está', async (t) => {

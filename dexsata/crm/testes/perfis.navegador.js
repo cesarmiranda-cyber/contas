@@ -246,7 +246,8 @@ async function termos(n) {
   const k = await kpis(n), parceiras = [...m.f.empresas.values()].filter((e) => e.COMPANY_TYPE === IDS.tipoEmpresaParceira).length;
   c.igual(Object.keys(k), ['Em dia', 'Vencendo em 30 dias', 'Vencidos', 'Nunca aceitaram'], '#perfis/termos: indicadores por situação');
   c.igual(Object.values(k).reduce((s, v) => s + Number(v), 0), parceiras, '#perfis/termos: os indicadores somam as parceiras do exemplo');
-  c.ok((await texto(n, 'main#tela')).includes('O aceite é feito pela parceira, no Portal do Parceiro.'), '#perfis/termos: a tela diz que o aceite é da parceira, no Portal');
+  c.ok((await texto(n, 'main#tela')).includes('O aceite é feito pela parceira, no Portal do Parceiro, que guarda o registro de cada aceite com usuário, data, hora e IP.'),
+    '#perfis/termos: a tela diz que o aceite é da parceira, no Portal, e onde fica o registro com usuário, data, hora e IP (página 25)');
   let l = await linhas(n, 'Parceiras');
   c.igual(l.length, parceiras, '#perfis/termos: uma linha por parceira');
   const ordem = { Vencido: 0, Vencendo: 1, 'Nunca aceito': 2, 'Em dia': 3 };
@@ -348,8 +349,18 @@ async function parametros(n) {
   const autos = await p.$$eval('.perfis-auto', (l) => l.map((x) => ({ chave: x.querySelector('input').dataset.chave, ligada: x.querySelector('input').checked, texto: x.innerText })));
   c.igual(autos.map((x) => [x.chave, x.ligada]), [['auto_distribuir', true], ['auto_andamento', true], ['auto_faturas_etapa', true], ['auto_followups', true]], '#perfis/parametros: as quatro automações, ligadas no exemplo');
   c.ok(autos.every((x) => x.texto.includes('O que grava sozinha no Bitrix24:') && x.texto.includes('No CRM:')), '#perfis/parametros: cada automação diz o que grava no Bitrix24 e no CRM');
-  c.ok(autos[0].texto.includes('"Com o advogado · conferência"') && autos[1].texto.includes('"Dar andamento"') && autos[1].texto.includes('"Prazo criado"') && autos[1].texto.includes('"dias_andamento" e "parado_dias"')
+  const diasDoPrazo = `“${D.PARAMS.dias_andamento.rotulo}”`;
+  c.ok(autos[0].texto.includes('"Com o advogado · conferência"') && autos[1].texto.includes('"Dar andamento"') && autos[1].texto.includes('"Prazo criado"')
+    && autos[1].texto.includes(`“${D.PARAMS.parado_dias.rotulo}”`) && autos[1].texto.includes(diasDoPrazo)
     && autos[2].texto.includes('Nenhum outro campo é alterado') && autos[3].texto.includes('Agenda de follow-up'), '#perfis/parametros: o que cada automação grava, dito com todas as letras');
+  c.ok(!new RegExp(Object.keys(D.PARAMS).join('|')).test(await texto(n, 'main#tela')), '#perfis/parametros: a tela fala pelo nome do parâmetro, nunca pela chave interna');
+  // no exemplo os dias do prazo "Dar andamento" não estão definidos: a automação ligada avisa que não cria nada enquanto faltar
+  c.igual(await p.$$eval('.perfis-auto', (l) => l.map((x) => !!x.querySelector('.perfis-aviso'))), [false, true, false, false], '#perfis/parametros: só a automação impedida mostra aviso');
+  c.ok(autos[1].texto.includes(`Falta definir acima ${diasDoPrazo}, com um número maior que zero. Sem isso, mesmo ligada, ela não cria nenhum prazo.`), '#perfis/parametros: o aviso diz qual parâmetro falta');
+  await p.click('[data-a="perfis.parametro"][data-chave="dias_andamento"]');
+  await p.locator('.dx-modal input[name="valor"]').fill('5');
+  await eRefaz(n, () => enviar(n));
+  c.ok(D.param(ctx, 'dias_andamento') === 5 && !(await quantos(n, '.perfis-auto .perfis-aviso')), '#perfis/parametros: definidos os dias do prazo, o aviso some');
   c.ok(autos[3].texto.includes('Última gravação registrada na auditoria:'), '#perfis/parametros: a última gravação da automação, lida da auditoria');
   const chave = '.perfis-auto input[data-chave="auto_faturas_etapa"]';
   antes = retrato(m);
@@ -524,6 +535,17 @@ async function consultas(n) {
     await p.locator(`${cep} input[name="n"]`).fill('01001-000');
     await p.locator(`${cep} button[type=submit]`).click();
     c.ok(await comTexto(n, '#perfis-cep', 'O serviço de consulta não respondeu.'), '#perfis/consultas: BrasilAPI fora do ar vira mensagem própria, sem derrubar a tela');
+    // o navegador sem conexão com o servidor do CRM: o quadro diz o motivo em vez de ficar carregando para sempre
+    const consultaDoCep = '**/api/perfis/cep?*';
+    await p.route(consultaDoCep, (r) => r.abort('internetdisconnected'));
+    const saiuAntes = saidas.length;
+    await p.locator(`${cep} input[name="n"]`).fill('90010-000');
+    await p.locator(`${cep} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cep', 'Sem conexão com o servidor.') && (await texto(n, '#perfis-cep')).includes('Consulta não concluída') && !(await quantos(n, '#perfis-cep .dx-esq')) && saidas.length === saiuAntes,
+      '#perfis/consultas: sem conexão com o servidor do CRM, o quadro mostra o motivo no lugar do esqueleto');
+    await p.unroute(consultaDoCep);
+    await p.locator(`${cep} button[type=submit]`).click();
+    c.ok(await comTexto(n, '#perfis-cep', 'Rua dos Andradas'), '#perfis/consultas: com a conexão de volta, a mesma consulta funciona');
     await imagem(n, 'perfis-consultas-1500.png');
   } finally {
     Perfis.rede.buscar = original;
@@ -558,8 +580,9 @@ async function diretoria() {
     await consultas(n);
     await conexoes(n);
     // As recusas provocadas acima: 400 (último diretor bloqueado e rebaixado, vencimento antes do aceite, data impossível no
-    // filtro, CNPJ com dígito errado), 404 (CEP que não existe) e 502 (BrasilAPI fora do ar). O navegador registra cada uma.
-    const problemas = await n.problemas([/the server responded with a status of (400|404|502)\b/]);
+    // filtro, CNPJ com dígito errado), 404 (CEP que não existe) e 502 (BrasilAPI fora do ar), e a consulta de CEP cortada de
+    // propósito (sem conexão com o servidor do CRM). O navegador registra cada uma.
+    const problemas = await n.problemas([/the server responded with a status of (400|404|502)\b/, /pedido falhou: GET \/api\/perfis\/cep$/, /console: Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/]);
     c.ok(!problemas.length, `exemplo: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }

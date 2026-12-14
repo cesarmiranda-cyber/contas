@@ -144,6 +144,8 @@ const SOBRE = {
   rem_comercial_pct: { grupo: 2, unidade: '%', explicacao: 'Percentual usado no cálculo da remuneração do comercial.' },
   repasse_dias: { grupo: 2, unidade: 'dias', explicacao: 'Prazo para repassar ao cliente a parcela de acordo depois de recebida.' },
 };
+// O parâmetro pelo nome que a tela mostra (o rótulo pode ter aspas: vai entre aspas curvas).
+const rotuloDe = (chave) => `“${D.PARAMS[chave].rotulo}”`;
 // O que cada automação passa a gravar sozinha, tirado das rotinas que leem a chave (publicacoes.distribuir lê auto_distribuir;
 // funil.followups lê auto_followups; a das faturas chama D.faturas.sincronizarEtapas; publicacoes.andamento lê auto_andamento).
 // `bitrix` vazio = não grava nada no Bitrix24. `acoes` são as ações que essas rotinas deixam na auditoria em nome da
@@ -156,9 +158,8 @@ const AUTOMACOES = {
   },
   auto_andamento: {
     titulo: 'Criar sozinho o prazo "Dar andamento" nos processos parados', acoes: ['prazos.criar'],
-    bitrix: 'De hora em hora, para cada caso com processo ativo, advogado responsável e sem movimentação há mais dos dias definidos em "parado_dias", cria a tarefa do prazo "Dar andamento" para o advogado do caso e o comentário "Prazo criado" na linha do tempo do negócio. Não repete enquanto houver um "Dar andamento" em aberto.',
-    crm: 'O prazo "Dar andamento" (prioridade P2, marcado como automático) para o advogado do caso, com a data interna em "dias_andamento" dias úteis, o registro no histórico do caso e a linha na auditoria.',
-    aviso: 'Só cria prazo com "dias_andamento" e "parado_dias" definidos acima. Sem eles, mesmo ligada, não grava nada.',
+    bitrix: `De hora em hora, cada caso com processo ativo, advogado responsável e sem movimentação há tantos dias quanto ${rotuloDe('parado_dias')}, ou mais, ganha a tarefa do prazo "Dar andamento" para o advogado do caso e o comentário "Prazo criado" na linha do tempo do negócio. Não repete: o caso com um "Dar andamento" em aberto, ou que já teve um desde a última movimentação, não ganha outro.`,
+    crm: `O prazo "Dar andamento" (prioridade P2, marcado como automático) para o advogado do caso, com a data interna a tantos dias úteis de hoje quanto ${rotuloDe('dias_andamento')}, o registro no histórico do caso e a linha na auditoria.`,
   },
   auto_followups: {
     titulo: 'Agendar sozinho os follow-ups do funil trabalhista', acoes: ['followups.criar'],
@@ -171,6 +172,21 @@ const AUTOMACOES = {
     crm: 'Uma linha na auditoria a cada vez que alguma fatura muda de etapa, com quantas mudaram.',
   },
 };
+// O que impede a automação ligada de gravar, lido agora dos mesmos parâmetros que a rotina confere a cada rodada:
+// publicacoes.andamento não faz nada sem os dois números (inteiros maiores que zero) nem com a data interna a mais de um ano.
+const positivo = (ctx, chave) => { const v = D.param(ctx, chave); return Number.isInteger(v) && v > 0 ? v : 0; };
+const IMPEDIMENTOS = {
+  auto_andamento: (ctx) => {
+    const faltam = ['dias_andamento', 'parado_dias'].filter((k) => !positivo(ctx, k));
+    if (faltam.length) return `Falta definir acima ${faltam.map(rotuloDe).join(' e ')}, com um número maior que zero. Sem isso, mesmo ligada, ela não cria nenhum prazo.`;
+    // 300 dias úteis passam de um ano com folga: o teto só poupa a conta quando o número é enorme
+    const hoje = ctx.hoje();
+    if (R.somaUteis(hoje, Math.min(positivo(ctx, 'dias_andamento'), 300)) > R.somaDias(hoje, 365)) {
+      return `O valor de ${rotuloDe('dias_andamento')} leva a data interna para mais de um ano. Com ele, mesmo ligada, ela não cria nenhum prazo.`;
+    }
+    return '';
+  },
+};
 // "doEscritorio" = a diretoria gravou um valor que vale (D.paramDefinido); valor gravado fora do formato vale o padrão e
 // aparece como padrão do CRM.
 function parametros(ctx) {
@@ -181,7 +197,7 @@ function parametros(ctx) {
       const a = AUTOMACOES[chave] || { titulo: def.rotulo, acoes: [] };
       const ultima = a.acoes.length ? ctx.db.get(`SELECT MAX(quando) AS quando FROM auditoria WHERE quem_id = '0' AND acao IN (${a.acoes.map(() => '?').join(', ')})`, ...a.acoes) : null;
       automacoes.push({
-        chave, titulo: a.titulo, bitrix: a.bitrix || '', crm: a.crm || '', aviso: a.aviso || '', descrita: Object.hasOwn(AUTOMACOES, chave),
+        chave, titulo: a.titulo, bitrix: a.bitrix || '', crm: a.crm || '', aviso: Object.hasOwn(IMPEDIMENTOS, chave) ? IMPEDIMENTOS[chave](ctx) : '', descrita: Object.hasOwn(AUTOMACOES, chave),
         ligada: valor === true, ultimaGravacao: (ultima && ultima.quando) || '',
       });
       continue;

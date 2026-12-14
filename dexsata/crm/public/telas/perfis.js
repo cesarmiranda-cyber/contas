@@ -226,7 +226,7 @@ function telaTermos(d) {
       { rotulo: 'Vencidos', valor: r.vencido, tom: r.vencido ? 'vermelho' : null, realce: !!r.vencido },
       { rotulo: 'Nunca aceitaram', valor: r.nunca },
     ]),
-    ui.nota('O aceite é feito pela parceira, no Portal do Parceiro. Esta aba mostra as datas que estão na empresa, no Bitrix24, e deixa a diretoria definir até quando o aceite vale. Ela não bloqueia nada sozinha: barrar a indicação de quem está com o termo vencido é papel do Portal.'),
+    ui.nota('O aceite é feito pela parceira, no Portal do Parceiro, que guarda o registro de cada aceite com usuário, data, hora e IP. Esta aba mostra as datas que estão na empresa, no Bitrix24, e deixa a diretoria definir até quando o aceite vale. Ela não bloqueia nada sozinha: barrar a indicação de quem está com o termo vencido é papel do Portal.'),
     ui.cartao({
       titulo: 'Parceiras', sub: 'Do que pede providência para o que está em dia.',
       corpo: ui.tabela({
@@ -319,7 +319,6 @@ DX.acao('perfis.automacao', async ({ chave, marcado }, el) => {
 /* ───────────── Auditoria ───────────── */
 
 const filtrosDe = (q) => ({ de: q.de || '', ate: q.ate || '', quem: q.quem || '', acao: q.acao || '' });
-const resumoDoDetalhe = (l) => DX.juntar([l.vendoComo ? `vendo como ${l.vendoComo}` : '', ...l.pares.map((p) => `${p.chave}: ${p.valor}`)], ' · ');
 function telaAuditoria(d) {
   const f = d.filtros, filtrado = !!(f.de || f.ate || f.quem || f.acao);
   const pagina = (n) => DX.rota('perfis', 'auditoria', { ...filtrosDe(f), pagina: n > 1 ? n : '' });
@@ -458,7 +457,9 @@ async function consultar(nome, digitos, form, c, mostrar) {
   const alvo = `#perfis-${nome}`;
   DX.montar(alvo, ui.carregando(3));
   try { DX.montar(alvo, mostrar(await DX.api(DX.url(`/api/perfis/${nome}`, { n })))); } catch (e) {
-    if (!e.status) throw e;
+    // todo erro de DX.api tem status — o do servidor e também "sem conexão" e "demorou" (status 0): a mensagem fica no
+    // quadro, no lugar do esqueleto; só defeito de código sobe
+    if (typeof e.status !== 'number') throw e;
     DX.montar(alvo, ui.erro(e.message, { titulo: 'Consulta não concluída', tentar: false }));
   }
 }
