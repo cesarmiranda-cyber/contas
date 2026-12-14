@@ -36,6 +36,8 @@ DX.css(`
   .dre-desc small.dre-rec-curta { display: block; }
   /* Seis notas em negrito num cartão de ~330 px encostam umas nas outras ("+4,4 mil+15 mil"): a letra um ponto menor as separa. */
   .dre-meses .dx-g-rn { font-size: 10px; }
+  /* "Pagar" e "Mais" um sobre o outro: lado a lado, com a data que traz o ano (dezembro visto em janeiro), a tabela rolava para o lado em 820 px. */
+  .dre-acoes { flex-wrap: wrap; }
 }
 `);
 

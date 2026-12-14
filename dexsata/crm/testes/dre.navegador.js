@@ -260,12 +260,16 @@ async function financeiro() {
     if (fatura) c.igual(await p.locator(`${LINHAS} a[href="#faturas"]`).count() > 0, true, 'fatura de parceira: "Abrir" leva a Faturas e cobrança');
     const acordo = L.find((i) => i.tela === 'acordos');
     if (acordo) c.igual(await p.locator(`${LINHAS} a[href="#acordos"]`).count() > 0, true, 'parcela de acordo e repasse: "Abrir" leva a Acordos e repasses');
-    const paga = L.find((i) => i.origem === 'despesa' && i.situacao === 'pago');
+    // Nos primeiros dias do mês o exemplo ainda não pagou nenhuma despesa do mês corrente: a paga vem do mês fechado.
+    const pagaNoMes = L.find((i) => i.origem === 'despesa' && i.situacao === 'pago');
+    const paga = pagaNoMes || LR.find((i) => i.origem === 'despesa' && i.situacao === 'pago');
+    if (!pagaNoMes) { await p.selectOption('select[data-a="dre.mes"]', REF); await comQuantos(n, LINHAS, LR.length); }
     await p.click(`[data-a="dre.despesa"][data-id="${paga.id}"]`);
     c.ok(await comModal(n, 'Pago em'), '"Ver" de uma despesa paga mostra o pagamento');
     c.igual(await quantos(n, `${MODAL} [data-a="dre.pagar"]`), 0, 'despesa paga não oferece "Pagar"');
     await p.keyboard.press('Escape');
     await semModal(n);
+    if (!pagaNoMes) { await p.selectOption('select[data-a="dre.mes"]', ATUAL); await comQuantos(n, LINHAS, L.length); }
 
     // ----- lançar despesa -----
     const auditoria = () => m.db.get('SELECT COUNT(*) AS n FROM auditoria').n;

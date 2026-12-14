@@ -415,7 +415,9 @@ async function coordenacaoTecnica() {
     const carlas = await p.$$eval(`${LINHA} td:first-child`, (l) => l.map((x) => x.innerText));
     c.ok((await linhas(n, LINHA)).includes(1003) && carlas.every((x) => x.includes('Carla')), 'Buscar por nome: acha a pasta de Carla, e só pastas com esse nome');
     c.igual(await p.locator('main#tela input[name="busca"]').inputValue(), 'Carla', 'Buscar por nome: a busca continua escrita');
-    c.ok(await buscar('SOL-2026-0981'), 'Buscar por número do caso');
+    // O ano do número é o da entrada do caso, que o exemplo põe perto de hoje: em janeiro de 2027 já é SOL-2027-0981.
+    const numeroDaCarla = (lista.itens.find((i) => i.id === 1003) || {}).numero || '';
+    c.ok(/^SOL-\d{4}-0981$/.test(numeroDaCarla) && await buscar(numeroDaCarla), `Buscar por número do caso (${numeroDaCarla})`);
     c.igual(await linhas(n, LINHA), [1003], 'Buscar por número do caso: acha a pasta');
     const cpf = String(m.f.contatos.get(Number(m.f.negocios.get(1003).CONTACT_ID))[CPF]).replace(/\D/g, '');
     const comPontos = `${cpf.slice(0, 3)}.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-${cpf.slice(9)}`;
