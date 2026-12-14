@@ -156,6 +156,176 @@ test('POST sem o cabeçalho X-DX é recusado em todas as ações, sem gravar', a
   assert.equal(foto(a), antes);
 });
 
+// Tabela de acesso: cada rota com cada perfil e sem perfil. Os pedidos de ação apontam para registro que não existe (ou para
+// pessoa sem honorários): quem passa pela regra recebe 404/409 da própria rota, quem não passa recebe 403 — e nada é gravado.
+test('regra de acesso, rota a rota e perfil a perfil (6 perfis e sem perfil): 403 para quem não pode, nada gravado', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  assert.equal((await a.post('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: COMPROVANTE }, { usuario: FINANCEIRO })).status, 200);
+  const NAO = 987654;
+  const acao = (permitido) => ({ [DIRETOR]: permitido, [COORD_TEC]: 403, [COORD_ADM]: 403, [FINANCEIRO]: permitido, [BEATRIZ]: 403, [COMERCIAL]: 403, [RENATA]: 403, [SEM_PERFIL]: 403 });
+  const tabela = [
+    ['GET', '/api/acordos/painel', null, { [DIRETOR]: 200, [COORD_TEC]: 200, [COORD_ADM]: 200, [FINANCEIRO]: 200, [BEATRIZ]: 200, [COMERCIAL]: 200, [RENATA]: 200, [SEM_PERFIL]: 403 }],
+    // b1 é do caso da Dra. Beatriz, com a Lúcia de comercial: a Dra. Renata não enxerga.
+    ['GET', `/api/acordos/comprovante?id=${p.b1}`, null, { [DIRETOR]: 200, [COORD_TEC]: 200, [COORD_ADM]: 200, [FINANCEIRO]: 200, [BEATRIZ]: 200, [COMERCIAL]: 200, [RENATA]: 404, [SEM_PERFIL]: 403 }],
+    ['POST', '/api/acordos/registrar', { casoId: NAO, valor: '1.000,00', parcelas: 1, primeiroVencimento: '2027-01-10' }, acao(404)],
+    ['POST', '/api/acordos/receber', { id: NAO, valorPago: '100,00' }, acao(404)],
+    ['POST', '/api/acordos/repassar', { id: NAO, valor: '10,00', comprovante: COMPROVANTE }, acao(404)],
+    ['POST', '/api/acordos/avisar', { id: NAO }, acao(404)],
+    ['POST', '/api/acordos/remuneracao', { mes: '2026-12', papel: 'advogado', pessoaId: '908', vence: '2027-01-05' }, acao(409)],
+  ];
+  const antes = foto(a);
+  for (const [metodo, caminho, corpo, esperado] of tabela) {
+    for (const [usuario, status] of Object.entries(esperado)) {
+      const r = metodo === 'GET' ? await a.get(caminho, { usuario: Number(usuario) }) : await a.post(caminho, corpo, { usuario: Number(usuario) });
+      assert.equal(r.status, status, `${metodo} ${caminho} como ${usuario}: ${JSON.stringify(r.corpo).slice(0, 120)}`);
+    }
+  }
+  assert.equal(foto(a), antes);
+  // Método trocado não acha rota: GET numa ação e POST no painel não fazem nada.
+  assert.equal((await a.get(`/api/acordos/receber?id=${p.a2}&valorPago=3000`, { usuario: FINANCEIRO })).status, 404);
+  assert.equal((await a.post('/api/acordos/painel', {}, { usuario: FINANCEIRO })).status, 404);
+  assert.equal(foto(a), antes);
+});
+
+test('"proprios" por id direto: o comercial não abre nem baixa caso em que não é o comercial; a advogada, caso de outra', async (t) => {
+  const a = await cena(t);
+  cenario(a);
+  const semLucia = caso(a, { cliente: 'Hugo S. Prado', advogado: BEATRIZ, comercial: null, reclamada: 'Laticínios Vale Ltda.', acordo: [4000, 1, 30] });
+  const h1 = parcela(a, semLucia, { p: 1, de: 1, valor: 4000, vence: '2026-12-02', pago: '2026-12-02' });
+  assert.equal((await a.post('/api/acordos/repassar', { id: h1, valor: '2.800,00', comprovante: COMPROVANTE }, { usuario: FINANCEIRO })).status, 200);
+  for (const usuario of [COMERCIAL, RENATA]) {
+    assert.equal((await a.get(`/api/acordos/painel?caso=${semLucia}`, { usuario })).status, 404, `${usuario} painel`);
+    assert.equal((await a.get(`/api/acordos/comprovante?id=${h1}`, { usuario })).status, 404, `${usuario} comprovante`);
+    assert.ok(!JSON.stringify(await painel(a, usuario)).includes('Hugo S. Prado'), `${usuario}: o caso não aparece em lista nenhuma`);
+  }
+  // A dona do caso abre e baixa.
+  assert.equal((await painel(a, BEATRIZ, `?caso=${semLucia}`)).foco.caso.id, semLucia);
+  assert.equal((await a.get(`/api/acordos/comprovante?id=${h1}`, { usuario: BEATRIZ })).status, 200);
+});
+
+test('entrada estranha em cada ação (lista, objeto, __proto__, texto gigante, data impossível, valor fora da lista) é 400 e nada é gravado', async (t) => {
+  const a = await cena(t);
+  const { C, p } = cenario(a);
+  const gigante = '9'.repeat(200000);
+  const tabela = [
+    ['/api/acordos/registrar', { casoId: C, valor: '1.000,00', parcelas: 1, primeiroVencimento: '2027-01-10' }, [
+      { casoId: [C] }, { casoId: { id: C } }, { casoId: gigante }, { casoId: '__proto__' }, { valor: { v: 1 } }, { valor: [1000] }, { valor: gigante },
+      { parcelas: [2] }, { parcelas: gigante }, { primeiroVencimento: '2027-13-01' }, { primeiroVencimento: '2026-02-29' }, { primeiroVencimento: gigante },
+      { primeiroVencimento: ['2027-01-10'] }, { honorariosPct: { v: 30 } }, { honorariosPct: [30] }, { honorariosPct: gigante },
+    ]],
+    ['/api/acordos/receber', { id: p.a2, valorPago: '3.000,00' }, [
+      { id: [p.a2] }, { id: { id: p.a2 } }, { id: -p.a2 }, { id: gigante }, { id: '1e3' }, { pagoEm: '2026-11-31' }, { pagoEm: gigante }, { valorPago: { v: 1 } }, { valorPago: gigante },
+    ]],
+    ['/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: COMPROVANTE }, [
+      { id: [p.b1] }, { id: 0 }, { repasseEm: '2026-12-32' }, { repasseEm: gigante }, { valor: [2100] }, { comprovante: [COMPROVANTE] }, { comprovante: 'pix.pdf' }, { comprovante: null },
+    ]],
+    ['/api/acordos/avisar', { id: p.a2 }, [{ id: [p.a2] }, { id: {} }, { id: null }, { id: true }, { id: gigante }, { id: `${p.a2} ` + 'x' }]],
+    ['/api/acordos/remuneracao', { mes: '2026-12', papel: 'advogado', pessoaId: '907', vence: '2027-01-05' }, [
+      { mes: ['2026-12'] }, { mes: gigante }, { mes: '2026-00' }, { papel: ['advogado'] }, { papel: 'constructor' }, { papel: '__proto__' }, { papel: 'toString' },
+      { papel: 'Advogado' }, { pessoaId: ['907'] }, { pessoaId: -907 }, { pessoaId: gigante }, { vence: '2027-02-29' }, { vence: gigante },
+    ]],
+  ];
+  const antes = foto(a);
+  for (const [caminho, certo, ruins] of tabela) {
+    for (const ruim of ruins) {
+      const r = await a.post(caminho, { ...certo, ...ruim }, { usuario: FINANCEIRO });
+      assert.equal(r.status, 400, `${caminho} ${JSON.stringify(ruim).slice(0, 80)}: ${JSON.stringify(r.corpo).slice(0, 120)}`);
+    }
+  }
+  // "__proto__" como chave do JSON cru vira propriedade comum, não protótipo: o pedido continua sem caso.
+  const cru = `{"__proto__": {"casoId": ${C}, "valor": "1.000,00", "parcelas": 1, "primeiroVencimento": "2027-01-10"}}`;
+  const r = await a.pedir('POST', '/api/acordos/registrar', { usuario: FINANCEIRO, corpo: cru });
+  assert.deepEqual([r.status, r.corpo.erro], [400, 'Caso: identificador inválido.']);
+  for (const corpo of ['null', '[]', '"texto"', '42']) assert.equal((await a.pedir('POST', '/api/acordos/avisar', { usuario: FINANCEIRO, corpo })).status, 400, corpo);
+  assert.equal(foto(a), antes);
+});
+
+test('comprovante do repasse: PDF falso, base64 inválido, nome que não é PDF e arquivo grande são recusados; o nome baixado sai limpo', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  const ruins = [
+    [{ nome: 'pix.pdf', base64: Buffer.from('<html><script>alert(1)</script></html>').toString('base64') }, 400],
+    [{ nome: 'pix.pdf', base64: 'isto não é base64 !!' }, 400],
+    [{ nome: 'pix.exe', base64: PDF.toString('base64') }, 400],
+    [{ nome: 'pix.pdf', base64: '' }, 400],
+    [{ nome: 'pix.pdf' }, 400],
+    [{ nome: ['pix.pdf'], base64: PDF.toString('base64') }, 400],
+    [{ nome: 'pix.pdf', base64: Buffer.concat([PDF, Buffer.alloc(10 * 1024 * 1024 + 1)]).toString('base64') }, 413],
+  ];
+  const antes = foto(a);
+  for (const [comprovante, status] of ruins) {
+    const r = await a.post('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante }, { usuario: FINANCEIRO });
+    assert.equal(r.status, status, `${JSON.stringify(comprovante.nome)}: ${JSON.stringify(r.corpo).slice(0, 120)}`);
+  }
+  assert.equal(foto(a), antes);
+  assert.equal(etapaDe(a, p.b1), a.f.etapa('Faturas', 'Recebida · aguardando repasse'));
+  // Nome hostil: o arquivo entra com nome limpo e o download não quebra o cabeçalho.
+  const hostil = { nome: '"><img src=x onerror=alert(1)>\r\nX-Mal: 1.pdf', base64: PDF.toString('base64') };
+  assert.equal((await a.post('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: hostil }, { usuario: FINANCEIRO })).status, 200);
+  const b = await a.get(`/api/acordos/comprovante?id=${p.b1}`, { usuario: FINANCEIRO });
+  assert.equal(b.status, 200);
+  assert.match(String(b.cabecalhos['content-disposition']), /^attachment; filename="[^"\\<>\r\n]*\.pdf"; filename\*=UTF-8''[^\s"<>]*\.pdf$/);
+  assert.equal(b.cabecalhos['x-mal'], undefined);
+  assert.ok(b.bytes.equals(PDF));
+});
+
+test('GET não grava nada: painel (mês, caso, "proprios") e download do comprovante não escrevem no Bitrix24 nem no banco', async (t) => {
+  const a = await cena(t);
+  const { A, p } = cenario(a);
+  assert.equal((await a.post('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: COMPROVANTE }, { usuario: FINANCEIRO })).status, 200);
+  const antes = foto(a), arquivos = a.f.arquivos.size, pastas = a.f.pastas.size;
+  await painel(a);
+  await painel(a, FINANCEIRO, `?caso=${A}`);
+  await painel(a, FINANCEIRO, '?mes=2026-11');
+  await painel(a, RENATA);
+  await painel(a, COMERCIAL);
+  for (const usuario of [FINANCEIRO, COORD_ADM, COMERCIAL]) assert.equal((await a.get(`/api/acordos/comprovante?id=${p.b1}`, { usuario })).status, 200);
+  assert.equal(foto(a), antes);
+  assert.deepEqual([a.f.arquivos.size, a.f.pastas.size], [arquivos, pastas]);
+});
+
+test('Bitrix24 fora do ar: o painel responde 502 com mensagem clara; recebimento e repasse que falham não gravam pela metade', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  a.f.falhar('crm.deal.list', 3);
+  const r = await calado(() => a.get('/api/acordos/painel', { usuario: FINANCEIRO }));
+  assert.deepEqual([r.status, r.corpo.erro], [502, 'O Bitrix24 não respondeu. Tente de novo em instantes.']);
+  assert.equal((await painel(a)).indicadores.atrasadas, 1, 'de volta o Bitrix24, o painel volta');
+  // Recebimento: a gravação no Bitrix24 falha → a parcela continua vencida, sem auditoria nem histórico.
+  const eventos = a.db.get('SELECT COUNT(*) AS n FROM eventos').n;
+  a.f.falhar('crm.deal.update', 1);
+  const r2 = await calado(() => a.post('/api/acordos/receber', { id: p.a2, valorPago: '3.000,00' }, { usuario: FINANCEIRO }));
+  assert.equal(r2.status, 502);
+  assert.equal(etapaDe(a, p.a2), a.f.etapa('Faturas', 'Vencida'));
+  // Repasse: o comprovante sobe, a mudança de etapa falha → nada em anexos e a parcela segue aguardando o repasse.
+  a.f.falhar('crm.deal.update', 1);
+  const r3 = await calado(() => a.post('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: COMPROVANTE }, { usuario: FINANCEIRO }));
+  assert.equal(r3.status, 502);
+  assert.equal(etapaDe(a, p.b1), a.f.etapa('Faturas', 'Recebida · aguardando repasse'));
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM anexos').n, 0);
+  assert.deepEqual(auditoriaDe(a, 'faturas.receber').concat(auditoriaDe(a, 'faturas.repassar')), []);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM eventos').n, eventos);
+  // E a nova tentativa passa.
+  assert.equal((await a.post('/api/acordos/receber', { id: p.a2, valorPago: '3.000,00' }, { usuario: FINANCEIRO })).status, 200);
+});
+
+test('virada do dia em Brasília: às 23h30 do dia 14 (já 15 em UTC) "hoje" é 14, o dia 15 ainda não vale e o aviso diário vira à meia-noite de Brasília', async (t) => {
+  let agora = '2026-12-15T02:30:00.000Z';
+  const a = await cena(t, { relogio: () => new Date(agora) });
+  const { p } = cenario(a);
+  const d = await painel(a);
+  assert.deepEqual([d.hoje, d.calendario.find((x) => x.id === p.a2).diasAtraso], ['2026-12-14', 4]);
+  const r = await a.post('/api/acordos/receber', { id: p.a2, pagoEm: '2026-12-15', valorPago: '3.000,00' }, { usuario: FINANCEIRO });
+  assert.deepEqual([r.status, r.corpo.erro], [400, 'Recebido em: a data ainda não chegou.']);
+  assert.equal((await a.post('/api/acordos/avisar', { id: p.a2 }, { usuario: FINANCEIRO })).status, 200);
+  agora = '2026-12-15T02:59:00.000Z';                                     // 23h59 em Brasília: ainda o mesmo dia
+  assert.equal((await a.post('/api/acordos/avisar', { id: p.a2 }, { usuario: FINANCEIRO })).status, 409);
+  agora = '2026-12-15T03:01:00.000Z';                                     // 00h01 do dia 15 em Brasília
+  assert.equal((await a.post('/api/acordos/avisar', { id: p.a2 }, { usuario: FINANCEIRO })).status, 200);
+  assert.equal(a.db.get("SELECT COUNT(*) AS n FROM avisos WHERE alvo = '907'").n, 2);
+});
+
 // ---------- o que cada um vê ----------
 
 test('painel do financeiro: indicadores, calendário do mês, acordos, remuneração e repasses com as contas certas', async (t) => {
@@ -322,6 +492,17 @@ test('registrar acordo: grava o acordo no caso e cria as N parcelas mensais, com
   const de2 = await a.post('/api/acordos/registrar', { casoId: C, valor: '5.000,00', parcelas: 1, primeiroVencimento: '2027-01-31' }, { usuario: DIRETOR });
   assert.equal(de2.status, 409);
   assert.equal(foto(a), antes);
+});
+
+test('parcela de acordo é do cliente: no caso que veio de parceira, as faturas não levam a empresa (não aparecem no Portal dela)', async (t) => {
+  const a = await cena(t);
+  const parceira = a.empresas['Revisa Mais Consultoria'];
+  const k = a.f.novo('Trabalhista', ATIVO, { TITLE: 'Ana P. Souza × Padaria', COMPANY_ID: parceira, CONTACT_ID: a.f.contato({ nome: 'Ana P. Souza' }), RECLAMADA: 'Padaria Pão Quente Ltda.', ADVOGADO: String(RENATA), COMERCIAL: String(COMERCIAL) });
+  const r = await a.post('/api/acordos/registrar', { casoId: k, valor: '6.000,00', parcelas: 2, primeiroVencimento: '2027-01-10', honorariosPct: 30 }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(Number(bruto(a, k).COMPANY_ID), parceira);
+  assert.equal(r.corpo.parcelas.length, 2);
+  for (const id of r.corpo.parcelas) assert.ok(!Number(bruto(a, id).COMPANY_ID), `fatura ${id} ficou com a empresa ${bruto(a, id).COMPANY_ID}`);
 });
 
 test('registrar acordo sem percentual usa o padrão do escritório (Parâmetros); parcela única', async (t) => {
@@ -589,6 +770,60 @@ test('lançar remuneração como despesa: valor recalculado no servidor, categor
   assert.equal(foto(a), antes);
   const comercial = await a.post('/api/acordos/remuneracao', { mes: '2026-12', papel: 'comercial', pessoaId: '906', vence: '2027-01-05' }, { usuario: DIRETOR });
   assert.deepEqual([comercial.status, comercial.corpo.valor, bruto(a, comercial.corpo.id).TITLE], [200, 360, 'Remuneração do comercial · honorários de dezembro de 2026']);
+});
+
+test('remuneração já lançada e parcela recebida depois no mesmo mês: o painel mostra o que falta e só a diferença vira despesa', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  const linha = async (id) => (await painel(a)).remuneracao.linhas.find((x) => x.pessoaId === id);
+  const corpo = { mes: '2026-12', papel: 'advogado', pessoaId: '907', vence: '2027-01-05' };
+  const r1 = await a.post('/api/acordos/remuneracao', corpo, { usuario: FINANCEIRO });
+  assert.deepEqual([r1.status, r1.corpo.valor, r1.corpo.complemento], [200, 540, false]);
+  let l = await linha('907');
+  assert.deepEqual([l.valor, l.lancado, l.falta, l.despesa.id], [540, 540, 0, r1.corpo.id]);
+  assert.deepEqual([(await linha('906')).despesa, (await linha('906')).lancado, (await linha('906')).falta], [null, 0, 360]);
+  // A parcela 2/4 do caso da Dra. Renata é recebida depois do lançamento: a remuneração do mês sobe de 540 para 720.
+  assert.equal((await a.post('/api/acordos/receber', { id: p.a2, valorPago: '3.000,00' }, { usuario: FINANCEIRO })).status, 200);
+  l = await linha('907');
+  assert.deepEqual([l.base, l.valor, l.lancado, l.falta], [3600, 720, 540, 180]);
+  const r2 = await a.post('/api/acordos/remuneracao', { ...corpo, vence: '2027-01-08' }, { usuario: DIRETOR });
+  assert.deepEqual([r2.status, r2.corpo.valor, r2.corpo.complemento], [200, 180, true]);
+  const x = bruto(a, r2.corpo.id);
+  assert.deepEqual([x.TITLE, Number(x.OPPORTUNITY), x[dx('FAVOREC')], x[dx('DESPCAT')], x[dx('DESPORIG')]], [
+    'Remuneração da advogada · honorários de dezembro de 2026 · complemento', 180, 'Dra. Renata Moura', a.f.lista('DESPCAT', 'Remuneração sobre honorários'),
+    'Diferença de 20% dos honorários de dezembro de 2026: R$ 540,00 já lançados',
+  ]);
+  assert.deepEqual(auditoriaDe(a, 'acordos.remuneracao').map((y) => [y.detalhe.valor, y.detalhe.total, y.detalhe.jaLancado]), [[540, 540, undefined], [180, 720, 540]]);
+  l = await linha('907');
+  assert.deepEqual([l.valor, l.lancado, l.falta], [720, 720, 0]);
+  // Tudo lançado: mais nada sai, nem com dois cliques.
+  const antes = foto(a);
+  const dobro = await Promise.all([a.post('/api/acordos/remuneracao', corpo, { usuario: FINANCEIRO }), a.post('/api/acordos/remuneracao', corpo, { usuario: DIRETOR })]);
+  assert.deepEqual(dobro.map((r) => r.status), [409, 409]);
+  assert.equal(foto(a), antes);
+});
+
+test('lançar remuneração duas vezes ao mesmo tempo (clique dobrado): só uma despesa', async (t) => {
+  const a = await cena(t);
+  cenario(a);
+  const corpo = { mes: '2026-12', papel: 'comercial', pessoaId: '906', vence: '2027-01-05' };
+  const rs = await Promise.all([a.post('/api/acordos/remuneracao', corpo, { usuario: FINANCEIRO }), a.post('/api/acordos/remuneracao', corpo, { usuario: FINANCEIRO })]);
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
+  assert.equal([...a.f.negocios.values()].filter((d) => /^Remuneração do comercial/.test(d.TITLE)).length, 1);
+});
+
+test('clique dobrado em avisar, receber e repassar: o segundo pedido é 409, nada sai em dobro e não sobra arquivo no Drive', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  const dois = (rota, corpo) => Promise.all([a.post(rota, corpo, { usuario: FINANCEIRO }), a.post(rota, corpo, { usuario: FINANCEIRO })]).then((rs) => rs.map((r) => r.status).sort());
+  assert.deepEqual(await dois('/api/acordos/avisar', { id: p.a2 }), [200, 409]);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM avisos').n, 1);
+  assert.deepEqual(await dois('/api/acordos/receber', { id: p.a2, valorPago: '3.000,00' }), [200, 409]);
+  assert.equal(auditoriaDe(a, 'faturas.receber').length, 1);
+  const arquivos = a.f.arquivos.size;
+  assert.deepEqual(await dois('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: COMPROVANTE }), [200, 409]);
+  assert.deepEqual([auditoriaDe(a, 'faturas.repassar').length, a.db.get('SELECT COUNT(*) AS n FROM anexos').n, a.f.arquivos.size - arquivos], [1, 1, 1]);
+  assert.equal(etapaDe(a, p.b1), a.f.etapa('Faturas', 'Paga'));
 });
 
 test('lançar remuneração: entrada inválida é 400; pessoa sem honorários no mês é 409; nada é gravado', async (t) => {

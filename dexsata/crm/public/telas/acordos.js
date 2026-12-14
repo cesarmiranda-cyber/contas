@@ -10,16 +10,19 @@ const H = DX.H, ui = DX.ui, fmt = DX.fmt;
 DX.css(`
 .acordos-mes { display: inline-flex; align-items: center; gap: 2px; }
 .acordos-sub { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.35; }
-.acordos-fica { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 700; }
+.acordos-fica { color: var(--vd); }
 .acordos-texto { margin: 0; line-height: 1.5; }
 .acordos-regras { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .acordos-regras > li { margin: 0; line-height: 1.45; }
+.acordos-regras > li.acordos-menor { color: var(--mt); font-size: 12.5px; }
 .acordos-secao { margin: 2px 0 -2px; color: var(--nv); font-size: 13px; font-weight: 700; }
 .acordos-fichas { display: grid; gap: 8px; }
 .acordos-anexo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .acordos-quem, .acordos-valor, .acordos-nome { white-space: nowrap; }
-.acordos-fica > b:first-child { color: var(--nv); }
-.acordos-fica > b:last-child { color: var(--vd); }
+.acordos-oab h2 { color: var(--tt); }
+@container tela (min-width: 1100px) {
+  #acordos-calendario .dx-tabela thead th { white-space: nowrap; }
+}
 @container tela (max-width: 980px) {
   .acordos-quem, .acordos-nome { white-space: normal; }
 }
@@ -178,18 +181,23 @@ function cartaoFoco() {
 }
 
 // ---------- remuneração ----------
-// Embaixo do valor (a página 20 tem só quatro colunas): a despesa já lançada ou o botão que lança.
+// Embaixo do valor (a página 20 tem só quatro colunas): a despesa já lançada ou o botão que lança. Parcela recebida depois do
+// lançamento aumenta a remuneração do mês: a diferença aparece e se lança à parte.
 function despesaDaLinha(l) {
-  if (l.despesa) return H`<span class="acordos-sub">${ui.chip(`Despesa lançada · ${l.despesa.etapa}`, l.despesa.etapa === 'Paga' ? 'verde' : 'azul')}</span>`;
-  if (d.pode.lancar && l.valor > 0) return H`<span class="acordos-sub">${ui.botao({ rotulo: 'Lançar como despesa', acao: 'acordos.lancar', dados: { papel: l.papel, pessoa: l.pessoaId }, tipo: 'texto', pequeno: true })}</span>`;
-  return '';
+  const lancar = (rotulo) => (d.pode.lancar ? H`<span class="acordos-sub">${ui.botao({ rotulo, acao: 'acordos.lancar', dados: { papel: l.papel, pessoa: l.pessoaId }, tipo: 'texto', pequeno: true })}</span>` : '');
+  if (l.despesa) {
+    const chip = H`<span class="acordos-sub">${ui.chip(`Despesa lançada · ${l.despesa.etapa}`, l.despesa.etapa === 'Paga' ? 'verde' : 'azul')}</span>`;
+    if (!(l.falta > 0)) return chip;
+    return H`${chip}<small class="acordos-sub t-laranja dx-cor">lançados ${reais(l.lancado)} · faltam ${reais(l.falta)}</small>${lancar('Lançar a diferença')}`;
+  }
+  return l.valor > 0 ? lancar('Lançar como despesa') : '';
 }
 function cartaoRemuneracao() {
   const r = d.remuneracao, P = d.parametros, mes = nomeDoMes(d.mes);
   const titulo = `Remuneração sobre os honorários · ${mes}`;
   const sub = 'Base: honorários das parcelas recebidas no mês. Definir se o “lucro” desconta impostos e custos.';
   if (!r.linhas.length) {
-    const regra = `${param(pctTxt(P.remAdvogadaPct), P.remAdvogadaDefinido)} dos honorários para a advogada do caso e ${param(pctTxt(P.remComercialPct), P.remComercialDefinido)} para o comercial`;
+    const regra = `${param(pctTxt(P.remAdvogadaPct), P.remAdvogadaDefinido)} do lucro dos honorários para a advogada do caso e ${param(pctTxt(P.remComercialPct), P.remComercialDefinido)} para o comercial`;
     const texto = d.proprios
       ? `Nenhuma parcela de acordo de caso seu foi recebida em ${mes}. A sua remuneração aparece aqui quando uma parcela é recebida: ${regra}.`
       : `Nenhuma parcela de acordo foi recebida em ${mes}. A remuneração aparece aqui quando uma parcela é recebida: ${regra}.`;
@@ -197,19 +205,21 @@ function cartaoRemuneracao() {
   }
   const validar = r.linhas.some((l) => l.validar);
   const colunas = [
-    { rotulo: 'Quem', celula: (l) => H`<span class="acordos-quem"><b>${l.nome}</b> · ${l.rotulo}</span>` },
-    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${param(pctTxt(l.pct), l.definido)} dos honorários`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
+    { rotulo: 'Quem', forte: true, celula: (l) => H`<span class="acordos-quem">${l.nome} · ${l.rotulo}</span>` },
+    { rotulo: 'Regra', celula: (l) => H`${l.pct === null ? 'percentual não definido' : `${param(pctTxt(l.pct), l.definido)} do lucro dos honorários`}${l.validar ? H` ${ui.chip('validar', 'laranja')}` : ''}` },
     { rotulo: 'Base', alinhar: 'direita', celula: (l) => valor(l.base) },
     { rotulo: 'Valor', alinhar: 'direita', celula: (l) => H`<b>${valor(l.valor)}</b>${despesaDaLinha(l)}` },
   ];
+  // "Fica no escritório" é a última linha da tabela, como na página 20 (advogada e comercial não a veem).
+  const linhas = r.escritorio === null ? r.linhas
+    : [...r.linhas, { celulas: ['Fica no escritório', H``, H``, H`<span class="acordos-valor dx-num acordos-fica">${reais(r.escritorio)}</span>`], forte: true }];
   const parametros = DX.eu && DX.eu.perfil === 'diretor' ? H` ${ui.botao({ rotulo: 'Abrir Parâmetros', href: DX.rota('perfis', 'parametros'), tipo: 'texto', pequeno: true })}` : '';
   return ui.cartao({
     titulo, sub,
     corpo: ui.pilha([
-      ui.tabela({ colunas, linhas: r.linhas, altura: false }),
+      ui.tabela({ colunas, linhas, altura: false }),
       validar ? ui.nota(H`Percentual a validar pela diretoria em Parâmetros.${parametros}`, 'laranja') : null,
     ]),
-    rodape: r.escritorio === null ? null : H`<div class="acordos-fica"><b>Fica no escritório</b><b class="acordos-valor dx-num">${reais(r.escritorio)}</b></div>`,
   });
 }
 
@@ -227,7 +237,7 @@ function cartaoAtencao() {
   const P = d.parametros, atrasados = d.repasses.pendentes.filter((p) => p.repasseAtrasado > 0);
   const prazo = P.repasseDias === null ? 'do prazo de repasse' : `de ${param(P.repasseDias, P.repasseDefinido)} ${P.repasseDias === 1 ? 'dia' : 'dias'} do recebimento`;
   return ui.cartao({
-    titulo: 'Atenção · OAB', tom: 'laranja',
+    titulo: 'Atenção · OAB', tom: 'laranja', classe: 'acordos-oab',
     corpo: ui.pilha([
       H`<p class="acordos-texto">Pagar a quem não é advogado um percentual dos honorários pode ser visto como partilha de honorários (Estatuto da OAB, art. 34, III). Validar o modelo do comercial com o jurídico antes de usar.</p>`,
       atrasados.length
@@ -251,7 +261,7 @@ function cartaoRepasses() {
       H`<ul class="acordos-regras">
         <li>Feitos da conta de terceiros, com o comprovante em PDF guardado no Drive do escritório (Financeiro › Comprovantes).</li>
         <li>${ui.naoConectado('whatsapp', 'A IA ainda não avisa o cliente quando o repasse é feito: por enquanto, avise o cliente à mão.')}</li>
-        <li>${d.pode.avisar ? 'Parcela atrasada: abra a parcela no calendário e use “Avisar a advogada”, para ela pedir a execução do acordo.' : 'Parcela atrasada: a diretoria ou o financeiro avisa a advogada do caso, para ela pedir a execução do acordo.'}</li>
+        <li class="acordos-menor">${d.pode.avisar ? 'Parcela atrasada: abra a parcela no calendário e use “Avisar a advogada”, para ela pedir a execução do acordo.' : 'Parcela atrasada: a diretoria ou o financeiro avisa a advogada do caso, para ela pedir a execução do acordo.'}</li>
       </ul>`,
       H`<p class="acordos-secao">Aguardando repasse</p>`,
       emDia.length ? H`<div class="acordos-fichas">${emDia.map(fichaDoRepasse)}</div>${atrasados ? H`<p class="dx-mt dx-pq acordos-texto">Mais ${atrasados} fora do prazo, em “Atenção · OAB”.</p>` : ''}`
@@ -452,14 +462,17 @@ DX.acao('acordos.lancar', async ({ papel, pessoa }) => {
   const l = d.remuneracao.linhas.find((x) => x.papel === papel && x.pessoaId === String(pessoa));
   if (!l) return;
   let feito = null;
-  await DX.perguntar('Lançar remuneração como despesa', [
+  const conta = `${pctTxt(l.pct)} de ${reais(l.base)} em honorários recebidos em ${fmt.mes(d.mes)}`;
+  await DX.perguntar(l.despesa ? 'Lançar a diferença da remuneração' : 'Lançar remuneração como despesa', [
     { nome: 'vence', rotulo: 'Pagar em', tipo: 'data', obrigatorio: true, min: d.hoje, ajuda: 'Dia previsto para o pagamento; a despesa entra em Receitas e despesas.' },
   ], {
     botao: 'Lançar despesa',
-    texto: `${l.nome} · ${l.rotulo}: ${reais(l.valor)} (${pctTxt(l.pct)} de ${reais(l.base)} em honorários recebidos em ${fmt.mes(d.mes)}), na categoria “Remuneração sobre honorários”.`,
+    texto: l.despesa
+      ? `${l.nome} · ${l.rotulo}: a remuneração do mês passou a ${reais(l.valor)} (${conta}) e ${reais(l.lancado)} já foram lançados. A diferença, ${reais(l.falta)}, entra como complemento na categoria “Remuneração sobre honorários”.`
+      : `${l.nome} · ${l.rotulo}: ${reais(l.valor)} (${conta}), na categoria “Remuneração sobre honorários”.`,
     enviar: async (v) => { feito = await DX.api('/api/acordos/remuneracao', { mes: d.mes, papel: l.papel, pessoaId: l.pessoaId, vence: v.vence }); },
   });
-  if (feito) await depois(`Remuneração lançada como despesa: ${reais(feito.valor)}.`);
+  if (feito) await depois(feito.complemento ? `Diferença da remuneração lançada como despesa: ${reais(feito.valor)}.` : `Remuneração lançada como despesa: ${reais(feito.valor)}.`);
 });
 
 DX.acao('acordos.exportar', () => {

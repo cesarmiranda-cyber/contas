@@ -18,6 +18,9 @@ const FUNIL = 'Trabalhista';
 const CNJ = '0020417-18.2026.5.04.0004';
 const CPF = IDS.camposReaproveitados.contatoCpf;
 const dx = (campo) => `UF_CRM_DX_${campo}`;
+// Texto de fora com HTML: tem de aparecer como texto, sem virar imagem, script ou diálogo.
+const IMG = '<img src=x onerror=alert(1)>', SCRIPT = '"><script>alert(1)</script>';
+const injetado = (n) => n.pagina.evaluate(() => document.querySelectorAll('img[src="x"], main#tela script').length + Array.from(document.scripts).filter((s) => s.textContent.includes('alert(1)')).length);
 
 const esperar = (n, fn, arg, ms = 10000) => n.pagina.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
 const avisou = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => a.textContent.includes(t)), trecho);
@@ -124,8 +127,7 @@ async function advogada() {
     c.ok(await quantos(n, 'main#tela .trab-hist .dx-tempo li') >= 6, 'Histórico do lead ao protocolo com os registros do caso');
     c.ok(await quantos(n, 'main#tela .trab-ia .dx-msg.de-cliente') >= 2 && await quantos(n, 'main#tela .trab-ia .dx-msg.de-ia') >= 2, 'Qualificação · IA Fernanda: a conversa do cliente com a IA');
     const assumir = p.locator('main#tela .trab-ia button.dx-bt', { hasText: 'Assumir conversa' });
-    c.ok(await assumir.isDisabled(), '"Assumir conversa" desabilitado: a IA encerrou esta conversa');
-    c.ok((await texto(n, 'main#tela .trab-ia')).includes('encerrou esta conversa'), 'o motivo de não poder assumir aparece');
+    c.ok(await assumir.count() === 1 && await assumir.isEnabled(), '"Assumir conversa" habilitado, como na página 19: a IA Fernanda ainda conversa com o cliente');
     c.ok((await texto(n, 'main#tela .trab-ia')).includes('A IA não avalia chances de ganho nem promete valores.'), 'aviso de que a IA não avalia chances nem promete valores');
     c.ok(semLixo(await texto(n, 'main#tela')), 'Resumo sem "undefined", "NaN" nem "[object"');
     c.ok(await semTransbordo(n), 'Resumo cabe em 1500 px sem rolagem lateral');
@@ -144,6 +146,19 @@ async function advogada() {
     await abrirSecao(n, id, 'qualificacao', 'Qualificação da IA Fernanda');
     c.ok((await texto(n, 'main#tela .dx-nc')).includes('não conectado'), 'Qualificação: o WhatsApp aparece como "não conectado"');
     c.ok(await quantos(n, 'main#tela .trab-ia .dx-msg') >= 4, 'Qualificação: a conversa inteira');
+    const conversaId = base.conversa.id;
+    await acionar(n, botao('assumir'));
+    await feito(n, 'Você assumiu a conversa', 'Assumir conversa (advogada)');
+    c.igual(m.db.get('SELECT estado, assumida_por_id FROM ia_conversas WHERE id = ?', conversaId), { estado: 'humano', assumida_por_id: '907' }, 'Assumir: a conversa ficou com a Dra. Renata e a IA em pausa');
+    c.ok((await texto(n, 'main#tela .trab-ia')).includes('Com você'), 'Assumir: o cartão diz que a conversa está com ela');
+    await p.fill('main#tela form[data-f="trabalhista.responder"] [name="texto"]', 'Olá, Marcos! Aqui é a Dra. Renata. Recebi seus documentos.');
+    await limparAvisos(n);
+    await p.click('main#tela form[data-f="trabalhista.responder"] button[type=submit]');
+    await feito(n, 'Resposta registrada', 'Responder ao cliente (advogada)');
+    c.ok(!!m.db.get("SELECT id FROM ia_mensagens WHERE conversa_id = ? AND de = 'humano' AND texto LIKE 'Olá, Marcos! Aqui é a Dra. Renata%'", conversaId), 'Responder: a mensagem da advogada ficou na conversa');
+    await acionar(n, botao('devolverIa'));
+    await feito(n, 'devolvida à IA Fernanda', 'Devolver à IA (advogada)');
+    c.igual(m.db.get('SELECT estado FROM ia_conversas WHERE id = ?', conversaId).estado, 'ativa', 'Devolver à IA: a conversa volta para a IA Fernanda');
     const form = 'main#tela form[data-f="trabalhista.qualificacao"]';
     const novoPedido = base.opcoes.pedidos.find((x) => !k.trab.pedidos.includes(x));
     await p.locator(`${form} label.dx-opcao`, { has: p.locator(`input[value="${novoPedido}"]`) }).click();
@@ -436,6 +451,113 @@ async function real() {
       c.ok(t.includes(trecho) && semLixo(t), `real: ${rotulo} com estado vazio ("${trecho}")`);
     }
     await semProblemas(n, 'real com caso');
+  } finally { await n.fechar(); }
+
+  // Texto de fora com HTML — nome do cliente, campos do Bitrix24, nome de arquivo no Drive, comentário do Portal, histórico e
+  // conversa da IA: aparece como foi escrito e nada entra na página (nenhuma imagem, script, diálogo ou violação de CSP).
+  // A mesma pasta tem a conversa encerrada ("Assumir conversa" desligado com o motivo) e o Bitrix24 caindo no meio de um salvar.
+  let xss = 0, conversaXss = 0;
+  n = await abrir({
+    modulos: MODULOS, real: true, usuario: 907, rota: '#trabalhista',
+    antes: async (_pagina, t) => {
+      const raiz = t.f.pasta(t.f.pasta(IDS.drive.Clientes, 'sem-cpf - Cliente'), 'TRB-2026-0002');
+      const ctps = t.f.arquivo(t.f.pasta(raiz, 'Documentos do cliente'), `03 - CTPS ${IMG}.pdf`, pdfMinimo('ctps'));
+      t.f.arquivo(t.f.pasta(raiz, 'Protocolos'), `Protocolo ${SCRIPT}.pdf`, pdfMinimo('protocolo'));
+      xss = t.f.novo(FUNIL, 'Pasta com a advogada', {
+        TITLE: `Título ${SCRIPT} — Reclamação trabalhista`, CONTACT_ID: t.f.contato({ nome: `Cliente ${IMG}`, telefone: '51999990000' }), NUMERO: 'TRB-2026-0002',
+        TESE: 'Trabalhista', ORIGEM: 'Lead de tráfego', CAMPANHA: `Campanha ${SCRIPT}`, ADVOGADO: '907', COMERCIAL: '906', ASSIGNED_BY_ID: '907', PASTA: String(raiz),
+        VINCULO: `Cargo ${IMG} · ${SCRIPT}`, PERIODO: `Período ${SCRIPT}`, RECLAMADA: `Reclamada ${IMG}`,
+        CHECKLIST: JSON.stringify({
+          ctps: { situacao: 'enviado', arquivos: [{ id: ctps, nome: `03 - CTPS ${IMG}.pdf`, tamanho: 400, em: new Date().toISOString() }], justificativa: '' },
+          provas: { situacao: 'nao_aplica', arquivos: [], justificativa: `Sem provas ${IMG} ${SCRIPT}` },
+        }),
+      });
+      t.f.comentario(xss, `[Portal do Parceiro] Parceira ${IMG}\nMensagem ${SCRIPT}`);
+      const agora = new Date().toISOString();
+      t.db.ins('eventos', { caso_id: xss, quando: agora, quem_id: '906', quem_nome: `Lúcia ${IMG}`, tipo: 'cliente', titulo: `Registro ${SCRIPT}`, texto: `Texto ${IMG}` });
+      conversaXss = t.db.ins('ia_conversas', { caso_id: xss, ia: 'fernanda', cliente: `Cliente ${IMG}`, telefone: '5551999990000', estado: 'encerrada', atualizado_em: agora });
+      t.db.ins('ia_mensagens', { conversa_id: conversaXss, de: 'cliente', texto: `Oi ${IMG}`, quando: agora });
+      t.db.ins('ia_mensagens', { conversa_id: conversaXss, de: 'ia', texto: `Olá ${SCRIPT}`, quando: agora });
+    },
+  });
+  try {
+    const p = n.pagina;
+    c.ok((await textos(n, 'main#tela tr[data-a="trabalhista.abrir"]')).some((x) => x.includes(`Cliente ${IMG}`)), 'HTML nos dados: a lista mostra o nome do cliente como texto');
+    c.igual(await injetado(n), 0, 'HTML nos dados: nada entrou na lista');
+    await n.ir(`#trabalhista/${xss}`);
+    c.igual(await texto(n, 'main#tela h1'), `Cliente ${IMG} · reclamação trabalhista`, 'HTML no nome do cliente: o título mostra o texto como foi escrito');
+    const resumo = await texto(n, 'main#tela');
+    c.ok([`Reclamada ${IMG}`, `Período ${SCRIPT}`, `Cargo ${IMG}`, `Oi ${IMG}`, `Olá ${SCRIPT}`].every((x) => resumo.includes(x)), 'HTML nos campos do Bitrix24 e na conversa da IA: o Resumo mostra como texto');
+    c.ok((await textos(n, 'main#tela .dx-cab .dx-chip')).some((x) => x.includes(`Campanha ${SCRIPT}`)), 'HTML na campanha: a etiqueta da origem mostra como texto');
+    c.igual(await injetado(n), 0, 'HTML nos dados: nada entrou no Resumo');
+    await imagem(n, 'trabalhista-real-html-nos-dados.png');
+    const assumir = p.locator('main#tela .trab-ia button.dx-bt', { hasText: 'Assumir conversa' });
+    c.ok(await assumir.isDisabled(), 'conversa encerrada: "Assumir conversa" desabilitado');
+    c.ok((await texto(n, 'main#tela .trab-ia')).includes('encerrou esta conversa'), 'conversa encerrada: o motivo aparece junto do botão');
+    await abrirSecao(n, xss, 'documentos', 'Documentos');
+    const docs = await texto(n, 'main#tela');
+    c.ok(docs.includes(`CTPS ${IMG}.pdf`) && docs.includes(`Sem provas ${IMG} ${SCRIPT}`) && docs.includes(`Protocolo ${SCRIPT}.pdf`), 'HTML em nome de arquivo do Drive e na justificativa: Documentos mostra como texto');
+    const baixado = await n.baixar(() => p.click(botao('arquivo')));
+    c.ok(baixado.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && baixado.nome.endsWith('.pdf'), `o arquivo com HTML no nome desce (${baixado.nome})`);
+    c.igual(await injetado(n), 0, 'HTML nos dados: nada entrou em Documentos');
+    await abrirSecao(n, xss, 'historico', 'Histórico');
+    const hist = await texto(n, 'main#tela');
+    c.ok(hist.includes(`Mensagem ${SCRIPT}`) && hist.includes(`Registro ${SCRIPT}`) && hist.includes(`Texto ${IMG}`), 'HTML no comentário do Portal e no histórico: aparece como texto');
+    c.igual(await injetado(n), 0, 'HTML nos dados: nada entrou no Histórico');
+    await abrirSecao(n, xss, 'qualificacao', 'Qualificação');
+    const form = 'main#tela form[data-f="trabalhista.qualificacao"]';
+    c.igual(await p.inputValue(`${form} [name="reclamada"]`), `Reclamada ${IMG}`, 'HTML no campo do Bitrix24: o formulário traz o valor como texto');
+    c.igual(await injetado(n), 0, 'HTML nos dados: nada entrou na Qualificação');
+    // o Bitrix24 cai no salvar: a pessoa lê o motivo, nada vai para o histórico; de novo, grava
+    n.f.falhar('crm.deal.update', 1);
+    await p.fill(`${form} [name="reclamada"]`, 'Viação Sul Ltda.');
+    await limparAvisos(n);
+    await p.click(`${form} button[type=submit]`);
+    c.ok(await avisou(n, 'O Bitrix24 não respondeu'), 'Bitrix24 fora no salvar: a tela avisa que o Bitrix24 não respondeu');
+    c.igual(n.db.get("SELECT COUNT(*) AS n FROM eventos WHERE caso_id = ? AND titulo = 'Dados da qualificação atualizados'", xss).n, 0, 'Bitrix24 fora no salvar: nada foi para o histórico');
+    c.igual(n.f.negocios.get(xss)[dx('RECLAMADA')], `Reclamada ${IMG}`, 'Bitrix24 fora no salvar: o negócio ficou como estava');
+    await limparAvisos(n);
+    await p.click(`${form} button[type=submit]`);
+    await feito(n, 'Qualificação salva', 'de novo, com o Bitrix24 de volta');
+    c.igual(n.f.negocios.get(xss)[dx('RECLAMADA')], 'Viação Sul Ltda.', 'de novo: a reclamada foi gravada');
+    await semProblemas(n, 'real com HTML nos dados', [/status of 502/]);       // o 502 do Bitrix24 fora é provocado de propósito
+  } finally { await n.fechar(); }
+
+  // O comercial que não é o do caso não recebe a conversa da IA: a tela diz quem a vê, sem dizer que ela não existe.
+  let alheio = 0;
+  n = await abrir({
+    modulos: MODULOS, real: true, usuario: 906, rota: '#trabalhista',
+    antes: async (_pagina, t) => {
+      alheio = t.f.novo(FUNIL, 'Pasta com a advogada', { TITLE: 'Cliente Outro — Reclamação trabalhista', CONTACT_ID: t.f.contato({ nome: 'Cliente Outro da Silva' }), NUMERO: 'TRB-2026-0003', TESE: 'Trabalhista', ADVOGADO: '907', ASSIGNED_BY_ID: '907' });
+      const agora = new Date().toISOString();
+      const cv = t.db.ins('ia_conversas', { caso_id: alheio, ia: 'fernanda', cliente: 'Cliente Outro da Silva', estado: 'ativa', atualizado_em: agora });
+      t.db.ins('ia_mensagens', { conversa_id: cv, de: 'ia', texto: 'Olá! Sou a Fernanda.', quando: agora });
+    },
+  });
+  try {
+    await n.ir(`#trabalhista/${alheio}`);
+    const ia = await texto(n, 'main#tela .trab-ia');
+    c.ok(ia.includes('aparece para a advogada e o comercial do caso') && !ia.includes('ainda não conversou') && !ia.includes('Olá! Sou a Fernanda'), 'comercial de outro caso: sem a conversa, a tela diz quem a vê');
+    await semProblemas(n, 'real, comercial de outro caso');
+  } finally { await n.fechar(); }
+
+  // Reunião às 23h45 de hoje em Brasília, que já é amanhã em UTC: com o relógio do navegador às 23h30, a tela diz "Hoje".
+  let tarde = 0;
+  n = await abrir({
+    modulos: MODULOS, real: true, usuario: 907, rota: '#trabalhista',
+    antes: async (pagina, t) => {
+      await pagina.clock.setFixedTime(new Date('2026-12-14T23:30:00-03:00'));
+      tarde = t.f.novo(FUNIL, 'Pasta com a advogada', {
+        TITLE: 'Cliente Tarde — Reclamação trabalhista', CONTACT_ID: t.f.contato({ nome: 'Cliente Tarde da Silva' }), NUMERO: 'TRB-2026-0004', TESE: 'Trabalhista',
+        ADVOGADO: '907', ASSIGNED_BY_ID: '907', REUNIAOEM: '2026-12-14T23:45:00-03:00',
+      });
+    },
+  });
+  try {
+    await n.ir(`#trabalhista/${tarde}/reuniao`);
+    const reuniao = await texto(n, 'main#tela .dx-fatos');
+    c.ok(reuniao.includes('23:45') && reuniao.includes('Hoje') && !reuniao.includes('Amanhã'), `reunião às 23h45 em Brasília (já o dia seguinte em UTC): a tela diz "Hoje" (${reuniao.replace(/\s+/g, ' ')})`);
+    await semProblemas(n, 'real, reunião perto da meia-noite');
   } finally { await n.fechar(); }
 
   n = await abrir({ modulos: MODULOS, real: true, usuario: 901, rota: '#trabalhista' });

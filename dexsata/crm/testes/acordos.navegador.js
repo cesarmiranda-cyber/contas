@@ -7,16 +7,26 @@
 const path = require('node:path');
 const { abrir, conferidor, pdfMinimo } = require('./navegador');
 const Demo = require('../demo');
+const R = require('../../lib/regras');
 
 const MODULOS = ['acordos'];
 const IMAGENS = process.env.ACORDOS_IMAGENS || '';
 const c = conferidor();
 const V = Demo.VITRINE;
 const dx = (codigo) => `UF_CRM_DX_${codigo}`;
+// O exemplo nasce em volta do dia de hoje (Brasília): meses e datas do roteiro saem daqui, para ele valer em qualquer mês.
+const HOJE = R.hojeBR();
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const somaMes = (n) => { const d = new Date(Date.UTC(Number(HOJE.slice(0, 4)), Number(HOJE.slice(5, 7)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+const nomeMes = (aaaamm) => MESES[Number(aaaamm.slice(5, 7)) - 1];
+const br = (iso) => iso.split('-').reverse().join('/');
+const MES = nomeMes(HOJE), ANTERIOR = somaMes(-1), SEGUINTE = somaMes(1);
 
 const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
 const avisou = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => a.textContent.includes(t)), trecho);
 const comTexto = (n, seletor, trecho) => esperar(n, ([s, t]) => { const e = document.querySelector(s); return !!e && e.innerText.includes(t); }, [seletor, trecho]);
+// Janelas abertas de dentro de outra empilham: procura o trecho em qualquer uma delas.
+const emJanela = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('.dx-modal')).some((m) => m.innerText.includes(t)), trecho);
 const comQuantos = (n, seletor, quantos) => esperar(n, ([s, q]) => document.querySelectorAll(s).length === q, [seletor, quantos]);
 const semModal = (n) => esperar(n, () => !document.querySelector('.dx-modal'));
 const texto = (n, seletor) => n.pagina.locator(seletor).first().innerText().catch(() => '');
@@ -69,10 +79,10 @@ async function financeiro() {
     c.ok(topo.includes('Tese trabalhista · financeiro, diretor e coordenadores') && topo.includes('Parcelas recebidas das reclamadas, repasse mensal aos clientes e remuneração sobre os honorários'), '904: rótulo de cima e subtítulo da página 20');
     c.igual(await quantos(n, 'main#tela .dx-kpi'), 5, '904: os cinco indicadores');
     const kpis = await p.locator('main#tela .dx-kpi').allInnerTexts();
-    c.ok(kpis[0].includes('Acordos ativos') && kpis[1].includes('A receber em dezembro') && kpis[1].includes('das reclamadas') && kpis[2].includes('Repasse aos clientes') && kpis[2].includes('70% · até 5 dias após receber')
+    c.ok(kpis[0].includes('Acordos ativos') && kpis[1].includes(`A receber em ${MES}`) && kpis[1].includes('das reclamadas') && kpis[2].includes('Repasse aos clientes') && kpis[2].includes('70% · até 5 dias após receber')
       && kpis[3].includes('Honorários do mês') && kpis[3].includes('30% do recebido') && kpis[4].includes('Parcelas atrasadas'), `904: rótulos dos indicadores (veio ${kpis.join(' | ').replace(/\n/g, ' ')})`);
     c.ok(/\n2$/.test(kpis[4].trim()), '904: duas parcelas atrasadas no exemplo');
-    c.ok(await comTexto(n, 'main#tela', 'Calendário de parcelas · dezembro'), '904: calendário de dezembro');
+    c.ok(await comTexto(n, 'main#tela', `Calendário de parcelas · ${MES}`), '904: calendário do mês');
     const total = await quantos(n, LINHAS);
     c.ok(total >= 6, `904: o calendário mostra as parcelas do mês (${total})`);
     const cab = await p.locator('main#tela #acordos-calendario thead th').allInnerTexts();
@@ -150,7 +160,7 @@ async function financeiro() {
     c.igual(etapa(m, V.parcelaAtrasadaId), m.f.etapa('Faturas', 'Paga'), '904: no Bitrix24 a parcela foi para "Paga"');
     c.ok(!!m.db.get("SELECT 1 AS ok FROM anexos WHERE tipo = 'comprovante_repasse' AND negocio_id = ?", V.parcelaAtrasadaId), '904: o comprovante ficou registrado em anexos');
     const comprovante = `main#tela [data-a="acordos.comprovante"][data-id="${V.parcelaAtrasadaId}"]`;
-    c.ok(await esperar(n, (s) => !!document.querySelector(s), comprovante), '904: o repasse aparece em "Feitos em dezembro" com o comprovante');
+    c.ok(await esperar(n, (s) => !!document.querySelector(s), comprovante), '904: o repasse aparece em "Feitos em <mês>" com o comprovante');
     const pdf = await baixou(n, () => p.click(comprovante), '904: baixar comprovante');
     if (pdf) c.ok(pdf.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && pdf.nome.endsWith('.pdf'), `904: o comprovante baixado é o PDF enviado (${pdf.nome})`);
 
@@ -160,17 +170,37 @@ async function financeiro() {
 
     // ----- remuneração -----
     const rem = await texto(n, 'main#tela', '');
-    c.ok(rem.includes('Remuneração sobre os honorários · dezembro') && rem.includes('Dra. Renata Moura · advogada') && rem.includes('Lúcia Andrade · comercial') && rem.includes('Fica no escritório'), '904: remuneração com a advogada, o comercial e o que fica no escritório');
+    c.ok(rem.includes(`Remuneração sobre os honorários · ${MES}`) && rem.includes('Dra. Renata Moura · advogada') && rem.includes('Lúcia Andrade · comercial') && rem.includes('Fica no escritório'), '904: remuneração com a advogada, o comercial e o que fica no escritório');
     c.ok(rem.includes('validar') && rem.includes('Percentual a validar pela diretoria em Parâmetros.'), '904: o percentual do comercial vem marcado para validar, com a nota');
     const lancar = 'main#tela [data-a="acordos.lancar"][data-papel="advogado"]';
     await p.click(lancar);
     c.ok(await comTexto(n, MODAL, 'Remuneração sobre honorários'), '904: lançar explica a despesa que vai ser criada');
-    await responder(n, { vence: '2027-01-05' });
+    await responder(n, { vence: `${SEGUINTE}-05` });
     c.ok(await avisou(n, 'Remuneração lançada como despesa'), '904: remuneração lançada');
-    const despesa = [...m.f.negocios.values()].find((d) => d.TITLE === 'Remuneração da advogada · honorários de dezembro de 2026');
+    const despesa = [...m.f.negocios.values()].find((d) => d.TITLE === `Remuneração da advogada · honorários de ${MES} de ${HOJE.slice(0, 4)}`);
     c.ok(!!despesa && despesa[dx('FAVOREC')] === 'Dra. Renata Moura' && despesa[dx('DESPCAT')] === m.f.lista('DESPCAT', 'Remuneração sobre honorários'), '904: a despesa foi criada no Bitrix24, para a Dra. Renata, na categoria certa');
     c.ok(await esperar(n, () => document.querySelector('main#tela').innerText.includes('Despesa lançada · A pagar')), '904: a linha passa a mostrar "Despesa lançada"');
     c.igual(await quantos(n, lancar), 0, '904: o botão de lançar some da linha já lançada');
+
+    // ----- parcela recebida depois do lançamento: a diferença da remuneração -----
+    const abertas = await p.locator(`${LINHAS}:has-text("A receber")`).evaluateAll((els) => els.map((e) => e.dataset.id));
+    const daRenata = abertas.find((id) => { const f = m.f.negocios.get(Number(id)); const k = f && m.f.negocios.get(Number(f[dx('CASO')])); return !!k && String(k[dx('ADVOGADO')]) === '907'; });
+    if (!daRenata) c.ok(false, '904: o exemplo tem parcela a receber no mês de caso da Dra. Renata');
+    else {
+      await abrirParcela(n, daRenata);
+      await p.click(`${MODAL} [data-a="acordos.receber"]`);
+      await responder(n, {});
+      c.ok(await avisou(n, 'Recebimento registrado'), '904: mais uma parcela da Dra. Renata recebida depois do lançamento');
+      c.ok(await esperar(n, () => /lançados R\$ [\d.,]+ · faltam R\$ [\d.,]+/.test(document.querySelector('main#tela').innerText)), '904: a remuneração já lançada mostra quanto falta lançar');
+      await p.click(lancar);
+      c.ok(await comTexto(n, MODAL, 'já foram lançados'), '904: "Lançar a diferença" explica que sai só o complemento');
+      await responder(n, { vence: `${SEGUINTE}-05` });
+      c.ok(await avisou(n, 'Diferença da remuneração lançada como despesa'), '904: diferença lançada');
+      const honor = Number(String(m.f.negocios.get(Number(daRenata))[dx('HONOR')]).split('|')[0]);
+      const comp = [...m.f.negocios.values()].find((d) => /^Remuneração da advogada · honorários de .+ · complemento$/.test(d.TITLE));
+      c.ok(!!comp && Math.abs(Number(comp.OPPORTUNITY) - Math.round(honor * 20) / 100) < 0.005 && comp[dx('FAVOREC')] === 'Dra. Renata Moura', `904: o complemento é 20% dos honorários da parcela nova (${comp && comp.OPPORTUNITY} de ${honor})`);
+      c.ok(await esperar(n, (s) => !document.querySelector(s) && !/faltam R\$/.test(document.querySelector('main#tela').innerText), lancar), '904: lançada a diferença, a linha fica sem pendência');
+    }
 
     // ----- registrar acordo -----
     await p.click('main#tela [data-a="acordos.registrar"]');
@@ -183,7 +213,7 @@ async function financeiro() {
     await p.locator(`${MODAL} select[name="casoId"]`).selectOption(casoId);
     await p.locator(`${MODAL} [name="valor"]`).fill('9.000,00');
     await p.locator(`${MODAL} [name="parcelas"]`).fill('3');
-    await p.locator(`${MODAL} [name="primeiroVencimento"]`).fill('2027-01-15');
+    await p.locator(`${MODAL} [name="primeiroVencimento"]`).fill(`${SEGUINTE}-15`);
     await p.click(`${MODAL} form[data-f="acordos.registrar"] button[type=submit]`);
     c.ok(await avisou(n, 'Acordo registrado: 3 parcelas lançadas'), '904: acordo registrado com 3 parcelas');
     c.ok(await comTexto(n, 'main#tela', 'Parcelas do acordo · '), '904: depois de registrar, a tela mostra as parcelas do acordo');
@@ -194,21 +224,28 @@ async function financeiro() {
     c.ok(caso[dx('ACVALOR')] === '9000|BRL' && Number(caso[dx('ACPARC')]) === 3 && Number(caso[dx('ACPERC')]) === 30, '904: o acordo foi gravado no caso (valor, parcelas e percentual)');
     c.igual([...m.f.negocios.values()].filter((d) => Number(d[dx('CASO')]) === Number(casoId)).length - antes, 3, '904: três faturas "Parcela de acordo" criadas no Bitrix24');
     const foco = await texto(n, 'main#tela');
-    c.ok(foco.includes('15/01/2027 · 1/3') && foco.includes('15/03/2027 · 3/3') && foco.includes('R$ 3.000,00'), '904: as parcelas vencem todo mês no dia do primeiro vencimento');
+    c.ok(foco.includes(`${br(`${SEGUINTE}-15`)} · 1/3`) && foco.includes(`${br(`${somaMes(3)}-15`)} · 3/3`) && foco.includes('R$ 3.000,00'), '904: as parcelas vencem todo mês no dia do primeiro vencimento');
     const csvAcordo = await baixou(n, () => p.click('main#tela [data-a="acordos.exportar"]'), '904: exportar o acordo');
     if (csvAcordo) c.igual(csvAcordo.nome, `acordo-${casoId}.csv`, '904: no acordo aberto, exportar baixa as parcelas dele');
     await p.click('main#tela a[href="#acordos"]');
     await n.pronto();
-    c.ok(await comTexto(n, 'main#tela', 'Calendário de parcelas · dezembro'), '904: "Voltar ao calendário" volta ao mês');
+    c.ok(await comTexto(n, 'main#tela', `Calendário de parcelas · ${MES}`), '904: "Voltar ao calendário" volta ao mês');
 
     // ----- meses -----
     await p.click('main#tela .acordos-mes a:first-child');
-    c.ok(await comTexto(n, 'main#tela', 'Calendário de parcelas · novembro'), '904: "‹ Nov" mostra o calendário de novembro');
+    c.ok(await comTexto(n, 'main#tela', `Calendário de parcelas · ${nomeMes(ANTERIOR)}`), '904: "‹ <mês anterior>" mostra o calendário do mês anterior');
     await n.pronto();
-    c.ok(await comTexto(n, 'main#tela', 'Despesa lançada'), '904: em novembro a remuneração já lançada aparece como despesa');
-    c.ok((await p.evaluate(() => location.hash)) === '#acordos?mes=2026-11', '904: o mês fica no endereço');
+    c.ok(await comTexto(n, 'main#tela', 'Despesa lançada'), '904: no mês anterior a remuneração já lançada aparece como despesa');
+    c.ok((await p.evaluate(() => location.hash)) === `#acordos?mes=${ANTERIOR}`, '904: o mês fica no endereço');
     await p.click('main#tela .acordos-mes a:has-text("Mês atual")');
-    c.ok(await comTexto(n, 'main#tela', 'Calendário de parcelas · dezembro'), '904: "Mês atual" volta a dezembro');
+    c.ok(await comTexto(n, 'main#tela', `Calendário de parcelas · ${MES}`), '904: "Mês atual" volta ao mês de hoje');
+    await n.pronto();
+    await p.click('main#tela .acordos-mes a:last-child');
+    c.ok(await comTexto(n, 'main#tela', `Calendário de parcelas · ${nomeMes(SEGUINTE)}`), '904: "<mês seguinte> ›" mostra o calendário do mês seguinte');
+    await n.pronto();
+    c.ok((await p.evaluate(() => location.hash)) === `#acordos?mes=${SEGUINTE}`, '904: o mês seguinte fica no endereço');
+    await p.click('main#tela .acordos-mes a:has-text("Mês atual")');
+    c.ok(await comTexto(n, 'main#tela', `Calendário de parcelas · ${MES}`), '904: "Mês atual" volta do mês seguinte');
     await n.pronto();
 
     // ----- lista de acordos -----
@@ -220,6 +257,8 @@ async function financeiro() {
     await abrirParcela(n, V.parcelaAtrasadaId);
     c.ok(await comTexto(n, MODAL, 'Repassada ao cliente em'), '904: a parcela paga mostra o repasse');
     c.igual(await quantos(n, `${MODAL} [data-a="acordos.caso"]`), 0, '904: dentro do acordo, a parcela não oferece "Ver as parcelas do acordo"');
+    const doModal = await baixou(n, () => p.click(`${MODAL} [data-a="acordos.comprovante"]`), '904: "Baixar comprovante" no modal da parcela');
+    if (doModal) c.ok(doModal.bytes.subarray(0, 5).toString('latin1') === '%PDF-', '904: o modal da parcela baixa o comprovante do repasse');
     await fecharModais(n);
     await n.ir('#acordos');
     await abrirParcela(n, V.parcelaRepasseId);
@@ -246,6 +285,8 @@ async function diretoria() {
     c.igual(await n.pagina.locator('main#tela a[href="#perfis/parametros"]').count(), 1, '901: a nota do percentual leva a Parâmetros');
     await abrirParcela(n, V.parcelaRepasseId);
     c.ok((await texto(n, MODAL)).includes('Registrar repasse ao cliente'), '901: a parcela recebida oferece o repasse');
+    await n.pagina.click(`${MODAL} [data-a="acordos.repasse"]`);
+    c.ok(await emJanela(n, 'Comprovante da transferência (PDF)'), '901: "Registrar repasse ao cliente" do modal abre o formulário do repasse');
     await fecharModais(n);
     await sem(n, '901');
   } finally { await n.fechar(); }
@@ -273,6 +314,12 @@ async function advogada() {
       const pdf = await baixou(n, () => p.locator(botao).first().click(), '907: comprovante');
       if (pdf) c.ok(pdf.bytes.subarray(0, 5).toString('latin1') === '%PDF-', '907: a advogada baixa o comprovante do repasse do caso dela');
     } else c.ok(false, '907: o exemplo tem repasse feito no mês com comprovante');
+    // O acordo aberto leva à pasta trabalhista do caso (rota montada com DX.rota) e volta ao calendário.
+    await n.ir(`#acordos?caso=${V.casoAcordoId}`);
+    c.igual(await quantos(n, `main#tela a[href="#trabalhista/${V.casoAcordoId}"]`), 1, '907: "Abrir a pasta trabalhista" aponta para a pasta do caso');
+    await p.click('main#tela a[href="#acordos"]');
+    await n.pronto();
+    c.ok(await comTexto(n, 'main#tela', 'Calendário de parcelas · '), '907: "Voltar ao calendário" volta ao mês');
     await sem(n, '907');
   } finally { await n.fechar(); }
 }
@@ -309,7 +356,7 @@ async function semExemplo() {
   try {
     const p = n.pagina;
     const tela = await texto(n, 'main#tela');
-    c.ok(tela.includes('Nenhuma parcela de acordo vence em dezembro') || /Nenhuma parcela de acordo vence em \w+/.test(tela), 'real: o calendário vazio explica o que apareceria ali');
+    c.ok(tela.includes(`Nenhuma parcela de acordo vence em ${MES}`), 'real: o calendário vazio explica o que apareceria ali');
     c.ok(tela.includes('Nenhum acordo registrado.') && tela.includes('Nenhum repasse aos clientes passou de [5] dias do recebimento'), 'real: lista de acordos e "Atenção · OAB" vazios, com o parâmetro entre colchetes');
     c.ok(tela.includes('[30%] do recebido') && tela.includes('[70%] · até [5] dias após receber'), 'real: parâmetros que o escritório não gravou aparecem entre colchetes');
     c.ok(!/undefined|NaN|null/.test(tela), 'real: nada de "undefined", "NaN" ou "null" na tela');
@@ -332,7 +379,7 @@ async function semExemplo() {
     await p.locator(`${MODAL} select[name="casoId"]`).selectOption(String(caso));
     await p.locator(`${MODAL} [name="valor"]`).fill('4.500,00');
     await p.locator(`${MODAL} [name="parcelas"]`).fill('1');
-    await p.locator(`${MODAL} [name="primeiroVencimento"]`).fill('2027-02-10');
+    await p.locator(`${MODAL} [name="primeiroVencimento"]`).fill(`${somaMes(2)}-10`);
     await p.locator(`${MODAL} [name="honorariosPct"]`).fill('25');
     await p.click(`${MODAL} form[data-f="acordos.registrar"] button[type=submit]`);
     c.ok(await avisou(r, 'Acordo registrado: 1 parcela lançada'), 'real: acordo à vista registrado');
@@ -346,7 +393,7 @@ async function semExemplo() {
   // abre sem travar o navegador de quem olha.
   const g = await abrir({ real: true, usuario: 904, rota: '#acordos', modulos: MODULOS, antes: async (pagina, t) => {
     const id = t.f.novo('Trabalhista', 'Protocolada · processo ativo', { TITLE: 'Teste', CONTACT_ID: t.f.contato({ nome: 'Xavier R. Nunes' }), RECLAMADA: `Comércio Alfa${', '.repeat(40000)}x`, ADVOGADO: '907' });
-    const feito = await t.post('/api/acordos/registrar', { casoId: id, valor: '3.000,00', parcelas: 2, primeiroVencimento: '2027-02-10', honorariosPct: 25 }, { usuario: 904 });
+    const feito = await t.post('/api/acordos/registrar', { casoId: id, valor: '3.000,00', parcelas: 2, primeiroVencimento: `${somaMes(2)}-10`, honorariosPct: 25 }, { usuario: 904 });
     if (feito.status !== 200) throw new Error(`registrar: ${feito.status} ${JSON.stringify(feito.corpo).slice(0, 200)}`);
   } });
   try {
@@ -359,8 +406,54 @@ async function semExemplo() {
   } finally { await g.fechar(); }
 }
 
+// ---------- HTML vindo do Bitrix24: aparece como texto, nenhum diálogo dispara ----------
+// Nomes com HTML no cliente, no título do caso e da parcela, na reclamada, no número do caso e no nome da advogada (usuário do
+// Bitrix24). O ouvinte de diálogo entra antes de a tela carregar: um alert() que escapasse seria contado, não fechado calado.
+async function injecao() {
+  const XSS = ['<img src=x onerror=alert(1)>', '"><script>alert(1)</script>'];
+  const hoje = R.hojeBR(), dia = (d) => R.somaDias(hoje, d), dialogos = [];
+  let caso = 0, vencida = 0;
+  const n = await abrir({ real: true, usuario: 904, rota: '#acordos', modulos: MODULOS, antes: async (pagina, t) => {
+    pagina.on('dialog', (dg) => { dialogos.push(dg.message()); dg.dismiss().catch(() => {}); });
+    t.f.usuario({ id: '921', nome: `Dra. ${XSS[0]}` });
+    caso = t.f.novo('Trabalhista', 'Protocolada · processo ativo', {
+      TITLE: XSS[0], CONTACT_ID: t.f.contato({ nome: XSS[1] }), RECLAMADA: `${XSS[0]} Ltda.`, NUMERO: XSS[1], ADVOGADO: '921', COMERCIAL: '906',
+      ACVALOR: 6000, ACPARC: 2, ACPERC: 30,
+    });
+    const base = { OPPORTUNITY: 3000, CURRENCY_ID: 'BRL', FATTIPO: 'Parcela de acordo', CASO: caso, HONOR: 900 };
+    vencida = t.f.novo('Faturas', 'Vencida', { ...base, TITLE: XSS[1], PARCELA: '1/2', VENCE: dia(-3), COMPET: dia(-3).slice(0, 7) });
+    t.f.novo('Faturas', 'Recebida · aguardando repasse', { ...base, TITLE: XSS[0], PARCELA: '2/2', VENCE: hoje, COMPET: hoje.slice(0, 7), PAGOEM: hoje, RECEBEM: hoje, VLPAGO: 3000 });
+  } });
+  try {
+    const p = n.pagina, nada = 'img[src="x"], main#tela script, .dx-modal script';
+    const tela = await texto(n, 'main#tela');
+    c.ok(tela.includes(XSS[1]) && tela.includes(`Dra. ${XSS[0]} · advogada`) && tela.includes(XSS[0]), 'injeção: cliente, reclamada e advogada com HTML aparecem como texto (calendário, remuneração, repasses)');
+    c.igual(await quantos(n, nada), 0, 'injeção: nenhum elemento nasce do texto vindo do Bitrix24');
+    c.ok(await p.evaluate(() => [...document.querySelectorAll('main#tela a[href]')].every((a) => a.getAttribute('href').startsWith('#'))), 'injeção: todo link da tela é rota do CRM (#…)');
+    await abrirParcela(n, vencida);
+    c.ok((await texto(n, MODAL)).includes(XSS[1]), 'injeção: o modal da parcela mostra o número e o cliente como texto');
+    await p.click(`${MODAL} [data-a="acordos.avisar"]`);
+    const pergunta = p.locator(`${MODAL} .dx-confirma`).last();
+    await pergunta.waitFor({ timeout: 10000 });
+    c.ok((await pergunta.innerText()).includes(`Avisar Dra. ${XSS[0]}`), 'injeção: a confirmação do aviso mostra o nome da advogada como texto');
+    await p.locator(`${MODAL} [data-dx-nao]`).last().click();
+    await fecharModais(n);
+    c.igual(await quantos(n, nada), 0, 'injeção: nem o modal nem a confirmação criaram elemento a partir do texto');
+    // Pílula sem parcela: o vazio explica e "Ver todas" volta a lista.
+    await p.click('main#tela [data-a="acordos.filtro"][data-id="receber"]');
+    c.ok(await comTexto(n, '#acordos-calendario', 'Nenhuma parcela a receber'), 'pílula "A receber" sem parcela explica o vazio');
+    await p.click('#acordos-calendario .dx-vazio [data-a="acordos.filtro"]');
+    c.ok(await comQuantos(n, LINHAS, 2), '"Ver todas" volta as duas parcelas');
+    await n.ir(`#acordos?caso=${caso}`);
+    c.ok((await texto(n, 'main#tela')).includes(`Parcelas do acordo · ${XSS[1]}`) && (await p.title()).includes(XSS[1]), 'injeção: o acordo aberto e o título da aba mostram o cliente como texto');
+    c.igual(await quantos(n, nada), 0, 'injeção: o acordo aberto não cria elemento a partir do texto');
+    c.igual(dialogos.length, 0, `injeção: nenhum diálogo disparou${dialogos.length ? ` (${dialogos.join(' | ')})` : ''}`);
+    await sem(n, 'injeção');
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, parte] of [['financeiro', financeiro], ['diretoria', diretoria], ['advogada', advogada], ['comercial', comercial], ['coordenação', coordenacao], ['sem exemplo', semExemplo]]) {
+  for (const [nome, parte] of [['financeiro', financeiro], ['diretoria', diretoria], ['advogada', advogada], ['comercial', comercial], ['coordenação', coordenacao], ['sem exemplo', semExemplo], ['injeção', injecao]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   c.fim();

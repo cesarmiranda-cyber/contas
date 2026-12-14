@@ -218,10 +218,10 @@ async function montarPainel(ctx, mes, casoPedido) {
     }
   }
   const lancadas = despesas.filter((x) => x.categoria === CATEGORIA && x.etapa !== CANCELADA);
-  const despesaDe = (l) => {
+  // As despesas desta pessoa no mês: a primeira e, se depois dela entraram mais parcelas recebidas, os complementos.
+  const despesasDe = (l) => {
     const marca = `honorários de ${porExtenso(mes)}`, papel = l.papel === 'comercial' ? /comercial/i : /advogad/i;
-    const x = lancadas.find((d) => nomeLimpo(d.favorecido) === l.nome && d.titulo.includes(marca) && papel.test(d.titulo));
-    return x ? { id: x.id, titulo: x.titulo, etapa: x.etapa, valor: x.valor, vence: x.vence } : null;
+    return lancadas.filter((d) => nomeLimpo(d.favorecido) === l.nome && d.titulo.includes(marca) && papel.test(d.titulo)).sort((a, b) => a.id - b.id);
   };
   let linhas = [...pessoas.values()].map((l) => {
     const definido = l.papel === 'comercial' ? P.remComercialDefinido : P.remAdvogadaDefinido, taxa = l.papel === 'comercial' ? P.remComercialPct : P.remAdvogadaPct;
@@ -231,7 +231,13 @@ async function montarPainel(ctx, mes, casoPedido) {
     return { ...l, ...papelDe(l.papel, l.nome), base, pct: taxa, definido, validar: !definido || l.papel === 'comercial', valor: taxa === null ? 0 : centavos(base * taxa / 100), despesa: null };
   }).sort((a, b) => (a.papel === b.papel ? a.nome.localeCompare(b.nome, 'pt-BR') : a.papel === 'advogado' ? -1 : 1));
   if (proprios) linhas = linhas.filter((l) => l.pessoaId === String(ctx.u.id));
-  for (const l of linhas) l.despesa = despesaDe(l);
+  // lancado: o que já virou despesa; falta: o que a remuneração de agora passa disso (parcela recebida depois do lançamento).
+  for (const l of linhas) {
+    const ds = despesasDe(l), x = ds[ds.length - 1];
+    l.despesa = x ? { id: x.id, titulo: x.titulo, etapa: x.etapa, valor: x.valor, vence: x.vence } : null;
+    l.lancado = soma(ds, (d) => d.valor);
+    l.falta = x ? centavos(Math.max(0, l.valor - l.lancado)) : l.valor;
+  }
 
   const pendentes = parcelas.filter((p) => p.situacao === 'aguardando_repasse').sort((a, b) => (a.recebidoEm < b.recebidoEm ? -1 : a.recebidoEm > b.recebidoEm ? 1 : a.id - b.id));
   const feitos = parcelas.filter((p) => p.situacao === 'paga' && ehDoMes(p.repasseEm, mes)).sort((a, b) => (a.repasseEm > b.repasseEm ? -1 : a.repasseEm < b.repasseEm ? 1 : b.id - a.id));
@@ -415,7 +421,8 @@ module.exports = (app) => {
     });
   });
 
-  // "Lançar remuneração como despesa": o valor é recalculado aqui (nunca vem da tela) e só sai uma despesa por pessoa e mês.
+  // "Lançar remuneração como despesa": o valor é recalculado aqui (nunca vem da tela) e a pessoa nunca recebe mais que a
+  // remuneração do mês: já lançada, só sai a diferença (parcela recebida depois do lançamento), como complemento.
   app.post('/api/acordos/remuneracao', { modulo: 'acordos', acao: 'total' }, async (ctx) => {
     ctx.exige('dre', 'total');
     const mes = mesDe(ctx.corpo.mes), papel = umDe(ctx.corpo.papel, ['advogado', 'comercial'], 'Papel');
@@ -425,13 +432,15 @@ module.exports = (app) => {
       const l = painel.remuneracao.linhas.find((x) => x.papel === papel && x.pessoaId === pessoaId);
       if (!l || !(l.base > 0)) throw new Erro(409, 'Não há honorários recebidos neste mês nos casos desta pessoa.');
       if (l.pct === null || !(l.valor > 0)) throw new Erro(409, 'O percentual da remuneração não está definido em Parâmetros.');
-      if (l.despesa) throw new Erro(409, `Esta remuneração já foi lançada como despesa ("${l.despesa.titulo}").`);
+      if (l.despesa && !(l.falta > 0)) throw new Erro(409, `Esta remuneração já foi lançada como despesa ("${l.despesa.titulo}").`);
+      const complemento = !!l.despesa, valor = complemento ? l.falta : l.valor;
       const id = await D.despesas.criar(ctx, {
-        titulo: `Remuneração ${l.titulo} · honorários de ${porExtenso(mes)}`, valor: l.valor, vence, categoria: CATEGORIA, favorecido: l.nome,
-        recorrencia: 'Não repete', competencia: mes, origem: `${pct(l.pct)} dos honorários de acordos recebidos em ${porExtenso(mes)}`,
+        titulo: `Remuneração ${l.titulo} · honorários de ${porExtenso(mes)}${complemento ? ' · complemento' : ''}`, valor, vence, categoria: CATEGORIA, favorecido: l.nome,
+        recorrencia: 'Não repete', competencia: mes,
+        origem: complemento ? `Diferença de ${pct(l.pct)} dos honorários de ${porExtenso(mes)}: ${reais(l.lancado)} já lançados` : `${pct(l.pct)} dos honorários de acordos recebidos em ${porExtenso(mes)}`,
       });
-      ctx.auditar('acordos.remuneracao', `despesa:${id}`, { mes, papel, pessoaId, base: l.base, pct: l.pct, valor: l.valor, validado: l.definido });
-      return { ok: true, id, valor: l.valor };
+      ctx.auditar('acordos.remuneracao', `despesa:${id}`, { mes, papel, pessoaId, base: l.base, pct: l.pct, valor, total: l.valor, ...(complemento ? { jaLancado: l.lancado } : {}), validado: l.definido });
+      return { ok: true, id, valor, complemento };
     });
   });
 };

@@ -235,7 +235,7 @@ function fatosDoCaso() {
   const [cargo, ...resto] = String(t.vinculo || '').split(' · ');
   const pedidos = t.pedidos || [];
   return ui.fatos([
-    { rotulo: 'Vínculo', valor: cargo || '', sub: DX.juntar([t.periodo, resto.join(' · ')], ' · ') },
+    { rotulo: 'Vínculo', valor: cargo || '', sub: DX.juntarTexto([t.periodo, resto.join(' · ')], ' · ') },
     { rotulo: 'Pedidos apontados', valor: pedidos.slice(0, 2).join(' · '), sub: pedidos.slice(2).join(' · ') },
     { rotulo: 'Reclamada', valor: t.reclamada || '', sub: p.caso.tribunal },
   ]);
@@ -282,7 +282,12 @@ function cartaoHistResumo() {
 function cartaoConversa({ completa } = {}) {
   const cv = p.conversa;
   if (!cv) {
-    const corpo = DX.conexao('whatsapp')
+    // Quem não acompanha o caso (o comercial de outro caso, sem prazo nem follow-up nele) não recebe a conversa do servidor:
+    // a tela não diz que ela não existe, diz quem a vê.
+    const eu = DX.eu || {}, acompanha = ['diretor', 'coord_adm', 'coord_tecnico'].includes(eu.perfil) || [p.caso.advogadoId, p.caso.comercialId].includes(String(eu.id));
+    const corpo = !acompanha
+      ? ui.vazio('A conversa da IA Fernanda com o cliente aparece para a advogada e o comercial do caso, para quem tem prazo ou follow-up nele e para a coordenação.', { icone: 'conversa' })
+      : DX.conexao('whatsapp')
       ? ui.vazio('A IA Fernanda ainda não conversou com este cliente. A conversa aparece aqui quando ela fizer a qualificação pelo WhatsApp.', { icone: 'conversa' })
       : ui.naoConectado('whatsapp', 'A IA Fernanda qualifica os leads pelo WhatsApp do escritório quando a integração estiver ligada; até lá não há conversa para mostrar. Enquanto isso, o comercial pergunta ao cliente pelo WhatsApp do escritório e registra vínculo, período, pedidos e reclamada à mão.');
     const acoes = !completa && p.pode.editar ? H`<div class="trab-ia-pe">${ui.botao({ rotulo: 'Registrar a qualificação à mão', largo: true, href: DX.rota('trabalhista', id(), 'qualificacao') })}</div>` : H`<div class="trab-ia-pe"></div>`;
@@ -381,7 +386,7 @@ function secaoReuniao() {
   const c = p.caso, t = c.trab, i = itemDoChecklist('ata_reuniao');
   const passou = t.reuniaoEm && t.reuniaoEm < new Date().toISOString();
   const fatos = ui.fatos([
-    { rotulo: 'Reunião com o cliente', valor: t.reuniaoEm ? fmt.dataHora(t.reuniaoEm) : 'Não marcada', sub: t.reuniaoEm ? (passou ? 'já aconteceu' : fmt.relativo(t.reuniaoEm.slice(0, 10))) : '' },
+    { rotulo: 'Reunião com o cliente', valor: t.reuniaoEm ? fmt.dataHora(t.reuniaoEm) : 'Não marcada', sub: t.reuniaoEm ? (passou ? 'já aconteceu' : fmt.relativo(t.reuniaoEm)) : '' },
     { rotulo: 'Comercial', valor: c.comercial },
     { rotulo: tituloAdv(c.advogado), valor: c.advogado },
   ]);
@@ -655,7 +660,7 @@ DX.acao('trabalhista.reuniao', async () => {
   const ok = await DX.perguntar(p.caso.trab.reuniaoEm ? 'Remarcar a reunião' : 'Marcar a reunião', [
     { nome: 'quando', rotulo: 'Dia e hora (Brasília)', tipo: 'datahora', obrigatorio: true, valor: atual },
   ], { botao: 'Salvar', enviar: async (v) => { r = await DX.api('/api/trabalhista/reuniao', { id: id(), quando: v.quando }); } });
-  if (ok) await avisar(r, 'Reunião registrada.');
+  if (ok) await avisar(r, r.mudou === false ? 'A reunião já estava marcada para esse dia e hora.' : 'Reunião registrada.');
 });
 
 DX.acao('trabalhista.anexar', async ({ item }) => {

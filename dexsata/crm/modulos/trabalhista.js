@@ -348,8 +348,11 @@ module.exports = (app) => {
       i.arquivos = i.multiplo ? [...i.arquivos, novo] : [novo];
       i.situacao = 'enviado';
       i.justificativa = '';
-      ctx.auditar('trabalhista.checklist', `caso:${id}`, { item: i.item, situacao: 'enviado', arquivo: novo.id });
-      return { ok: true, item: i.item, arquivos: i.arquivos.length };
+      return {
+        resposta: { ok: true, item: i.item, arquivos: i.arquivos.length },
+        auditoria: { item: i.item, situacao: 'enviado', arquivo: novo.id },
+        falha: `O PDF "${novo.nome}" foi guardado na pasta do caso (aparece em "Outros arquivos da pasta"), mas o checklist não foi atualizado no Bitrix24: "${i.nome}" continua como estava. Tente anexar de novo em instantes.`,
+      };
     }));
   });
 
@@ -365,8 +368,7 @@ module.exports = (app) => {
       i.situacao = situacao;
       i.arquivos = [];
       i.justificativa = justificativa;
-      ctx.auditar('trabalhista.checklist', `caso:${id}`, { item: i.item, situacao });
-      return i;
+      return { resposta: i, auditoria: { item: i.item, situacao } };
     }));
     const avisos = await registrar(ctx, situacao === 'nao_aplica'
       ? { casoId: id, tipo: 'documento', titulo: 'Documento marcado como "não se aplica"', texto: `${r.nome}: ${justificativa}` }
@@ -414,7 +416,8 @@ module.exports = (app) => {
     const id = idDe(ctx.q.get('id'), 'Caso'), arquivo = idDe(ctx.q.get('arquivo'), 'Arquivo');
     const { d } = await casoDaPasta(ctx, id);
     const f = await D.arquivos.baixar(ctx, d, arquivo);
-    return { arquivo: { nome: f.nome, tipo: /\.docx$/i.test(f.nome) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : PDF, bytes: f.bytes } };
+    // sem tipo: o servidor escolhe pela extensão, na lista fechada dele (o que não está nela sai como octet-stream)
+    return { arquivo: { nome: f.nome, bytes: f.bytes } };
   });
 
   // Novo prazo do caso (funil Trabalhista). Quem cria e para quem é o domínio que decide (prazos: editar; advogado, só para si).
