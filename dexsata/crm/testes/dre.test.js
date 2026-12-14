@@ -775,6 +775,9 @@ test('no teto de uma leitura, o painel avisa o corte (até que dia os valores po
   // a DRE de dezembro não é alcançada pelo corte (só o gráfico e o comparativo)
   const dez = await painel(a, 'ref=2026-12');
   assert.deepEqual([dez.corte.ate, dez.corte.periodo], ['2026-11-20', false]);
+  // DRE antiga com os lançamentos de novembro, lidos à parte: o corte só alcança os lançamentos, não a DRE
+  const antiga = await painel(a, 'ref=2025-01&mes=2026-11');
+  assert.deepEqual(antiga.corte, { ate: '', mes: true, abertos: false, leads: false, teto: regras.TETO, periodo: false });
 });
 
 test('recorrentes: no teto da leitura das despesas dos dois meses, a prévia não propõe nada e gerar é recusado, sem gravar', async (t) => {

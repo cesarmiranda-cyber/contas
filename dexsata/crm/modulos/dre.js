@@ -343,13 +343,15 @@ async function carregar(ctx, P, mes, janelas) {
     Promise.all(DESP.abertas.map((nome) => bx.etapa('Despesas', nome))),
   ]);
   const faixa = (campo, j) => ({ [`>=${dx(campo)}`]: j.de, [`<${dx(campo)}`]: R.somaDias(j.ate, 1) });
-  // [funil, filtro, campo de data da ordem, o que o corte afeta]. Sem grupo, o corte é por data (pagamentos e repasses).
+  // [funil, filtro, campo de data da ordem, o que o corte afeta]. Sem grupo, o corte é por data (pagamentos e repasses); na
+  // janela à parte do mês dos lançamentos (segunda janela), ele só alcança os lançamentos.
+  const grupoDa = (i) => (i > 0 ? 'mes' : undefined);
   const leituras = [
-    ...janelas.map((j) => ['Faturas', faixa('PAGOEM', j), 'PAGOEM']),
+    ...janelas.map((j, i) => ['Faturas', faixa('PAGOEM', j), 'PAGOEM', grupoDa(i)]),
     // recebida com só o "Recebido em" preenchido (à mão no Bitrix24): o dia do recebimento conta (diaDoRecebimento)
-    ...janelas.map((j) => ['Faturas', { [dx('PAGOEM')]: false, ...faixa('RECEBEM', j) }, 'RECEBEM']),
-    ...janelas.map((j) => ['Faturas', faixa('REPEM', j), 'REPEM']),
-    ...janelas.map((j) => ['Despesas', faixa('PAGOEM', j), 'PAGOEM']),
+    ...janelas.map((j, i) => ['Faturas', { [dx('PAGOEM')]: false, ...faixa('RECEBEM', j) }, 'RECEBEM', grupoDa(i)]),
+    ...janelas.map((j, i) => ['Faturas', faixa('REPEM', j), 'REPEM', grupoDa(i)]),
+    ...janelas.map((j, i) => ['Despesas', faixa('PAGOEM', j), 'PAGOEM', grupoDa(i)]),
     ['Faturas', faixa('VENCE', mes), 'VENCE', 'mes'], ['Despesas', faixa('VENCE', mes), 'VENCE', 'mes'],
     ['Faturas', { STAGE_ID: abertasF }, 'VENCE', 'abertos'], ['Despesas', { STAGE_ID: abertasD }, 'VENCE', 'abertos'],
   ];

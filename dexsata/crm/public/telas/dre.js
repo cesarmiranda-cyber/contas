@@ -308,7 +308,7 @@ function avisoDeCorte(d) {
   const partes = [`Há registros demais para uma leitura só do Bitrix24 (mais de ${fmt.numero(c.teto)} numa lista).`];
   if (c.ate) partes.push(`Pagamentos e recebimentos até ${fmt.data(c.ate)} podem estar incompletos${c.periodo ? ', inclusive nesta DRE' : ' (no gráfico e no comparativo; a DRE do período está completa)'}.`);
   if (c.abertos) partes.push('Faturas e despesas em aberto: as de vencimento mais antigo podem faltar nos lançamentos e no "a repassar".');
-  if (c.mes) partes.push(`Lançamentos de ${fmt.mes(d.lancamentos.mes)}: os de vencimento mais antigo podem faltar.`);
+  if (c.mes) partes.push(`Lançamentos de ${fmt.mes(d.lancamentos.mes)}: os mais antigos do mês podem faltar.`);
   if (c.leads) partes.push('Leads de tráfego do período: a contagem pode estar incompleta.');
   if (c.ate && d.periodo !== 'mes') partes.push('Escolha "Mês" para ler menos de uma vez.');
   return H`<div class="dre-corte">${ui.nota(partes.join(' '), 'laranja')}</div>`;

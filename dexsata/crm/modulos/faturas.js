@@ -162,18 +162,44 @@ function lembrete(passo, f, hoje, encargos) {
 }
 
 // ---------- leitura ----------
+// O funil nunca é lido inteiro numa leitura só: o Bitrix24 devolve do negócio mais novo para o mais antigo, cada leitura para em
+// TETO e as pagas e canceladas só crescem. As em aberto (com as parcelas aguardando repasse) vêm numa leitura, as encerradas
+// noutra; a que passa do teto vira aviso na tela (cortado). Com as encerradas cortadas, o que foi pago e repassado no mês é lido
+// à parte, pelas datas: as somas do mês não perdem nada. Tudo em lote: nunca um pedido por fatura.
+const TETO = 3000, LOTE = 50;
 const lotes = (lista, n) => { const l = []; for (let i = 0; i < lista.length; i += n) l.push(lista.slice(i, i + n)); return l; };
-// Tudo em lote: as faturas do funil e as parceiras (juntas), os casos citados pelas faturas do escritório e o contexto de nomes.
-// Nunca um pedido por fatura.
+// Até TETO; um a mais lido só diz que a lista passou do teto (sem confundir com uma lista de TETO exatos).
+async function ateOTeto(bx, filtro) {
+  const l = await bx.negocios(FUNIL, filtro, { max: TETO + 1 });
+  return { lista: l.slice(0, TETO), cortada: l.length > TETO };
+}
 async function carregar(ctx) {
-  const bx = ctx.bx;
-  const [brutas, parceiras, acordo] = await Promise.all([
-    bx.negocios(FUNIL, {}), bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), bx.lista('FATTIPO', ACORDO),
+  const bx = ctx.bx, mes = ctx.hoje().slice(0, 7);
+  const etapas = (await bx.dic()).etapas[FUNIL] || [], de = (quais) => etapas.filter(quais).map((e) => e.id);
+  const noMes = (campo) => ({ [`>=${dx(campo)}`]: `${mes}-01`, [`<${dx(campo)}`]: `${somaMes(mes, 1)}-01` });
+  const [parceiras, abertas, encerradas] = await Promise.all([
+    bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), ateOTeto(bx, { STAGE_ID: de((e) => e.tipo === 'A') }), ateOTeto(bx, { STAGE_ID: de((e) => e.tipo !== 'A') }),
   ]);
-  const ids = [...new Set(brutas.filter((d) => String(d[dx('FATTIPO')] ?? '') !== String(acordo)).map((d) => Number(d[dx('CASO')]) || 0).filter((n) => n > 0))];
-  const casos = (await Promise.all(FUNIS_DE_CASO.flatMap((funil) => lotes(ids, 50).map((lote) => bx.negocios(funil, { ID: lote }))))).flat();
-  const c = await D.contexto(ctx, [...brutas, ...casos]);
-  return { c, faturas: brutas.map((d) => D.fatura(c, d)), parceiras };
+  const doMes = encerradas.cortada
+    ? (await Promise.all([bx.negocios(FUNIL, { STAGE_ID: de((e) => e.nome === 'Paga'), ...noMes('PAGOEM') }), bx.negocios(FUNIL, noMes('REPEM'))])).flat()
+    : [];
+  const porId = new Map();
+  for (const d of [...abertas.lista, ...encerradas.lista, ...doMes]) porId.set(Number(d.ID), d);
+  return { brutas: [...porId.values()], parceiras, cortado: { abertas: abertas.cortada, encerradas: encerradas.cortada } };
+}
+// Os casos das faturas que vão para a tela (as da tabela e as em aberto): número do caso, cliente e contato do cliente direto.
+// Só esses, de LOTE em LOTE: primeiro em Indicações; em Trabalhista, só os que não estavam lá.
+async function casosDe(ctx, ids) {
+  const casos = [];
+  let faltam = [...new Set(ids)].filter((id) => id > 0);
+  for (const funil of FUNIS_DE_CASO) {
+    if (!faltam.length) break;
+    const achados = (await Promise.all(lotes(faltam, LOTE).map((lote) => ctx.bx.negocios(funil, { ID: lote })))).flat();
+    const vistos = new Set(achados.map((d) => Number(d.ID)));
+    casos.push(...achados);
+    faltam = faltam.filter((id) => !vistos.has(id));
+  }
+  return casos;
 }
 function contatoDe(c, f, parceiras) {
   if (f.empresaId) {
@@ -254,13 +280,21 @@ async function painel(ctx) {
     mes: vazio(q.get('mes')) ? '' : mesDe(q.get('mes'), 'Mês'),
   };
   const hoje = ctx.hoje(), aviso = avisoDias(ctx), mesAtual = hoje.slice(0, 7);
-  const { c, faturas, parceiras } = await carregar(ctx);
+  const { brutas, parceiras, cortado } = await carregar(ctx);
   const porId = new Map(parceiras.map((p) => [p.id, p]));
-  const doEscritorio = faturas.filter((f) => f.tipo !== ACORDO), acordos = faturas.filter((f) => f.tipo === ACORDO);
-  const linhas = doEscritorio.map((f) => linhaDe(ctx, c, f, hoje, aviso, porId)).sort(porOrdem);
-
-  const recorte = linhas.filter((l) => (!filtros.tipo || l.tipo === filtros.tipo) && (!filtros.empresa || l.empresaId === filtros.empresa) && (!filtros.mes || mesDa(l) === filtros.mes));
-  const doGrupo = (g) => recorte.filter((l) => l.grupo === g), emitidas = recorte.filter((l) => l.grupo !== 'canceladas');
+  const montar = (c) => {
+    const faturas = brutas.map((d) => D.fatura(c, d)), doEscritorio = faturas.filter((f) => f.tipo !== ACORDO);
+    const linhas = doEscritorio.map((f) => linhaDe(ctx, c, f, hoje, aviso, porId)).sort(porOrdem);
+    const recorte = linhas.filter((l) => (!filtros.tipo || l.tipo === filtros.tipo) && (!filtros.empresa || l.empresaId === filtros.empresa) && (!filtros.mes || mesDa(l) === filtros.mes));
+    const emitidas = recorte.filter((l) => l.grupo !== 'canceladas');
+    return { faturas, doEscritorio, linhas, recorte, emitidas, tabela: filtros.situacao ? recorte.filter((l) => l.grupo === filtros.situacao) : emitidas };
+  };
+  // Primeiro só com o dicionário (etapa, tipo e datas bastam para saber o que vai à tela); depois, com os nomes e só os casos
+  // das faturas da tabela e das em aberto.
+  const esboco = montar(await D.contexto(ctx, []));
+  const casos = await casosDe(ctx, [...esboco.tabela.slice(0, MAX_LINHAS), ...esboco.linhas.filter((l) => l.contato)].map((l) => l.casoId));
+  const { faturas, doEscritorio, linhas, recorte, emitidas, tabela } = montar(await D.contexto(ctx, [...brutas, ...casos]));
+  const acordos = faturas.filter((f) => f.tipo === ACORDO), doGrupo = (g) => recorte.filter((l) => l.grupo === g);
   const indicadores = {
     emitidas: emitidas.length, pacotes: emitidas.filter((l) => l.tipo === 'pacote').length,
     orcamentos: emitidas.filter((l) => l.tipo === 'orcamento').length, outras: emitidas.filter((l) => l.tipo === 'outras').length,
@@ -270,8 +304,6 @@ async function painel(ctx) {
       aVencer: soma(doGrupo('a_vencer'), (l) => l.valor), vencidas: soma(doGrupo('vencidas'), (l) => l.valor),
     },
   };
-  const tabela = filtros.situacao ? doGrupo(filtros.situacao) : emitidas;
-
   // opções dos filtros: as parceiras do cadastro e as empresas que aparecem nas faturas; os meses das faturas e o mês atual
   const empresas = new Map(parceiras.map((p) => [p.id, p.nome]));
   for (const l of linhas) if (l.empresaId && !empresas.has(l.empresaId)) empresas.set(l.empresaId, l.empresa || `Empresa ${l.empresaId}`);

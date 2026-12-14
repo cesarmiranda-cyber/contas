@@ -334,6 +334,12 @@ async function financeiro() {
     const P2 = await api(n, '/api/dre/painel');
     const abertas = P2.lancamentos.itens.filter((i) => i.origem === 'despesa' && i.aberta);
     const aPagar = abertas.find((i) => i.situacao !== 'agendado') || abertas[0];
+    const antesDeDesistir = escritas(m.f);
+    await p.click(`[data-a="dre.pagar"][data-id="${aPagar.id}"]`);
+    await comModal(n, 'Registrar pagamento');
+    await p.click(`${MODAL} [data-a="dre.fechar"]`);
+    c.ok(await semModal(n), '"Cancelar" no pagamento fecha o modal');
+    c.igual(escritas(m.f), antesDeDesistir, 'desistir do pagamento não grava nada');
     await p.click(`[data-a="dre.pagar"][data-id="${aPagar.id}"]`);
     c.ok(await comModal(n, 'Registrar pagamento'), '"Pagar" abre o pagamento com data, valor e comprovante');
     c.igual(await p.inputValue(`${MODAL} input[name=pagoEm]`), HOJE, 'pago em: hoje, já preenchido');
@@ -454,6 +460,15 @@ async function vazio(usuario) {
     c.ok((await kpi(n, 'Saldo em conta hoje').innerText()).includes('—'), `vazio (${usuario}): saldo em conta "—"`);
     c.ok(await semLixo(n), `vazio (${usuario}): nenhum NaN, undefined ou null`);
     c.ok(await p.locator('[data-a="dre.exportarLancamentos"]').isDisabled(), `vazio (${usuario}): sem lançamentos, "Exportar lançamentos" fica desligado`);
+    if (usuario === 901) {
+      // Os botões dos estados vazios (DRE e lançamentos) abrem o mesmo formulário; "Cancelar" fecha sem gravar.
+      c.igual(await quantos(n, 'main#tela .dx-vazio [data-a="dre.lancar"]'), 2, 'vazio (901): a DRE e os lançamentos vazios oferecem "+ Lançar despesa ou receita"');
+      await p.click('#dre-lancamentos .dx-vazio [data-a="dre.lancar"]');
+      c.ok(await comModal(n, 'Lançar despesa ou receita'), 'vazio (901): o botão do estado vazio abre o formulário');
+      await p.click(`${MODAL} [data-a="dre.fechar"]`);
+      c.ok(await semModal(n), 'vazio (901): "Cancelar" fecha o formulário');
+      c.igual(escritas(n.f), 0, 'vazio (901): abrir e cancelar o formulário não grava nada');
+    }
     if (usuario === 904) {
       await imagem(n, 'dre-vazio-904.png');
       await p.click('[data-a="dre.recorrentes"]');
@@ -679,8 +694,55 @@ async function corte() {
   } finally { await n.fechar(); }
 }
 
+// O Bitrix24 falha. Ao abrir: a tela diz o que houve e oferece "Tentar de novo". No meio da geração das recorrentes: o aviso
+// diz quantas saíram, a prévia velha fecha, a lista mostra a gerada e a prévia seguinte traz só a que falta.
+async function falha() {
+  const n = await abrir({ real: true, usuario: 904, rota: '#dre', modulos: MODULOS, antes: async (pagina, t) => {
+    for (const nome of ['Sistema de gestão', 'Plano de internet']) t.f.novo('Despesas', 'Paga', { TITLE: nome, OPPORTUNITY: 200, VENCE: `${REF}-08`, COMPET: REF, DESPCAT: 'Sistemas', FAVOREC: 'Fornecedor', RECORR: 'Mensal', PAGOEM: `${REF}-08`, VLPAGO: 200 });
+  } });
+  const original = console.error;
+  console.error = () => {};                // o servidor registra as falhas de propósito; o roteiro confere o que a tela mostra
+  try {
+    const p = n.pagina;
+    n.f.falhar('crm.deal.list', 1);
+    await n.ir('#dre');
+    const erro = await texto(n, 'main#tela');
+    c.ok(erro.includes('Não foi possível abrir esta tela') && erro.includes('Bitrix24'), `falha: o Bitrix24 fora do ar ao abrir, a tela diz o que houve (veio ${JSON.stringify(erro.slice(0, 160))})`);
+    c.ok(!/crm\.deal|https?:|stack/i.test(erro), 'falha: sem detalhe interno na mensagem');
+    await p.click('main#tela [data-a="dx.recarregar"]');
+    c.ok(await comTexto(n, 'main#tela h1', 'Receitas e despesas'), 'falha: "Tentar de novo" abre a tela quando o Bitrix24 volta');
+    await n.pronto();
+
+    const segunda = /crm\.deal\.add/;
+    let criacoes = 0;
+    segunda.test = (metodo) => metodo === 'crm.deal.add' && ++criacoes === 2;   // a primeira criação passa, a segunda falha
+    n.f.falhar(segunda, 1);
+    await p.click('[data-a="dre.recorrentes"]');
+    c.ok(await comModal(n, 'Prévia'), 'falha: a prévia das recorrentes abre');
+    c.igual(await quantos(n, `${MODAL} input[name=ids]`), 2, 'falha: duas recorrentes a gerar');
+    const antes = n.f.negocios.size;
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, '1 de 2 despesas foram geradas antes da falha'), 'falha no meio: o aviso diz quantas saíram');
+    c.ok(await semModal(n), 'falha no meio: a prévia velha fecha');
+    await n.pronto();
+    c.igual(n.f.negocios.size, antes + 1, 'falha no meio: uma das duas foi criada no Bitrix24');
+    c.ok(await comQuantos(n, LINHAS, 1), 'falha no meio: a gerada já aparece nos lançamentos');
+    await p.click('[data-a="dre.recorrentes"]');
+    c.ok(await comModal(n, 'Prévia'), 'falha: a prévia abre de novo');
+    c.igual(await quantos(n, `${MODAL} input[name=ids]`), 1, 'falha: a prévia seguinte traz só a que falta');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, '1 despesa gerada'), 'falha: gerar de novo cria a que faltava');
+    await semModal(n);
+    await n.pronto();
+    c.igual(n.f.negocios.size, antes + 2, 'falha: no fim, as duas existem, cada uma uma vez');
+    c.ok(await comQuantos(n, LINHAS, 2), 'falha: as duas aparecem nos lançamentos');
+    const problemas = await n.problemas([/status of 502/]);
+    c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (falha): ${problemas.join(' | ')}`);
+  } finally { console.error = original; await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso], ['injeção', injecao], ['corte', corte]]) {
+  for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso], ['injeção', injecao], ['corte', corte], ['falha', falha]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `roteiro "${nome}" parou: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' ') : e}`); }
   }
   c.fim();
