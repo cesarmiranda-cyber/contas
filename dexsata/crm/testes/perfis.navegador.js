@@ -3,7 +3,8 @@
 // Modo de exemplo como a diretoria (901): cada aba, link, botão, formulário, filtro, chave, paginação, download e consulta é
 // exercitado, e o que a tela grava é conferido no banco e no Bitrix24 de mentira do exemplo. Depois, o CRM sem dados de
 // exemplo (cada aba vazia com a explicação), o Bitrix24 fora do ar, o administrador do Bitrix24 com perfil de advogado (a gestão,
-// sem a diretoria), quem foi bloqueado sem perfil, e um advogado e um coordenador técnico, que não têm a tela.
+// sem a diretoria), quem foi bloqueado sem perfil, texto hostil vindo do Bitrix24, do banco e da BrasilAPI, os outros cinco
+// perfis do escritório, que não têm a tela, e quem não tem perfil, que não entra no CRM.
 //   node crm/testes/perfis.navegador.js            PERFIS_IMAGENS=/pasta guarda imagens das telas pelo caminho
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
@@ -712,6 +713,108 @@ async function bloqueadoSemPerfil() {
   } finally { await n.fechar(); }
 }
 
+// ───────────── texto hostil aparece como texto ─────────────
+// Os dois clássicos em cada lugar em que a tela mostra texto vindo de fora: nome e cargo do usuário do Bitrix24, nome guardado no
+// CRM de quem saiu do Bitrix24, nome e código da parceira, pasta do Drive renomeada, quem, ação, alvo e detalhe da auditoria, e a
+// resposta da BrasilAPI. Nenhum diálogo abre, nenhum elemento nasce do texto, e ele aparece letra por letra.
+const HOSTIL = '<img src=x onerror=alert(1)> "><script>alert(1)</script>';
+const vezes = (texto, trecho) => String(texto || '').split(trecho).length - 1;
+async function textoHostil() {
+  const original = Perfis.rede.buscar;
+  Perfis.rede.buscar = async (url) => ({ ok: true, status: 200, json: async () => (url.includes('/cnpj/')
+    ? { ...RECEITA, razao_social: HOSTIL, nome_fantasia: HOSTIL, logradouro: HOSTIL, email: HOSTIL, qsa: [{ nome_socio: HOSTIL, qualificacao_socio: HOSTIL }] }
+    : { cep: '90010000', street: HOSTIL, neighborhood: HOSTIL, city: HOSTIL, state: 'RS' }) });
+  let n;
+  try {
+    n = await abrir({ real: true, usuario: 901, rota: '#perfis/colaboradores', modulos: MODULOS, antes: async (pagina, t) => {
+      t.f.usuario({ id: 950, nome: `Ana ${HOSTIL}`, cargo: HOSTIL });
+      t.db.ins('colaboradores', { bitrix_id: '951', nome: `Saiu ${HOSTIL}`, perfil: 'advogado', ativo: 1, criado_em: new Date().toISOString(), criado_por: 'Diretoria' });
+      t.f.empresa({ nome: `Parceira ${HOSTIL}`, codigo: HOSTIL, termosEm: '2026-01-10T10:00:00-03:00', termosVenc: '2026-01-20' });
+      t.f.pastas.get(IDS.drive.Clientes).NAME = `Clientes ${HOSTIL}`;
+      t.db.ins('auditoria', { quando: new Date().toISOString(), quem_id: '950', quem_nome: `Ana ${HOSTIL}`, acao: `perfis.${HOSTIL}`, alvo: `colaborador:${HOSTIL}`,
+        detalhe: JSON.stringify({ nome: HOSTIL, [HOSTIL]: HOSTIL, vendoComo: { nome: HOSTIL, perfil: 'advogado' } }) });
+    } });
+    const p = n.pagina;
+    // nada nasce do texto: nenhum <img> com onerror, nenhum <script> com o alerta, e todo link da tela é uma rota do CRM
+    const intacta = () => p.evaluate(() => !document.querySelector('img[onerror], img[src="x"]') && ![...document.scripts].some((x) => x.textContent.includes('alert(1)'))
+      && [...document.querySelectorAll('main#tela a[href]')].every((a) => a.getAttribute('href').startsWith('#perfis')));
+
+    const sem = (await linhas(n, 'Usuários do Bitrix24 sem perfil')).find((l) => l.acoes.includes('perfis.dar:950'));
+    c.ok(!!sem && sem.celulas[0].startsWith(`Ana ${HOSTIL}`) && vezes(sem.celulas[0], HOSTIL) === 2, 'texto hostil #perfis/colaboradores: nome e cargo vindos do Bitrix24 aparecem como texto');
+    const saiu = (await linhas(n, 'Quem tem acesso')).find((l) => l.acoes.includes('perfis.bloquear:951'));
+    c.ok(!!saiu && saiu.celulas[0].startsWith(`Saiu ${HOSTIL}`), 'texto hostil #perfis/colaboradores: o nome guardado no CRM aparece como texto');
+    await p.click('[data-a="perfis.dar"][data-id="950"]');
+    c.ok((await noModal(n)).includes(`Dar perfil · Ana ${HOSTIL}`), 'texto hostil #perfis/colaboradores: o título de "Dar perfil" mostra o nome como texto');
+    await nao(n);
+    await p.click('[data-a="perfis.bloquear"][data-id="951"]');
+    c.ok((await noModal(n)).includes(`Bloquear o acesso de Saiu ${HOSTIL}?`), 'texto hostil #perfis/colaboradores: a confirmação de "Bloquear" mostra o nome como texto');
+    await nao(n);
+    c.ok(await semModal(n) && await intacta(), 'texto hostil #perfis/colaboradores: nada nasce do texto');
+
+    await n.ir('#perfis/termos');
+    const parceira = (await linhas(n, 'Parceiras')).find((l) => l.celulas[0].startsWith('Parceira '));
+    c.ok(!!parceira && parceira.celulas[0].startsWith(`Parceira ${HOSTIL}`) && vezes(parceira.celulas[0], HOSTIL) === 2, 'texto hostil #perfis/termos: nome e código da parceira aparecem como texto');
+    await p.click(`[data-a="perfis.vencimento"][data-id="${parceira.acoes[0].split(':')[1]}"]`);
+    c.ok((await noModal(n)).includes(`Vencimento dos termos · Parceira ${HOSTIL}`), 'texto hostil #perfis/termos: o título de "Definir vencimento" mostra o nome como texto');
+    await nao(n);
+    c.ok(await semModal(n) && await intacta(), 'texto hostil #perfis/termos: nada nasce do texto');
+
+    await n.ir('#perfis/auditoria');
+    const [reg] = await linhas(n, 'Registros');
+    c.ok(reg.celulas[1].startsWith(`Ana ${HOSTIL}`) && reg.celulas[1].includes(`vendo como ${HOSTIL} · Advogado(a)`) && reg.celulas[2].startsWith(`Perfis · ${HOSTIL}`)
+      && reg.celulas[3] === `colaborador ${HOSTIL}` && reg.celulas[4].startsWith(`nome: ${HOSTIL}`), 'texto hostil #perfis/auditoria: quem, "vendo como", ação, alvo e detalhe aparecem como texto');
+    const opcoes = await p.$$eval('form[data-f="perfis.filtrar"] option', (l) => l.map((o) => o.textContent));
+    c.ok(opcoes.includes(`Ana ${HOSTIL}`) && opcoes.includes(`Perfis · ${HOSTIL}`), 'texto hostil #perfis/auditoria: as opções dos filtros mostram o texto como está');
+    await p.locator('main#tela tbody tr[data-a="perfis.registro"]').first().click();
+    const registro = await noModal(n);
+    c.ok(registro.includes(`Ana ${HOSTIL} (id 950)`) && registro.includes(`Perfis · ${HOSTIL} (perfis.${HOSTIL})`) && vezes(registro, HOSTIL) === 8,
+      'texto hostil #perfis/auditoria: o registro aberto mostra quem, "vendo como", ação, alvo e cada par do detalhe como texto');
+    await p.locator('.dx-modal .dx-modal-x').click();
+    await p.locator('form[data-f="perfis.filtrar"] select[name="quem"]').selectOption('950');
+    await eRefaz(n, () => p.locator('form[data-f="perfis.filtrar"] button[type=submit]').click());
+    c.ok((await endereco(n)).includes('quem=950') && (await linhas(n, 'Registros')).length === 1, 'texto hostil #perfis/auditoria: o filtro pela pessoa de nome hostil funciona');
+    c.ok(await semModal(n) && await intacta(), 'texto hostil #perfis/auditoria: nada nasce do texto');
+
+    await n.ir('#perfis/estrutura');
+    const pasta = (await linhas(n, 'Pastas do Drive')).find((l) => primeira(l.celulas[0]) === 'Clientes');
+    c.ok(!!pasta && pasta.celulas[2] === `no Bitrix24 se chama "Clientes ${HOSTIL}"`, 'texto hostil #perfis/estrutura: o nome da pasta no Drive aparece como texto');
+    c.ok(await intacta(), 'texto hostil #perfis/estrutura: nada nasce do texto');
+
+    await n.ir('#perfis/consultas');
+    await p.locator('form[data-f="perfis.cnpj"] input[name="n"]').fill('11.222.333/0001-81');
+    await p.locator('form[data-f="perfis.cnpj"] button[type=submit]').click();
+    c.ok(await comTexto(n, '#perfis-cnpj', HOSTIL) && vezes(await texto(n, '#perfis-cnpj'), HOSTIL) === 6, 'texto hostil #perfis/consultas: razão social, fantasia, contato, endereço e sócio vindos da BrasilAPI aparecem como texto');
+    await p.locator('form[data-f="perfis.cep"] input[name="n"]').fill('90010-000');
+    await p.locator('form[data-f="perfis.cep"] button[type=submit]').click();
+    c.ok(await comTexto(n, '#perfis-cep', HOSTIL) && vezes(await texto(n, '#perfis-cep'), HOSTIL) === 3, 'texto hostil #perfis/consultas: rua, bairro e cidade vindos da BrasilAPI aparecem como texto');
+    c.ok(await intacta(), 'texto hostil #perfis/consultas: nada nasce do texto');
+    await imagem(n, 'perfis-texto-hostil-consultas.png');
+
+    c.ok(!n.erros.some((e) => e.startsWith('diálogo nativo')), 'texto hostil: nenhum diálogo abriu');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `texto hostil: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally {
+    Perfis.rede.buscar = original;
+    if (n) await n.fechar();
+  }
+}
+
+// O 999 não tem perfil: não entra no CRM, e a API do módulo também o recusa.
+async function semPerfil() {
+  const n = await abrir({ real: true, usuario: 999, rota: '#perfis', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    c.ok((await p.locator('body').innerText()).includes('Sem acesso') && !(await quantos(n, 'nav#menu')) && !(await quantos(n, 'main#tela')), 'sem perfil (999): o CRM mostra "Sem acesso", sem menu e sem tela');
+    const status = await p.evaluate(() => Promise.all(['/api/perfis/painel', '/api/perfis/painel?aba=colaboradores', '/api/perfis/auditoria-exportar', '/api/perfis/cep?n=90010000'].map((u) => fetch(u).then((r) => r.status))));
+    c.igual(status, [403, 403, 403, 403], 'sem perfil (999): a API do módulo responde 403');
+    const post = await p.evaluate(() => fetch('/api/perfis/colaborador', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify({ id: '999', perfil: 'diretor' }) }).then((r) => r.status));
+    c.igual(post, 403, 'sem perfil (999): dar a diretoria a si mesmo pela API é 403');
+    c.igual(n.db.get("SELECT COUNT(*) AS n FROM colaboradores WHERE bitrix_id = '999'").n, 0, 'sem perfil (999): nada foi gravado');
+    const problemas = await n.problemas([/pedido falhou|403/]);
+    c.ok(!problemas.length, `sem perfil (999): sem erro de JavaScript nem violação de CSP — ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 // ───────────── quem não é da diretoria não tem a tela ─────────────
 async function semAcesso(usuario, perfil) {
   const n = await abrir({ real: true, usuario, rota: '#perfis', modulos: MODULOS });
@@ -736,8 +839,13 @@ async function semAcesso(usuario, perfil) {
     await semBitrix();
     await adminComOutroPerfil();
     await bloqueadoSemPerfil();
+    await textoHostil();
     await semAcesso(905, 'advogado');
     await semAcesso(902, 'coord_tecnico');
+    await semAcesso(903, 'coord_adm');
+    await semAcesso(904, 'financeiro');
+    await semAcesso(906, 'comercial');
+    await semPerfil();
   } catch (e) {
     c.ok(false, `o roteiro parou: ${e.stack || e.message}`);
   }
