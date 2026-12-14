@@ -276,7 +276,7 @@ test('pedidos aguardando anuência: os da etapa e, por último, os que responder
   const atrasada = pedido(a, { cliente: 'Caio S. Nunes', numero: 'SOL-2026-0991', msg1Ha: 30, lembretes: 0 });
   pedido(a, { etapa: 'Aguardando distribuição', cliente: 'Vitória N. Lacerda', numero: 'SOL-2026-0905', msg1Ha: 40 });
   const lia = pedido(a, { etapa: 'Cliente respondeu NÃO', cliente: 'Lia S. Prates', numero: 'SOL-2026-0910', msg1Ha: 60, respondeuHa: 20 });
-  pedido(a, { etapa: 'Contrato cancelado', cliente: 'Rui A. Teles', numero: 'SOL-2026-0911', msg1Ha: 300 });
+  pedido(a, { etapa: 'Cancelada', cliente: 'Rui A. Teles', numero: 'SOL-2026-0911', msg1Ha: 300 });
   const cJoao = conversa(a, { casoId: joao, cliente: 'João P. Lima', estado: 'ativa' });
   const p = (await a.get('/api/ia/painel', { usuario: COORD_ADM })).corpo.anuencias;
   assert.deepEqual([p.avisoH, p.lembretesH], [72, [24, 48]]);
@@ -1194,4 +1194,89 @@ test('GET não muda nada: as rotas que gravam só existem como POST — o mesmo 
     assert.equal((await a.get(caminho, { usuario: DIRETOR })).status, 200, caminho);
     assert.equal(foto(a), antes, caminho);
   }
+});
+
+// ====================================================================================================================
+// Segunda revisão: o NÃO não encerra o pedido (contrato, seção 4 — "o pedido fica pendente nessa etapa até o cliente
+// esclarecer (aí vale anuencia-sim) ou a parceira pedir o cancelamento") e a resposta do cliente confere o pedido antes da
+// transição (contrato, seção 11).
+// ====================================================================================================================
+
+test('NÃO registrado: o pedido continua no bloco como "aguardando esclarecimento"; a mensagem 1 não sai mais (409), a parceira ainda pode ser avisada e o SIM depois do NÃO leva o pedido adiante', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 30, lembretes: 1 });
+  const nao = await a.post('/api/ia/resposta-cliente', { id, resposta: 'nao', como: 'Respondeu "2" no WhatsApp do escritório.' }, { usuario: COORD_ADM });
+  assert.deepEqual([nao.status, nao.corpo.etapa, nao.corpo.avisos], [200, 'Cliente respondeu NÃO', []]);
+  let item = (await a.get('/api/ia/painel', { usuario: COORD_ADM })).corpo.anuencias.itens.find((i) => i.id === id);
+  assert.ok(item, 'o pedido que respondeu NÃO continua no bloco');
+  assert.deepEqual([item.nao, Date.parse(item.respondeuEm), item.msg1Em, item.lembretes, item.tom, item.proximo], [true, Date.parse(AGORA), ha(30), 1, 'vermelho', 'aguardar o esclarecimento do cliente']);
+  assert.match(item.aviso, /respondeu NÃO à mensagem de confirmação do escritório/);
+  // A mensagem 1 não é mais montada nem registrada, e o NÃO não se registra duas vezes: recusas sem gravar.
+  const antes = foto(a);
+  const m1 = await a.get(`/api/ia/mensagem1?id=${id}`, { usuario: COORD_ADM });
+  assert.equal(m1.status, 409);
+  assert.match(m1.corpo.erro, /já respondeu NÃO/);
+  const envio = await a.post('/api/ia/msg1-enviada', { id, envios: 2 }, { usuario: COORD_ADM });
+  assert.equal(envio.status, 409);
+  assert.match(envio.corpo.erro, /já respondeu NÃO/);
+  assert.equal((await a.post('/api/ia/resposta-cliente', { id, resposta: 'nao' }, { usuario: DIRETOR })).status, 409);
+  assert.equal(foto(a), antes);
+  assert.equal(Number(bruto(a, id)[dx('LEMBRETES')]), 1);
+  // "Avisar parceira agora" vale para o pedido pendente pelo NÃO: a mensagem chega ao Portal e o pedido não muda de etapa.
+  const aviso = await a.post('/api/ia/avisar-parceira', { id, texto: item.aviso }, { usuario: COORD_TEC });
+  assert.equal(aviso.status, 200);
+  assert.ok(comentariosDe(a, id).some((c) => c === `${D.MARCA_DEXSATA} ${item.aviso}`), JSON.stringify(comentariosDe(a, id)));
+  assert.equal(etapaDe(a, id), a.f.etapa(FUNIL, 'Cliente respondeu NÃO'));
+  item = (await a.get('/api/ia/painel', { usuario: COORD_ADM })).corpo.anuencias.itens.find((i) => i.id === id);
+  assert.deepEqual([item.nao, item.avisadaEm], [true, AGORA]);
+  // O cliente esclareceu e concordou: o SIM leva o pedido para a distribuição e ele sai do bloco.
+  const sim = await a.post('/api/ia/resposta-cliente', { id, resposta: 'sim', como: 'Ligou para o escritório, esclareceu a dúvida e confirmou: SIM.' }, { usuario: DIRETOR });
+  assert.deepEqual([sim.status, sim.corpo.etapa], [200, 'Aguardando distribuição']);
+  assert.equal(etapaDe(a, id), a.f.etapa(FUNIL, 'Aguardando distribuição'));
+  assert.equal(bruto(a, id)[dx('ANURESP')], a.f.lista('ANURESP', 'SIM'));
+  assert.deepEqual(eventosDe(a, id).map((e) => e.titulo), ['Anuência do cliente: NÃO', TITULO_AVISO, 'Anuência do cliente: SIM']);
+  assert.deepEqual((await a.get('/api/ia/painel', { usuario: COORD_ADM })).corpo.anuencias.itens, []);
+});
+
+test('resposta do cliente confere o pedido antes da transição: o que não existe ou é de outro funil dá 404 e o que já saiu da etapa dá 409, sem gravar', async (t) => {
+  const a = await cena(t);
+  const distribuido = pedido(a, { etapa: 'Aguardando distribuição', msg1Ha: 40 });
+  const cancelado = pedido(a, { etapa: 'Cancelada', cliente: 'Rui A. Teles', numero: 'SOL-2026-0911', msg1Ha: 300 });
+  const lead = pedido(a, { funil: 'Trabalhista', etapa: 'Novo lead', empresa: '', tese: 'Trabalhista', numero: 'TRB-2026-0001' });
+  const antes = foto(a);
+  for (const resposta of ['sim', 'nao']) {
+    const como = 'Respondeu pelo WhatsApp do escritório.';
+    for (const [id, status] of [[999999, 404], [lead, 404], [distribuido, 409], [cancelado, 409]]) {
+      const r = await a.post('/api/ia/resposta-cliente', { id, resposta, como }, { usuario: COORD_ADM });
+      assert.equal(r.status, status, `${resposta} ${id}`);
+      assert.doesNotMatch(r.corpo.erro, /undefined|Error|crm\./, `${resposta} ${id}`);
+    }
+  }
+  assert.equal(foto(a), antes);
+  assert.deepEqual([etapaDe(a, distribuido), etapaDe(a, cancelado), etapaDe(a, lead)], [a.f.etapa(FUNIL, 'Aguardando distribuição'), a.f.etapa(FUNIL, 'Cancelada'), a.f.etapa('Trabalhista', 'Novo lead')]);
+});
+
+test('os pedidos que responderam NÃO entram no bloco na mesma leitura: o dobro deles custa as mesmas chamadas ao Bitrix24', async (t) => {
+  const a = await cena(t);
+  const encher = (de, ate) => {
+    for (let i = de; i < ate; i++) {
+      pedido(a, { cliente: `Cliente ${i}`, numero: `SOL-2026-${String(3000 + i)}`, msg1Ha: 10 + i });
+      pedido(a, { etapa: 'Cliente respondeu NÃO', cliente: `Cliente NÃO ${i}`, numero: `SOL-2026-${String(4000 + i)}`, msg1Ha: 40 + i, respondeuHa: 5 });
+    }
+  };
+  const medir = async () => {
+    await a.get('/api/ia/painel', { usuario: DIRETOR });
+    const antes = a.f.chamadas.length;
+    const r = await a.get('/api/ia/painel', { usuario: DIRETOR });
+    return { chamadas: a.f.chamadas.length - antes, metodos: a.f.chamadas.slice(antes).map((c) => c.metodo), itens: r.corpo.anuencias.itens };
+  };
+  encher(0, 6);
+  const com6 = await medir();
+  encher(6, 12);
+  const com12 = await medir();
+  assert.deepEqual([com6.itens.length, com12.itens.length], [12, 24]);
+  assert.deepEqual(com12.itens.map((i) => i.nao), [...Array(12).fill(false), ...Array(12).fill(true)]);
+  assert.equal(com12.chamadas, com6.chamadas, `6+6: ${com6.metodos.join(', ')} · 12+12: ${com12.metodos.join(', ')}`);
+  assert.ok(com12.chamadas <= 3, com12.metodos.join(', '));
+  assert.equal(com12.metodos.filter((m) => m === 'crm.deal.list').length, 1, 'as duas etapas vêm na mesma consulta');
 });

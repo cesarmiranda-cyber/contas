@@ -193,21 +193,24 @@ function cartaoDaConversa(d) {
   });
 }
 
+// O pedido que respondeu NÃO fica no bloco até o cliente esclarecer (o SIM ainda vale) ou a parceira pedir o cancelamento.
 function fichaDaAnuencia(i) {
-  const chip = i.msg1Em ? ui.chip(`Aguardando anuência · ${i.horas}h`, i.tom || 'laranja') : ui.chip(`Mensagem 1 não enviada · pedido há ${i.horas}h`, 'vermelho');
+  const chip = i.nao ? ui.chip('Cliente respondeu NÃO · aguardando esclarecimento', 'vermelho')
+    : i.msg1Em ? ui.chip(`Aguardando anuência · ${i.horas}h`, i.tom || 'laranja') : ui.chip(`Mensagem 1 não enviada · pedido há ${i.horas}h`, 'vermelho');
   const conversa = i.conversa || null;
   return ui.ficha({
     titulo: H`<span class="ia-linha"><span>${i.numero} · ${i.cliente || 'Cliente sem nome'}</span>${chip}</span>`,
     texto: DX.juntar([
-      i.msg1Em ? `Mensagem 1 enviada ${fmt.dataHora(i.msg1Em)}` : 'Mensagem 1 ainda não enviada',
+      i.nao ? (i.respondeuEm ? `Respondeu NÃO ${fmt.dataHora(i.respondeuEm)}` : 'Respondeu NÃO') : '',
+      i.msg1Em ? `Mensagem 1 enviada ${fmt.dataHora(i.msg1Em)}` : i.nao ? '' : 'Mensagem 1 ainda não enviada',
       i.lembretes ? fmt.plural(i.lembretes, 'lembrete') : '',
       i.avisadaEm ? `parceira avisada ${fmt.dataHora(i.avisadaEm)}` : '',
       conversa && conversa.estado === 'aguarda_humano' ? 'cliente pediu atendimento' : '',
     ], ' · '),
     rodape: DX.juntar([i.parceira || 'Sem empresa parceira', i.tese, i.proximo ? `Próximo passo: ${i.proximo}` : ''], ' · '),
-    tom: 'laranja',
+    tom: i.nao ? 'vermelho' : 'laranja',
     acoes: [
-      ui.botao({ rotulo: i.msg1Em ? 'Reenviar mensagem 1' : 'Enviar mensagem 1', pequeno: true, acao: 'ia.msg1', dados: { id: i.id } }),
+      i.nao ? null : ui.botao({ rotulo: i.msg1Em ? 'Reenviar mensagem 1' : 'Enviar mensagem 1', pequeno: true, acao: 'ia.msg1', dados: { id: i.id } }),
       ui.botao({ rotulo: 'Avisar parceira agora', pequeno: true, acao: 'ia.avisar', dados: { id: i.id }, desabilitado: !i.parceira, titulo: i.parceira ? null : 'Pedido sem empresa parceira: não há quem avisar pelo Portal.' }),
       ui.botao({ rotulo: 'Registrar resposta do cliente', pequeno: true, tipo: 'primario', acao: 'ia.resposta', dados: { id: i.id } }),
       conversa ? ui.botao({ rotulo: 'Ver conversa', pequeno: true, tipo: 'texto', acao: 'ia.abrir', dados: { id: conversa.id, subir: true } }) : null,
@@ -224,7 +227,7 @@ function cartaoDasAnuencias(a) {
     sub: 'Nada é protocolado sem a anuência expressa do cliente. Estes pedidos não aparecem para nenhum advogado até o cliente responder SIM.',
     acoes: ui.chip(fmt.plural(itens.length, 'pedido'), itens.length ? 'laranja' : 'cinza'),
     corpo: ui.duas(
-      itens.length ? H`<div class="ia-pedidos">${itens.map(fichaDaAnuencia)}</div>` : ui.vazio('Quando uma parceira envia uma indicação pelo Portal, o pedido fica aqui até o cliente responder SIM ou NÃO, com as horas de espera e os lembretes. Sem a integração do WhatsApp, a mensagem 1 é enviada à mão: o CRM monta o texto com os nomes.', { titulo: 'Nenhum pedido aguardando anuência', icone: 'documento' }),
+      itens.length ? H`<div class="ia-pedidos">${itens.map(fichaDaAnuencia)}</div>` : ui.vazio('Quando uma parceira envia uma indicação pelo Portal, o pedido fica aqui até o cliente responder SIM, com as horas de espera e os lembretes; quem responde NÃO continua aqui até esclarecer. Sem a integração do WhatsApp, a mensagem 1 é enviada à mão: o CRM monta o texto com os nomes.', { titulo: 'Nenhum pedido aguardando anuência', icone: 'documento' }),
       lado, { estreita: true }),
   });
 }
@@ -331,7 +334,7 @@ DX.acao('ia.avisar', async ({ id }) => {
     { nome: 'texto', rotulo: `Mensagem para ${i.parceira || 'a parceira'}`, tipo: 'area', valor: i.aviso || '', obrigatorio: true, min: 10, max: 1000, linhas: 6 },
   ], {
     botao: 'Enviar aviso à parceira',
-    texto: `${doPedido(i)}. A mensagem aparece para a parceira no Portal do Parceiro, na conversa deste pedido, e fica no histórico. O pedido continua aguardando a anuência.`,
+    texto: `${doPedido(i)}. A mensagem aparece para a parceira no Portal do Parceiro, na conversa deste pedido, e fica no histórico. ${i.nao ? 'O pedido continua pendente até o cliente esclarecer.' : 'O pedido continua aguardando a anuência.'}`,
     enviar: (v) => DX.api('/api/ia/avisar-parceira', { id: i.id, texto: v.texto }),
   });
   if (!r) return;
@@ -343,15 +346,17 @@ DX.acao('ia.resposta', async ({ id }) => {
   const i = anuenciaDe(id);
   if (!i) return;
   let feito = null;
+  // Depois do NÃO só falta o SIM: o cliente esclareceu e concordou (o cancelamento é pedido pela parceira, pelo Portal).
+  const opcoes = i.nao ? [{ valor: 'sim', rotulo: '1 - SIM', sub: 'o cliente esclareceu e concorda: o pedido segue' }] : [
+    { valor: 'sim', rotulo: '1 - SIM', sub: 'autoriza a ação: o pedido segue' },
+    { valor: 'nao', rotulo: '2 - NÃO', sub: 'o pedido fica pendente e a parceira é avisada' },
+  ];
   const r = await DX.perguntar('Registrar resposta do cliente', [
-    { nome: 'resposta', rotulo: 'O que o cliente respondeu', tipo: 'escolha', obrigatorio: true, opcoes: [
-      { valor: 'sim', rotulo: '1 - SIM', sub: 'autoriza a ação: o pedido segue' },
-      { valor: 'nao', rotulo: '2 - NÃO', sub: 'o pedido para e a parceira é avisada' },
-    ] },
+    { nome: 'resposta', rotulo: i.nao ? 'Nova resposta do cliente' : 'O que o cliente respondeu', tipo: 'escolha', obrigatorio: true, opcoes, valor: i.nao ? 'sim' : undefined },
     { nome: 'como', rotulo: 'Como respondeu', tipo: 'area', max: 1000, linhas: 3, dica: 'Por onde, quando e com que palavras. Ex.: respondeu "1" no WhatsApp do escritório às 9h12; print salvo na pasta.', ajuda: 'Obrigatório no SIM: é a prova da contratação e fica no histórico.' },
   ], {
     botao: 'Registrar resposta',
-    texto: doPedido(i),
+    texto: i.nao ? `${doPedido(i)}. O NÃO não encerra o pedido: se o cliente esclareceu e concorda, registre o SIM.` : doPedido(i),
     enviar: async (v) => {
       if (v.resposta === 'sim' && String(v.como || '').trim().length < 10) throw new Error('No SIM, descreva como o cliente respondeu (pelo menos 10 caracteres).');
       feito = await DX.api('/api/ia/resposta-cliente', { id: i.id, resposta: v.resposta, como: v.como });
@@ -361,7 +366,7 @@ DX.acao('ia.resposta', async ({ id }) => {
   // Só diz que a parceira foi avisada quando o aviso saiu: se ele falha, o servidor devolve a pendência e é ela que aparece.
   const pendente = ((feito && feito.avisos) || []).length > 0;
   DX.aviso(r.resposta === 'sim' ? `Anuência registrada: o pedido seguiu para "${feito.etapa}".`
-    : i.parceira && !pendente ? 'Resposta NÃO registrada: a parceira foi avisada.' : 'Resposta NÃO registrada: o pedido foi encerrado.');
+    : `Resposta NÃO registrada: o pedido fica pendente até o cliente esclarecer.${i.parceira && !pendente ? ' A parceira foi avisada.' : ''}`);
   pendencias(feito);
   await DX.recarregar();
 });

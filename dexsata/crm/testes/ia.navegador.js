@@ -25,6 +25,10 @@ const semTransbordo = (n) => n.pagina.evaluate(() => { const t = document.getEle
 const imagem = async (n, nome) => { if (IMAGENS) await n.imagem(path.join(IMAGENS, nome)); };
 const BALOES = '.dx-msg:not(.de-data)';
 const FILA = '.ia-fila .dx-ficha', PEDIDOS = '#ia-anuencias .ia-pedidos .dx-ficha';
+// O pedido que respondeu NÃO fica no bloco até o cliente esclarecer (contrato, seção 4), com esta etiqueta.
+const ESCLARECIMENTO = 'Cliente respondeu NÃO · aguardando esclarecimento';
+const NAOS = `${PEDIDOS}:has-text("${ESCLARECIMENTO}")`;
+const pedidoCom = (n, nome, trecho) => esperar(n, ([s, nm, t]) => Array.from(document.querySelectorAll(s)).some((f) => f.innerText.includes(nm) && f.innerText.includes(t)), [PEDIDOS, nome, trecho]);
 
 // O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
 function comExemplo(opcoes) {
@@ -173,14 +177,20 @@ async function coordenacao() {
     c.igual(await quantos(n, 'form[data-f="ia.responder"]'), 1, '#ia: quem assumiu encontra o campo de resposta pronto');
 
     // ----- pedidos aguardando anuência -----
-    c.igual(await quantos(n, PEDIDOS), 2, '#ia: os 2 pedidos sem anuência do exemplo');
+    c.igual(await quantos(n, PEDIDOS), 4, '#ia: os 4 pedidos pendentes do exemplo — os 2 sem resposta do documento e os 2 que responderam NÃO');
+    c.igual(await quantos(n, NAOS), 2, `#ia: os que responderam NÃO aparecem como "${ESCLARECIMENTO}"`);
+    const titulos = await p.locator(`${PEDIDOS} .dx-ficha-n`).allInnerTexts();
+    c.ok(titulos.slice(2).every((x) => x.includes(ESCLARECIMENTO)) && titulos.slice(0, 2).every((x) => !x.includes('NÃO')), '#ia: os pedidos do NÃO vêm depois dos que ainda aguardam a resposta');
+    const lia = pedidoDe(n, 'Lia S. Prates'), liaTexto = await lia.innerText();
+    c.ok(liaTexto.includes(ESCLARECIMENTO) && liaTexto.includes('Respondeu NÃO') && liaTexto.includes('Próximo passo: aguardar o esclarecimento do cliente'), `#ia: pedido do NÃO com a hora da resposta e o próximo passo (veio: ${liaTexto.replace(/\n/g, ' / ')})`);
+    c.igual((await lia.locator('.dx-ficha-a button').allInnerTexts()).filter((x) => x !== 'Ver conversa').join(' | '), 'Avisar parceira agora | Registrar resposta do cliente', '#ia: no pedido do NÃO não há "Reenviar mensagem 1"; ficam avisar a parceira e registrar a resposta');
     const joao = await pedidoDe(n, 'João P. Lima').innerText(), bruno = await pedidoDe(n, 'Bruno C. Viana').innerText();
     c.ok(['SOL-', 'Aguardando anuência · 72h', '2 lembretes', 'Crédito Justo Assessoria', 'Próximo passo: avisar a parceira'].every((t) => joao.includes(t)), `#ia: pedido de João P. Lima com 72h, 2 lembretes e o próximo passo (veio: ${joao.replace(/\n/g, ' / ')})`);
     c.ok(['Aguardando anuência · 26h', '1 lembrete', 'Revisa Mais Consultoria', 'Próximo passo: lembrete 2 às 48h'].every((t) => bruno.includes(t)), `#ia: pedido de Bruno C. Viana com 26h e 1 lembrete (veio: ${bruno.replace(/\n/g, ' / ')})`);
     c.igual((await p.locator(`${PEDIDOS} .dx-ficha-n`).allInnerTexts())[0].includes('João P. Lima'), true, '#ia: quem espera há mais tempo vem primeiro');
     const regua = await p.locator('#ia-anuencias .ia-regua .dx-tempo.regua li').allInnerTexts();
     c.ok(regua.length === 4 && regua[0].includes('24h') && regua[1].includes('48h') && regua[2].includes('72h') && regua[2].includes('Aviso à parceira') && regua[3].includes('NÃO'), '#ia: régua da página 24 (24h, 48h, 72h e NÃO)');
-    c.ok((await texto(n, '#ia-anuencias')).includes('2 pedidos'), '#ia: o bloco conta os pedidos');
+    c.ok((await texto(n, '#ia-anuencias')).includes('4 pedidos'), '#ia: o bloco conta os pedidos');
     const idJoao = Number(await pedidoDe(n, 'João P. Lima').locator('[data-a="ia.resposta"]').getAttribute('data-id'));
     const idBruno = Number(await pedidoDe(n, 'Bruno C. Viana').locator('[data-a="ia.resposta"]').getAttribute('data-id'));
     c.igual(idJoao, V.casoAnuenciaId, '#ia: o pedido de João P. Lima é o da vitrine do exemplo');
@@ -263,18 +273,51 @@ async function coordenacao() {
     await p.fill('.dx-modal textarea[name="como"]', 'Respondeu "1" no WhatsApp do escritório às 9h12; print salvo na pasta.');
     await p.click('.dx-modal button[type=submit]');
     c.ok(await avisou(n, 'Anuência registrada: o pedido seguiu para "Aguardando distribuição"'), '#ia: o SIM é confirmado, dizendo para qual etapa o pedido foi');
-    c.ok(await comQuantos(n, PEDIDOS, 1), '#ia: o pedido com SIM sai do bloco');
+    c.ok(await comQuantos(n, PEDIDOS, 3) && !(await texto(n, '#ia-anuencias')).includes('Bruno C. Viana'), '#ia: o pedido com SIM sai do bloco');
     c.igual(brutoDe(idBruno).STAGE_ID, m.f.etapa('Indicações', 'Aguardando distribuição'), '#ia: com o SIM o pedido foi para "Aguardando distribuição"');
     c.ok(!!m.db.get("SELECT id FROM eventos WHERE caso_id = ? AND titulo = 'Anuência do cliente: SIM' AND texto LIKE '%print salvo na pasta%'", idBruno), '#ia: o "como respondeu" ficou no histórico como prova');
     await pedidoDe(n, 'João P. Lima').locator('[data-a="ia.resposta"]').click();
     await comTexto(n, '.dx-modal h2', 'Registrar resposta do cliente');
+    c.ok((await texto(n, '.dx-modal')).includes('o pedido fica pendente e a parceira é avisada'), '#ia: a opção NÃO diz que o pedido fica pendente (não que ele para)');
     await p.check('.dx-modal input[name="resposta"][value="nao"]');
     await p.click('.dx-modal button[type=submit]');
-    c.ok(await avisou(n, 'Resposta NÃO registrada'), '#ia: o NÃO é confirmado');
-    c.ok(await comTexto(n, '#ia-anuencias', 'Nenhum pedido aguardando anuência'), '#ia: sem pedidos, o bloco explica o que aparece ali');
+    c.ok(await avisou(n, 'Resposta NÃO registrada: o pedido fica pendente até o cliente esclarecer. A parceira foi avisada.'), '#ia: o NÃO é confirmado, dizendo que o pedido fica pendente e que a parceira foi avisada');
+    c.ok(!(await p.locator('#dx-avisos .dx-aviso').allInnerTexts()).some((x) => /encerrad/i.test(x)), '#ia: a tela não diz que o pedido foi encerrado');
     c.igual(brutoDe(idJoao).STAGE_ID, m.f.etapa('Indicações', 'Cliente respondeu NÃO'), '#ia: com o NÃO o pedido foi para "Cliente respondeu NÃO"');
     c.ok(paraParceira(idJoao).some((x) => x.includes('respondeu NÃO')), '#ia: a parceira foi avisada do NÃO na conversa do pedido');
-    c.ok((await texto(n, '#ia-anuencias')).includes('0 pedidos'), '#ia: a contagem do bloco zera');
+    c.ok(await pedidoCom(n, 'João P. Lima', ESCLARECIMENTO), `#ia: com o NÃO, o pedido de João continua no bloco como "${ESCLARECIMENTO}"`);
+    c.ok((await pedidoDe(n, 'João P. Lima').innerText()).includes('Próximo passo: aguardar o esclarecimento do cliente'), '#ia: o próximo passo do pedido do NÃO é aguardar o esclarecimento');
+    c.igual(await pedidoDe(n, 'João P. Lima').locator('[data-a="ia.msg1"]').count(), 0, '#ia: no pedido que respondeu NÃO some o "Reenviar mensagem 1"');
+    c.ok((await texto(n, '#ia-anuencias')).includes('3 pedidos'), '#ia: a contagem do bloco continua contando o pedido do NÃO');
+    // O cliente esclareceu e concordou: o SIM depois do NÃO leva o pedido adiante.
+    antes = retrato(m);
+    await pedidoDe(n, 'João P. Lima').locator('[data-a="ia.resposta"]').click();
+    await comTexto(n, '.dx-modal h2', 'Registrar resposta do cliente');
+    c.igual(await quantos(n, '.dx-modal input[name="resposta"]'), 1, '#ia: depois do NÃO a janela só oferece o SIM');
+    c.ok(await p.isChecked('.dx-modal input[name="resposta"][value="sim"]'), '#ia: e o SIM já vem marcado');
+    c.ok((await texto(n, '.dx-modal')).includes('O NÃO não encerra o pedido'), '#ia: a janela explica que o NÃO não encerra o pedido');
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await comTexto(n, '.dx-modal .dx-pergunta-e', 'descreva como o cliente respondeu'), '#ia: o SIM depois do NÃO também pede como o cliente respondeu');
+    c.igual(retrato(m), antes, '#ia: a recusa da janela não grava nada');
+    await p.fill('.dx-modal textarea[name="como"]', 'Ligou para o escritório, esclareceu a dúvida e confirmou: SIM.');
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await avisou(n, 'Anuência registrada: o pedido seguiu para "Aguardando distribuição"'), '#ia: o SIM depois do NÃO é confirmado');
+    c.ok(await comQuantos(n, PEDIDOS, 2) && !(await texto(n, '#ia-anuencias')).includes('João P. Lima'), '#ia: com o SIM, o pedido de João sai do bloco; ficam os 2 do exemplo que responderam NÃO');
+    c.igual(brutoDe(idJoao).STAGE_ID, m.f.etapa('Indicações', 'Aguardando distribuição'), '#ia: o SIM depois do NÃO foi para "Aguardando distribuição"');
+    c.ok(!!m.db.get("SELECT id FROM eventos WHERE caso_id = ? AND titulo = 'Anuência do cliente: SIM' AND texto LIKE '%esclareceu a dúvida%'", idJoao), '#ia: o "como respondeu" do SIM depois do NÃO ficou no histórico');
+    // "Avisar parceira agora" no pedido do NÃO: a mensagem sugerida pede que a parceira converse com o cliente.
+    const idLia = Number(await pedidoDe(n, 'Lia S. Prates').locator('[data-a="ia.resposta"]').getAttribute('data-id'));
+    const avisosLia = paraParceira(idLia).length;
+    await pedidoDe(n, 'Lia S. Prates').locator('[data-a="ia.avisar"]').click();
+    await comTexto(n, '.dx-modal h2', 'Avisar parceira agora');
+    const sugestaoNao = await p.inputValue('.dx-modal textarea[name="texto"]');
+    c.ok(sugestaoNao.includes('Lia S. Prates') && sugestaoNao.includes('respondeu NÃO') && sugestaoNao.includes('segue pendente até ser esclarecido ou cancelado'), `#ia: no pedido do NÃO, a mensagem sugerida pede que a parceira converse com o cliente (veio: ${sugestaoNao})`);
+    c.ok((await texto(n, '.dx-modal')).includes('O pedido continua pendente até o cliente esclarecer.'), '#ia: a janela diz que o pedido do NÃO continua pendente');
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await avisou(n, 'Parceira avisada pelo Portal'), '#ia: o aviso à parceira no pedido do NÃO é confirmado');
+    c.ok(paraParceira(idLia).length === avisosLia + 1 && paraParceira(idLia).at(-1).includes('respondeu NÃO à mensagem de confirmação do escritório'), '#ia: o aviso do pedido do NÃO foi para a conversa do pedido, com a marca que o Portal lê');
+    c.igual(brutoDe(idLia).STAGE_ID, m.f.etapa('Indicações', 'Cliente respondeu NÃO'), '#ia: avisar a parceira não muda a etapa do pedido do NÃO');
+    c.ok(await pedidoCom(n, 'Lia S. Prates', 'parceira avisada'), '#ia: o pedido do NÃO passa a mostrar quando a parceira foi avisada');
 
     // ----- larguras -----
     for (const largura of [1070, 820]) {
@@ -293,7 +336,8 @@ async function diretoria() {
   try {
     const p = n.pagina, m = n.exemplo, V = Demo.VITRINE;
     c.igual(await quantos(n, FILA), 7, '#ia (diretoria): vê as 7 conversas');
-    c.igual(await quantos(n, PEDIDOS), 2, '#ia (diretoria): vê os pedidos aguardando anuência');
+    c.igual(await quantos(n, PEDIDOS), 4, '#ia (diretoria): vê os pedidos aguardando anuência, com os que responderam NÃO');
+    c.igual(await quantos(n, NAOS), 2, '#ia (diretoria): os que responderam NÃO aparecem aguardando esclarecimento');
     await clicarNaFila(n, 'Otávio B. Ramos');
     c.ok(await comTexto(n, '#ia-aberta', 'Com Patrícia Rocha'), '#ia (diretoria): a conversa diz com quem está');
     c.igual(await quantos(n, 'form[data-f="ia.responder"]'), 0, '#ia (diretoria): quem não assumiu não responde');
@@ -458,7 +502,8 @@ async function semExemplo() {
     c.ok(tela.includes('não conectado') && !tela.includes('dados de exemplo'), '#ia (real): o aviso de conexão aparece, sem falar em dados de exemplo');
     c.ok(tela.includes('Nenhuma conversa ainda') && tela.includes('aparecem aqui quando o WhatsApp estiver conectado'), '#ia (real): fila vazia explica quando as conversas aparecem');
     c.ok(tela.includes('A conversa escolhida na fila abre aqui'), '#ia (real): o cartão da conversa explica o que abre ali');
-    c.ok(tela.includes('Nenhum pedido aguardando anuência') && tela.includes('o pedido fica aqui até o cliente responder SIM ou NÃO'), '#ia (real): bloco de pedidos vazio explica o que aparece ali');
+    c.ok(tela.includes('Nenhum pedido aguardando anuência') && tela.includes('o pedido fica aqui até o cliente responder SIM') && tela.includes('quem responde NÃO continua aqui até esclarecer'), '#ia (real): bloco de pedidos vazio explica o que aparece ali (e que o NÃO não tira o pedido dali)');
+    c.ok((await texto(n, '#ia-anuencias')).includes('0 pedidos'), '#ia (real): sem pedidos, a contagem do bloco é zero');
     c.igual(await quantos(n, '#ia-anuencias .ia-regua .dx-tempo.regua li'), 4, '#ia (real): a régua aparece mesmo sem pedidos');
     c.igual(await quantos(n, '[data-a="ia.filtro.ia"]'), 0, '#ia (real): sem conversa nenhuma, não há filtro a mostrar');
     await imagem(n, 'ia-real-vazio-1500.png');
@@ -818,9 +863,9 @@ async function tropecos() {
       c.ok(await avisou(n, 'A mensagem para a parceira não foi gravada'), 'resposta NÃO com o aviso à parceira falhando: a pendência aparece na tela');
     });
     const ditos = (await p.locator('#dx-avisos .dx-aviso').allInnerTexts()).join(' | ');
-    c.ok(ditos.includes('Resposta NÃO registrada') && !ditos.includes('a parceira foi avisada'), `resposta NÃO com o aviso à parceira falhando: a tela não diz que a parceira foi avisada (disse: ${ditos.replace(/\n×/g, '')})`);
+    c.ok(ditos.includes('Resposta NÃO registrada: o pedido fica pendente até o cliente esclarecer.') && !/a parceira foi avisada/i.test(ditos), `resposta NÃO com o aviso à parceira falhando: a tela não diz que a parceira foi avisada (disse: ${ditos.replace(/\n×/g, '')})`);
     c.igual(n.f.negocios.get(ids.helena).STAGE_ID, n.f.etapa('Indicações', 'Cliente respondeu NÃO'), 'resposta NÃO com o aviso à parceira falhando: o pedido mudou de etapa');
-    c.ok(await comQuantos(n, PEDIDOS, 1), 'resposta NÃO: o pedido sai do bloco');
+    c.ok(await pedidoCom(n, 'Helena R. Duarte', ESCLARECIMENTO) && await comQuantos(n, PEDIDOS, 2), 'resposta NÃO: o pedido fica no bloco, aguardando esclarecimento');
 
     // A tela abrindo com o Bitrix24 fora do ar: erro claro e "Tentar de novo".
     n.f.falhar('crm.deal.list', 1);
@@ -829,7 +874,8 @@ async function tropecos() {
     c.ok(tela.includes('O Bitrix24 não respondeu. Tente de novo em instantes.') && tela.includes('Tentar de novo'), `#ia com o Bitrix24 fora do ar: a tela diz o que houve e oferece "Tentar de novo" (veio: ${tela.replace(/\n+/g, ' / ').slice(0, 160)})`);
     await p.click('main#tela .dx-erro-cx button');
     c.ok(await esperar(n, () => !!document.querySelector('#ia-anuencias') && document.body.dataset.pronto === '1'), '#ia com o Bitrix24 de volta: "Tentar de novo" abre a tela');
-    c.igual(await quantos(n, PEDIDOS), 1, '#ia com o Bitrix24 de volta: o pedido que resta aparece');
+    c.igual(await quantos(n, PEDIDOS), 2, '#ia com o Bitrix24 de volta: os pedidos pendentes aparecem');
+    c.igual(await quantos(n, NAOS), 1, '#ia com o Bitrix24 de volta: o do NÃO, aguardando esclarecimento');
     const problemas = await n.problemas([/502/]);          // as falhas provocadas acima
     c.ok(!problemas.length, `tropeços: sem erro de JavaScript nem violação de CSP além das falhas provocadas: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
