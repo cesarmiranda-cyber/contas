@@ -424,11 +424,12 @@ async function financeiro() {
     await n.largura(1070);
     c.ok(await semTransbordo(n), 'em 1070 px a tela não transborda para os lados');
     c.ok(await notasSeparadas(n), 'em 1070 px as notas do gráfico não encostam umas nas outras');
-    // sem espaço, a nota perde só a casa decimal ("+2,8 mil" → "+3 mil"): o mesmo mês, o mesmo sinal, a mesma cor
+    // sem espaço, a nota passa à forma curta — sem a casa decimal ("+2,8 mil" → "+3 mil") ou, abaixo de mil, sem o "R$" ("−R$ 566" →
+    // "−566") —: o mesmo mês, o mesmo sinal, a mesma cor
     const notasEstreitas = await notasDe(p.locator('main#tela .dre-meses').first());
-    const semDecimal = (t) => t.replace(/^([+−])(\d+),(\d) mil$/, (_, sinal, a, b) => `${sinal}${Math.round(Number(`${a}.${b}`))} mil`);
-    c.ok(notasEstreitas.length === notasLargas.length && notasEstreitas.every(([t, classe], i) => classe === notasLargas[i][1] && (t === notasLargas[i][0] || t === semDecimal(notasLargas[i][0]))),
-      `em 1070 px a nota que não cabe perde só a casa decimal (${notasLargas.map((x) => x[0]).join(' ')} → ${notasEstreitas.map((x) => x[0]).join(' ')})`);
+    const curta = (t) => t.replace(/^([+−])(\d+),(\d) mil$/, (_, sinal, a, b) => `${sinal}${Math.round(Number(`${a}.${b}`))} mil`).replace(/^([+−])R\$ (\d+)$/, '$1$2');
+    c.ok(notasEstreitas.length === notasLargas.length && notasEstreitas.every(([t, classe], i) => classe === notasLargas[i][1] && (t === notasLargas[i][0] || t === curta(notasLargas[i][0]))),
+      `em 1070 px a nota que não cabe passa à forma curta (${notasLargas.map((x) => x[0]).join(' ')} → ${notasEstreitas.map((x) => x[0]).join(' ')})`);
     await imagem(n, 'dre-904-1070.png');
     await n.largura(884);
     c.igual(await p.evaluate(() => document.getElementById('tela').clientWidth), 820, 'janela de 884 px: a área da tela fica com 820 px, o mínimo do Bitrix24');

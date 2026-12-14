@@ -35,8 +35,9 @@ DX.css(`
   .dre-lanc .dx-tabela :is(th, td):nth-child(7) { display: none; }
   .dre-desc small.dre-rec-curta { display: block; }
   /* Seis notas em negrito num cartão de ~330 px encostam umas nas outras ("+4,4 mil+15 mil"): a letra um ponto menor as separa.
-     Menor do que isso não fica legível: quando nem assim duas vizinhas cabem ("+2,2 mil" ao lado de "+2,8 mil", com o passo de
-     ~40 px entre as colunas), as duas perdem a casa decimal ("+2 mil", "+3 mil"; DX.ui.colunas, nota.curto). O valor cheio fica na dica da coluna. */
+     Menor do que isso não fica legível: quando nem assim duas vizinhas cabem ("+2,2 mil" ao lado de "+2,8 mil", ou "−R$ 566" ao lado
+     de "+28 mil", com o passo de ~40 px entre as colunas), elas passam à forma curta: sem a casa decimal ("+2 mil", "+3 mil") e, abaixo
+     de mil, sem o "R$" ("−566"; o cartão diz "em R$") — DX.ui.colunas, nota.curto. O valor cheio fica na dica da coluna. */
   .dre-meses .dx-g-rn { font-size: 10px; }
   /* "Pagar" e "Mais" um sobre o outro: lado a lado, com a data que traz o ano (dezembro visto em janeiro), a tabela rolava para o lado em 820 px. */
   .dre-acoes { flex-wrap: wrap; }
@@ -67,12 +68,16 @@ const umaCasaNoMax = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }
 const pct1 = (v) => (v === null || v === undefined ? null : `${umaCasa.format(v)}%`);
 const negativo = (v) => (v ? -Math.abs(v) : 0);
 // Nota de cada mês no gráfico (o resultado): curta, para caber sob a coluna mesmo na área estreita — "+22 mil", "−R$ 39".
-// semDecimal: a forma que entra quando a nota encostaria na vizinha — entre 1 e 10 mil, sem a casa decimal ("+2,8 mil" → "+3 mil").
-const comSinal = (v, semDecimal) => {
+// curta: a forma que entra quando a nota encostaria na vizinha — entre 1 e 10 mil, sem a casa decimal ("+2,8 mil" → "+3 mil");
+// abaixo de mil, sem o "R$" ("−R$ 566" → "−566": o cartão diz "em R$"). De 10 mil para cima a nota já é a curta.
+const comSinal = (v, curta) => {
   const a = Math.abs(v), sinal = v > 0 ? '+' : '−';
   if (a < 0.5) return '0';
   const mil = a / 1000;
-  return sinal + (a >= 999500 ? fmt.compacto(a) : a >= 9999.5 || (semDecimal && a >= 999.5) ? `${Math.round(mil)} mil` : a >= 999.5 ? `${umaCasaNoMax.format(mil)} mil` : `R$ ${Math.round(a)}`);
+  if (a >= 999500) return sinal + fmt.compacto(a);
+  if (a >= 9999.5 || (curta && a >= 999.5)) return `${sinal}${Math.round(mil)} mil`;
+  if (a >= 999.5) return `${sinal}${umaCasaNoMax.format(mil)} mil`;
+  return curta ? `${sinal}${Math.round(a)}` : `${sinal}R$ ${Math.round(a)}`;
 };
 const noCampo = (v) => (Number.isFinite(v) ? duasCasas.format(v) : '');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
@@ -175,8 +180,8 @@ function cartaoDre(d) {
 // ---------- coluna lateral ----------
 function cartaoMeses(d) {
   const m = d.meses, mexeu = (x) => !!(x.entradas || x.saidas), algum = m.some(mexeu);
-  // A nota de cada mês tem a cor do resultado dele: verde no lucro, vermelho no prejuízo (como na página 22). Sem espaço, ela perde
-  // a casa decimal; o resultado inteiro está sempre na dica da coluna.
+  // A nota de cada mês tem a cor do resultado dele: verde no lucro, vermelho no prejuízo (como na página 22). Sem espaço, ela passa
+  // à forma curta (comSinal); o resultado inteiro está sempre na dica da coluna.
   const tom = (v) => (v > 0 ? 'verde' : v < 0 ? 'vermelho' : '');
   const nota = (x) => ({ texto: comSinal(x.resultado), curto: comSinal(x.resultado, true), tom: tom(x.resultado), dica: `Resultado: ${fmt.dinheiro(x.resultado)}` });
   const corpo = algum
