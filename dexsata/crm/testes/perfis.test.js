@@ -409,6 +409,21 @@ test('definir parâmetro: grava pela regra do domínio e audita; vazio volta ao 
   assert.deepEqual(a.db.all('SELECT k FROM config'), []);
 });
 
+test('parametros: "definido pelo escritório" é D.paramDefinido; valor gravado fora do formato vale o padrão e não conta como do escritório', async (t) => {
+  const a = await cena(t);
+  const gravar = (k, v) => a.db.run('INSERT INTO config (k, v) VALUES (?, ?)', k, v);
+  gravar('parado_dias', JSON.stringify(1.5));          // inteiro com fração
+  gravar('honorarios_pct', 'não é JSON');
+  gravar('multa_pct', JSON.stringify(150));            // percentual acima de 100, sem padrão
+  gravar('auto_distribuir', JSON.stringify('sim'));     // sim/não gravado como texto
+  gravar('repasse_dias', JSON.stringify(7));            // este vale
+  const d = await painel(a, 'parametros');
+  const de = (chave) => d.grupos.flatMap((g) => g.itens).find((i) => i.chave === chave);
+  assert.deepEqual(['parado_dias', 'honorarios_pct', 'multa_pct', 'repasse_dias', 'fatura_aviso_dias'].map((k) => [k, de(k).valor, de(k).doEscritorio]),
+    [['parado_dias', 60, false], ['honorarios_pct', 30, false], ['multa_pct', null, false], ['repasse_dias', 7, true], ['fatura_aviso_dias', 3, false]]);
+  assert.equal(d.automacoes.find((x) => x.chave === 'auto_distribuir').ligada, false);
+});
+
 test('automação: liga e desliga pela mesma rota; a última gravação mostrada é a que a Automação deixou na auditoria', async (t) => {
   const a = await cena(t);
   assert.deepEqual((await a.post('/api/perfis/parametro', { chave: 'auto_faturas_etapa', valor: true })).corpo, { ok: true, valor: true });

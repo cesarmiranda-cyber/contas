@@ -24,8 +24,6 @@ DX.css(`
 .dre-lista dl { margin: 0; }
 .dre-lista dd:has(> span) { white-space: normal; }
 .dre-lista dd > span { white-space: nowrap; }
-.dre-notas-pos .dx-g-rn { fill: var(--vd); font-weight: 600; }
-.dre-notas-neg .dx-g-rn { fill: var(--vm); font-weight: 600; }
 .dre-nota-pe { margin: 0; color: var(--mt); font-size: 12.5px; }
 .dre-rec-ja { margin: 0; padding-left: 18px; color: var(--mt); font-size: 13px; }
 .dre-rec-ja li { margin: 2px 0; }
@@ -170,11 +168,12 @@ function cartaoDre(d) {
 // ---------- coluna lateral ----------
 function cartaoMeses(d) {
   const m = d.meses, mexeu = (x) => !!(x.entradas || x.saidas), algum = m.some(mexeu);
+  // As notas só ganham cor quando todos os meses com movimento têm o mesmo sinal (todos de lucro, ou todos de prejuízo).
   const resultados = m.filter(mexeu).map((x) => x.resultado);
-  const tomDasNotas = resultados.every((v) => v >= 0) ? 'dre-notas-pos' : resultados.every((v) => v < 0) ? 'dre-notas-neg' : '';
+  const tom = resultados.every((v) => v >= 0) ? 'verde' : resultados.every((v) => v < 0) ? 'vermelho' : '';
   const corpo = algum
-    ? H`<div class="${tomDasNotas}">${ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? comSinal(x.resultado) : '')),
-      series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })}</div>`
+    ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? { texto: comSinal(x.resultado), tom } : '')),
+      series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })
     : ui.vazio('Nenhuma entrada nem saída paga nestes seis meses. O gráfico aparece com as primeiras faturas recebidas e despesas pagas.', { icone: 'grafico' });
   return ui.cartao({ titulo: 'Entradas × saídas · 6 meses', acoes: H`<span class="dx-mt dx-pq">em R$</span>`, corpo,
     rodape: algum ? H`<p class="dre-nota-pe">Embaixo de cada mês, o resultado (entradas − saídas).</p>` : null });

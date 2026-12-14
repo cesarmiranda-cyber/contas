@@ -396,6 +396,8 @@ async function simulacao() {
     c.ok(janela.includes('Simulação — nenhuma mensagem é enviada e nada é gravado') && janela.includes('Olá, João! Tudo bem?') && janela.includes('A empresa Crédito Justo indicou o seu caso'), '#simulacao: a explicação mostra a mensagem 1 completa do cenário, sem enviar');
     c.ok(janela.includes('quem usa este botão é a diretoria e a coordenação'), '#simulacao (comercial): a explicação diz quem usa o botão no CRM');
     c.ok(await p.evaluate(() => { const cx = document.querySelector('.dx-modal .dx-conversa'), b = cx.querySelector('.dx-balao'); return cx.scrollHeight > cx.clientHeight && b.getBoundingClientRect().top >= cx.getBoundingClientRect().top; }), '#simulacao: a mensagem 1 da explicação abre do começo (e rola dentro da janela)');
+    c.ok(await p.evaluate(() => { const cx = document.querySelector('.dx-modal .dx-conversa'); return cx.classList.contains('comeco') && getComputedStyle(cx).flexDirection === 'column' && cx.scrollTop === 0 && cx.style.maxHeight === '340px' && cx.getAttribute('aria-label') === 'Mensagem 1 completa'; }),
+      '#simulacao: a mensagem 1 da explicação é a conversa da base aberta no começo (DX.ui.conversa com comeco), com 340px e o rótulo dela');
     await p.click('.dx-modal .dx-modal-x');
     await semModal(n);
     await p.click(`${B} [data-a="ia.sim.botao"][data-qual="avisar"]`);
@@ -689,6 +691,7 @@ async function injecao() {
     await comTexto(n, '.dx-modal h2', 'Avisar parceira agora');
     await limpa('janela do aviso');
     c.ok((await texto(n, '.dx-modal')).includes(`Mensagem para Parceira ${IMG}`) && (await p.inputValue('.dx-modal textarea[name="texto"]')).includes(`O cliente ${IMG} ${SCRIPT} (SOL-${SCRIPT})`), 'injeção: a janela do aviso mostra a parceira e o cliente como texto');
+    c.ok((await texto(n, '.dx-modal .dx-confirma')).startsWith(`SOL-${SCRIPT} · ${IMG} ${SCRIPT}. A mensagem aparece para a parceira`), 'injeção: a frase do aviso identifica o pedido com número e cliente como texto, sem escape aparecendo (&lt; &amp;)');
     // Clique duplo no envio: um aviso só.
     const antes = n.f.comentarios.size;
     await p.evaluate(() => { const b = document.querySelector('.dx-modal button[type=submit]'); b.click(); b.click(); });

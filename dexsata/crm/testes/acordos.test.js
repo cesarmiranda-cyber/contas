@@ -200,6 +200,18 @@ test('parâmetros do escritório: sem nada gravado vale o padrão e o percentual
   assert.equal(d.calendario.find((x) => x.situacao === 'aguardando_repasse').prazoRepasse, '2026-12-08');
 });
 
+test('parâmetros do escritório: valor gravado fora do formato não conta como definido — vale o padrão e o percentual continua para validar', async (t) => {
+  const a = await cena(t);
+  cenario(a);
+  // Percentual acima de 100, texto no lugar do número e dias quebrados: nada disso vale (D.paramDefinido). O comercial gravado certo vale.
+  for (const [k, v] of [['honorarios_pct', 150], ['rem_advogada_pct', 'vinte'], ['rem_comercial_pct', 5], ['repasse_dias', 2.5]]) a.db.ins('config', { k, v: JSON.stringify(v) });
+  const P = (await painel(a)).parametros;
+  assert.deepEqual([P.honorariosPct, P.honorariosDefinido, P.remAdvogadaPct, P.remAdvogadaDefinido, P.remComercialPct, P.remComercialDefinido, P.repasseDias, P.repasseDefinido], [30, false, 20, false, 5, true, 5, false]);
+  const d = await painel(a);
+  assert.deepEqual(d.remuneracao.linhas.map((l) => [l.nome, l.pct, l.valor, l.definido, l.validar]), [['Dra. Beatriz Lopes', 20, 180, false, true], ['Dra. Renata Moura', 20, 540, false, true], ['Lúcia Andrade', 5, 180, true, true]]);
+  assert.equal(d.calendario.find((x) => x.situacao === 'aguardando_repasse').prazoRepasse, '2026-12-10');
+});
+
 test('advogada vê só os casos dela e só a própria remuneração', async (t) => {
   const a = await cena(t);
   const { A, B, D, p } = cenario(a);
@@ -340,6 +352,15 @@ test('registrar acordo: entrada inválida é 400 e nada é gravado', async (t) =
     const r = await a.post('/api/acordos/registrar', { ...certo, ...ruim }, { usuario: FINANCEIRO });
     assert.equal(r.status, 400, JSON.stringify(ruim));
   }
+  // Dinheiro lido por D.reais: só espaços é valor não informado; negativo e acima de R$ 1 bilhão são valor inválido.
+  for (const [valor, msg] of [['   ', 'Valor do acordo: informe o valor.'], [-5, 'Valor do acordo: valor inválido.'], ['1.000.000.000,01', 'Valor do acordo: valor inválido.'], ['R$ 2.000.000.000', 'Valor do acordo: valor inválido.']]) {
+    const r = await a.post('/api/acordos/registrar', { ...certo, valor }, { usuario: FINANCEIRO });
+    assert.deepEqual([r.status, r.corpo.erro], [400, msg], JSON.stringify(valor));
+  }
+  for (const [valorPago, msg] of [['  ', 'Valor recebido: informe o valor.'], ['1.000.000.000,01', 'Valor recebido: valor inválido.']]) {
+    const r = await a.post('/api/acordos/receber', { id: 1, valorPago }, { usuario: FINANCEIRO });
+    assert.deepEqual([r.status, r.corpo.erro], [400, msg], JSON.stringify(valorPago));
+  }
   assert.equal(foto(a), antes);
 });
 
@@ -475,6 +496,44 @@ test('avisar a advogada da parcela atrasada: aviso em "Meus prazos", histórico 
   for (const id of [p.a3, p.b1, p.d1]) assert.equal((await a.post('/api/acordos/avisar', { id }, { usuario: FINANCEIRO })).status, 409, `${id}`);
   assert.equal((await a.post('/api/acordos/avisar', { id: 'um' }, { usuario: FINANCEIRO })).status, 400);
   assert.equal(foto(a), antes);
+});
+
+test('avisar a advogada: o aviso passa pela auditoria dos avisos e, com nomes compridos, sai cortado em até 500 caracteres sem perder o pedido', async (t) => {
+  const a = await cena(t, { modulos: ['acordos', 'prazos'] });
+  const cliente = `Ana ${'Paula '.repeat(60)}Souza`, reclamada = `Indústria ${'Reunida '.repeat(60)}Ltda.`;
+  const K = caso(a, { cliente, reclamada, acordo: [6000, 2, 30] });
+  const k1 = parcela(a, K, { p: 1, de: 2, valor: 3000, vence: '2026-12-01' });
+  const r = await a.post('/api/acordos/avisar', { id: k1 }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const aviso = a.db.get('SELECT id, autor_id, alvo, texto, ativo FROM avisos');
+  assert.deepEqual([aviso.autor_id, aviso.alvo, aviso.ativo], ['904', '907', 1]);
+  assert.ok(aviso.texto.length <= 500, `${aviso.texto.length} caracteres`);
+  assert.match(aviso.texto, /^Parcela 1\/2 do acordo de Ana Paula Paula [^×]{100,}… × Indústria Reunida [^×]{100,}… em atraso há 13 dias \(venceu em 01\/12\/2026, R\$ 3\.000,00\)\. Avalie pedir a execução do acordo\.$/);
+  // D.avisos.criar audita o aviso (avisos.criar); o módulo audita o motivo (acordos.avisarAdvogada), apontando o mesmo aviso.
+  assert.deepEqual(auditoriaDe(a, 'avisos.criar').map((l) => [l.quem_id, l.alvo, l.detalhe.alvo, l.detalhe.texto]), [['904', `aviso:${aviso.id}`, '907', aviso.texto]]);
+  assert.deepEqual(auditoriaDe(a, 'acordos.avisarAdvogada').map((l) => [l.alvo, l.detalhe.aviso, l.detalhe.para, l.detalhe.dias]), [[`fatura:${k1}`, aviso.id, '907', 13]]);
+  // O aviso aparece em "Meus prazos" da advogada, inteiro, como dela.
+  const meus = await a.get('/api/prazos/painel', { usuario: RENATA });
+  assert.equal(meus.status, 200, JSON.stringify(meus.corpo));
+  assert.deepEqual(meus.corpo.alertas.coordenacao.avisos.map((x) => [x.id, x.autor, x.paraMim, x.texto]), [[aviso.id, 'Setor financeiro', true, aviso.texto]]);
+});
+
+test('avisar a advogada: quem não tem acesso ativo ao CRM (bloqueada ou sem perfil) não recebe aviso — 409 explicado e nada é gravado', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  const K = caso(a, { cliente: 'Elisa F. Prado', advogado: SEM_PERFIL, reclamada: 'Construtora Sol Ltda.', acordo: [6000, 2, 30] });
+  const k1 = parcela(a, K, { p: 1, de: 2, valor: 3000, vence: '2026-12-01' });
+  a.db.run("UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = '907'");
+  const antes = foto(a);
+  for (const [id, quem] of [[p.a2, 'Dra. Renata Moura'], [k1, 'Usuário sem perfil']]) {
+    const r = await a.post('/api/acordos/avisar', { id }, { usuario: FINANCEIRO });
+    assert.deepEqual([r.status, r.corpo.erro], [409, `${quem} não tem acesso ativo ao CRM, e o aviso não chegaria a ninguém. Peça à coordenação que confira a advogada responsável pelo caso.`]);
+  }
+  assert.equal(foto(a), antes);
+  // Desbloqueada, o aviso sai.
+  a.db.run("UPDATE colaboradores SET ativo = 1 WHERE bitrix_id = '907'");
+  assert.equal((await a.post('/api/acordos/avisar', { id: p.a2 }, { usuario: FINANCEIRO })).status, 200);
+  assert.equal(a.db.get("SELECT COUNT(*) AS n FROM avisos WHERE alvo = '907'").n, 1);
 });
 
 // ---------- remuneração ----------

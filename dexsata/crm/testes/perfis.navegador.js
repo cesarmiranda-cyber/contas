@@ -324,8 +324,12 @@ async function parametros(n) {
   c.ok(autos[3].texto.includes('Última gravação registrada na auditoria:'), '#perfis/parametros: a última gravação da automação, lida da auditoria');
   const chave = '.perfis-auto input[data-chave="auto_faturas_etapa"]';
   antes = retrato(m);
-  await p.click(chave);
-  c.ok((await noModal(n)).includes('Desligar esta automação?'), '#perfis/parametros: desligar pergunta antes');
+  // o clique no desenho da chave, como a pessoa faz: o desenho deixa o clique passar para a caixa de marcar (regra da base)
+  const desenho = p.locator('.perfis-auto:has(input[data-chave="auto_faturas_etapa"]) .dx-chave-t');
+  await desenho.scrollIntoViewIfNeeded();
+  const caixa = await desenho.boundingBox();
+  await p.mouse.click(caixa.x + caixa.width / 2, caixa.y + caixa.height / 2);
+  c.ok((await noModal(n)).includes('Desligar esta automação?'), '#perfis/parametros: desligar pergunta antes (o clique no desenho da chave chega à caixa de marcar)');
   await nao(n);
   c.ok(await semModal(n) && await p.locator(chave).isChecked() && retrato(m) === antes, '#perfis/parametros: cancelar deixa a chave ligada e não grava nada');
   await p.click(chave);

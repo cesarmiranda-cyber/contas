@@ -32,7 +32,7 @@ const REGRAS = [
   { id: 'documentos', titulo: 'Documentos', texto: 'cobrança a cada 2 dias úteis, com a lista do que falta.',
     faz: 'Lead em "Documentos pendentes": o CRM agenda "Cobrar documentos" a cada 2 dias úteis, com os itens do checklist que faltam.' },
   { id: 'pasta', titulo: 'Pasta completa', texto: 'aviso imediato à advogada responsável.',
-    faz: 'Checklist completo: o CRM agenda "Enviar pasta à advogada" para o comercial; pasta enviada, agenda "Conferir a pasta e dar o aceite" para a advogada.' },
+    faz: 'Checklist completo: o CRM agenda "Enviar pasta à advogada" para o comercial; pasta enviada, agenda "Conferir a pasta e dar o aceite" para a advogada e marca como feito quando ela dá o aceite na pasta trabalhista.' },
   { id: 'sem_resposta', titulo: 'Lead sem resposta por 5 dias', texto: 'última tentativa e desqualificação para revisão.',
     faz: 'Lead novo recebe "Primeiro contato" na hora; parado 5 dias sem retorno, o CRM agenda "Última tentativa de contato" (sem resposta, desqualifique por "Sem resposta após 5 dias").' },
 ];
@@ -71,7 +71,6 @@ function quandoDe(v, rotulo) {
 
 // ---------- contas ----------
 const ms = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };
-const isoDe = (v) => { const t = ms(v); return t === null ? '' : new Date(t).toISOString(); };
 const diaBR = (iso) => { const t = ms(iso); return t === null ? '' : R.hojeBR(new Date(t)); };
 const maisRecente = (...isos) => isos.filter((x) => ms(x) !== null).sort((a, b) => ms(a) - ms(b)).pop() || '';
 const centavos = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -83,25 +82,11 @@ function curto(nome) {
 }
 
 // ---------- casos do funil, lidos em lote ----------
-// Leitura direta, e não D.casos, porque a tela precisa do checklist item a item e da hora em que o caso entrou na etapa
-// (MOVED_TIME), que o caso mapeado não traz. Quem vê o quê segue a regra de D.casos: com `proprios`, só os casos de que quem
-// pede é o dono (advogado pelo ADVOGADO, comercial pelo COMERCIAL); a condição vai no filtro e é conferida de novo no que voltou.
-const DONO = { advogado: 'ADVOGADO', comercial: 'COMERCIAL' };
+// D.casos aplica a regra do dono (com `proprios`, só os casos de quem pede: advogado pelo ADVOGADO, comercial pelo COMERCIAL)
+// e, com checklist: true, traz o checklist item a item; cada caso já vem com movidoEm (a hora em que entrou na etapa de agora).
 async function lerCasos(ctx) {
-  ctx.exige(MODULO, 'ver');
-  let lidos;
-  if (ctx.proprios(MODULO)) {
-    const eu = String(ctx.u.id), campo = Object.hasOwn(DONO, ctx.u.perfil) ? D.dx(DONO[ctx.u.perfil]) : '';
-    if (!campo || !/^[1-9]\d*$/.test(eu)) return [];
-    lidos = (await ctx.bx.negocios(FUNIL, { [campo]: eu })).filter((d) => String(d[campo] ?? '') === eu);
-  } else {
-    lidos = await ctx.bx.negocios(FUNIL);
-  }
-  const c = await D.contexto(ctx, lidos);
-  return lidos.map((d) => {
-    const caso = D.caso(c, d), itens = D.checklist(c, d);
-    return { caso, faltam: itens.filter((i) => i.situacao === 'pendente').map((i) => curto(i.nome)), movidoEm: isoDe(d.MOVED_TIME) };
-  });
+  const casos = await D.casos(ctx, { modulo: MODULO, funil: FUNIL, checklist: true });
+  return casos.map((caso) => ({ caso, faltam: caso.checklist.filter((i) => i.situacao === 'pendente').map((i) => curto(i.nome)) }));
 }
 
 // Quando o caso entrou na etapa: a data que a própria etapa grava ou a hora da última mudança de etapa, a mais recente.
@@ -112,7 +97,7 @@ function desdeDe(x, agoraMs) {
     'Contrato enviado': t.contratoEnviadoEm, 'Assinado · reunião': t.contratoAssinadoEm,
     'Documentos pendentes': passada(t.reuniaoEm) || t.contratoAssinadoEm, 'Pasta com a advogada': k.distribuidoEm,
   }[k.etapa];
-  return maisRecente(k.criadoEm, x.movidoEm, marco);
+  return maisRecente(k.criadoEm, k.movidoEm, marco);
 }
 
 // O que a qualificação ainda não levantou (vínculo, período, verbas pedidas e empresa reclamada).
@@ -302,10 +287,12 @@ async function agenda(ctx) {
 
 // ---------- automação: os follow-ups das regras da página 18 ----------
 // Só com o parâmetro auto_followups ligado. Nunca duplica: um follow-up aberto por caso e regra, e cada lembrete uma vez por
-// passagem pela etapa (o que foi agendado depois de o caso entrar nela conta, feito ou não).
+// passagem pela etapa (o que foi agendado depois de o caso entrar nela conta, feito ou não). Com o aceite dado na pasta
+// trabalhista, o "Conferir a pasta e dar o aceite" automático que ainda estiver em aberto é marcado como feito (uma vez: feito,
+// não volta a aberto). Devolve { motivo, criados: [{ casoId, oque, responsavelId }], concluidos: [{ casoId, id, oque }] }.
 async function automatizar(ctx) {
-  const criados = [];
-  if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criados };
+  const criados = [], concluidos = [];
+  if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criados, concluidos };
   const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora());
   const casos = await lerCasos(ctx);
   const todos = D.followups.listar(ctx, {});
@@ -328,6 +315,10 @@ async function automatizar(ctx) {
       fups.push(f);
       criados.push({ casoId: k.id, oque, responsavelId });
     };
+    const concluir = (f, nota) => {
+      f.status = D.followups.concluir(ctx, f.id, { nota });
+      concluidos.push({ casoId: k.id, id: f.id, oque: f.oque });
+    };
 
     if (k.etapa === 'Contrato enviado' && k.trab.contratoEnviadoEm) {
       const feitos = daRegra(depois(k.trab.contratoEnviadoEm), AUTO.assinatura).length, h = horas(k.trab.contratoEnviadoEm);
@@ -345,6 +336,8 @@ async function automatizar(ctx) {
     if (k.etapa === 'Pasta com a advogada' && !k.aceiteEm && ativos.has(k.advogadoId) && !daRegra(depois(k.distribuidoEm || desde), AUTO.conferir).length) {
       agendar(AUTO.conferir, 'Pasta completa enviada pelo comercial: confira e dê o aceite', k.advogadoId, 'CRM');
     }
+    // aceite dado na pasta trabalhista (em qualquer etapa: a pasta pode ter sido protocolada antes desta rodada)
+    if (k.aceiteEm) for (const f of daRegra(fups, AUTO.conferir)) if (f.status === 'aberto') concluir(f, 'Aceite dado na pasta trabalhista');
     if (k.etapa === 'Novo lead' && !fups.length) {
       agendar(AUTO.primeiro, k.trab.campanha ? `Lead novo da campanha ${k.trab.campanha}: faça o primeiro contato` : 'Lead novo: faça o primeiro contato', comercial, 'WhatsApp');
     }
@@ -353,7 +346,7 @@ async function automatizar(ctx) {
       agendar(AUTO.ultima, 'Sem resposta há 5 dias: última tentativa. Sem retorno, desqualifique por "Sem resposta após 5 dias" para revisão.', comercial, 'WhatsApp');
     }
   }
-  return { motivo: '', criados };
+  return { motivo: '', criados, concluidos };
 }
 
 module.exports = (app) => {
@@ -402,15 +395,10 @@ module.exports = (app) => {
     const detalhe = textoDe(b.detalhe, 'Detalhe', { max: 2000 }), canal = umDe(b.canal, CANAIS, 'Canal');
     const responsavelId = opcional(b.responsavelId) ? String(ctx.u.id) : String(idDe(b.responsavelId, 'Responsável'));
     if (!colaboradores(ctx, QUEM_AGENDA).some((c) => c.id === responsavelId)) throw new Erro(400, 'Responsável: escolha um colaborador do comercial, da advocacia ou da coordenação.');
-    const { caso } = await D.casoPorId(ctx, casoId, { modulo: MODULO, funil: FUNIL });
-    try {
-      return { ok: true, id: D.followups.criar(ctx, { casoId, cliente: caso.cliente || caso.titulo, quando, oque, detalhe, canal, responsavelId }) };
-    } catch (e) {
-      // O caso é dela no Bitrix24 (conferido acima), mas a operação só aceita caso que o banco já liga a ela: "não encontrado"
-      // aqui confundiria quem está vendo o caso na tela.
-      if (e && e.status === 404 && ctx.proprios(MODULO)) throw new Erro(409, 'Este caso ainda não tem prazo nem follow-up seu no CRM, e por isso você não agenda nele: peça à comercial ou à coordenação que agende para você.');
-      throw e;
-    }
+    // O lead é conferido para quem pede (404 para o que não é dele). O negócio conferido vai junto: com `proprios`, a advogada
+    // agenda no caso que é dela no Bitrix24, mesmo sem prazo nem follow-up dela no banco.
+    const { d, caso } = await D.casoPorId(ctx, casoId, { modulo: MODULO, funil: FUNIL });
+    return { ok: true, id: D.followups.criar(ctx, { casoId, cliente: caso.cliente || caso.titulo, quando, oque, detalhe, canal, responsavelId }, { caso: d }) };
   });
   app.post('/api/funil/followup-concluir', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Follow-up'), nota = textoDe(ctx.corpo.nota, 'Nota', { max: 1000 });

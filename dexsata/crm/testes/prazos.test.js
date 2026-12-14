@@ -505,6 +505,43 @@ test('consulta ao supervisor: o advogado abre num prazo em curso dele, o supervi
   assert.deepEqual(await c.ok(BEATRIZ, '/api/prazos/consulta-responder', { id, texto: 'Obrigada, vou incluir.' }), { ok: true, status: 'aguardando' });
 });
 
+test('consultas no painel: o supervisor filtra pelo advogado escolhido; o advogado vê só as dele, mesmo pedindo o de outro', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso({ cliente: 'Joana L. Mota' }), r = c.novoCaso({ cliente: 'Paulo R. Antunes', advogado: RENATA });
+  const doPrazo = c.novoPrazo(k, { tipo: 'Apelação' }), daRenata = c.novoPrazo(r, { advogado_id: String(RENATA) });
+  const { id: daBeatriz } = await c.ok(BEATRIZ, '/api/prazos/consulta-abrir', { prazoId: doPrazo, texto: 'Consulta da Beatriz sobre a apelação da Joana.' });
+  const { id: aRenata } = await c.ok(RENATA, '/api/prazos/consulta-abrir', { prazoId: daRenata, texto: 'Consulta da Renata sobre o prazo do Paulo.' });
+  await c.ok(COORD_TEC, '/api/prazos/consulta-responder', { id: aRenata, texto: 'Pode seguir com a réplica.' });
+  const consultas = async (usuario, q = '') => { const p = await c.painel(usuario, q); return [p.consultas.itens.map((x) => x.id).sort((a, b) => a - b), p.consultas.aguardando, p.consultas.respondidas]; };
+
+  assert.deepEqual(await consultas(COORD_TEC), [[daBeatriz, aRenata], 1, 1]);
+  assert.deepEqual(await consultas(COORD_TEC, `?advogado=${RENATA}`), [[aRenata], 0, 1]);
+  assert.deepEqual(await consultas(DIRETOR, `?advogado=${BEATRIZ}`), [[daBeatriz], 1, 0]);
+  assert.deepEqual(await consultas(COORD_TEC, `?advogado=${ANDRE}`), [[], 0, 0]);
+  assert.deepEqual(await consultas(BEATRIZ), [[daBeatriz], 1, 0]);
+  assert.deepEqual(await consultas(BEATRIZ, `?advogado=${RENATA}`), [[daBeatriz], 1, 0], 'o filtro de outro advogado não vale para o advogado');
+  assert.deepEqual(await consultas(RENATA), [[aRenata], 0, 1]);
+});
+
+test('avisos da coordenação no painel: os da equipe e os de quem abre a tela, só os ativos, do mais novo ao mais antigo, até 20', async (t) => {
+  const c = await cena(t);
+  const aviso = (alvo, texto, ativo = 1) => c.db.ins('avisos', { autor_id: String(COORD_TEC), autor_nome: 'Carlos Mendes', alvo: String(alvo), texto, ativo, criado_em: AGORA });
+  const equipe = aviso('equipe', 'Reunião geral às 18h.');
+  const daBeatriz = aviso(BEATRIZ, 'Priorize a réplica da Joana.');
+  const daRenata = aviso(RENATA, 'Confira a pasta do Paulo.');
+  aviso(BEATRIZ, 'Aviso já encerrado.', 0);
+  const avisos = async (usuario, q = '') => (await c.painel(usuario, q)).alertas.coordenacao.avisos.map((a) => [a.id, a.autor, a.paraMim, a.texto]);
+
+  assert.deepEqual(await avisos(BEATRIZ), [[daBeatriz, 'Carlos Mendes', true, 'Priorize a réplica da Joana.'], [equipe, 'Carlos Mendes', false, 'Reunião geral às 18h.']]);
+  assert.deepEqual(await avisos(RENATA), [[daRenata, 'Carlos Mendes', true, 'Confira a pasta do Paulo.'], [equipe, 'Carlos Mendes', false, 'Reunião geral às 18h.']]);
+  // os avisos são de quem abre a tela: o filtro por advogado da coordenação não traz os avisos do advogado escolhido
+  assert.deepEqual(await avisos(COORD_TEC, `?advogado=${BEATRIZ}`), [[equipe, 'Carlos Mendes', false, 'Reunião geral às 18h.']]);
+  for (let i = 1; i <= 25; i++) aviso('equipe', `Aviso ${i}.`);
+  const muitos = await avisos(BEATRIZ);
+  assert.equal(muitos.length, 20);
+  assert.deepEqual([muitos[0][3], muitos[19][3]], ['Aviso 25.', 'Aviso 6.']);
+});
+
 test('calculadora de prazos: dias úteis pulam fim de semana e feriado; dias corridos que caem em dia sem expediente vão ao próximo útil', async (t) => {
   const c = await cena(t);
   const calc = async (q) => { const r = await c.a.get(`/api/prazos/calcular?${q}`, { usuario: BEATRIZ }); return r.status === 200 ? r.corpo : r.status; };

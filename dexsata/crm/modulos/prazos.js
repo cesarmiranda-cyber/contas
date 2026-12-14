@@ -321,17 +321,19 @@ async function painel(ctx) {
   const esperando = conversasDo(ctx, alvo, D.ia.listar(ctx, { estado: 'aguarda_humano' }))
     .map((k) => ({ id: k.id, cliente: k.cliente || 'Cliente sem nome', desde: k.aguarda_desde || k.atualizado_em || '' }))
     .sort((a, b) => cmp(a.desde, b.desde) || a.id - b.id);
-  const avisos = ctx.db.all("SELECT id, autor_nome, alvo, texto, criado_em FROM avisos WHERE ativo = 1 AND (alvo = 'equipe' OR alvo = ?) ORDER BY id DESC LIMIT 20", eu)
+  // Avisos da coordenação: os da equipe e os de quem pede (pela sessão), do mais novo ao mais antigo.
+  const avisos = D.avisos.listar(ctx, { alvo: eu, max: 20 })
     .map((a) => ({ id: a.id, autor: a.autor_nome || '', paraMim: a.alvo === eu, texto: a.texto || '', quando: a.criado_em || '' }));
   const pecas = emCurso.filter((p) => p.revisao === 'validada' || p.revisao === 'ajuste')
     .map((p) => ({ id: p.id, prazo: nomeDoPrazo(p), tipo: p.tipo || 'Prazo', situacao: p.revisao, por: p.revisao_por || '', nota: corte(p.revisao_nota, 200), quando: p.revisao_em || '' }));
   const automaticos = parados.map((p) => ({ id: p.id, prazo: nomeDoPrazo(p), cliente: p.cliente || '', dias: paradoHa(p), semCiencia: !p.ciencia_em }));
 
-  // Consultas ao supervisor: quem abre é o advogado; quem responde é quem tem o módulo em `total`.
+  // Consultas ao supervisor: quem abre é o advogado; quem responde é quem tem o módulo em `total`. O filtro pelo advogado
+  // escolhido vai no banco; com `proprios` o domínio já traz só as de quem pede (e o autorId de outra pessoa daria lista vazia).
   const consulta = nivel === 'proprios' || nivel === 'total';
   let consultas = null;
   if (consulta) {
-    const todas = D.consultas.listar(ctx, {}).filter((k) => !alvo || nivel === 'proprios' || k.autor_id === alvo);
+    const todas = D.consultas.listar(ctx, alvo && nivel !== 'proprios' ? { autorId: alvo } : {});
     const abertas = todas.filter((k) => k.status !== 'validada'), fechadas = todas.filter((k) => k.status === 'validada').sort((a, b) => cmp(b.fechado_em || '', a.fechado_em || '')).slice(0, 3);
     consultas = {
       aguardando: abertas.filter((k) => k.status === 'aguardando').length, respondidas: abertas.filter((k) => k.status === 'respondida').length,

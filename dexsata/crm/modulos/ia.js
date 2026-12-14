@@ -384,5 +384,6 @@ module.exports = (app) => {
   // Roteiro da simulação com os números do escritório. Só lê parâmetros.
   app.get('/api/ia/simulacao', { livre: true }, async (ctx) => simulacao(ctx.hoje(), { diasProtocolo: numero(ctx, 'dias_protocolo'), ...regua(ctx) }));
 };
-// Os textos do layout, para os dados de exemplo (crm/demo/ia.js) mostrarem as mesmas mensagens da simulação.
-module.exports.textos = { mensagem1, REVISAO, MENSAGEM_2, MENSAGEM_3 };
+// Os textos do layout, para os dados de exemplo (crm/demo/ia.js) mostrarem as mesmas mensagens da simulação; ACAO_DA_TESE,
+// primeiroNome e whats vão junto para quem monta a mesma mensagem de anuência (ou o link do WhatsApp) não ter cópia própria.
+module.exports.textos = { mensagem1, REVISAO, MENSAGEM_2, MENSAGEM_3, ACAO_DA_TESE, primeiroNome, whats };

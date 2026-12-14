@@ -11,11 +11,12 @@ const FUNIL = 'Trabalhista', ATIVO = 'Protocolada · processo ativo', ENCERRADO 
 const ACORDO = 'Parcela de acordo', CATEGORIA = 'Remuneração sobre honorários', CANCELADA = 'Cancelada';
 const ABERTAS = ['a_vencer', 'vence_em_breve', 'vencida'], RECEBIDAS = ['aguardando_repasse', 'paga'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-const MAX_PARCELAS = 120, TETO = 1e9;
+const MAX_PARCELAS = 120;
 const AVISOS_A_ADVOGADA = ['acordos.avisarAdvogada', 'anuencias.avisarAdvogado'];
 const T = { sumiu: 'Parcela não encontrada.' };
 
 // ---------- entrada do navegador ----------
+// Dinheiro ("2.500,00", "R$ 2.500", "2500.5" ou número) é lido por D.reais: maior que zero e até R$ 1 bilhão, em centavos.
 const vazio = (v) => v === undefined || v === null || v === '';
 const centavos = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 function idDe(v, rotulo) {
@@ -32,20 +33,6 @@ function dataDe(v, rotulo) {
   if (vazio(v)) throw new Erro(400, `${rotulo}: informe a data.`);
   if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
   return v;
-}
-// Dinheiro como sai do campo da tela ("2.500,00", "R$ 2.500", "2500.5") ou número. Maior que zero, em centavos.
-function valorDe(v, rotulo) {
-  if (vazio(v)) throw new Erro(400, `${rotulo}: informe o valor.`);
-  let n = NaN;
-  if (typeof v === 'number') n = v;
-  else if (typeof v === 'string') {
-    const s = v.trim().replace(/^R\$\s*/i, '');
-    if (/^\d{1,3}(\.\d{3})*(,\d{1,2})?$/.test(s) || /^\d+,\d{1,2}$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
-    else if (/^\d+(\.\d{1,2})?$/.test(s)) n = Number(s);
-  }
-  const c = Number.isFinite(n) ? centavos(n) : NaN;
-  if (!(c > 0) || c > TETO) throw new Erro(400, `${rotulo}: valor inválido.`);
-  return c;
 }
 function pctDe(v, rotulo) {
   const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim().replace(/\s*%$/, '').replace(',', '.') : '';
@@ -79,6 +66,8 @@ const reais = (n) => `R$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2,
 const pct = (n) => `${String(n).replace('.', ',')}%`;
 const soma = (lista, f) => centavos(lista.reduce((t, x) => t + (Number(f(x)) || 0), 0));
 const nomeLimpo = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+// Corta o texto em `max` caracteres, com reticências, sem deixar meio emoji (metade de par substituto) no fim.
+const encurtar = (s, max) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…` : s);
 const diaDe = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? '' : R.hojeBR(new Date(t)); };
 // A reclamada sem o sufixo societário (Ltda., S/A, ME, EPP, EIRELI): é como ela aparece no título da parcela.
 const curta = (reclamada) => nomeLimpo(reclamada).replace(/[\s,]+(ltda|s\/?a|s\.a|me|epp|eireli)\.?$/i, '');
@@ -102,18 +91,17 @@ function umPorVez(chave, fazer) {
 }
 
 // ---------- parâmetros do escritório ----------
-// "definido" = a diretoria gravou o valor em Parâmetros. Enquanto não grava vale o padrão, e a tela marca o percentual como
-// "validar" (remuneração) ou entre colchetes (honorários), como na página 20.
+// "definido" = a diretoria gravou em Parâmetros um valor que vale (D.paramDefinido). Enquanto não grava vale o padrão, e a tela
+// marca o percentual como "validar" (remuneração) ou entre colchetes (honorários), como na página 20.
 function parametros(ctx) {
-  const chaves = ['honorarios_pct', 'rem_advogada_pct', 'rem_comercial_pct', 'repasse_dias'];
-  const gravados = new Set(ctx.db.all(`SELECT k FROM config WHERE k IN (${chaves.map(() => '?').join(', ')})`, ...chaves).map((l) => l.k));
+  const definido = (chave) => D.paramDefinido(ctx, chave);
   const percentual = (chave) => { const v = D.param(ctx, chave); return typeof v === 'number' && v > 0 && v <= 100 ? v : null; };
   const inteiro = (chave) => { const v = D.param(ctx, chave); return Number.isInteger(v) && v >= 0 ? v : null; };
   return {
-    honorariosPct: percentual('honorarios_pct'), honorariosDefinido: gravados.has('honorarios_pct'),
-    remAdvogadaPct: percentual('rem_advogada_pct'), remAdvogadaDefinido: gravados.has('rem_advogada_pct'),
-    remComercialPct: percentual('rem_comercial_pct'), remComercialDefinido: gravados.has('rem_comercial_pct'),
-    repasseDias: inteiro('repasse_dias'), repasseDefinido: gravados.has('repasse_dias'), avisoDias: inteiro('fatura_aviso_dias') ?? 0,
+    honorariosPct: percentual('honorarios_pct'), honorariosDefinido: definido('honorarios_pct'),
+    remAdvogadaPct: percentual('rem_advogada_pct'), remAdvogadaDefinido: definido('rem_advogada_pct'),
+    remComercialPct: percentual('rem_comercial_pct'), remComercialDefinido: definido('rem_comercial_pct'),
+    repasseDias: inteiro('repasse_dias'), repasseDefinido: definido('repasse_dias'), avisoDias: inteiro('fatura_aviso_dias') ?? 0,
   };
 }
 const podeAgir = (ctx, modulo) => ctx.nivel('acordos') === 'total' && ctx.nivel(modulo) === 'total';
@@ -314,7 +302,7 @@ async function desfazer(ctx, casoId, criadas, total, erro) {
 async function registrar(ctx) {
   ctx.exige('faturas', 'total');
   const b = ctx.corpo;
-  const casoId = idDe(b.casoId, 'Caso'), valor = valorDe(b.valor, 'Valor do acordo'), quantas = quantasDe(b.parcelas);
+  const casoId = idDe(b.casoId, 'Caso'), valor = D.reais(b.valor, 'Valor do acordo'), quantas = quantasDe(b.parcelas);
   const primeiro = dataDe(b.primeiroVencimento, 'Primeiro vencimento');
   const padrao = parametros(ctx).honorariosPct;
   const perc = vazio(b.honorariosPct) ? padrao : pctDe(b.honorariosPct, 'Honorários');
@@ -363,7 +351,7 @@ module.exports = (app) => {
     ctx.exige('faturas', 'total');
     const hoje = ctx.hoje(), pagoEm = vazio(ctx.corpo.pagoEm) ? hoje : dataDe(ctx.corpo.pagoEm, 'Recebido em');
     if (pagoEm > hoje) throw new Erro(400, 'Recebido em: a data ainda não chegou.');
-    const valorPago = valorDe(ctx.corpo.valorPago, 'Valor recebido');
+    const valorPago = D.reais(ctx.corpo.valorPago, 'Valor recebido');
     const { fatura } = await parcelaVisivel(ctx, ctx.corpo.id);
     return { ok: true, etapa: await D.faturas.receber(ctx, fatura.id, { pagoEm, valorPago }) };
   });
@@ -372,38 +360,44 @@ module.exports = (app) => {
     ctx.exige('faturas', 'total');
     const hoje = ctx.hoje(), repasseEm = vazio(ctx.corpo.repasseEm) ? hoje : dataDe(ctx.corpo.repasseEm, 'Repasse em');
     if (repasseEm > hoje) throw new Erro(400, 'Repasse em: a data ainda não chegou.');
-    const valor = valorDe(ctx.corpo.valor, 'Valor do repasse'), a = ctx.corpo.comprovante;
+    const valor = D.reais(ctx.corpo.valor, 'Valor do repasse'), a = ctx.corpo.comprovante;
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Erro(400, 'Comprovante: anexe o PDF do repasse.');
     const comprovante = D.pdf(a.nome, a.base64);
     const { fatura } = await parcelaVisivel(ctx, ctx.corpo.id);
     return { ok: true, etapa: await D.faturas.repassar(ctx, fatura.id, { repasseEm, valor, comprovante }) };
   });
 
-  // Comprovante do repasse: sai daqui, para quem enxerga a parcela no módulo de acordos. O arquivo é procurado pelo domínio, que
-  // confere se ele está na pasta dos comprovantes; a conferência de módulo dele (faturas) é trocada pela de acordos, já feita
-  // acima para esta parcela — sem isso a coordenação técnica, a advogada e o comercial veriam o repasse e não o comprovante.
+  // Comprovante do repasse: sai daqui, para quem enxerga a parcela no módulo de acordos (a mesma conferência das outras rotas:
+  // parcela de acordo de caso trabalhista que a pessoa vê). O domínio, com { modulo: 'acordos' }, confere de novo pelos acordos
+  // (acordos:ver no lugar de faturas:ver, parcela de acordo, caso que a pessoa vê) e só entrega o arquivo que está na pasta dos
+  // comprovantes: assim a coordenação técnica, a advogada e o comercial do caso baixam o comprovante sem o módulo de faturas.
   app.get('/api/acordos/comprovante', { modulo: 'acordos' }, async (ctx) => {
     const { fatura } = await parcelaVisivel(ctx, ctx.q.get('id'));
-    const peloAcordo = { ...ctx, exige: (m, acao) => (m === 'faturas' && acao === 'ver' ? undefined : ctx.exige(m, acao)) };
-    const a = await D.anexos.baixar(peloAcordo, 'comprovante_repasse', fatura.id);
+    const a = await D.anexos.baixar(ctx, 'comprovante_repasse', fatura.id, { modulo: 'acordos' });
     return { arquivo: { nome: a.nome, tipo: 'application/pdf', bytes: a.bytes } };
   });
 
   // Aviso à advogada do caso: parcela vencida e não paga, para ela pedir a execução do acordo (página 20). Vai para os avisos
-  // de "Meus prazos" dela e para o histórico do caso.
+  // de "Meus prazos" dela (D.avisos.criar, que também audita avisos.criar) e para o histórico do caso.
   app.post('/api/acordos/avisar', { modulo: 'acordos', acao: 'total' }, async (ctx) => {
     ctx.exige('faturas', 'total');
     const { fatura, caso } = await parcelaVisivel(ctx, ctx.corpo.id);
     const hoje = ctx.hoje(), P = parametros(ctx);
     if (D.faturas.situacao(fatura, hoje, P.avisoDias) !== 'vencida') throw new Erro(409, 'Esta parcela não está atrasada. Atualize a tela.');
     if (!caso.advogadoId) throw new Erro(409, 'O caso desta parcela está sem advogada responsável.');
+    // O aviso só vai para colaborador ativo no CRM (D.avisos.criar recusaria): quem saiu do escritório ou está bloqueado não o leria.
+    if (!ctx.db.get('SELECT 1 AS ok FROM colaboradores WHERE bitrix_id = ? AND ativo = 1', caso.advogadoId)) {
+      throw new Erro(409, `${caso.advogado || 'A advogada responsável por este caso'} não tem acesso ativo ao CRM, e o aviso não chegaria a ninguém. Peça à coordenação que confira a advogada responsável pelo caso.`);
+    }
     return umPorVez(`aviso:${fatura.id}`, async () => {
       const ultimo = ctx.db.get(`SELECT MAX(quando) AS quando FROM auditoria WHERE acao IN (${AVISOS_A_ADVOGADA.map(() => '?').join(', ')}) AND alvo = ?`, ...AVISOS_A_ADVOGADA, `fatura:${fatura.id}`);
       if (ultimo && ultimo.quando && diaDe(ultimo.quando) === hoje) throw new Erro(409, 'A advogada já foi avisada hoje desta parcela.');
       const dias = diasEntre(fatura.vence, hoje);
-      const texto = `Parcela ${fatura.parcela} do acordo de ${caso.cliente || caso.numero}${caso.trab.reclamada ? ` × ${curta(caso.trab.reclamada)}` : ''} em atraso há ${dias} ${dias === 1 ? 'dia' : 'dias'} (venceu em ${br(fatura.vence)}, ${reais(fatura.valor)}). Avalie pedir a execução do acordo.`;
+      // O aviso tem até 500 caracteres: os nomes (de fora do CRM) entram cortados, e o pedido do fim nunca se perde.
+      const reclamada = curta(caso.trab.reclamada);
+      const texto = `Parcela ${encurtar(fatura.parcela, 20)} do acordo de ${encurtar(caso.cliente || caso.numero, 120)}${reclamada ? ` × ${encurtar(reclamada, 120)}` : ''} em atraso há ${dias} ${dias === 1 ? 'dia' : 'dias'} (venceu em ${br(fatura.vence)}, ${reais(fatura.valor)}). Avalie pedir a execução do acordo.`;
       const avisoId = ctx.db.tx(() => {
-        const n = ctx.db.ins('avisos', { autor_id: String(ctx.u.id), autor_nome: ctx.u.nome, alvo: caso.advogadoId, texto, ativo: 1, criado_em: ctx.agora() });
+        const n = D.avisos.criar(ctx, { alvo: caso.advogadoId, texto });
         ctx.auditar('acordos.avisarAdvogada', `fatura:${fatura.id}`, { aviso: n, para: caso.advogadoId, dias });
         return n;
       });

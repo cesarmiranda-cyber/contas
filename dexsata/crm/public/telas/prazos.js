@@ -125,8 +125,6 @@ function semanaPorExtenso(de, ate) {
 const hojeOu = (iso) => (iso && fmt.data(iso) === fmt.data(painel.hoje) ? `hoje ${fmt.hora(iso)}` : fmt.dataHora(iso));
 const horaCurta = (h) => (h ? (h.endsWith(':00') ? `${Number(h.slice(0, 2))}h` : h.replace(':', 'h')) : '');
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
-// Texto simples (DX.juntar devolve HTML, que é sempre "verdadeiro": aqui precisa dar '' quando não sobra nada).
-const junta = (lista, separador = ' · ') => lista.filter(Boolean).join(separador);
 // "Emenda à inicial · Maria A. Souza" vira "Emenda à inicial" quando o nome do cliente já aparece ao lado.
 const semCliente = (titulo, cliente) => (cliente && titulo.endsWith(` · ${cliente}`) ? titulo.slice(0, -(cliente.length + 3)) : titulo);
 const diasAndamento = () => (painel.parametros.diasAndamento == null ? '[DIAS]' : painel.parametros.diasAndamento);
@@ -197,10 +195,10 @@ function alertaRetornos(d) {
     });
   }
   const quemDevolveu = r.empresas.length === 1 ? r.empresas[0] : `${r.empresas.length} parceiras`;
-  const titulo = junta([
+  const titulo = DX.juntarTexto([
     r.documentos ? `${quemDevolveu} ${r.empresas.length === 1 ? 'devolveu' : 'devolveram'} ${plural(r.documentos, 'documento', 'documentos')}` : '',
     r.baixas ? plural(r.baixas, 'pedido de baixa', 'pedidos de baixa') : '',
-  ]) || `${plural(r.total, 'retorno', 'retornos')} para validar`;
+  ], ' · ') || `${plural(r.total, 'retorno', 'retornos')} para validar`;
   return ui.cartao({
     etiqueta: 'Retornos das parceiras', tom: 'azul', titulo,
     sub: primeiro ? H`${DX.juntar([semCliente(primeiro.titulo, primeiro.cliente), primeiro.cliente, primeiro.fatal ? `fatal ${fmt.data(primeiro.fatal)}` : ''], ' · ')}${primeiro.casoId ? H` · <a href="${DX.rota('pasta', primeiro.casoId)}">abrir pasta</a>` : ''}` : '',
@@ -210,17 +208,17 @@ function alertaRetornos(d) {
 function alertaCoordenacao(d) {
   const k = d.alertas.coordenacao;
   const validadas = k.pecas.filter((p) => p.situacao === 'validada'), ajustes = k.pecas.filter((p) => p.situacao === 'ajuste');
-  const titulo = junta([
+  const titulo = DX.juntarTexto([
     validadas.length ? plural(validadas.length, 'peça validada', 'peças validadas') : '',
     ajustes.length ? plural(ajustes.length, 'peça com ajuste', 'peças com ajuste') : '',
     k.automaticos.length ? plural(k.automaticos.length, 'prazo automático', 'prazos automáticos') : '',
     k.respondidas ? plural(k.respondidas, 'consulta respondida', 'consultas respondidas') : '',
-  ]);
+  ], ' · ');
   const p = k.pecas[0], a = k.automaticos[0];
-  const sub = junta([
+  const sub = DX.juntarTexto([
     p ? `${p.tipo} ${p.situacao === 'validada' ? 'aprovada' : 'devolvida para ajuste'}${p.por ? ` por ${p.por}` : ''}` : '',
     a ? (a.dias == null ? `${a.cliente}: processo sem movimentação` : `${a.cliente} parada há ${a.dias} ${a.dias === 1 ? 'dia' : 'dias'}`) : '',
-  ]);
+  ], ' · ');
   const total = k.pecas.length + k.automaticos.length + k.avisos.length;
   return ui.cartao({
     etiqueta: 'Coordenador e automações', tom: 'laranja',
@@ -533,7 +531,7 @@ DX.acao('prazos.abrir', async ({ id, ciencia }) => {
 
 DX.acao('prazos.exportar', () => {
   const d = painel, todos = d.pode.todos && !d.dono;
-  const situacao = (p) => junta([p.atrasado ? 'Atrasado' : p.dataInterna === d.hoje ? 'Hoje' : 'No prazo', p.comSupervisor ? 'com o supervisor' : '', p.revisao === 'ajuste' ? 'ajuste pedido' : '']);
+  const situacao = (p) => DX.juntarTexto([p.atrasado ? 'Atrasado' : p.dataInterna === d.hoje ? 'Hoje' : 'No prazo', p.comSupervisor ? 'com o supervisor' : '', p.revisao === 'ajuste' ? 'ajuste pedido' : ''], ' · ');
   const cab = ['Prioridade', 'Prazo', 'Cliente', 'Processo / caso', ...(todos ? ['Advogado'] : []), 'Data interna', 'Prazo fatal', 'Situação'];
   const linhas = d.prazos.map((p) => [p.etiqueta, p.tipo, p.cliente, p.sub, ...(todos ? [p.advogado] : []), dataBr(p.dataInterna), p.dataFatal ? dataBr(p.dataFatal) : p.andamento ? `${diasAndamento()} úteis` : '', situacao(p)]);
   if (!linhas.length) { DX.aviso('Não há prazo na lista para exportar. Troque o período ou o dia.', true); return; }

@@ -157,8 +157,9 @@ const AUTOMACOES = {
     crm: 'Uma linha na auditoria a cada vez que alguma fatura muda de etapa, com quantas mudaram.',
   },
 };
+// "doEscritorio" = a diretoria gravou um valor que vale (D.paramDefinido); valor gravado fora do formato vale o padrão e
+// aparece como padrão do CRM.
 function parametros(ctx) {
-  const gravados = new Set(ctx.db.all('SELECT k FROM config').map((l) => l.k));
   const grupos = GRUPOS.map((titulo) => ({ titulo, itens: [] })), automacoes = [];
   for (const [chave, def] of Object.entries(D.PARAMS)) {
     const valor = D.param(ctx, chave);
@@ -172,7 +173,7 @@ function parametros(ctx) {
       continue;
     }
     const s = SOBRE[chave] || { grupo: GRUPOS.length - 1, unidade: def.tipo === 'percentual' ? '%' : '', explicacao: '' };
-    grupos[s.grupo].itens.push({ chave, rotulo: def.rotulo, explicacao: s.explicacao, tipo: def.tipo, unidade: s.unidade, valor, padrao: def.padrao, doEscritorio: valor !== null && gravados.has(chave) });
+    grupos[s.grupo].itens.push({ chave, rotulo: def.rotulo, explicacao: s.explicacao, tipo: def.tipo, unidade: s.unidade, valor, padrao: def.padrao, doEscritorio: D.paramDefinido(ctx, chave) });
   }
   return { podeDefinir: ctx.u.perfilReal === 'diretor', grupos: grupos.filter((g) => g.itens.length), automacoes };
 }

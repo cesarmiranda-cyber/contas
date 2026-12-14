@@ -224,6 +224,23 @@ test('sem alíquota gravada em Parâmetros: a linha mostra [ALÍQUOTA], fica sem
   assert.equal(p.parametros.aliquota, null);
 });
 
+test('remunerações: "[validar]" até a diretoria gravar em Parâmetros um valor que vale (D.paramDefinido); gravado fora do formato vale o padrão', async (t) => {
+  const a = await cena(t);
+  cenario(a);                                                  // rem_advogada_pct gravado (20%); rem_comercial_pct no padrão (10%)
+  a.db.run("UPDATE config SET v = ? WHERE k = 'rem_advogada_pct'", JSON.stringify(150));     // percentual acima de 100
+  a.db.ins('config', { k: 'rem_comercial_pct', v: 'não é JSON' });
+  let p = await painel(a);
+  assert.equal(linha(p, 'remAdvogada').conta, 'Advogada trabalhista · 20% do lucro dos honorários [validar]');
+  assert.equal(linha(p, 'remComercial').conta, 'Comercial · 10% do lucro dos honorários [validar]');
+  assert.deepEqual([linha(p, 'remAdvogada').valor, linha(p, 'remComercial').valor], [-300, -150]);
+  a.db.run("UPDATE config SET v = ? WHERE k = 'rem_comercial_pct'", JSON.stringify(12.5));
+  a.db.run("UPDATE config SET v = ? WHERE k = 'rem_advogada_pct'", JSON.stringify(20));
+  p = await painel(a);
+  assert.equal(linha(p, 'remAdvogada').conta, 'Advogada trabalhista · 20% do lucro dos honorários');
+  assert.equal(linha(p, 'remComercial').conta, 'Comercial · 12,5% do lucro dos honorários');
+  assert.deepEqual([linha(p, 'remAdvogada').valor, linha(p, 'remComercial').valor], [-300, -187.5]);
+});
+
 test('parcela de acordo: só os honorários são receita; o resto é conta de terceiros (recebido, repassado e a repassar hoje)', async (t) => {
   const a = await cena(t);
   cenario(a);
@@ -626,14 +643,37 @@ test('Exportar DRE em PDF: arquivo PDF válido, com as linhas da DRE do período
   assert.equal(foto(a), antes);
 });
 
-test('entrada no formato da tela: dinheiro "2.500,00", "R$ 2.500", número; texto do PDF escapado em WinAnsi', () => {
-  assert.equal(regras.dinheiroDe('2.500,00', 'Valor'), 2500);
-  assert.equal(regras.dinheiroDe('R$ 2.500', 'Valor'), 2500);
-  assert.equal(regras.dinheiroDe('1234,5', 'Valor'), 1234.5);
-  assert.equal(regras.dinheiroDe('1234.56', 'Valor'), 1234.56);
-  assert.equal(regras.dinheiroDe(99.999, 'Valor'), 100);
-  assert.equal(regras.dinheiroDe('', 'Valor', true), null);
-  for (const ruim of ['2,500.00', '1.23,4', '12.34.56', 'R$', '1e3', Infinity, -1, true]) assert.throws(() => regras.dinheiroDe(ruim, 'Valor'), /Valor/, String(ruim));
+test('entrada no formato da tela: o dinheiro é lido por D.reais ("2.500,00", "R$ 2.500", número); recusa sem gravar nada', async (t) => {
+  const a = await cena(t);
+  const lancar = (valor) => a.post('/api/dre/lancar', { tipo: 'despesa', titulo: 'Material de escritório', valor, vence: '2026-12-20', categoria: 'Outras' }, { usuario: FINANCEIRO });
+  for (const [valor, esperado] of [['2.500,00', 2500], ['R$ 2.500', 2500], ['1234,5', 1234.5], ['1234.56', 1234.56], [' 3.000,00 ', 3000], [99.999, 100], [1e9, 1e9]]) {
+    const r = await lancar(valor);
+    assert.equal(r.status, 200, `${JSON.stringify(valor)} → ${JSON.stringify(r.corpo)}`);
+    assert.equal(Number(negocio(a, r.corpo.id).OPPORTUNITY), esperado, JSON.stringify(valor));
+  }
+  const antes = foto(a);
+  // Zero (também o que arredonda para zero), negativo, acima de R$ 1 bilhão e formato estranho: a mensagem é a do domínio.
+  for (const ruim of ['2,500.00', '1.23,4', '12.34.56', 'R$', '1e3', '2 500,00', '0,00', 0.001, -1, 1e9 + 0.01, true, { valor: 1 }]) {
+    const r = await lancar(ruim);
+    assert.deepEqual([r.status, r.corpo.erro], [400, 'Valor: valor inválido.'], JSON.stringify(ruim));
+  }
+  for (const nada of ['', '   ', null]) assert.deepEqual((await lancar(nada)).corpo, { erro: 'Valor: informe o valor.' }, JSON.stringify(nada));
+  assert.equal(foto(a), antes);
+  // Opcional (valor pago, valor recebido): vazio vale o valor do lançamento; zero, negativo e formato estranho são recusados.
+  const { D } = cenario(a);
+  const aberta = fatura(a, { tipo: '', valor: 700, vence: '2026-12-22' });
+  const antesDoPagamento = foto(a);
+  for (const ruim of ['0', '-10', 'muito', '0,001']) {
+    assert.deepEqual((await a.post('/api/dre/pagar', { id: D.atrasada, valorPago: ruim }, { usuario: FINANCEIRO })).corpo, { erro: 'Valor pago: valor inválido.' }, ruim);
+    assert.deepEqual((await a.post('/api/dre/receber', { id: aberta, valorPago: ruim }, { usuario: FINANCEIRO })).corpo, { erro: 'Valor recebido: valor inválido.' }, ruim);
+  }
+  assert.equal(foto(a), antesDoPagamento);
+  const r = await a.post('/api/dre/pagar', { id: D.atrasada, valorPago: '   ' }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(dinheiroDe(negocio(a, D.atrasada)[dx('VLPAGO')]), 9000, 'valor pago em branco: o valor da despesa');
+});
+
+test('texto do PDF escapado em WinAnsi', () => {
   assert.equal(regras.textoPdf('(a) \\ b'), '\\(a\\) \\\\ b');
   assert.equal(regras.textoPdf('Receita líquida − R$ 1'), 'Receita l\\355quida - R$ 1');
   assert.equal(regras.textoPdf('💰'), '?');

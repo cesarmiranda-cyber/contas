@@ -221,6 +221,7 @@ async function comercialAgenda() {
     const regras = await p.locator('.funil-regras li').allInnerTexts();
     c.igual(regras.length, 4, '#followup: as quatro regras automáticas da página 18');
     c.ok(regras.every((r) => r.includes('ligada')), '#followup: cada regra com o estado real (no exemplo, a automação está ligada)');
+    c.ok(regras.some((r) => r.startsWith('Pasta completa') && r.includes('marca como feito quando ela dá o aceite na pasta trabalhista')), '#followup: a regra da pasta completa diz que o aceite na pasta conclui o "Conferir a pasta"');
     const docs = await texto(n, '.funil-docs');
     c.ok(['CTPS (física ou digital)', 'holerites', 'termo de rescisão', 'extrato do FGTS', 'documento com foto', 'comprovante de residência', 'provas (conversas, fotos, testemunhas)'].every((d) => docs.includes(d)), '#followup: os documentos pedidos ao cliente');
     const esperando = await p.locator('.funil-esperando a').count();

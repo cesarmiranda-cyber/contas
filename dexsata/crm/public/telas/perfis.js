@@ -22,9 +22,9 @@ DX.css(`
 .perfis-auto { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 4px 12px; padding: 14px 0; border-top: 1px solid var(--ln2); }
 .perfis-auto:first-child { padding-top: 0; border-top: 0; }
 .perfis-auto:last-child { padding-bottom: 0; }
-/* a chave fica no alto, ao lado do título; o desenho dela deixa o clique passar para a caixa de marcar que está embaixo */
+/* a chave fica no alto, ao lado do título (o desenho dela já deixa o clique passar para a caixa de marcar: vem da base) */
 .perfis-auto .dx-chave { align-self: start; margin-top: 2px; }
-.perfis-auto .dx-chave-t { background: #c3cad6; pointer-events: none; }
+.perfis-auto .dx-chave-t { background: #c3cad6; }
 .perfis-auto .dx-chave input:checked + .dx-chave-t { background: var(--vd); }
 .perfis-auto .dx-chave input:focus-visible + .dx-chave-t { outline-color: var(--az); }
 .perfis-auto h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; color: var(--nv); font-size: 14.5px; }

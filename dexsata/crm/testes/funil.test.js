@@ -319,7 +319,7 @@ test('Bitrix24 fora do ar na transição: o erro volta, a etapa não muda e o fo
   assert.equal(JSON.parse(foto(a)).eventos, JSON.parse(antes).eventos);
 });
 
-test('advogada agenda follow-up no caso dela, só para ela mesma', async (t) => {
+test('advogada agenda follow-up no caso dela, só para ela mesma — também no caso que ainda não tem nada dela no banco', async (t) => {
   const a = await cena(t);
   const id = lead(a, 'Pasta com a advogada', { advogado: RENATA, faltam: [] });
   followup(a, id, { responsavel: RENATA, oque: 'Conferir a pasta e dar o aceite' });
@@ -332,12 +332,22 @@ test('advogada agenda follow-up no caso dela, só para ela mesma', async (t) => 
   assert.equal(foto(a), antes);
   const g = await agenda(a, RENATA);
   assert.deepEqual(g.responsaveis.map((p) => p.id), [String(RENATA)]);
-  // caso dela no Bitrix24, mas sem prazo nem follow-up dela no banco: a operação recusa, e a mensagem diz por quê
-  const semVinculo = lead(a, 'Assinado · reunião', { advogado: RENATA, faltam: ['ctps'] });
+
+  // caso dela no Bitrix24, sem prazo nem follow-up dela no banco: o negócio que o módulo conferiu vale, e ela agenda
+  const semVinculo = lead(a, 'Assinado · reunião', { cliente: 'Bruno K. Dias', advogado: RENATA, faltam: ['ctps'] });
   const r2 = await a.post('/api/funil/followup-novo', { ...base, casoId: semVinculo }, { usuario: RENATA });
-  assert.equal(r2.status, 409, JSON.stringify(r2.corpo));
-  assert.match(r2.corpo.erro, /peça à comercial ou à coordenação/);
-  assert.equal(foto(a), antes);
+  assert.equal(r2.status, 200, JSON.stringify(r2.corpo));
+  const novo = a.db.get('SELECT caso_id, cliente, responsavel_id, auto, status FROM followups WHERE id = ?', r2.corpo.id);
+  assert.deepEqual([novo.caso_id, novo.cliente, novo.responsavel_id, novo.auto, novo.status], [semVinculo, 'Bruno K. Dias', String(RENATA), 0, 'aberto']);
+  assert.equal(eventosDe(a, semVinculo).at(-1).titulo, 'Follow-up agendado');
+  assert.ok((await agenda(a, RENATA, '?periodo=semana')).itens.some((f) => f.id === r2.corpo.id && f.casoId === semVinculo && f.caso), 'o follow-up novo aparece na agenda dela, ligado ao caso');
+
+  // o caso de outra advogada e o lead sem advogada continuam fechados para ela: 404, e nada é gravado
+  const daBeatriz = lead(a, 'Assinado · reunião', { cliente: 'Gilberto J. Tavares', advogado: BEATRIZ, faltam: ['ctps'] });
+  const semAdvogada = lead(a, 'Novo lead', { cliente: 'Carlos E. Souza' });
+  const antes2 = foto(a);
+  for (const casoId of [daBeatriz, semAdvogada]) assert.equal((await a.post('/api/funil/followup-novo', { ...base, casoId }, { usuario: RENATA })).status, 404, String(casoId));
+  assert.equal(foto(a), antes2);
 });
 
 // ---------- follow-ups ----------
@@ -506,9 +516,9 @@ test('rotina: com a automação desligada não cria nada', async (t) => {
   lead(a, 'Contrato enviado', { CONTENVEM: ha(80) });
   lead(a, 'Novo lead');
   const antes = foto(a);
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [] });
   parametro(a, 'auto_followups', false);
-  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [] });
   assert.equal(foto(a), antes);
 });
 
@@ -587,6 +597,56 @@ test('rotina: documentos a cada 2 dias úteis com a lista do que falta; pasta co
   assert.equal(l.at(-1).responsavel_id, String(RENATA));
   assert.equal(l.filter((f) => f.oque === 'Conferir a pasta e dar o aceite').length, 1);
   assert.deepEqual((await agenda(a, RENATA)).itens.map((f) => [f.casoId, f.auto, f.tipo]), [[id, true, 'conferir']]);
+});
+
+test('rotina: aceite dado na pasta trabalhista marca como feito o "Conferir a pasta e dar o aceite" automático, uma vez só', async (t) => {
+  const a = await cena(t);
+  const CONFERIR = 'Conferir a pasta e dar o aceite';
+  parametro(a, 'auto_followups', true);
+  const ids = {};
+  for (const [nome, cliente] of [['dela', 'Ana P. Souza'], ['semAceite', 'Bruno K. Dias'], ['protocolada', 'Carla M. Reis']]) {
+    ids[nome] = lead(a, 'Pasta com a advogada', { cliente, advogado: RENATA, faltam: [], DISTEM: ha(3) });
+  }
+  // o mesmo pedido agendado à mão não é da regra: fica como está
+  const manual = followup(a, ids.dela, { responsavel: RENATA, oque: CONFERIR, criado: ha(2) });
+  const porCaso = (l) => [...l].sort((x, y) => x.casoId - y.casoId);
+  const r1 = await a.rotina('funil.followups');
+  assert.deepEqual(porCaso(r1.criados).map((c) => [c.casoId, c.oque, c.responsavelId]), Object.values(ids).map((id) => [id, CONFERIR, String(RENATA)]));
+  assert.deepEqual(r1.concluidos, []);
+  const automatico = (id) => a.db.get('SELECT * FROM followups WHERE caso_id = ? AND auto = 1 AND oque = ?', id, CONFERIR);
+
+  // a advogada dá o aceite na pasta trabalhista (é lá que ACEITEEM é gravado); outra pasta já foi até protocolada antes desta rodada
+  a.relogio.mais(1);
+  const aceite = a.relogio().toISOString();
+  bruto(a, ids.dela)[dx('ACEITEEM')] = aceite;
+  Object.assign(bruto(a, ids.protocolada), { [dx('ACEITEEM')]: aceite, STAGE_ID: idDaEtapa(a, 'Protocolada · processo ativo') });
+
+  // com a automação desligada, nada é concluído
+  parametro(a, 'auto_followups', false);
+  let antes = foto(a);
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: 'desligada', criados: [], concluidos: [] });
+  assert.equal(foto(a), antes);
+
+  parametro(a, 'auto_followups', true);
+  const r2 = await a.rotina('funil.followups');
+  assert.deepEqual(r2.criados, []);
+  assert.deepEqual(porCaso(r2.concluidos), [ids.dela, ids.protocolada].map((id) => ({ casoId: id, id: automatico(id).id, oque: CONFERIR })));
+  for (const id of [ids.dela, ids.protocolada]) {
+    const f = automatico(id);
+    assert.deepEqual([f.status, f.feito_por, f.feito_em], ['feito', 'Automação', aceite]);
+    assert.match(f.detalhe, /Conclusão: Aceite dado na pasta trabalhista/);
+    assert.deepEqual(eventosDe(a, id).at(-1), { titulo: 'Follow-up concluído', texto: `${CONFERIR} — Aceite dado na pasta trabalhista`, quem_id: '0' });
+  }
+  assert.equal(a.db.get('SELECT status FROM followups WHERE id = ?', manual).status, 'aberto');
+  assert.equal(automatico(ids.semAceite).status, 'aberto');
+  assert.deepEqual((await agenda(a, RENATA)).itens.map((f) => f.casoId).sort((x, y) => x - y), [ids.dela, ids.semAceite].sort((x, y) => x - y));
+
+  // uma vez só: as rodadas seguintes não concluem de novo nem agendam outro "Conferir a pasta"
+  antes = foto(a);
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: '', criados: [], concluidos: [] });
+  assert.deepEqual(await a.rotina('funil.followups'), { motivo: '', criados: [], concluidos: [] });
+  assert.equal(foto(a), antes);
+  assert.equal(a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao = 'followups.concluir'").n, 2);
 });
 
 test('rotina: lead novo recebe o primeiro contato; parado 5 dias sem nada em aberto, a última tentativa', async (t) => {

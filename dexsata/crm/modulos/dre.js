@@ -74,6 +74,7 @@ const reais = (n) => `R$ ${Number(n).toLocaleString('pt-BR', { minimumFractionDi
 const normal = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 // ---------- entrada do navegador ----------
+// Dinheiro ("2.500,00", "R$ 2.500", "2500.5" ou número) é lido por D.reais: maior que zero, até R$ 1 bilhão, em centavos.
 const vazio = (v) => v === undefined || v === null || v === '';
 function idDe(v, rotulo = 'Lançamento') {
   const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
@@ -93,20 +94,6 @@ function dataDe(v, rotulo, opcional) {
   if (vazio(v) && opcional) return '';
   if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
   return v;
-}
-// Dinheiro como sai do campo da tela ("2.500,00", "R$ 2.500", "2500.5") ou número. Maior que zero, em centavos.
-function dinheiroDe(v, rotulo, opcional) {
-  if (vazio(v)) { if (opcional) return null; throw new Erro(400, `${rotulo}: informe o valor.`); }
-  let n = NaN;
-  if (typeof v === 'number') n = v;
-  else if (typeof v === 'string') {
-    const s = v.replace(/^\s*R\$/i, '').replace(/\s/g, '');
-    if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d+(,\d{1,2})?$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
-    else if (/^\d+\.\d{1,2}$/.test(s)) n = Number(s);
-  }
-  if (!Number.isFinite(n) || n <= 0) throw new Erro(400, `${rotulo}: valor inválido.`);
-  if (n > 1e9) throw new Erro(400, `${rotulo}: valor alto demais.`);
-  return centavos(n);
 }
 function textoDe(v, rotulo, max) {
   if (vazio(v)) return '';
@@ -146,16 +133,15 @@ function periodoDe(tipo, ref, desloca = 0) {
 const NOME_DO_PERIODO = { mes: 'mês', trimestre: 'trimestre', ano: 'ano' };
 
 // ---------- parâmetros do escritório ----------
-// "definido" = a diretoria gravou o valor em Parâmetros; enquanto não grava, vale o padrão e a linha leva "[validar]".
+// "definido" = a diretoria gravou em Parâmetros um valor que vale (D.paramDefinido); enquanto não grava, vale o padrão e a linha
+// leva "[validar]".
 function parametros(ctx) {
-  const chaves = ['rem_advogada_pct', 'rem_comercial_pct'];
-  const gravados = new Set(ctx.db.all(`SELECT k FROM config WHERE k IN (${chaves.map(() => '?').join(', ')})`, ...chaves).map((l) => l.k));
   const percentual = (chave) => { const v = D.param(ctx, chave); return typeof v === 'number' && v >= 0 && v <= 100 ? v : null; };
   const dias = D.param(ctx, 'repasse_dias'), aviso = D.param(ctx, 'fatura_aviso_dias');
   return {
     aliquota: percentual('aliquota_pct'),
-    remAdvogada: percentual('rem_advogada_pct'), remAdvogadaDefinido: gravados.has('rem_advogada_pct'),
-    remComercial: percentual('rem_comercial_pct'), remComercialDefinido: gravados.has('rem_comercial_pct'),
+    remAdvogada: percentual('rem_advogada_pct'), remAdvogadaDefinido: D.paramDefinido(ctx, 'rem_advogada_pct'),
+    remComercial: percentual('rem_comercial_pct'), remComercialDefinido: D.paramDefinido(ctx, 'rem_comercial_pct'),
     repasseDias: Number.isInteger(dias) && dias >= 0 ? dias : null, avisoDias: Number.isInteger(aviso) && aviso >= 0 ? aviso : 0,
   };
 }
@@ -529,7 +515,7 @@ module.exports = (app) => {
   // "+ Lançar despesa ou receita". Receita avulsa = fatura sem tipo ("Outras receitas").
   app.post('/api/dre/lancar', { modulo: 'dre', acao: 'total' }, async (ctx) => {
     const b = ctx.corpo, tipo = umDe(b.tipo, ['despesa', 'receita'], 'Tipo de lançamento');
-    const comum = { titulo: b.titulo, valor: dinheiroDe(b.valor, 'Valor'), vence: dataDe(b.vence, 'Vencimento'), competencia: vazio(b.competencia) ? '' : mesDe(b.competencia, 'Competência') };
+    const comum = { titulo: b.titulo, valor: D.reais(b.valor, 'Valor'), vence: dataDe(b.vence, 'Vencimento'), competencia: vazio(b.competencia) ? '' : mesDe(b.competencia, 'Competência') };
     if (tipo === 'receita') return { ok: true, tipo, id: await D.faturas.criar(ctx, { ...comum, tipo: '' }) };
     const id = await D.despesas.criar(ctx, {
       ...comum, categoria: b.categoria, recorrencia: vazio(b.recorrencia) ? 'Não repete' : b.recorrencia,
@@ -540,7 +526,7 @@ module.exports = (app) => {
 
   app.post('/api/dre/pagar', { modulo: 'dre', acao: 'total', corpoMax: 14_500_000 }, async (ctx) => {
     const b = ctx.corpo, id = idDe(b.id, 'Despesa');
-    const etapa = await D.despesas.pagar(ctx, id, { pagoEm: dataDe(b.pagoEm, 'Pago em', true), valorPago: dinheiroDe(b.valorPago, 'Valor pago', true) ?? undefined, comprovante: comprovanteDe(b.comprovante) });
+    const etapa = await D.despesas.pagar(ctx, id, { pagoEm: dataDe(b.pagoEm, 'Pago em', true), valorPago: D.reais(b.valorPago, 'Valor pago', true) ?? undefined, comprovante: comprovanteDe(b.comprovante) });
     return { ok: true, etapa };
   });
   app.post('/api/dre/agendar', { modulo: 'dre', acao: 'total' }, async (ctx) => ({ ok: true, etapa: await D.despesas.agendar(ctx, idDe(ctx.corpo.id, 'Despesa'), { para: dataDe(ctx.corpo.para, 'Agendar para') }) }));
@@ -548,7 +534,7 @@ module.exports = (app) => {
 
   // Receber uma receita avulsa. As faturas das parceiras e as parcelas de acordo se recebem nas telas delas.
   app.post('/api/dre/receber', { modulo: 'dre', acao: 'total' }, async (ctx) => {
-    const b = ctx.corpo, id = idDe(b.id, 'Receita'), pagoEm = dataDe(b.pagoEm, 'Recebido em', true), valorPago = dinheiroDe(b.valorPago, 'Valor recebido', true);
+    const b = ctx.corpo, id = idDe(b.id, 'Receita'), pagoEm = dataDe(b.pagoEm, 'Recebido em', true), valorPago = D.reais(b.valorPago, 'Valor recebido', true);
     const d = await ctx.bx.negocio(id, 'Faturas');
     if (await ctx.bx.nomeLista('FATTIPO', d[ctx.bx.dx('FATTIPO')])) throw new Erro(409, 'Esta fatura é de parceira ou de acordo: registre o recebimento em Faturas e cobrança ou em Acordos e repasses.');
     return { ok: true, etapa: await D.faturas.receber(ctx, id, { pagoEm, ...(valorPago === null ? {} : { valorPago }) }) };
@@ -578,4 +564,4 @@ module.exports = (app) => {
 };
 
 // Para os testes conferirem as regras sem passar pelo HTTP.
-module.exports.regras = { apurar, periodoDe, avancarMes, chaveDaDespesa, propostaDeRecorrentes, dinheiroDe, textoPdf };
+module.exports.regras = { apurar, periodoDe, avancarMes, chaveDaDespesa, propostaDeRecorrentes, textoPdf };

@@ -51,7 +51,6 @@ DX.css(`
 .ia-sim-passos > b { margin-right: auto; color: var(--nv); font-size: 13px; }
 .ia-sim-n { min-width: 92px; text-align: center; }
 .ia-sim-pedido { display: grid; gap: 14px; }
-.ia-do-comeco .dx-conversa { flex-direction: column; }
 @container tela (max-width: 720px) {
   .ia-painel { grid-template-columns: minmax(0, 1fr); }
   /* numa coluna só, o cartão do CRM sobe para antes do telefone e os botões de passo acompanham a rolagem da conversa;
@@ -256,8 +255,9 @@ function trocar(mudanca) {
   return DX.recarregar();
 }
 const anuenciaDe = (id) => ((painel && painel.anuencias && painel.anuencias.itens) || []).find((i) => String(i.id) === String(id)) || null;
-// "SOL-… · Cliente": pedido sem contato no Bitrix24 não fica com o separador solto.
-const doPedido = (p) => DX.juntar([p.numero, p.cliente || 'Cliente sem nome'], ' · ');
+// "SOL-… · Cliente": pedido sem contato no Bitrix24 não fica com o separador solto. Em texto puro (DX.juntarTexto): vai também
+// no meio do texto da pergunta de "Avisar parceira agora", que é texto e não DX.H.
+const doPedido = (p) => DX.juntarTexto([p.numero, p.cliente || 'Cliente sem nome'], ' · ');
 // O que foi gravado com pendência (o servidor devolve em `avisos`) aparece para a pessoa, não só no registro do servidor.
 const pendencias = (r) => ((r && r.avisos) || []).forEach((a) => DX.aviso(a, true));
 
@@ -477,7 +477,7 @@ DX.acao('ia.sim.botao', ({ cenario: id, qual }) => {
   if (qual === 'msg1') {
     DX.modal('Reenviar mensagem 1 · simulação', H`<div class="dx-pilha">${faixa}
       <p>No CRM, este botão monta a mensagem 1 com os nomes do pedido, para copiar e enviar pelo WhatsApp do escritório, e registra o reenvio como lembrete no histórico. Neste cenário a mensagem completa seria:</p>
-      <div class="ia-do-comeco">${ui.conversa([{ de: 'ia', texto: c.mensagem1 }], { altura: 340, rotulo: 'Mensagem 1 completa' })}</div>${real}</div>`, { largura: 'media' });
+      ${ui.conversa([{ de: 'ia', texto: c.mensagem1 }], { altura: 340, rotulo: 'Mensagem 1 completa', comeco: true })}${real}</div>`, { largura: 'media' });
     return;
   }
   DX.modal('Avisar parceira agora · simulação', H`<div class="dx-pilha">${faixa}

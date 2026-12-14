@@ -63,8 +63,6 @@ function primeiroNome(nome) {
   const p = String(nome || '').trim().split(/\s+/).filter(Boolean);
   return /^dra?\.?$/i.test(p[0] || '') && p[1] ? `${p[0]} ${p[1]}` : p[0] || '';
 }
-// texto puro (DX.juntar devolve HTML, e aqui o resultado também vai para avisos e confirmações)
-const junta = (l, sep) => l.filter((x) => x != null && x !== '').join(sep);
 const juntarE = (l) => (l.length < 2 ? l[0] || '' : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
 const faltamTexto = (l) => (l.length === 1 ? `falta ${l[0]}` : `faltam ${juntarE(l)}`);
 // "Meta Ads · Rescisão" → "Meta · Rescisão", como o layout escreve no cartão
@@ -80,7 +78,7 @@ function quando(v, { minuscula = true, horaLonga = false } = {}) {
   const r = fmt.relativo(v);
   if (r === '—') return '';
   const comHora = String(v || '').length > 10 ? (horaLonga ? fmt.hora(v) : horaCurta(v)) : '';
-  const t = junta([r, comHora], ' ');
+  const t = DX.juntarTexto([r, comHora], ' ');
   return minuscula ? t.charAt(0).toLowerCase() + t.slice(1) : t;
 }
 // follow-up que passou da hora não vira "há 3 dias 9h": diz que está atrasado
@@ -128,7 +126,7 @@ function situacao(k) {
     case 'Documentos pendentes':
       return k.faltam.length ? faltamTexto(k.faltam) : 'documentos completos';
     case 'Pasta com a advogada':
-      return junta([k.aceiteEm ? `aceite ${fmt.data(k.aceiteEm)}` : 'conferência', k.limiteProtocolo ? `protocolo até ${fmt.data(k.limiteProtocolo)}` : ''], ' · ');
+      return DX.juntarTexto([k.aceiteEm ? `aceite ${fmt.data(k.aceiteEm)}` : 'conferência', k.limiteProtocolo ? `protocolo até ${fmt.data(k.limiteProtocolo)}` : ''], ' · ');
     default: return '';
   }
 }
@@ -148,7 +146,7 @@ function rodape(k) {
     case 'Pasta com a advogada': fim = k.advogado ? primeiroNome(k.advogado) : 'sem advogada'; break;
     default: break;
   }
-  return junta([campanhaCurta(k.campanha) || k.origem, fim], ' · ');
+  return DX.juntarTexto([campanhaCurta(k.campanha) || k.origem, fim], ' · ');
 }
 
 // Os botões do cartão: só o que quem vê pode fazer na etapa (a lista vem do servidor).
@@ -300,8 +298,8 @@ DX.acao('funil.desq', ({ motivo }) => {
   if (!m) return;
   DX.modal(`${m.motivo} · ${m.n}`, H`<div class="dx-pilha">${m.leads.map((l) => ui.ficha({
     titulo: l.cliente || l.numero, href: DX.rota('trabalhista', l.id),
-    texto: junta([campanhaCurta(l.campanha), (l.pedidos || []).join(', ')], ' · ') || 'sem campanha',
-    rodape: junta([l.numero, l.desde ? `desqualificado ${fmt.ha(l.desde)}` : ''], ' · '),
+    texto: DX.juntarTexto([campanhaCurta(l.campanha), (l.pedidos || []).join(', ')], ' · ') || 'sem campanha',
+    rodape: DX.juntarTexto([l.numero, l.desde ? `desqualificado ${fmt.ha(l.desde)}` : ''], ' · '),
     acoes: l.reabrir && podeMexer() ? ui.botao({ rotulo: 'Reabrir lead', acao: 'funil.reabrir', dados: { id: l.id, cliente: l.cliente }, pequeno: true, confirma: `Reabrir ${l.cliente}? O lead volta para "Em qualificação".` }) : null,
   }))}${m.n > m.leads.length ? ui.nota(`Mostrando ${m.leads.length} de ${m.n}: os mais recentes.`, 'cinza') : ''}</div>`, { largura: 'media' });
 });
@@ -320,7 +318,7 @@ function chipDoQuando(f) {
   if (f.situacao === 'hoje') return ui.chip(t, 'vermelho');
   return ui.chip(t, f.dia === somaDias(DX.hoje(), 1) ? 'laranja' : 'cinza');
 }
-const rotuloDo = (f) => junta([f.oque, f.cliente], ' · ');
+const rotuloDo = (f) => DX.juntarTexto([f.oque, f.cliente], ' · ');
 function oQue(f) {
   const cliente = !f.cliente ? '' : f.caso ? H` · <a href="${DX.rota('trabalhista', f.casoId)}">${f.cliente}</a>` : H` · ${f.cliente}`;
   return H`<span class="funil-oque">${f.oque}${cliente}</span>`;
@@ -335,7 +333,8 @@ const PRINCIPAL = {
 };
 function botoesDaLinha(f) {
   const [rotulo, acao] = PRINCIPAL[f.tipo] || PRINCIPAL.contato;
-  // a conferência se faz na pasta, onde a advogada dá o aceite; feita, ela marca aqui como feito
+  // a conferência se faz na pasta, onde a advogada dá o aceite; com a automação ligada, o aceite marca o follow-up automático
+  // como feito (na rodada seguinte, em até 30 minutos); sem ela, quem conferiu marca aqui
   const principal = f.tipo === 'conferir' && f.caso
     ? ui.botao({ rotulo: 'Abrir a pasta', href: DX.rota('trabalhista', f.casoId), pequeno: true })
     : ui.botao({ rotulo, acao, dados: { id: f.id }, pequeno: true });

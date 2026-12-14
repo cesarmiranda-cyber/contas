@@ -77,11 +77,8 @@ const todas = () => {
   for (const p of [...d.calendario, ...d.repasses.pendentes, ...d.repasses.feitos, ...(d.foco ? d.foco.parcelas : [])]) m.set(String(p.id), p);
   return m;
 };
-function fecharModais() {
-  for (let i = 0; i < 10 && document.querySelector('.dx-modal-fundo'); i++) DX.fecharModal();
-}
 async function depois(texto) {
-  fecharModais();
+  DX.fecharModais();
   DX.aviso(texto);
   await DX.recarregar();
 }
@@ -443,7 +440,7 @@ DX.acao('acordos.registrar', ({ caso }) => {
 });
 DX.form('acordos.registrar', async (c) => {
   const r = await DX.api('/api/acordos/registrar', { casoId: c.casoId, valor: c.valor, parcelas: c.parcelas, primeiroVencimento: c.primeiroVencimento, honorariosPct: c.honorariosPct });
-  fecharModais();
+  DX.fecharModais();
   DX.aviso([`Acordo registrado: ${fmt.plural(r.parcelas.length, 'parcela lançada', 'parcelas lançadas')} em Faturas.`, ...(r.avisos || [])].join(' '));
   const destino = DX.rota('acordos', { caso: c.casoId });
   if (location.hash === destino) await DX.recarregar(); else DX.ir(destino);

@@ -41,6 +41,19 @@ const LINHAS = '#dre-lancamentos tbody tr';
 const MODAL = '.dx-modal';
 const kpi = (n, rotulo) => n.pagina.locator('main#tela .dx-kpi', { hasText: rotulo }).first();
 const tituloDre = (n) => texto(n, '#dre-dre h2');
+// Notas do gráfico "Entradas × saídas" (o resultado de cada mês): só ganham cor quando todos os meses com movimento têm o mesmo
+// sinal — verde no lucro, vermelho no prejuízo, na cor de texto do tom da base; sinais misturados ficam na cor comum da nota.
+const CORES_DA_NOTA = { verde: 'rgb(10, 107, 60)', vermelho: 'rgb(179, 36, 36)', '': 'rgb(102, 112, 133)' };
+const tomDasNotas = (meses) => {
+  const r = meses.filter((x) => x.entradas || x.saidas).map((x) => x.resultado);
+  return r.every((v) => v >= 0) ? 'verde' : r.every((v) => v < 0) ? 'vermelho' : '';
+};
+const notasDe = (grafico) => grafico.locator('.dx-g-rn').evaluateAll((l) => l.map((e) => [e.textContent, e.getAttribute('class'), getComputedStyle(e).fill]));
+async function notasPintadas(grafico, meses) {
+  const tom = tomDasNotas(meses), notas = await notasDe(grafico);
+  return notas.length === meses.filter((x) => x.entradas || x.saidas).length && notas.length > 0
+    && notas.every(([, classe, cor]) => classe === (tom ? `dx-g-rn tom t-${tom}` : 'dx-g-rn') && cor === CORES_DA_NOTA[tom]);
+}
 
 // O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
 function comExemplo(opcoes) {
@@ -111,6 +124,7 @@ async function financeiro() {
     c.igual(await grafico.locator('.dx-g-rx').allTextContents(), P.meses.map((x) => maiuscula(MESES[Number(x.mes.slice(5, 7)) - 1].slice(0, 3))), 'gráfico com os seis meses que terminam no mês da DRE');
     c.igual(await grafico.locator('.dx-leg span').allInnerTexts(), ['Entradas', 'Saídas'], 'colunas agrupadas: entradas e saídas');
     c.igual(await grafico.locator('.dx-g-rn').count(), P.meses.filter((x) => x.entradas || x.saidas).length, 'o resultado de cada mês embaixo das colunas');
+    c.ok(await notasPintadas(grafico, P.meses), `as notas do gráfico só ganham cor quando todos os meses com movimento têm o mesmo sinal (aqui: ${tomDasNotas(P.meses) || 'sinais misturados, sem cor'})`);
     await grafico.locator('summary', { hasText: 'Ver números' }).click();
     c.ok(await esperar(n, () => { const d = document.querySelector('.dx-g-num'); return !!d && d.open && d.querySelectorAll('tbody tr').length === 6; }), '"Ver números" abre a tabela dos seis meses');
     const cem = await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Para onde vai cada R$ 100 recebido"))');
@@ -167,6 +181,11 @@ async function financeiro() {
     c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(outro)), `trocar o mês de referência mostra a DRE de ${rotuloDoMes(outro)}`);
     const O = await api(n, `/api/dre/painel?ref=${outro}`);
     c.ok((await kpi(n, 'Receita bruta').innerText()).includes(await dinheiro(n, O.indicadores.receitaBruta.valor)), 'a receita bruta acompanha o mês escolhido');
+    c.ok(await notasPintadas(grafico, O.meses), `o gráfico acompanha o mês escolhido, com as notas pintadas pela mesma regra (${tomDasNotas(O.meses) || 'sinais misturados, sem cor'})`);
+    await p.selectOption('select[data-a="dre.ref"]', ATUAL);
+    c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(ATUAL)), 'o mês corrente também pode ser escolhido');
+    const A = await api(n, `/api/dre/painel?ref=${ATUAL}`);
+    c.ok(await notasPintadas(grafico, A.meses), `no mês corrente o gráfico vai até ele, com as notas pintadas pela mesma regra (${tomDasNotas(A.meses) || 'sinais misturados, sem cor'})`);
     await p.selectOption('select[data-a="dre.ref"]', REF);
     c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(REF)), 'volta ao último mês fechado');
 
@@ -468,6 +487,30 @@ async function vazio(usuario) {
       c.ok((await kpi(n, 'Resultado do mês').innerText()).includes('margem —'), 'vazio: sem receita, a margem fica "—"');
       c.ok(await semLixo(n), 'vazio: depois de lançar e pagar, nenhum NaN, undefined ou null');
       await imagem(n, 'dre-vazio-904-pago.png');
+      // A nota do gráfico é o resultado do mês, pintado pela própria nota: só a despesa paga (prejuízo) → vermelha.
+      const grafico = p.locator('main#tela .dx-cartao', { hasText: 'Entradas × saídas' }).first();
+      c.igual(await notasDe(grafico), [['−4,5 mil', 'dx-g-rn tom t-vermelho', CORES_DA_NOTA.vermelho]], 'vazio: só a despesa paga no mês, a nota do gráfico sai vermelha, na cor de texto do tom');
+      // Uma receita avulsa maior que a despesa, lançada e recebida pela tela: o mês passa ao lucro e a nota fica verde.
+      await p.click('main#tela .dx-cab [data-a="dre.lancar"]');
+      await comModal(n, 'Lançar despesa ou receita');
+      await p.selectOption(`${MODAL} select[name=tipo]`, 'receita');
+      await p.fill(`${MODAL} input[name=titulo]`, 'Palestra na associação comercial');
+      await p.fill(`${MODAL} input[name=valor]`, '6.000,00');
+      await p.fill(`${MODAL} input[name=vence]`, HOJE);
+      await p.click(`${MODAL} button[type=submit]`);
+      c.ok(await avisou(n, 'Receita lançada'), 'vazio: lançar uma receita avulsa');
+      await semModal(n);
+      await n.pronto();
+      const receita = negocioPorTitulo(n.f, 'Palestra na associação comercial');
+      c.ok(!!receita && Number(receita.OPPORTUNITY) === 6000, 'vazio: a receita foi para Faturas no Bitrix24 (de mentira), com o valor digitado');
+      await p.click(`[data-a="dre.receber"][data-id="${receita.ID}"]`);
+      await comModal(n, 'Registrar recebimento');
+      await p.click(`${MODAL} button[type=submit]`);
+      c.ok(await avisou(n, 'Recebimento registrado'), 'vazio: receber a receita avulsa');
+      await semModal(n);
+      await n.pronto();
+      c.igual(await notasDe(grafico), [['+1,5 mil', 'dx-g-rn tom t-verde', CORES_DA_NOTA.verde]], 'vazio: com o mês no lucro, a nota do gráfico fica verde');
+      c.ok(await semLixo(n), 'vazio: depois de receber, nenhum NaN, undefined ou null');
     }
     const problemas = await n.problemas();
     c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (vazio, ${usuario}): ${problemas.join(' | ')}`);

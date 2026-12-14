@@ -1121,6 +1121,26 @@ test('o telefone que vai para o endereço wa.me só tem dígitos, venha como vie
   }
 });
 
+test('textos exportados (module.exports.textos): ACAO_DA_TESE, primeiroNome e whats saem do módulo e são os mesmos que montam a mensagem 1', async (t) => {
+  const { textos } = require('../modulos/ia');
+  assert.deepEqual(Object.keys(textos).sort(), ['ACAO_DA_TESE', 'MENSAGEM_2', 'MENSAGEM_3', 'REVISAO', 'mensagem1', 'primeiroNome', 'whats']);
+  assert.deepEqual(Object.keys(textos.ACAO_DA_TESE), ['Revisão de veículos', 'Revisão de empréstimos', 'Revisão de imóveis', 'Exibição de documentos', 'Busca e apreensão']);
+  assert.equal(textos.ACAO_DA_TESE['Revisão de imóveis'], textos.REVISAO);
+  assert.equal(textos.ACAO_DA_TESE['Busca e apreensão'], 'a sua *defesa na ação de busca e apreensão*');
+  assert.deepEqual(['  Carla M. Ribeiro ', 'Otávio', '', null, undefined].map((x) => textos.primeiroNome(x)), ['Carla', 'Otávio', '', '', '']);
+  assert.deepEqual(['(51) 99820-1144', '051 99820-1144', '5551998201144', '+55 51 3333-4444', '9999', '', null].map((x) => textos.whats(x)),
+    ['5551998201144', '5551998201144', '5551998201144', '555133334444', '', '', '']);
+  // a rota usa os mesmos: a mensagem 1 de cada tese sai com a ação, o primeiro nome e o número deles
+  const a = await cena(t);
+  for (const tese of Object.keys(textos.ACAO_DA_TESE)) {
+    const id = pedido(a, { cliente: 'Carla M. Ribeiro', tese, telefone: '(51) 99820-1144' });
+    const m = (await a.get(`/api/ia/mensagem1?id=${id}`, { usuario: COORD_ADM })).corpo;
+    assert.ok(m.texto.startsWith(`Olá, ${textos.primeiroNome('Carla M. Ribeiro')}! Tudo bem?`), tese);
+    assert.ok(m.texto.includes(`para ${textos.ACAO_DA_TESE[tese]}.`), tese);
+    assert.equal(m.telefone, textos.whats('(51) 99820-1144'), tese);
+  }
+});
+
 test('simulação em qualquer dia do ano: os dois dias do roteiro são úteis, seguidos e já passaram — o "D+1 07:00" cai em dia útil e nenhuma fala tem horário no futuro', async (t) => {
   // Três semanas corridas, com fim de semana, Natal e Ano-Novo no caminho; o relógio fica logo depois da meia-noite de Brasília.
   for (let i = 0; i < 21; i++) {
