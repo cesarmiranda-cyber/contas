@@ -266,6 +266,21 @@ async function financeiro() {
     await p.keyboard.press('Escape');
     await semModal(n);
 
+    // com a tabela num filtro que deixa de fora as faturas do dia, a régua continua funcionando (a linha vem inteira no painel)
+    await n.ir('#faturas?situacao=pagas');
+    const fora = (await painel(n, '?situacao=pagas')).lembretes[0];
+    c.ok(!!fora && await quantos(n, linha(fora.id)) === 0, 'com o filtro "Pagas", a fatura do lembrete do dia não está na tabela');
+    await p.click(`.faturas-hoje [data-a="faturas.lembrete"][data-id="${fora.id}"]`);
+    c.ok(await comModal(n, `Lembrete ${fora.passo}`), 'com o filtro "Pagas", "Enviar lembrete" na régua abre o lembrete do dia (não é botão morto)');
+    c.ok((await p.inputValue('#faturas-msg-texto')).includes(fora.titulo), 'o lembrete aberto fora da tabela traz o texto da fatura');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await p.click(`.faturas-hoje .dx-ficha[data-id="${fora.id}"] .dx-ficha-t`);
+    c.ok(await comModal(n, fora.titulo) && (await modalTexto(n)).includes('Régua de cobrança'), 'com o filtro "Pagas", a ficha da régua abre o detalhe da fatura');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await n.ir('#faturas');
+
     // ----- registrar recebimento -----
     d = await painel(n);
     const aReceber = d.faturas.find((f) => f.grupo === 'vencidas' && f.tipo === 'orcamento');
@@ -631,8 +646,77 @@ async function emailsDoCadastro() {
   } finally { await n.fechar(); }
 }
 
+// Dado hostil gravado no Bitrix24 (nome da parceira e do cliente, título da fatura e do caso, quem marcou o lembrete): sai como
+// texto em cada lugar da tela, nenhum diálogo dispara e nenhum elemento nasce dele.
+async function dadoHostil() {
+  const XSS = '<img src=x onerror=alert(1)>', XSS2 = '"><script>alert(1)</script>', ids = {}, dialogos = [];
+  const n = await abrir({
+    real: true, usuario: 904, rota: '#faturas', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      pagina.on('dialog', (dlg) => { dialogos.push(dlg.message()); dlg.dismiss().catch(() => {}); });
+      const hoje = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10), vence = somaDias(hoje, -4);
+      const emp = t.f.empresa({ nome: `Parceira ${XSS}`, cnpj: '99888777000166', codigo: 'PH', pacote: 1000, diaVenc: 28, finEmail: 'financeiro@hostil.example', finWhats: '(51) 99999-0005' });
+      const cliente = t.f.contato({ nome: `Cliente ${XSS2}`, telefone: '51988887777', email: 'cliente@hostil.example' });
+      const caso = t.f.novo('Indicações', 'Aprovada · em elaboração', { TITLE: `Caso ${XSS}`, CONTACT_ID: cliente, NUMERO: 'SOL-2026-0777' });
+      ids.parceira = t.f.novo('Faturas', 'Vencida', { TITLE: `Pacote ${XSS2}`, COMPANY_ID: emp, OPPORTUNITY: 900, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: vence.slice(0, 7), VENCE: vence,
+        REGUA: [`D-3 · ${somaDias(vence, -3)}T11:00:00.000Z · ${XSS}`, `D0 · ${vence}T11:00:00.000Z · ${XSS2}`] });
+      ids.cliente = t.f.novo('Faturas', 'Vencida', { TITLE: `Orçamento ${XSS}`, OPPORTUNITY: 500, CURRENCY_ID: 'BRL', FATTIPO: 'Orçamento', CASO: caso, COMPET: vence.slice(0, 7), VENCE: vence });
+    },
+  });
+  try {
+    const p = n.pagina;
+    await segurarLinksExternos(p);
+    const criados = () => p.evaluate(() => document.querySelectorAll('img[src="x"], img[src$="/x"], #tela script, .dx-modal script').length);
+    const tela = await naTela(n);
+    c.ok(tela.includes(`Parceira ${XSS}`) && tela.includes(`Pacote ${XSS2}`) && tela.includes(`Orçamento ${XSS}`) && tela.includes(`Cliente ${XSS2}`), 'dado hostil: nome da parceira, do cliente e título da fatura aparecem como texto na tabela e na régua');
+    await p.click(linha(ids.parceira));
+    await comModal(n, `Pacote ${XSS2}`);
+    const det = await modalTexto(n);
+    c.ok(det.includes(`Parceira ${XSS}`) && det.includes(XSS) && det.includes(XSS2), 'dado hostil: o detalhe mostra a parceira e quem marcou cada lembrete como texto');
+    c.igual(await criados(), 0, 'dado hostil: nenhum <img> nem <script> nasce do dado (detalhe)');
+    await p.click('.dx-modal [data-a="faturas.lembrete"]');
+    await comModal(n, 'Lembrete D+3');
+    c.ok((await p.inputValue('#faturas-msg-texto')).includes(`Pacote ${XSS2}`) && (await modalTexto(n)).includes(`Para: Parceira ${XSS}`), 'dado hostil: o lembrete leva o texto como está, sem virar HTML');
+    c.igual(await criados(), 0, 'dado hostil: nenhum <img> nem <script> nasce do dado (lembrete)');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    await p.click(linha(ids.cliente));
+    await comModal(n, `Orçamento ${XSS}`);
+    c.ok((await modalTexto(n)).includes(`Cliente ${XSS2}`) && (await modalTexto(n)).includes('SOL-2026-0777'), 'dado hostil: cliente direto e número do caso como texto no detalhe');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    const csv = lerCsv((await n.baixar(() => p.click('[data-a="faturas.exportar"]'))).bytes);
+    c.ok(csv.some((l) => l.includes(`Parceira ${XSS}`)) && csv.some((l) => l.includes(`Pacote ${XSS2}`)), 'dado hostil: o CSV leva o texto como está');
+    c.igual(await criados(), 0, 'dado hostil: nenhum <img> nem <script> na tela inteira');
+    c.igual(dialogos, [], 'dado hostil: nenhum diálogo disparou');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `dado hostil: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+// Mais de 3.000 faturas encerradas no Bitrix24: a tela avisa que conta as mais recentes, e a vencida antiga continua na régua.
+async function muitasEncerradas() {
+  const ids = {};
+  const n = await abrir({
+    real: true, usuario: 904, rota: '#faturas', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      const hoje = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10);
+      ids.antiga = t.f.novo('Faturas', 'Vencida', { TITLE: 'Pacote mensal · o mais antigo em aberto', COMPANY_ID: t.empresas[Object.keys(t.empresas)[0]], OPPORTUNITY: 900, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: hoje.slice(0, 7), VENCE: somaDias(hoje, -12), REGUA: ['D-3', 'D0', 'D+3'] });
+      for (let i = 0; i < 3001; i++) t.f.novo('Faturas', 'Paga', { TITLE: `Histórico ${i}`, OPPORTUNITY: 100, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: '2025-01', VENCE: '2025-01-10', PAGOEM: '2025-01-10', VLPAGO: 100 });
+    },
+  });
+  try {
+    const nota = await texto(n, '#faturas-lista .dx-nota');
+    c.ok(nota.includes('Há mais de 3.000 faturas pagas e canceladas') && nota.includes('3.000 mais recentes'), `muitas encerradas: a tela avisa o corte (veio "${nota.slice(0, 120)}")`);
+    c.ok(await quantos(n, linha(ids.antiga)) === 1 && (await texto(n, linha(ids.antiga))).includes('D+10 a enviar hoje'), 'muitas encerradas: a vencida mais antiga continua na tabela, com o lembrete do dia');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `muitas encerradas: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, parte] of [['financeiro', financeiro], ['coordenação', coordenacao], ['diretoria', diretoria], ['sem exemplo', semExemplo], ['e-mails do cadastro', emailsDoCadastro]]) {
+  for (const [nome, parte] of [['financeiro', financeiro], ['coordenação', coordenacao], ['diretoria', diretoria], ['sem exemplo', semExemplo], ['e-mails do cadastro', emailsDoCadastro],
+    ['dado hostil', dadoHostil], ['muitas encerradas', muitasEncerradas]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   c.fim();

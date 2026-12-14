@@ -500,3 +500,178 @@ test('modo real sem faturas: painel vazio, sem erro, e a geração diz que não 
   const p = await a.get('/api/faturas/previa', { usuario: FINANCEIRO });
   assert.deepEqual(p.corpo.itens.map((i) => i.situacao), ['sem_cadastro', 'sem_cadastro']);
 });
+
+// ---------- revisão: acesso em tabela, entrada hostil, leitura com teto, casos só da tela e Bitrix24 fora do ar ----------
+
+// Cada rota com cada um dos seis perfis, sem perfil e sem identidade. Corpo vazio nos POSTs: quem passa da regra de acesso
+// recebe a recusa da entrada (400) — e nada é gravado; só "Atualizar situação", que não pede nada, roda (e não muda nada aqui).
+test('acesso em tabela: cada rota × os seis perfis, sem perfil e sem identidade', async (t) => {
+  const a = await cena(t);
+  fatura(a, { vence: '2026-12-28' });
+  const PERFIS = { [DIRETOR]: 'diretor', [COORD_TEC]: 'coord_tecnico', [COORD_ADM]: 'coord_adm', [FINANCEIRO]: 'financeiro', [ADVOGADO]: 'advogado', [COMERCIAL]: 'comercial' };
+  const tudo = [DIRETOR, FINANCEIRO];
+  const esperado = {
+    'GET /api/faturas/painel': [[DIRETOR, COORD_ADM, FINANCEIRO], 200], 'GET /api/faturas/previa': [tudo, 200],
+    'POST /api/faturas/gerar': [tudo, 400], 'POST /api/faturas/nova': [tudo, 400], 'POST /api/faturas/receber': [tudo, 400],
+    'POST /api/faturas/cancelar': [tudo, 400], 'POST /api/faturas/lembrete': [tudo, 400], 'POST /api/faturas/sincronizar': [tudo, 200],
+  };
+  assert.deepEqual(Object.keys(esperado).sort(), a.app.rotas.filter((r) => r.caminho.startsWith('/api/faturas/')).map((r) => `${r.metodo} ${r.caminho}`).sort(), 'a tabela cobre todas as rotas');
+  const antes = foto(a);
+  for (const [rota, [quem, ok]] of Object.entries(esperado)) {
+    const [metodo, caminho] = rota.split(' ');
+    const pedir = (usuario) => (metodo === 'GET' ? a.get(caminho, { usuario }) : a.post(caminho, {}, { usuario }));
+    for (const usuario of Object.keys(PERFIS).map(Number)) {
+      assert.equal((await pedir(usuario)).status, quem.includes(usuario) ? ok : 403, `${rota} como ${PERFIS[usuario]}`);
+    }
+    assert.equal((await pedir(SEM_PERFIL)).status, 403, `${rota} sem perfil`);
+    assert.equal((await pedir(null)).status, 401, `${rota} sem identidade do Gateway`);
+  }
+  assert.equal(foto(a), antes, 'nenhuma dessas tentativas grava nada');
+  // diretoria vendo como outro perfil: vale o perfil que ela escolheu
+  assert.equal((await a.get('/api/faturas/painel', { usuario: DIRETOR, como: 'advogado' })).status, 403);
+  assert.equal((await a.get('/api/faturas/painel', { usuario: DIRETOR, como: 'coord_adm' })).corpo.pode.editar, false);
+  assert.equal((await a.post('/api/faturas/sincronizar', {}, { usuario: DIRETOR, como: 'coord_adm' })).status, 403);
+});
+
+test('GET não grava: painel com cada filtro e a prévia de cada competência só leem', async (t) => {
+  const a = await cena(t);
+  fatura(a, { etapa: 'A vencer', vence: '2026-12-10' });                   // etapa atrasada em relação ao dia: o GET não a corrige
+  parceira(a, 'Alfa Revisões', { pacote: 4000, diaVenc: 28 });
+  const antes = foto(a);
+  for (const q of ['', 'situacao=vencidas', 'situacao=canceladas', 'tipo=pacote', `empresa=${a.empresas[RM]}`, 'mes=2026-12']) await painel(a, q);
+  for (const comp of ['2026-12', '2027-01']) assert.equal((await a.get(`/api/faturas/previa?competencia=${comp}`, { usuario: FINANCEIRO })).status, 200);
+  assert.equal(foto(a), antes);
+  assert.equal(escritas(a), 0, 'nenhum add/update/delete no Bitrix24');
+});
+
+test('entrada hostil: tipos trocados, __proto__, listas, datas impossíveis e textos gigantes → 400, sem gravar', async (t) => {
+  const a = await cena(t);
+  const id = fatura(a, { vence: '2026-12-11', etapa: 'Vencida', regua: ['D-3', 'D0'] });
+  for (const q of ['situacao=__proto__', 'situacao=constructor', 'tipo=toString', 'tipo=acordo', 'empresa=1e3', 'empresa=0x10', 'empresa=99999999999999999', 'mes=2026-00', 'mes=1999-12', 'mes=2026-12-01', 'mes=2026-1']) {
+    assert.equal((await a.get(`/api/faturas/painel?${q}`, { usuario: FINANCEIRO })).status, 400, q);
+  }
+  for (const c of ['__proto__', '2026-12-01', '2026-13']) assert.equal((await a.get(`/api/faturas/previa?competencia=${c}`, { usuario: FINANCEIRO })).status, 400, c);
+  const antes = foto(a);
+  const nova = { tipo: 'outras', empresaId: a.empresas[RM], titulo: 'Fatura avulsa', valor: 100, vence: '2026-12-20' };
+  const ruins = [
+    ['/api/faturas/gerar', { competencia: ['2026-12'], empresas: [a.empresas[RM]] }], ['/api/faturas/gerar', { competencia: { m: '2026-12' }, empresas: [a.empresas[RM]] }],
+    ['/api/faturas/gerar', { competencia: '2026-12', empresas: [{ id: a.empresas[RM] }] }], ['/api/faturas/gerar', { competencia: '2026-12', empresas: [-1] }],
+    ['/api/faturas/gerar', { competencia: '2026-12', empresas: ['1e3'] }], ['/api/faturas/gerar', { competencia: '2026-12', empresas: Array.from({ length: 201 }, (_, i) => i + 1) }],
+    ['/api/faturas/gerar', { competencia: '2026-12', empresas: { 0: a.empresas[RM], length: 1 } }],
+    ['/api/faturas/nova', { ...nova, tipo: ['outras'] }], ['/api/faturas/nova', { ...nova, tipo: '__proto__' }], ['/api/faturas/nova', { ...nova, tipo: 'constructor' }],
+    ['/api/faturas/nova', { ...nova, empresaId: [a.empresas[RM]] }], ['/api/faturas/nova', { ...nova, empresaId: { id: 1 } }], ['/api/faturas/nova', { ...nova, empresaId: -2 }],
+    ['/api/faturas/nova', { ...nova, titulo: 'x'.repeat(201) }], ['/api/faturas/nova', { ...nova, titulo: ['Fatura avulsa'] }], ['/api/faturas/nova', { ...nova, titulo: '​​​​' }],
+    ['/api/faturas/nova', { ...nova, vence: '2026-12-32' }], ['/api/faturas/nova', { ...nova, vence: '2027-02-29' }], ['/api/faturas/nova', { ...nova, vence: ['2026-12-20'] }],
+    ['/api/faturas/nova', { ...nova, vence: 20261220 }], ['/api/faturas/nova', { ...nova, vence: '20/12/2026' }], ['/api/faturas/nova', { ...nova, competencia: '2026-1' }],
+    ['/api/faturas/nova', { ...nova, valor: [100] }], ['/api/faturas/nova', { ...nova, valor: { v: 100 } }], ['/api/faturas/nova', { ...nova, valor: '1'.repeat(400) }],
+    ['/api/faturas/nova', { ...nova, tipo: 'orcamento', caso: ['SOL-2026-0981'] }], ['/api/faturas/nova', { ...nova, tipo: 'orcamento', caso: 'SOL-2026-0981; DROP TABLE' }],
+    ['/api/faturas/receber', { id: [id] }], ['/api/faturas/receber', { id: { id } }], ['/api/faturas/receber', { id: `${id} OR 1=1` }], ['/api/faturas/receber', { id: true }],
+    ['/api/faturas/receber', { id, pagoEm: '2026-02-30' }], ['/api/faturas/receber', { id, pagoEm: ['2026-12-10'] }], ['/api/faturas/receber', { id, valorPago: { v: 1 } }],
+    ['/api/faturas/cancelar', { id, motivo: 'x'.repeat(1001) }], ['/api/faturas/cancelar', { id, motivo: ['Lançada em duplicidade.'] }],
+    ['/api/faturas/cancelar', { id, motivo: { texto: 'Lançada em duplicidade.' } }], ['/api/faturas/cancelar', { id, motivo: ' ​‮​ '.repeat(5) }],
+    ['/api/faturas/lembrete', { id, passo: ['D+3'] }], ['/api/faturas/lembrete', { id, passo: '__proto__' }], ['/api/faturas/lembrete', { id: -5, passo: 'D+3' }],
+    ['/api/faturas/lembrete', { id: 1e20, passo: 'D+3' }],
+  ];
+  for (const [caminho, corpo] of ruins) {
+    const r = await a.post(caminho, corpo, { usuario: FINANCEIRO });
+    assert.equal(r.status, 400, `${caminho} ${JSON.stringify(corpo).slice(0, 120)} → ${r.status} ${JSON.stringify(r.corpo)}`);
+    assert.ok(typeof r.corpo.erro === 'string' && r.corpo.erro.length < 200, 'a recusa vem com uma mensagem curta para a pessoa');
+  }
+  // "__proto__" no corpo é descartado pelo núcleo: o resto do pedido é conferido como sempre
+  const proto = await a.post('/api/faturas/receber', `{"__proto__": {"id": ${id}}, "pagoEm": "2026-12-12"}`, { usuario: FINANCEIRO });
+  assert.deepEqual([proto.status, proto.corpo.erro], [400, 'Fatura: identificador inválido.']);
+  assert.equal(foto(a), antes, 'nada foi gravado');
+});
+
+test('leitura com teto: abertas e encerradas lidas à parte; passou do teto → aviso, e a vencida antiga continua na régua', async (t) => {
+  const a = await cena(t);
+  // as mais antigas do funil: uma vencida que nunca foi paga e uma paga hoje (as duas ficariam de fora de uma leitura única)
+  const antiga = fatura(a, { etapa: 'Vencida', vence: '2026-12-01', valor: 1000, titulo: 'Pacote mensal · antigo', regua: ['D-3', 'D0', 'D+3'] });
+  const pagaHoje = fatura(a, { etapa: 'Paga', vence: '2024-03-10', compet: '2024-03', valor: 700, pago: '2026-12-14', titulo: 'Pacote mensal · atrasado de 2024' });
+  const n = await painel(a);
+  assert.deepEqual([n.cortado, n.corte], [{ abertas: false, encerradas: false }, 3000], 'sem corte: nada a avisar');
+  for (let i = 0; i < 3001; i++) {
+    a.f.novo('Faturas', i % 10 ? 'Paga' : 'Cancelada', { TITLE: `Histórico ${i}`, COMPANY_ID: a.empresas[RM], OPPORTUNITY: 100, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: '2025-01', VENCE: '2025-01-10', ...(i % 10 ? { PAGOEM: '2025-01-10', VLPAGO: 100 } : {}) });
+  }
+  const { r: c, linhas } = await calado(() => painel(a));
+  assert.deepEqual(c.cortado, { abertas: false, encerradas: true }, 'as encerradas passaram do teto: a tela avisa');
+  assert.equal(c.corte, 3000);
+  const v = c.faturas.find((f) => f.id === antiga);
+  assert.ok(v && v.situacao === 'vencida' && v.regua.devido === 'D+10', 'a vencida mais antiga do funil continua na tabela e na régua');
+  assert.ok(c.lembretes.some((l) => l.id === antiga));
+  assert.equal(c.separacao.escritorio.recebido, 700, 'a paga hoje, cortada da leitura das encerradas, entra na soma do mês pela data');
+  assert.ok(c.indicadores.pagas <= 3001 && c.indicadores.vencidas === 1);
+  assert.ok(linhas.every((l) => !/faturas:/.test(l)), 'o módulo não escreve erro no console');
+});
+
+test('casos: só os das faturas que vão para a tela, em lote — o histórico de pagas não vira pedido ao Bitrix24', async (t) => {
+  const a = await cena(t);
+  const casosDe = (quantos, base, etapa, vence) => Array.from({ length: quantos }, (_, i) => {
+    const casoId = caso(a, { numero: `SOL-2026-${String(base + i).padStart(4, '0')}`, cliente: `Cliente ${base + i} Souza` });
+    fatura(a, { tipo: 'Orçamento', caso: casoId, etapa, vence, pago: etapa === 'Paga' ? '2026-11-20' : undefined, titulo: `Orçamento ${base + i}` });
+    return casoId;
+  });
+  const vencidos = casosDe(2, 2000, 'Vencida', '2026-12-05');
+  casosDe(20, 3000, 'Paga', '2026-11-15');                       // 22 e depois 42 faturas: uma página do Bitrix24 nos dois
+  const lidos = () => {
+    const ids = new Set();
+    for (const ch of a.f.chamadas) {
+      const f = ch.params && ch.params.filter;
+      if (ch.metodo === 'crm.deal.list' && f && Array.isArray(f.ID) && [IDS.funis['Indicações'], IDS.funis.Trabalhista].includes(Number(f.CATEGORY_ID))) for (const x of f.ID) ids.add(Number(x));
+    }
+    return ids;
+  };
+  await painel(a, 'situacao=vencidas');                          // o dicionário fica em memória
+  a.f.chamadas.length = 0;
+  const c = await painel(a, 'situacao=vencidas');
+  assert.deepEqual([...lidos()].sort(), [...vencidos].sort(), 'só os casos das vencidas (a tabela e a régua) são lidos');
+  assert.ok(c.faturas.every((f) => /^SOL-2026-20\d\d$/.test(f.numeroCaso) && f.cliente), 'e as linhas da tabela saem com o número do caso e o cliente');
+  const antes = a.f.chamadas.length;
+  await painel(a, 'situacao=vencidas');
+  const pedidos = a.f.chamadas.length - antes;
+  casosDe(20, 4000, 'Paga', '2026-11-15');
+  a.f.chamadas.length = 0;
+  await painel(a, 'situacao=vencidas');
+  assert.equal(a.f.chamadas.length, pedidos, 'o dobro de faturas pagas com caso não muda o número de pedidos');
+});
+
+test('lembretes do dia: a linha inteira vem no painel, mesmo com a fatura fora da tabela filtrada', async (t) => {
+  const a = await cena(t);
+  const id = fatura(a, { etapa: 'Vencida', vence: '2026-12-11', regua: ['D-3', 'D0'] });
+  const c = await painel(a, 'situacao=pagas');
+  assert.deepEqual(c.faturas, [], 'a tabela filtrada não tem a vencida');
+  const l = c.lembretes.find((x) => x.id === id);
+  assert.ok(l && l.passo === 'D+3' && l.mensagem && l.mensagem.texto && l.contato && l.regua && l.titulo, 'o lembrete traz o texto, o contato e a régua para abrir e marcar');
+});
+
+test('Bitrix24 fora do ar: o painel responde 502 com mensagem clara; na geração, a parceira que falhou é listada e as outras saem', async (t) => {
+  const a = await cena(t);
+  const alfa = parceira(a, 'Alfa Revisões', { pacote: 4000, diaVenc: 28 }), beta = parceira(a, 'Beta Crédito', { pacote: 3000, diaVenc: 28 });
+  a.f.falhar('crm.deal.list', 1);
+  const { r } = await calado(() => a.get('/api/faturas/painel', { usuario: FINANCEIRO }));
+  assert.equal(r.status, 502);
+  assert.match(r.corpo.erro, /Bitrix24 não respondeu/);
+  assert.ok(!/UF_CRM|crm\.deal|stack|at /.test(JSON.stringify(r.corpo)), 'sem detalhe interno na resposta');
+
+  const antes = doFunil(a).length;
+  a.f.falhar('crm.deal.add', 1);                                 // a primeira gravação (Alfa, pela ordem do nome) falha
+  const { r: g } = await calado(() => a.post('/api/faturas/gerar', { competencia: '2026-12', empresas: [alfa, beta] }, { usuario: FINANCEIRO }));
+  assert.equal(g.status, 200, JSON.stringify(g.corpo));
+  assert.deepEqual([g.corpo.criadas.map((x) => x.empresaId), g.corpo.falhas.map((x) => x.empresaId)], [[beta], [alfa]]);
+  assert.match(g.corpo.falhas[0].mensagem, /Bitrix24/);
+  assert.equal(doFunil(a).length, antes + 1, 'só a fatura que deu certo existe');
+  assert.deepEqual(auditoriaDe(a, 'faturas.gerar').map((l) => [l.detalhe.criadas.length, l.detalhe.falhas]), [[1, 1]]);
+  const de2 = await a.post('/api/faturas/gerar', { competencia: '2026-12', empresas: [alfa, beta] }, { usuario: FINANCEIRO });
+  assert.deepEqual([de2.corpo.criadas.map((x) => x.empresaId), de2.corpo.puladas.map((x) => x.empresaId)], [[alfa], [beta]], 'de novo: gera a que faltou, sem repetir a outra');
+  assert.equal(doFunil(a).length, antes + 2);
+
+  // recebimento com o Bitrix24 fora do ar: nada muda e nada vai para a auditoria
+  const id = fatura(a, { etapa: 'Vencida', vence: '2026-12-10' });
+  const eventos = a.db.get('SELECT COUNT(*) AS n FROM eventos').n;
+  a.f.falhar('crm.deal.update', 1);
+  const { r: rec } = await calado(() => a.post('/api/faturas/receber', { id, pagoEm: '2026-12-12' }, { usuario: FINANCEIRO }));
+  assert.equal(rec.status, 502);
+  assert.match(rec.corpo.erro, /Bitrix24 não respondeu/);
+  assert.deepEqual([etapaDe(a, id), bruto(a, id)[dx('PAGOEM')] || ''], [a.f.etapa('Faturas', 'Vencida'), '']);
+  assert.deepEqual([auditoriaDe(a, 'faturas.receber').length, a.db.get('SELECT COUNT(*) AS n FROM eventos').n], [0, eventos]);
+});

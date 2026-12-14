@@ -64,7 +64,7 @@ function subDaFatura(f) {
   const partes = [String(f.titulo || '').startsWith(nome) ? '' : nome];
   if (f.tipo === 'pacote' && !MESES_EXTENSO.test(f.titulo) && f.competencia) partes.push(`competência ${mesCurto(f.competencia)}`);
   if (!f.empresaId && f.cliente) partes.push(f.cliente);
-  return DX.juntar(partes, ' · ');
+  return DX.juntarTexto(partes, ' · ');
 }
 const quandoFoi = (iso) => (!iso ? '' : fmt.relativo(iso) === 'Hoje' ? `hoje ${fmt.hora(iso)}` : fmt.dataHora(iso));
 function situacaoChip(f) {
@@ -94,7 +94,8 @@ function lembreteCelula(f, comBotao) {
   }
   return r.proximo ? `Lembrete em ${fmt.data(r.proximo.dia)}` : '';
 }
-const linhaDe = (id) => ((painel && painel.faturas) || []).find((f) => String(f.id) === String(id)) || null;
+// A fatura da tabela ou a de um lembrete do dia (que pode estar fora da tabela filtrada).
+const linhaDe = (id) => (painel ? [...painel.faturas, ...painel.lembretes] : []).find((f) => String(f.id) === String(id)) || null;
 const pendencias = (r) => ((r && r.avisos) || []).forEach((a) => DX.aviso(a, true));
 const mesDoBotao = (g) => fmt.mes(g.competencia).replace(/ de \d{4}$/, '');
 
@@ -170,6 +171,15 @@ function rodapeDaTabela(d) {
   return H`<p class="faturas-pe">Vencidas: ${encargos}; ${etapas}. Sem o Asaas o boleto não é emitido nem atualizado, e sem e-mail e WhatsApp conectados cada lembrete da régua é enviado à mão.${d.foraDaTabela ? ` Mostrando as primeiras ${d.faturas.length}: use os filtros para ver as outras ${d.foraDaTabela}.` : ''}</p>`;
 }
 
+// Leitura que passou do teto (crm/modulos/faturas.js, "leitura"): o que ficou de fora é o mais antigo, e a tela diz isso.
+function corte(d) {
+  const c = d.cortado || {}, n = fmt.numero(d.corte);
+  return DX.juntar([
+    c.abertas ? ui.nota(`Há mais de ${n} faturas em aberto no Bitrix24: a tabela, a régua e os números contam as ${n} mais recentes.`, 'laranja') : '',
+    c.encerradas ? ui.nota(`Há mais de ${n} faturas pagas e canceladas no Bitrix24: a tabela, os indicadores e os filtros contam as ${n} mais recentes. As somas do mês, em "Separação de valores", estão completas.`, 'laranja') : '',
+  ]);
+}
+
 function cartaoDasFaturas(d) {
   const f = d.filtros, i = d.indicadores;
   const parceira = f.empresa ? (d.opcoes.parceiras.find((p) => p.id === f.empresa) || {}).nome : '';
@@ -181,13 +191,13 @@ function cartaoDasFaturas(d) {
     { id: 'vencidas', rotulo: `Vencidas · ${i.vencidas}`, tom: 'vermelho' },
     i.canceladas || f.situacao === 'canceladas' ? { id: 'canceladas', rotulo: `Canceladas · ${i.canceladas}`, tom: 'cinza' } : null,
   ], f.situacao, 'faturas.situacao');
-  return ui.cartao({ id: 'faturas-lista', titulo, acoes: pilulas, corpo: H`${barra(d)}${tabelaDeFaturas(d)}`, rodape: rodapeDaTabela(d) });
+  return ui.cartao({ id: 'faturas-lista', titulo, acoes: pilulas, corpo: H`${corte(d)}${barra(d)}${tabelaDeFaturas(d)}`, rodape: rodapeDaTabela(d) });
 }
 
 function cartaoDaRegua(d) {
   const hoje = d.lembretes.length
     ? H`<div class="faturas-hoje"><h3>Lembretes de hoje · ${d.lembretes.length}</h3>${d.lembretes.map((l) => ui.ficha({
-      titulo: `${l.passo} · ${curto(l.empresa) || 'Cliente direto'}`, tom: l.passo === 'D+10' ? 'vermelho' : l.passo === 'D+3' ? 'laranja' : '',
+      titulo: `${l.passo} · ${(l.empresaId ? curto(l.empresa) : l.cliente) || 'Cliente direto'}`, tom: l.passo === 'D+10' ? 'vermelho' : l.passo === 'D+3' ? 'laranja' : '',
       texto: `${l.titulo} · ${l.atraso > 0 ? `venceu em ${fmt.data(l.vencimento)}` : `vence ${l.vencimento === d.hoje ? 'hoje' : `em ${fmt.data(l.vencimento)}`}`}`,
       acoes: d.pode.editar ? ui.botao({ rotulo: 'Enviar lembrete', icone: 'enviar', pequeno: true, acao: 'faturas.lembrete', dados: { id: l.id } }) : '',
       acao: 'faturas.abrir', dados: { id: l.id },
