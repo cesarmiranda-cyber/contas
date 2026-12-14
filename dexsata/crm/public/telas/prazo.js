@@ -219,7 +219,7 @@ function abaFase() {
   const parte = c.defesa ? ['Autor da ação', c.autor] : c.trabalhista ? ['Reclamada', c.reclamada] : ['Parte contrária', c.parteContraria];
   const dados = ui.lista([
     { rotulo: 'Funil e etapa', valor: DX.juntar([c.funil, c.etapa], ' · ') },
-    { rotulo: 'Fase', valor: c.fase || '—', sub: DX.juntar([c.faseDetalhe, c.faseEm ? `desde ${fmt.data(c.faseEm)}` : ''], ' · ') },
+    { rotulo: 'Fase', valor: c.fase || '—', sub: DX.juntarTexto([c.faseDetalhe, c.faseEm ? `desde ${fmt.data(c.faseEm)}` : ''], ' · ') },
     { rotulo: 'Processo', valor: c.processo || 'ainda não protocolado' },
     { rotulo: 'Tribunal e vara', valor: c.tribunal || '—' },
     { rotulo: parte[0], valor: parte[1] || '—' },
@@ -248,7 +248,7 @@ function historico() {
     ...Object.keys(conta).sort((a, b) => rotuloDoTipo(a).localeCompare(rotuloDoTipo(b))).map((t) => ({ id: t, rotulo: rotuloDoTipo(t), selo: conta[t] }))];
   const l = h.filter((e) => filtro === 'todos' || (filtro === 'deste-prazo' ? e.doPrazo : e.tipo === filtro));
   return [ui.pilulas(pilulas, filtro, 'prazo.filtro'),
-    ui.linhaTempo(l.map((e) => ({ quando: e.quando, titulo: e.titulo, texto: e.texto, quem: DX.juntar([e.quem, rotuloDoTipo(e.tipo), e.paraParceira ? 'visível à parceira' : ''], ' · ') })),
+    ui.linhaTempo(l.map((e) => ({ quando: e.quando, titulo: e.titulo, texto: e.texto, quem: DX.juntarTexto([e.quem, rotuloDoTipo(e.tipo), e.paraParceira ? 'visível à parceira' : ''], ' · ') })),
       { vazio: filtro === 'todos' ? 'Nada registrado no histórico deste caso ainda.' : 'Nenhum registro deste tipo.' })];
 }
 
@@ -307,7 +307,7 @@ function abaIa() {
   const conversas = d.ia.conversas;
   const aviso = DX.conexao('whatsapp') ? '' : ui.naoConectado('whatsapp', 'As conversas da IA Caroline e da IA Fernanda com o cliente entram aqui quando o WhatsApp estiver ligado ao CRM. Até lá, o que o cliente disser por outros canais é registrado à mão no histórico.');
   const lista = conversas.length
-    ? H`<div class="prazo-conversas">${conversas.map((c) => ui.cartao({ titulo: DX.juntar([c.iaNome, c.cliente], ' · '), sub: DX.juntar([ESTADO_IA[c.estado] || c.estado, c.atualizadoEm ? `atualizada ${fmt.ha(c.atualizadoEm)}` : ''], ' · '), corpo: ui.conversa(c.mensagens, { altura: 380 }) }))}</div>`
+    ? H`<div class="prazo-conversas">${conversas.map((c) => ui.cartao({ titulo: DX.juntar([c.iaNome, c.cliente], ' · '), sub: DX.juntarTexto([ESTADO_IA[c.estado] || c.estado, c.atualizadoEm ? `atualizada ${fmt.ha(c.atualizadoEm)}` : ''], ' · '), corpo: ui.conversa(c.mensagens, { altura: 380 }) }))}</div>`
     : ui.cartao({ titulo: 'IA · conversas', corpo: ui.vazio('Nenhuma conversa da IA com o cliente deste caso.', { icone: 'conversa' }) });
   return [aviso, lista];
 }

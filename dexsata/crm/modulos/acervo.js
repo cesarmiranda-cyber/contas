@@ -24,14 +24,8 @@ function idDe(v, rotulo) {
   if (!/^[1-9]\d{0,14}$/.test(s)) throw new Erro(400, `${rotulo}: identificador inválido.`);
   return Number(s);
 }
-const CONTROLE = /[\u0000-\u001F\u007F]/g;
-function linhaDe(v, rotulo, max) {
-  if (v === undefined || v === null) return '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  const t = v.replace(CONTROLE, ' ').replace(/\s+/g, ' ').trim();
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
+// Uma linha digitada: o leitor do domínio (sem controle nem marcas de direção), o mesmo que D.acervo.enviar usa na tese.
+const linhaDe = (v, rotulo, max) => D.texto(v, rotulo, { max, linha: true });
 const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const palavras = (t) => norm(t).split(/[^a-z0-9%]+/).filter((p) => p.length >= 2);
 const TESES = Object.values(R.TESES).map((t) => t.nome);

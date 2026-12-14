@@ -475,7 +475,7 @@ function criarApp(opcoes = {}) {
       };
     });
     app.get('/api/selos', { livre: true }, async (ctx) => {
-      const { real } = bastidores.get(ctx);
+      const { real, sinal } = bastidores.get(ctx);
       const pares = await Promise.all(selos.map(async (s) => {
         if (!permite(s.regra, ctx.u, real)) return [s.nome, 0];
         try {
@@ -483,6 +483,9 @@ function criarApp(opcoes = {}) {
           s.fora = false;
           return [s.nome, typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 0];
         } catch (e) {
+          // O prazo deste pedido passou ou quem pediu foi embora (o motivo do próprio sinal): não é queda do Bitrix24. O 503 já
+          // tem a linha dele no registro e quem foi embora não tem nenhuma.
+          if (sinal && sinal.aborted && e === sinal.reason) return [s.nome, 0];
           // Recusa de acesso lá dentro (4xx) é resposta esperada. Bitrix24 fora ou não conectado (502/503) vira uma linha por
           // queda, não por consulta (os selos são pedidos de tempos em tempos por toda tela aberta). O resto é defeito: sempre.
           const st = e && e.status;
@@ -597,8 +600,8 @@ function criarApp(opcoes = {}) {
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60);
       // No modo de exemplo, Bitrix24 e banco são os da fábrica: nada do que o módulo faz chega aos reais.
       const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip });
-      bastidores.set(ctx, { real, inst });
       vigia = metodo === 'GET' ? vigiar(req, res) : null;
+      bastidores.set(ctx, { real, inst, sinal: vigia && vigia.sinal });
       trabalho = noPedido(vigia && vigia.sinal, () => rota.fn(ctx));
       trabalho.then(() => { terminou = true; }, () => { terminou = true; });
       const r = await (vigia ? vigia.ate(trabalho) : trabalho);

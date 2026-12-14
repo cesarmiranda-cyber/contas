@@ -21,7 +21,7 @@ const MAX_MB = 10;
 let l = null;   // a última resposta de /api/acervo/listar
 
 DX.tela('acervo', {
-  titulo: 'Acervo', menu: 'prazos',
+  titulo: 'Jurisprudências e modelos',
   abrir: async ({ args, q }) => {
     const classe = CLASSES.some(([c]) => c === args[0]) ? args[0] : 'jurisprudencias';
     l = await DX.api(DX.url('/api/acervo/listar', { classe, busca: String(q.busca || '').slice(0, 80), categoria: String(q.categoria || '').slice(0, 80) }));
@@ -35,7 +35,6 @@ const juris = () => l.classe === 'jurisprudencias';
 function tela() {
   const abas = ui.abas(CLASSES.map(([id, rotulo]) => ({ id, rotulo, href: DX.rota('acervo', id) })), l.classe);
   const cab = ui.cabecalho({
-    trilha: [{ rotulo: 'Meus prazos', href: DX.rota('prazos') }, { rotulo: 'Acervo' }],
     titulo: 'Jurisprudências e modelos de peça',
     sub: `O acervo do escritório fica no Drive do Bitrix24, na pasta Acervo/${l.nome}, com uma subpasta por tese. A tela do prazo sugere daqui as decisões e os modelos de cada caso.`,
   });

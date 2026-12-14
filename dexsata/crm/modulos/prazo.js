@@ -6,10 +6,15 @@
 // o caso é lido a partir do prazo, e não por D.casoPorId, que com "próprios" exige ser o advogado do caso (prazo transferido).
 // O negócio lido uma vez segue para o histórico ({ negocio }) e para as conversas das IAs ({ caso }), que conferem de novo quem vê.
 const R = require('../../lib/regras');
+const IDS = require('../../bitrix/ids.json');
 const D = require('../dominio');
 const { Erro } = D;
 
 const CASOS = ['Indicações', 'Trabalhista'];
+// O prazo guarda o funil de quando nasceu; o negócio pode ter sido movido à mão no Bitrix24 depois. Quem não tem o módulo do
+// funil em que o caso está agora não alcança o caso por aqui (a mesma regra de D.casoPorId e de casoDoUsuario em prazos.js).
+const FUNIL_DO_ID = new Map(CASOS.map((f) => [IDS.funis[f], f]));
+const MODULO_DO_FUNIL = { 'Indicações': 'indicacoes', Trabalhista: 'leads' };
 const EM_CURSO = ['aberto', 'com_supervisor'];
 const MODELOS = 'Modelos de peça', JURIS = 'Jurisprudências';
 const ENVIO = ['Peças do escritório', 'Juízo e decisões'];
@@ -39,19 +44,9 @@ function umDe(v, lista, rotulo) {
   if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: escolha uma das opções.`);
   return v;
 }
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-function textoDe(v, rotulo, { min = 0, max = 2000, linha = false } = {}) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  const lido = t.replace(INVISIVEL, '').trim().length;
-  if (min > 0 && !lido) throw new Erro(400, `${rotulo}: preencha.`);
-  if (lido < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
+// O leitor de texto do domínio: o mesmo que D.prazos.cumprir e D.transicao usam depois. Conferir aqui com outro leitor deixaria
+// passar o que eles recusam — e, ao protocolar, o caso ficaria protocolado com o prazo aberto.
+const textoDe = D.texto;
 const buscaDe = (v) => textoDe(v, 'Busca', { max: 80, linha: true });
 function arquivoDe(v, rotulo) {
   if (!objeto(v) || typeof v.nome !== 'string' || typeof v.base64 !== 'string') throw new Erro(400, `${rotulo}: anexe o arquivo.`);
@@ -93,9 +88,13 @@ const TESE_CURTA = Object.fromEntries(Object.values(R.TESES).map((t) => [t.nome,
 const curtaDaTese = (tese) => TESE_CURTA[tese] || ({ 'Revisão de veículos': 'Revisão veicular', 'Busca e apreensão': 'Defesa busca e apreensão', 'Defesa da empresa': 'Defesa da empresa' }[tese]) || tese;
 
 // ---------- caso do prazo ----------
+// null: o negócio não existe mais (ou saiu dos funis de caso). 404: está num funil cujo módulo o perfil não tem — para quem pede,
+// o prazo não existe (o comercial não chega por aqui a um caso movido do Trabalhista para Indicações, nem aos arquivos dele).
 async function casoDoPrazo(ctx, p) {
   let d;
   try { d = await ctx.bx.negocio(p.caso_id, CASOS); } catch (e) { if (e && e.status === 404) return null; throw e; }
+  const funil = FUNIL_DO_ID.get(Number(d.CATEGORY_ID));
+  if (!funil || !ctx.nivel(MODULO_DO_FUNIL[funil])) throw new Erro(404, 'Prazo não encontrado.');
   const c = await D.contexto(ctx, [d]);
   return { d, c, caso: D.caso(c, d) };
 }

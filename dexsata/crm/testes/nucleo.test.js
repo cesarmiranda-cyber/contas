@@ -2099,6 +2099,45 @@ test('selos: sem nenhum selo registrado a resposta é {}', async (t) => {
   assert.deepEqual((await a.get('/api/selos', { usuario: 906 })).corpo, {});
 });
 
+// O prazo do GET passou com um selo ainda esperando o Bitrix24: a resposta é o 503, com a linha dele no registro (seção 2:
+// "uma linha no registro"). O selo não escreve outra linha nem fica marcado como fora — a queda de verdade, depois, aparece.
+test('selos: prazo do pedido que passa é uma linha só no registro e não conta como queda do Bitrix24 para o selo', async (t) => {
+  const erros = escutarErros(t);
+  let caiu = false;
+  const subirComSelo = (rede, prazoMs) => subir(t, { bitrix: rede.bx, prazoMs, modulosExtras: { publicacoes: (app) => {
+    app.selo('publicacoes', { livre: true }, async (ctx) => {
+      if (caiu) throw Object.assign(new Error('Bitrix24 fora do ar.'), { status: 502, detalhe: 'queda-de-verdade' });
+      await ctx.bx.chamar('fila.teste', { marca: 'selo' });
+      return 4;
+    });
+    app.selo('prazos', { livre: true }, () => 3);
+  } } });
+  const rede = redeLenta(300);
+  const a = await subirComSelo(rede, { json: 100 });
+  const lento = await a.get('/api/selos', { cabecalhos: COMO_A_CASCA });
+  assert.deepEqual([lento.status, lento.corpo], [503, { erro: 'O Bitrix24 está demorando. Tente de novo em instantes.' }]);
+  conferirSeguranca(lento, 'selos no prazo esgotado');
+  await ate(() => rede.canceladas.length === 1, 'o cancelamento da chamada do selo');
+  await esperar(30);
+  assert.equal(erros.length, 1, erros.join('\n'));
+  assert.match(erros[0], /GET \/api\/selos 503 O Bitrix24 está demorando\. Tente de novo em instantes\./);
+  // Quem foi embora no meio (prazo longo aqui: o 499 não corre o risco de virar 503 numa máquina lenta): nada no registro.
+  erros.length = 0;
+  const outraRede = redeLenta(300), b = await subirComSelo(outraRede, { json: 20000 });
+  const largar = abandonar(b.porta, 'GET', '/api/selos');
+  await ate(() => outraRede.chegadas.length === 1, 'a chamada do selo do pedido largado');
+  largar();
+  await ate(() => outraRede.canceladas.length === 1, 'o cancelamento da chamada do pedido largado');
+  await esperar(30);
+  assert.deepEqual(erros, []);
+  // A queda de verdade depois do prazo passado (no mesmo servidor do prazo): uma linha, como sempre.
+  caiu = true;
+  const queda = await a.get('/api/selos', { cabecalhos: COMO_A_CASCA });
+  assert.deepEqual([queda.status, queda.corpo], [200, { publicacoes: 0, prazos: 3 }]);
+  assert.equal(erros.length, 1, erros.join('\n'));
+  assert.match(erros[0], /selo publicacoes: Bitrix24 sem resposta — queda-de-verdade/);
+});
+
 // ---------- rotinas ----------
 
 function temporizadorDeTeste() {

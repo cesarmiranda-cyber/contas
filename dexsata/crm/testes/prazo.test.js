@@ -636,3 +636,194 @@ function lerZip(buf) {
   }
   return lidas;
 }
+
+// ---------- revisão: regra de acesso por tabela, funil real do caso, entrada estranha, protocolar, custo a frio ----------
+
+// Cada rota do módulo com os seis perfis, outra advogada e quem não tem perfil. Quem passa da regra manda um dado que o servidor
+// recusa (400/409) ou só lê; quem não passa recebe 403 (regra da rota ou do domínio) ou 404 (prazo de Indicações para o
+// comercial; prazo da colega). Nenhum pedido da tabela grava nada.
+test('acesso por tabela: cada rota do prazo com os seis perfis, outra advogada e sem perfil, sem gravar nada', async (t) => {
+  const c = await cena(t);
+  const x = acervo(c);
+  const casoId = c.caso(), p = c.prazo(casoId, { ciencia_em: AGORA });
+  const up = await c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Decisão.pdf', base64: PDF } });
+  assert.equal(up.status, 200, JSON.stringify(up.corpo));
+  const A = up.corpo.arquivo.id;
+  // a peça da revisão já validada (o prazo segue aberto): /api/prazo/revisao tem o que baixar
+  c.db.run("UPDATE prazos SET revisao = 'validada', revisao_arquivo = ?, revisao_nome = 'Decisão.pdf' WHERE id = ?", A, p);
+  const QUEM = [999, 901, 902, 903, 904, 905, 906, 907];
+  // status esperado na ordem de QUEM
+  const tabela = [
+    ['GET', `/api/prazo/abrir?id=${p}`, null, [403, 200, 200, 200, 403, 200, 404, 404]],
+    ['GET', `/api/prazo/arquivo?id=${p}&arquivo=${A}`, null, [403, 200, 200, 200, 403, 200, 404, 404]],
+    ['GET', `/api/prazo/pacote?id=${p}`, null, [403, 200, 200, 200, 403, 200, 404, 404]],
+    ['GET', `/api/prazo/modelo?arquivo=${x.melhor}`, null, [403, 200, 200, 403, 403, 200, 403, 200]],
+    ['GET', `/api/prazo/jurisprudencia?arquivo=${x.juros}`, null, [403, 200, 200, 403, 403, 200, 403, 200]],
+    ['GET', `/api/prazo/revisao?id=${p}`, null, [403, 200, 200, 403, 403, 200, 403, 404]],
+    ['POST', '/api/prazo/ciencia', { id: p }, [403, 200, 200, 403, 403, 200, 403, 404]],
+    ['POST', '/api/prazo/reagendar', { id: p, data: '2026-02-30', motivo: 'motivo qualquer válido' }, [403, 400, 400, 403, 403, 400, 403, 404]],
+    ['POST', '/api/prazo/devolver', { id: p }, [403, 400, 400, 403, 403, 400, 403, 404]],
+    ['POST', '/api/prazo/revisao-enviar', { id: p }, [403, 400, 400, 403, 403, 400, 403, 400]],
+    ['POST', '/api/prazo/revisao-validar', { id: p }, [403, 409, 409, 403, 403, 403, 403, 403]],
+    ['POST', '/api/prazo/revisao-ajuste', { id: p, nota: 'curta' }, [403, 400, 400, 403, 403, 403, 403, 403]],
+    ['POST', '/api/prazo/consultar', { id: p }, [403, 400, 400, 403, 403, 400, 403, 404]],
+    ['POST', '/api/prazo/consulta-responder', { id: p, consulta: 'x' }, [403, 400, 400, 403, 403, 400, 403, 404]],
+    ['POST', '/api/prazo/cumprir', { id: p }, [403, 400, 400, 403, 403, 400, 403, 404]],
+    ['POST', '/api/prazo/documento', { id: p, categoria: 'Protocolos' }, [403, 400, 400, 403, 403, 400, 403, 404]],
+  ];
+  const antes = c.foto(), errados = [];
+  for (const [metodo, caminho, corpo, esperado] of tabela) {
+    for (const [i, usuario] of QUEM.entries()) {
+      const r = metodo === 'GET' ? await c.a.get(caminho, { usuario }) : await c.a.post(caminho, corpo, { usuario });
+      if (r.status !== esperado[i]) errados.push(`${metodo} ${caminho.split('?')[0]} · ${usuario}: ${r.status} (esperado ${esperado[i]}) ${JSON.stringify(r.corpo).slice(0, 120)}`);
+      if (r.status === 403 || r.status === 404) assert.ok(!r.bytes.includes(PDF_BYTES) && !r.bytes.includes(DOCX_BYTES), `${caminho} · ${usuario}: a recusa levou o arquivo`);
+    }
+  }
+  assert.deepEqual(errados, []);
+  assert.deepEqual(c.foto(), antes, 'algum pedido da tabela gravou');
+  // sem a identidade do Gateway: 401
+  assert.equal((await c.a.get(`/api/prazo/abrir?id=${p}`, { usuario: null })).status, 401);
+});
+
+// O prazo guarda o funil de quando nasceu. Movido à mão no Bitrix24 para um funil que o perfil não tem, o caso (e os arquivos
+// dele) sai do alcance — a mesma regra de casoDoUsuario em prazos.js. Quem tem os dois funis continua vendo.
+test('caso movido à mão para outro funil: vale o funil de agora do negócio, não o gravado no prazo', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso({ funil: 'Trabalhista', cliente: 'Rui T. Campos' });
+  const p = c.prazo(casoId, { funil: 'Trabalhista', cliente: 'Rui T. Campos', tese: 'Trabalhista', tipo: 'Manifestação' });
+  const up = await c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Sentença.pdf', base64: PDF } });
+  assert.equal(up.status, 200, JSON.stringify(up.corpo));
+  const rotas = [`/api/prazo/abrir?id=${p}`, `/api/prazo/arquivo?id=${p}&arquivo=${up.corpo.arquivo.id}`, `/api/prazo/pacote?id=${p}`];
+  for (const rota of rotas) assert.equal((await c.a.get(rota, { usuario: 906 })).status, 200, `antes de mover, o comercial alcança ${rota}`);
+  const neg = c.f.negocios.get(casoId);
+  Object.assign(neg, { CATEGORY_ID: String(IDS.funis['Indicações']), STAGE_ID: c.f.etapa('Indicações', 'Protocolada · processo ativo') });
+  for (const rota of rotas) {
+    const r = await c.a.get(rota, { usuario: 906 });
+    assert.equal(r.status, 404, `${rota}: ${JSON.stringify(r.corpo).slice(0, 200)}`);
+    assert.ok(!r.bytes.includes(PDF_BYTES), `${rota}: o arquivo saiu`);
+  }
+  for (const rota of rotas) assert.equal((await c.a.get(rota, { usuario: 905 })).status, 200, `a advogada do prazo (tem os dois funis) segue em ${rota}`);
+  assert.equal((await c.abrir(p, { usuario: 905 })).corpo.caso.funil, 'Indicações', 'a tela mostra o funil de agora');
+});
+
+test('entrada estranha do navegador: objeto, lista, __proto__, texto gigante, data impossível, base64 inválido e arquivo grande, sem gravar', async (t) => {
+  const c = await cena(t);
+  const p = c.prazo(c.caso());
+  const justa = 'Ciência de decisão interlocutória, sem peça.';
+  for (const id of [{}, [p], { id: p }, '__proto__', 'constructor', true, -p, p + 0.5, `${p}abc`, `0x${p}`, ` ${p} 1`]) {
+    await c.recusa(() => c.post('cumprir', { id, semProtocolo: justa }), 400);
+  }
+  // JSON com __proto__: vira só uma chave do corpo, nunca o id do prazo
+  await c.recusa(() => c.a.post('/api/prazo/cumprir', `{"__proto__":{"id":${p}},"semProtocolo":"${justa}"}`, { usuario: 905 }), 400);
+  await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: { texto: justa } }), 400);
+  await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: 'x'.repeat(1001) }), 400, /1000/);
+  await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: '‮​⁦          ⁩' }), 400);
+  for (const data of ['2026-13-01', '2026-12-32', '08/12/2026', 20261208, '2026-12-08T00:00:00Z', ['2026-12-08']]) {
+    await c.recusa(() => c.post('reagendar', { id: p, data, motivo: 'motivo qualquer válido' }), 400);
+  }
+  await c.recusa(() => c.post('reagendar', { id: p, data: '2026-12-08', motivo: 'm'.repeat(501) }), 400, /500/);
+  await c.recusa(() => c.post('consultar', { id: p, assunto: 'a'.repeat(161), texto: 'Pergunta longa o bastante.' }), 400, /160/);
+  await c.recusa(() => c.post('consultar', { id: p, assunto: 'Assunto bom', texto: 'p'.repeat(300000) }), 413);
+  await c.recusa(() => c.post('documento', { id: p, categoria: ['Juízo e decisões'], arquivo: { nome: 'a.pdf', base64: PDF } }), 400);
+  await c.recusa(() => c.post('documento', { id: p, categoria: 'juízo e decisões', arquivo: { nome: 'a.pdf', base64: PDF } }), 400);
+  await c.recusa(() => c.post('documento', { id: p, categoria: '__proto__', arquivo: { nome: 'a.pdf', base64: PDF } }), 400);
+  await c.recusa(() => c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'a.pdf', base64: '%%% isto não é base64 %%%' } }), 400);
+  await c.recusa(() => c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'a.exe', base64: PDF } }), 400);
+  await c.recusa(() => c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: ['a.pdf'], base64: PDF } }), 400);
+  const grande = Buffer.concat([PDF_BYTES, Buffer.alloc(10 * 1024 * 1024 + 100000, 0x20)]).toString('base64');
+  await c.recusa(() => c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'grande.pdf', base64: grande } }), 413);
+  await c.recusa(() => c.post('cumprir', { id: p, arquivo: { nome: 'grande.pdf', base64: grande } }), 413);
+  await c.recusa(() => c.post('revisao-enviar', { id: p, arquivo: { nome: 'peça.docx', base64: PDF } }), 400);
+  await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', itens: [{ nome: 'x' }], vence: '2026-12-07' }), 400);
+  await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', itens: Array.from({ length: 21 }, (_, i) => `Item ${i}`), vence: '2026-12-07' }), 400);
+  await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', vence: '2026-02-30' }), 400);
+  await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', vence: '2026-12-01' }), 400, /já passou/);
+  for (const q of [`id=${p}&busca=${'b'.repeat(81)}`, `id=${p}&busca=${encodeURIComponent('\u0000')}x`, `id[]=${p}`, 'id=']) {
+    const r = await c.a.get(`/api/prazo/abrir?${q}`, { usuario: 905 });
+    assert.ok(r.status === 400 || (r.status === 200 && q.includes('%00')), `${q}: ${r.status}`);
+  }
+  assert.equal((await c.a.get(`/api/prazo/arquivo?id=${p}&arquivo=-3`, { usuario: 905 })).status, 400);
+  assert.equal((await c.a.get(`/api/prazo/modelo?arquivo=${encodeURIComponent('1 OR 1=1')}`, { usuario: 905 })).status, 400);
+});
+
+// Na defesa a peça que abre o processo é a contestação (o caso vai para "Em defesa · processo ativo"); no trabalhista, a
+// petição inicial com a pasta já conferida. Fora disso, cumprir não pede o processo e não muda o caso.
+test('cumprir protocolando: contestação na defesa e petição inicial no trabalhista; fora da regra não protocola', async (t) => {
+  const c = await cena(t);
+  const defesa = c.caso({ etapa: 'Aprovada · em elaboração', tese: 'Defesa da empresa' });
+  const contestacao = c.prazo(defesa, { tipo: 'Contestação', tese: 'Defesa da empresa' }), inicialNaDefesa = c.prazo(defesa, { tipo: 'Petição inicial', tese: 'Defesa da empresa' });
+  const v = (await c.abrir(contestacao)).corpo.acoes.cumprir;
+  assert.deepEqual([v.protocolar, v.etapaDepois], [true, 'Em defesa · processo ativo']);
+  assert.equal((await c.abrir(inicialNaDefesa)).corpo.acoes.cumprir.protocolar, false, 'na defesa, a petição inicial não é a peça que abre o processo');
+  await c.recusa(() => c.post('cumprir', { id: contestacao, semProtocolo: 'Protocolo feito no balcão do fórum.' }), 400, /processo/);
+  const r = await c.post('cumprir', { id: contestacao, semProtocolo: 'Protocolo feito no balcão do fórum.', processo: CNJ, tribunal: 'TJRS · 2ª Vara Cível' });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.deepEqual([r.corpo.protocolado, r.corpo.cumprido, r.corpo.etapa], [true, true, 'Em defesa · processo ativo']);
+  assert.ok(c.naEtapa(defesa, 'Em defesa · processo ativo'));
+  assert.equal(c.linha(contestacao).status, 'cumprido');
+
+  const trab = (aceite) => c.caso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', cliente: 'Marcos A. Silva', campos: aceite ? { ACEITEEM: AGORA } : {} });
+  const conferido = trab(true), semConferir = trab(false);
+  const pt = c.prazo(conferido, { funil: 'Trabalhista', tese: 'Trabalhista', tipo: 'Petição inicial' });
+  const ps = c.prazo(semConferir, { funil: 'Trabalhista', tese: 'Trabalhista', tipo: 'Petição inicial' });
+  assert.equal((await c.abrir(pt)).corpo.acoes.cumprir.protocolar, true);
+  assert.equal((await c.abrir(ps)).corpo.acoes.cumprir.protocolar, false, 'pasta trabalhista ainda não conferida: cumprir não protocola');
+  const rt = await c.post('cumprir', { id: pt, arquivo: { nome: 'protocolo.pdf', base64: PDF }, processo: CNJ, tribunal: 'TRT4 · 3ª Vara do Trabalho de Porto Alegre' });
+  assert.equal(rt.status, 200, JSON.stringify(rt.corpo));
+  assert.deepEqual([rt.corpo.protocolado, rt.corpo.etapa], [true, 'Protocolada · processo ativo']);
+  assert.ok(c.naEtapa(conferido, 'Protocolada · processo ativo', 'Trabalhista'));
+  assert.equal(c.f.negocios.get(conferido).UF_CRM_DX_PROCESSO, CNJ);
+  // a outra advogada não protocola o caso da colega, nem pelo prazo
+  const daColega = c.caso({ etapa: 'Aprovada · em elaboração', advogado: '907' }), pc = c.prazo(daColega, { tipo: 'Petição inicial', advogado_id: '907', advogado_nome: 'Dra. Renata Moura' });
+  await c.recusa(() => c.post('cumprir', { id: pc, semProtocolo: 'Protocolo feito no balcão do fórum.', processo: CNJ, tribunal: 'TJRS · 1ª Vara' }), 404);
+});
+
+// O custo de abrir é o mesmo com o dobro de tudo o que a tela lista: documentos da pasta, decisões e modelos do acervo,
+// eventos, consultas e mensagens da parceira. Medido a frio (app novo, sem o acervo guardado), para contar também o acervo.
+test('abrir a frio: o dobro de documentos, decisões, modelos, eventos e mensagens não muda o número de chamadas ao Bitrix24', async (t) => {
+  async function medir(n) {
+    const c = await cena(t);
+    const sub = (classe) => c.f.pasta(IDS.drive[classe], 'Revisão de veículos');
+    const m = sub('Modelos de peça'), j = sub('Jurisprudências');
+    for (let i = 0; i < n; i++) {
+      c.f.arquivo(m, `Réplica · TJRS · modelo ${i}.docx`, DOCX_BYTES);
+      c.f.arquivo(j, `TJRS · apelação · decisão ${i}.pdf`, PDF_BYTES);
+    }
+    const casoId = c.caso(), p = c.prazo(casoId);
+    const up = await c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Decisão 0.pdf', base64: PDF } });
+    const pasta = Number(c.f.arquivos.get(up.corpo.arquivo.id).PARENT_ID);
+    for (let i = 1; i < n; i++) {
+      c.f.arquivo(pasta, `Decisão ${i}.pdf`, PDF_BYTES);
+      c.f.comentario(casoId, `[Portal do Parceiro] Revisa Mais\nMensagem ${i} da parceira.`);
+      c.db.ins('eventos', { caso_id: casoId, prazo_id: p, quando: AGORA, quem_id: '905', quem_nome: 'Dra. Beatriz Lopes', tipo: 'anotacao', titulo: `Anotação ${i}`, texto: 'texto' });
+      await c.post('consultar', { id: p, assunto: `Consulta ${i}`, texto: 'Pergunta longa o bastante.' });
+    }
+    const antes = c.f.chamadas.length;
+    const r = await c.abrir(p);
+    assert.equal(r.status, 200, JSON.stringify(r.corpo).slice(0, 300));
+    assert.equal(r.corpo.documentos.total, n);
+    assert.equal(r.corpo.jurisprudencias.total, n);
+    return c.f.chamadas.slice(antes).map((x) => x.metodo);
+  }
+  const poucos = await medir(4), dobro = await medir(8);
+  assert.equal(dobro.length, poucos.length, `com 4: ${poucos.join(', ')}\ncom 8: ${dobro.join(', ')}`);
+});
+
+// O acervo fora do ar não derruba o prazo: os dois cartões dizem que não deu para ler (com o registro no servidor), e a
+// falha não fica guardada como "vazio" — quem abre depois lê o acervo.
+test('acervo fora do ar: o prazo abre, a tela diz que não deu para ler e a falha não fica guardada', async (t) => {
+  const c = await cena(t);
+  acervo(c);
+  const p = c.prazo(c.caso());
+  c.f.falhar('disk.folder.getchildren', 2);
+  const original = console.error, linhas = [];
+  console.error = (...x) => { linhas.push(x.map(String).join(' ')); };
+  let v;
+  try { v = await c.abrir(p); } finally { console.error = original; }
+  assert.equal(v.status, 200, JSON.stringify(v.corpo).slice(0, 300));
+  assert.deepEqual([v.corpo.modelos.indisponivel, v.corpo.jurisprudencias.indisponivel, v.corpo.modelos.total, v.corpo.jurisprudencias.doCaso.length], [true, true, 0, 0]);
+  assert.equal(linhas.filter((l) => /prazo: o acervo/.test(l)).length, 2, linhas.join('\n'));
+  assert.ok(v.corpo.resumo.fatos.length === 3 && v.corpo.caso, 'o resto da tela veio');
+  const depois = (await c.abrir(p)).corpo;
+  assert.deepEqual([depois.modelos.indisponivel, depois.modelos.total, depois.jurisprudencias.total], [false, 3, 3]);
+});
