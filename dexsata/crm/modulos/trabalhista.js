@@ -30,17 +30,9 @@ function umDe(v, lista, rotulo) {
   if (typeof v !== 'string' || !lista.includes(v)) throw new Erro(400, `${rotulo}: escolha uma das opções.`);
   return v;
 }
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-function textoDe(v, rotulo, { min = 0, max, linha = false }) {
-  if (v === undefined || v === null) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  if (t.replace(INVISIVEL, '').trim().length < min) throw new Erro(400, min > 1 ? `${rotulo}: escreva pelo menos ${min} caracteres.` : `${rotulo}: preencha.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
+// O leitor do domínio: sem controle e sem as marcas de direção (U+202A–U+202E, U+2066–U+2069), que fariam a reclamada, o
+// vínculo ou a justificativa aparecerem embaralhados para quem lê o caso; o mínimo conta só o que se lê.
+const textoDe = D.texto;
 const dataReal = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && D.dia(s) === s && s >= '2000-01-01' && s <= '2099-12-31';
 function dataDe(v, rotulo, opcional = false) {
   if ((v === undefined || v === null || v === '') && opcional) return '';
@@ -94,13 +86,22 @@ function paraGravar(itens) {
   for (const i of itens) if (i.situacao !== 'pendente') g[i.item] = { situacao: i.situacao, arquivos: i.arquivos, justificativa: i.justificativa };
   return g;
 }
-// Relê o caso na hora, aplica a mudança e grava o JSON inteiro.
+// Relê o caso na hora, aplica a mudança e grava o JSON inteiro. mudar devolve { resposta, auditoria, falha }: a auditoria só
+// entra depois de o Bitrix24 aceitar o JSON, e `falha` é o que a pessoa lê quando algo já foi feito antes (o PDF subiu) e a
+// gravação do checklist falhou.
 async function mudarChecklist(ctx, id, mudar) {
   const d = await ctx.bx.negocio(id, FUNIL);
   const itens = D.checklist(await D.contexto(ctx, [d]), d);
-  const resultado = await mudar(itens, d);
-  await ctx.bx.mudarNegocio(id, { [D.dx('CHECKLIST')]: JSON.stringify(paraGravar(itens)) });
-  return resultado;
+  const r = await mudar(itens, d);
+  try {
+    await ctx.bx.mudarNegocio(id, { [D.dx('CHECKLIST')]: JSON.stringify(paraGravar(itens)) });
+  } catch (e) {
+    if (!r.falha) throw e;
+    console.error(`${new Date().toISOString()} trabalhista: o checklist do caso ${id} não foi gravado — ${String((e && e.message) || e).slice(0, 200)}`);
+    throw new Erro(502, r.falha);
+  }
+  ctx.auditar('trabalhista.checklist', `caso:${id}`, r.auditoria);
+  return r.resposta;
 }
 // O histórico vem depois da gravação no Bitrix24: se falhar, a mudança vale e a pessoa fica sabendo.
 async function registrar(ctx, evento) {
@@ -299,30 +300,38 @@ module.exports = (app) => {
     const reclamada = textoDe(b.reclamada, 'Reclamada', { max: 160, linha: true });
     const nomes = (((await ctx.bx.dic()).listas || {}).TIPOPED || []).map((i) => i.nome);
     const pedidos = [...new Set(pedidosBrutos.map((p) => umDe(p, nomes, 'Tipos de pedido')))];
-    const { caso } = await casoDaPasta(ctx, id);
-    exigeAberto(caso);
-    const antes = caso.trab, mudou = [];
-    if (pedidos.join('|') !== antes.pedidos.join('|')) mudou.push(`Pedidos: ${pedidos.join(', ') || '—'}`);
-    if (vinculo !== antes.vinculo) mudou.push(`Vínculo: ${vinculo || '—'}`);
-    if (periodo !== antes.periodo) mudou.push(`Período: ${periodo || '—'}`);
-    if (reclamada !== antes.reclamada) mudou.push(`Reclamada: ${reclamada || '—'}`);
-    if (!mudou.length) return { ok: true, mudou: false, avisos: [] };
-    await ctx.bx.mudarNegocio(id, await ctx.bx.campos({ TIPOPED: pedidos, VINCULO: vinculo, PERIODO: periodo, RECLAMADA: reclamada }));
-    const avisos = await registrar(ctx, { casoId: id, tipo: 'cliente', titulo: 'Dados da qualificação atualizados', texto: mudou.join('\n') });
-    ctx.auditar('trabalhista.qualificacao', `caso:${id}`, { mudou });
-    return { ok: true, mudou: true, avisos };
+    // Na vez do caso e com o caso relido: o segundo envio igual (clique dobrado, duas abas) já encontra o dado gravado e não
+    // repete a gravação nem o registro no histórico.
+    return naVez(id, async () => {
+      const { caso } = await casoDaPasta(ctx, id);
+      exigeAberto(caso);
+      const antes = caso.trab, mudou = [];
+      if (pedidos.join('|') !== antes.pedidos.join('|')) mudou.push(`Pedidos: ${pedidos.join(', ') || '—'}`);
+      if (vinculo !== antes.vinculo) mudou.push(`Vínculo: ${vinculo || '—'}`);
+      if (periodo !== antes.periodo) mudou.push(`Período: ${periodo || '—'}`);
+      if (reclamada !== antes.reclamada) mudou.push(`Reclamada: ${reclamada || '—'}`);
+      if (!mudou.length) return { ok: true, mudou: false, avisos: [] };
+      await ctx.bx.mudarNegocio(id, await ctx.bx.campos({ TIPOPED: pedidos, VINCULO: vinculo, PERIODO: periodo, RECLAMADA: reclamada }));
+      const avisos = await registrar(ctx, { casoId: id, tipo: 'cliente', titulo: 'Dados da qualificação atualizados', texto: mudou.join('\n') });
+      ctx.auditar('trabalhista.qualificacao', `caso:${id}`, { mudou });
+      return { ok: true, mudou: true, avisos };
+    });
   });
 
   // Dia e hora da reunião com o cliente (normalmente marcada pelo comercial quando o contrato é assinado).
   app.post('/api/trabalhista/reuniao', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Caso'), quando = diaEHoraDe(ctx.corpo.quando, 'Reunião');
-    const { caso } = await casoDaPasta(ctx, id);
-    exigeAberto(caso);
-    await ctx.bx.mudarNegocio(id, await ctx.bx.campos({ REUNIAOEM: quando }));
-    const texto = `${br(quando.slice(0, 10))} às ${quando.slice(11, 16)}`;
-    const avisos = await registrar(ctx, { casoId: id, tipo: 'cliente', titulo: caso.trab.reuniaoEm ? 'Reunião remarcada' : 'Reunião marcada', texto });
-    ctx.auditar('trabalhista.reuniao', `caso:${id}`, { de: caso.trab.reuniaoEm || null, para: quando });
-    return { ok: true, avisos };
+    return naVez(id, async () => {
+      const { caso } = await casoDaPasta(ctx, id);
+      exigeAberto(caso);
+      // o mesmo horário que já está gravado (clique dobrado): nada a gravar nem a registrar
+      if (caso.trab.reuniaoEm && Date.parse(caso.trab.reuniaoEm) === Date.parse(`${quando}:00-03:00`)) return { ok: true, mudou: false, avisos: [] };
+      await ctx.bx.mudarNegocio(id, await ctx.bx.campos({ REUNIAOEM: quando }));
+      const texto = `${br(quando.slice(0, 10))} às ${quando.slice(11, 16)}`;
+      const avisos = await registrar(ctx, { casoId: id, tipo: 'cliente', titulo: caso.trab.reuniaoEm ? 'Reunião remarcada' : 'Reunião marcada', texto });
+      ctx.auditar('trabalhista.reuniao', `caso:${id}`, { de: caso.trab.reuniaoEm || null, para: quando });
+      return { ok: true, mudou: true, avisos };
+    });
   });
 
   // Checklist trabalhista: PDF anexado vai para "Documentos do cliente", na pasta do caso; o item fica "enviado".
