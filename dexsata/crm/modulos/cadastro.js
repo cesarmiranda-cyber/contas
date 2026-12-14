@@ -145,6 +145,16 @@ function umPorVez(chave, fazer) {
   return vez;
 }
 const anotar = (oQue, e) => console.error(`${new Date().toISOString()} cadastro: ${oQue} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
+// Quando o negócio falha, o contato do cliente já foi gravado (criado, ou completado com o consentimento): a pessoa precisa saber
+// disso e que tentar de novo é seguro. Tempo esgotado pode ter criado o negócio do outro lado; a nova tentativa mostra o caso
+// (caso ativo da mesma tese, ou defesa do mesmo processo) antes de criar outro.
+async function criarNegocioOuAvisar(ctx, funil, etapa, campos, mensagem) {
+  try { return await ctx.bx.criarNegocio(funil, etapa, campos); } catch (e) {
+    if (!(Number(e && e.status) >= 500)) throw e;
+    anotar(`o negócio não foi criado no funil ${funil}`, e);
+    throw new Erro(e.status, mensagem);
+  }
+}
 
 // ---------- gravação ----------
 // O que vem depois do negócio criado (número, histórico) não desfaz o cadastro: se falhar, a pessoa fica sabendo pelo aviso.
@@ -227,10 +237,10 @@ async function criarDoCliente(ctx, b, base, nomes) {
       // A anuência foi colhida no próprio cadastro: o pedido não passa pela etapa "Aguardando anuência do cliente".
       Object.assign(uf, { PROCED: procedimento || undefined, ENVPOR: ctx.u.nome, ANURESP: 'SIM', ANUEM: agora, ORCSIT: orcamento ? 'Aguardando' : 'Não se aplica' });
     }
-    const id = await ctx.bx.criarNegocio(funil, etapa, {
+    const id = await criarNegocioOuAvisar(ctx, funil, etapa, {
       TITLE: `${nomeDoCliente} — ${trabalhista ? 'Reclamação trabalhista' : teseNome}`, CONTACT_ID: contatoId,
       ...(parceira ? { COMPANY_ID: parceira.id } : {}), ASSIGNED_BY_ID: responsavel.id, ...(await ctx.bx.campos(uf)),
-    });
+    }, `O Bitrix24 não confirmou a criação do caso. O contato do cliente ${contatoNovo ? 'já foi criado' : 'já foi atualizado'}: tente de novo em instantes — o CRM usa o mesmo contato e, se o caso tiver sido criado, mostra antes de criar outro.`);
 
     const quando = br(ctx.hoje());
     const declaracao = `O cliente pediu o atendimento ${origem.como} em ${quando}. Termo de consentimento (LGPD) assinado.`;
@@ -281,14 +291,14 @@ async function criarDefesa(ctx, b, base, nomes) {
     }
     const agora = ctx.agora();
     // Defesa captada por pedido manual, urgente: a parceira vê no Portal em "Captado · novo" e decide se envia a defesa.
-    const id = await ctx.bx.criarNegocio('Indicações', 'Captado · novo', {
+    const id = await criarNegocioOuAvisar(ctx, 'Indicações', 'Captado · novo', {
       TITLE: `Defesa · ${processo} — ${autor}`, COMPANY_ID: empresa.id, ASSIGNED_BY_ID: responsavel.id,
       ...(await ctx.bx.campos({
         TESE: DEFESA, ORIGEM: 'Defesa captada', CAPTFORMA: 'Pedido manual', CAPTEM: agora, CONTRA: contra, PROCESSO: processo, TRIBUNAL: tribunal,
         AUTOR: autor, TIPOACAO: tipoAcao, AREM: arEm, PRZDEFESA: prazoDefesa, AUDIENCIA: !!audienciaEm, AUDEM: audienciaEm || undefined,
         URGENTE: true, RESUMO: resumo, ORCSIT: 'Aguardando',
       })),
-    });
+    }, 'O Bitrix24 não confirmou a criação da defesa. Tente de novo em instantes: se ela tiver sido criada, o CRM mostra antes de criar outra do mesmo processo.');
     const linhas = [
       `Processo ${processo} · ${tribunal}.`, `${autor} · ${tipoAcao} · contra: ${contra}.`,
       `AR recebido em ${br(arEm)}; prazo de defesa até ${br(prazoDefesa)} (${DIAS_DEFESA} dias úteis).`,
@@ -313,9 +323,10 @@ async function responsavelDe(ctx, v) {
 
 module.exports = (app) => {
   app.get('/api/cadastro/painel', ACESSO, async (ctx) => {
-    const [dic, empresas, equipe] = await Promise.all([ctx.bx.dic(), ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), responsaveis(ctx)]);
-    const nomes = (campo) => ((dic.listas || {})[campo] || []).map((i) => i.nome);
+    // O comercial não cadastra indicação nem defesa: a lista das parceiras não vai para ele (nem é lida).
     const soTrabalhista = SO_TRABALHISTA.includes(ctx.u.perfil);
+    const [dic, empresas, equipe] = await Promise.all([ctx.bx.dic(), soTrabalhista ? [] : ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), responsaveis(ctx)]);
+    const nomes = (campo) => ((dic.listas || {})[campo] || []).map((i) => i.nome);
     return {
       hoje: ctx.hoje(), soTrabalhista,
       teses: TESES.map((t) => ({ id: t.id, rotulo: t.rotulo, funil: t.funil, tese: t.tese, permitida: !soTrabalhista || t.id === 'trabalhista' })),

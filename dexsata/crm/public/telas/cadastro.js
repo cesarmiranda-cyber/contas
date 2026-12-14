@@ -220,9 +220,9 @@ function tela(q) {
     ${p.responsaveis.length ? '' : ui.nota('Nenhum colaborador ativo pode ser responsável: cadastre a equipe em Perfis e permissões.', 'laranja')}
     ${cliente}
     ${defesa}
-    ${lead}
     ${ui.campo({ rotulo: 'Resumo do caso', nome: 'resumo', tipo: 'area', obrigatorio: true, min: 10, max: 2000, linhas: 3, dica: 'O que aconteceu e o que o cliente procura' })}
     <div id="cadastro-consulta" aria-live="polite"${esconder(doCliente(st))}>${notaDaConsulta(st)}</div>
+    ${lead}
     <div class="cadastro-anuencia">${ui.campo({ nome: 'anuencia', tipo: 'caixa', obrigatorio: true, rotulo: H`<span id="cadastro-anuencia-t">${textoAnuencia(st)}</span>` })}</div>
     <div id="cadastro-botoes">${botoes(st)}</div>
   </form>`;
