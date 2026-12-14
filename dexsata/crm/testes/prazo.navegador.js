@@ -10,6 +10,7 @@ const path = require('node:path');
 const { abrir, conferidor, pdfMinimo, wordMinimo } = require('./navegador');
 const Demo = require('../demo');
 const R = require('../../lib/regras');
+const IDS = require('../../bitrix/ids.json');
 
 const MODULOS = ['prazo', 'acervo'];
 const IMAGENS = process.env.PRAZO_IMAGENS || '';
@@ -629,6 +630,133 @@ async function realCoordenador() {
   } finally { await n.fechar(); }
 }
 
+// ---------- HTML injetado nos dados ----------
+// Nome do cliente, título e dados do processo, mensagem da parceira, anotação do histórico e nomes de arquivo (da pasta do caso
+// e do acervo) com HTML, como alguém poderia digitar no Bitrix24 ou no Portal; a consulta e o motivo do reagendamento, digitados
+// na própria tela. Tudo tem de aparecer como texto: nenhum elemento novo, nenhum diálogo, nenhum link que não seja rota do CRM.
+const INJ_IMG = '<img src=x onerror=alert(1)>', INJ_SCRIPT = '"><script>alert(1)</script>';
+function prepararInjecao(t) {
+  const f = t.f, hoje = R.hojeBR(new Date());
+  const contato = f.contato({ nome: INJ_IMG, cpf: '52998224725' });
+  const raiz = f.pasta(IDS.drive.Clientes, `52998224725 - ${INJ_IMG}`);
+  const caso = f.novo('Indicações', 'Protocolada · processo ativo', {
+    TITLE: INJ_SCRIPT, CONTACT_ID: contato, COMPANY_ID: t.empresas['Revisa Mais Consultoria'], NUMERO: 'SOL-2026-0002', TESE: 'Revisão de veículos', ADVOGADO: '905',
+    PROCESSO: Demo.cnj(5001234, 2026, 8, 21, 1), TRIBUNAL: `TJRS · ${INJ_SCRIPT}`, PARTECONT: `${INJ_IMG} S.A.`, PASTA: String(raiz),
+  });
+  const juizo = f.pasta(raiz, 'Juízo e decisões');
+  f.arquivo(juizo, `${INJ_SCRIPT}.pdf`, pdfMinimo('decisao'));
+  f.arquivo(juizo, `Decisão ${INJ_IMG}.pdf`, pdfMinimo('decisao 2'));
+  f.comentario(caso, `[Portal do Parceiro] ${INJ_IMG}\n${INJ_SCRIPT} mensagem da parceira`);
+  f.arquivo(f.pasta(IDS.drive['Jurisprudências'], 'Revisão de veículos'), `TJRS · ${INJ_IMG}.pdf`, pdfMinimo('juris'));
+  f.arquivo(f.pasta(IDS.drive['Modelos de peça'], 'Revisão de veículos'), `Réplica · ${INJ_SCRIPT}.docx`, wordMinimo());
+  const prazo = t.db.ins('prazos', {
+    caso_id: caso, funil: 'Indicações', cliente: INJ_IMG, processo: '', parceira: 'Revisa Mais Consultoria', tese: 'Revisão de veículos', tipo: 'Réplica', nivel: 'N2', prioridade: 'P2', auto: 0,
+    advogado_id: '905', advogado_nome: 'Dra. Beatriz Lopes', inicio: hoje, data_interna: R.somaUteis(hoje, 3), data_fatal: R.somaUteis(hoje, 6), status: 'aberto', criado_por: 'roteiro', criado_em: new Date().toISOString(),
+  });
+  t.db.ins('eventos', { caso_id: caso, prazo_id: prazo, quando: new Date().toISOString(), quem_id: '905', quem_nome: INJ_SCRIPT, tipo: 'cliente', titulo: INJ_IMG, texto: INJ_SCRIPT });
+  return { caso, prazo };
+}
+// Nada do que veio dos dados virou elemento; todo link da tela é rota do CRM (DX.rota).
+async function semInjecao(n, onde, trechos = []) {
+  const r = await n.pagina.evaluate(() => ({
+    img: document.querySelectorAll('img[src="x"], [onerror]').length,
+    script: [...document.scripts].filter((x) => x.textContent.includes('alert(1)')).length,
+    links: [...document.querySelectorAll('main#tela a[href], .dx-modal a[href]')].map((a) => a.getAttribute('href')).filter((h) => !/^#[a-z]/.test(h)),
+    texto: `${(document.querySelector('main#tela') || {}).innerText || ''}\n${[...document.querySelectorAll('.dx-modal')].map((m) => m.innerText).join('\n')}`,
+  }));
+  c.ok(!r.img && !r.script, `injeção · ${onde}: nada virou elemento (img ${r.img}, script ${r.script})`);
+  c.igual(r.links.join(' '), '', `injeção · ${onde}: todo link é rota do CRM`);
+  const faltam = trechos.filter((x) => !r.texto.includes(x));
+  c.ok(!faltam.length, `injeção · ${onde}: o texto aparece como texto — falta ${faltam.join(' | ')}`);
+}
+
+async function realInjecao() {
+  let x = null;
+  const n = await abrir({ real: true, usuario: 905, rota: '#prazo/1', modulos: MODULOS, antes: async (pagina, t) => { x = prepararInjecao(t); } });
+  try {
+    const P = `#prazo/${x.prazo}`;
+    c.ok(await avisou(n, 'Ciência do prazo registrada.'), 'injeção · o prazo abre (com a ciência)');
+    // modelos e decisões do acervo aparecem sem a extensão; o título abrevia o nome do cliente (como "Ana C. Prado")
+    await semInjecao(n, 'resumo', [`${INJ_SCRIPT}.pdf`, `Decisão ${INJ_IMG}.pdf`, `TJRS · ${INJ_IMG}`, `Réplica · ${INJ_SCRIPT}`, `${INJ_SCRIPT} mensagem da parceira`]);
+    c.ok((await texto(n, 'main#tela h1')).includes('onerror=alert(1)>'), 'injeção · o nome do cliente aparece como texto no título');
+    await imagem(n, 'injecao-905-resumo.png');
+    // digitado na tela: a consulta e o motivo do reagendamento
+    await n.pagina.click('main#tela [data-a="prazo.consultar"]');
+    await feito(n, () => preencher(n, { texto: `${INJ_SCRIPT} pergunta com ${INJ_IMG} no meio` }), 'Consulta enviada à coordenação.', 'injeção · consultar com HTML no texto');
+    await n.pagina.click('main#tela [data-a="prazo.consulta"]');
+    c.ok(await comModal(n, 'Réplica'), 'injeção · a consulta abre');
+    await semInjecao(n, 'consulta aberta', [`${INJ_SCRIPT} pergunta com ${INJ_IMG} no meio`]);
+    c.ok(await fecharModais(n), 'injeção · a consulta fecha');
+    await n.pagina.click('main#tela [data-a="prazo.reagendar"]');
+    const ate = await n.pagina.locator('.dx-modal [name="data"]').getAttribute('max');
+    await feito(n, () => preencher(n, { data: ate, motivo: `${INJ_IMG} motivo do reagendamento` }), 'Data interna reagendada', 'injeção · reagendar com HTML no motivo');
+    const abas = {
+      fase: [`TJRS · ${INJ_SCRIPT}`, `${INJ_IMG} S.A.`],
+      historico: [INJ_IMG, `${INJ_SCRIPT} mensagem da parceira`, `${INJ_IMG} motivo do reagendamento`],
+      documentos: [`${INJ_SCRIPT}.pdf`, `Decisão ${INJ_IMG}.pdf`],
+      modelos: [`Réplica · ${INJ_SCRIPT}`],
+      jurisprudencias: [`TJRS · ${INJ_IMG}`],
+      ia: [],
+    };
+    for (const [aba, trechos] of Object.entries(abas)) {
+      await navegarPor(n, () => n.pagina.click(`main#tela .prazo-abas a[href="${P}/${aba}"]`));
+      await semInjecao(n, `aba ${aba}`, trechos);
+      if (aba === 'historico') await imagem(n, 'injecao-905-historico.png');
+    }
+    // a busca devolve o nome com HTML como texto
+    await navegarPor(n, () => n.pagina.click(`main#tela .prazo-abas a[href="${P}/jurisprudencias"]`));
+    await n.pagina.fill('main#tela form[data-f="prazo.buscar"] input[name="busca"]', 'TJRS');
+    await navegarPor(n, () => n.pagina.click('main#tela form[data-f="prazo.buscar"] button[type=submit]'));
+    await semInjecao(n, 'busca de jurisprudências', [`TJRS · ${INJ_IMG}`]);
+    // o nome de arquivo escolhido na tela também
+    await navegarPor(n, () => n.pagina.click(`main#tela .prazo-abas a[href="${P}/documentos"]`));
+    await n.pagina.selectOption('main#tela form.prazo-envio select[name="categoria"]', 'Juízo e decisões');
+    await feito(n, () => n.escolherArquivo(() => n.pagina.click('main#tela form.prazo-envio [data-a="prazo.enviar"]'), { nome: `${INJ_IMG}.pdf`, bytes: pdfMinimo('enviado') }), 'foi para “Juízo e decisões”', 'injeção · enviar arquivo com HTML no nome');
+    await semInjecao(n, 'documento enviado com HTML no nome');
+    // clique duplo no "Cumprir prazo": um cumprimento só, sem erro na tela
+    await navegarPor(n, () => n.pagina.click(`main#tela .prazo-abas a[href="${P}"]`));
+    await n.pagina.check('main#tela input[name="sem"]');
+    await n.pagina.fill('main#tela textarea[name="justificativa"]', 'Ciência de decisão interlocutória; não há peça a protocolar.');
+    await limparAvisos(n);
+    await n.pagina.dblclick('#prazo-cumprir-bt button');
+    c.ok(await avisou(n, 'Prazo cumprido'), 'injeção · clique duplo em "Cumprir prazo": cumpre');
+    await n.pronto();
+    c.igual(n.db.get("SELECT COUNT(*) n FROM eventos WHERE prazo_id = ? AND titulo LIKE 'Prazo cumprido%'", x.prazo).n, 1, 'injeção · clique duplo: um cumprimento só no histórico');
+    await semInjecao(n, 'prazo cumprido', ['Sem protocolo: Ciência de decisão']);
+    for (const rota of ['#acervo/jurisprudencias', '#acervo/modelos']) {
+      await n.ir(rota);
+      await semInjecao(n, rota, [rota.endsWith('modelos') ? `Réplica · ${INJ_SCRIPT}` : `TJRS · ${INJ_IMG}`]);
+    }
+    await imagem(n, 'injecao-905-acervo.png');
+    await conferirProblemas(n, 0, 'injeção · 905');
+  } finally { await n.fechar(); }
+}
+
+// ---------- o acervo fora do ar ----------
+// As duas leituras do acervo falham na abertura do prazo: os cartões dizem que não deu e "Tentar de novo" lê de novo. Depois a
+// tela do acervo com a leitura falhando: o cartão de erro, e "Tentar de novo" mostra o acervo.
+async function realAcervoFora() {
+  const n = await abrir({ real: true, usuario: 905, rota: '#prazo/1', modulos: MODULOS, antes: async (pagina, t) => { prepararReal(t); t.f.falhar('disk.folder.getchildren', 2); } });
+  try {
+    const modelos = await cartao(n, 'Modelos sugeridos').innerText().catch(() => ''), juris = await cartao(n, 'Jurisprudências do caso').innerText().catch(() => '');
+    c.ok(modelos.includes('Acervo indisponível agora') && juris.includes('Acervo indisponível agora'), 'acervo fora · os dois cartões dizem que o acervo não respondeu');
+    c.ok(!(await texto(n, 'main#tela')).includes('está vazio'), 'acervo fora · a falha não aparece como acervo vazio');
+    await imagem(n, 'acervo-fora-905.png');
+    await navegarPor(n, () => cartao(n, 'Modelos sugeridos').locator('[data-a="dx.recarregar"]').click());
+    const depois = await texto(n, 'main#tela');
+    c.ok(depois.includes('O acervo de modelos está vazio') && depois.includes('O acervo de jurisprudências está vazio') && !depois.includes('Acervo indisponível'), 'acervo fora · "Tentar de novo" lê o acervo de novo');
+    n.f.falhar('disk.folder.getchildren', 1);
+    await n.ir('#acervo/jurisprudencias');
+    const erro = await texto(n, 'main#tela');
+    c.ok(/Bitrix24/.test(erro) && (await quantos(n, 'main#tela [data-a="dx.recarregar"]')) === 1, `acervo fora · a tela do acervo mostra o erro com "Tentar de novo" (${umaLinha(erro).slice(0, 120)})`);
+    await navegarPor(n, () => n.pagina.click('main#tela [data-a="dx.recarregar"]'));
+    c.ok((await texto(n, 'main#tela')).includes('O acervo de jurisprudências está vazio'), 'acervo fora · "Tentar de novo" mostra o acervo');
+    const problemas = await n.problemas(), provocados = problemas.filter((p) => /status of 50\d/.test(p));
+    c.igual(provocados.length, 1, `acervo fora · só a falha provocada na tela do acervo (${provocados.join(' | ')})`);
+    c.ok(problemas.length === provocados.length, `acervo fora · sem outro problema — ${problemas.filter((p) => !provocados.includes(p)).join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
   let n = null;
   try {
@@ -643,7 +771,7 @@ async function realCoordenador() {
   } catch (e) {
     c.ok(false, `roteiro do exemplo interrompido: ${String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')}`);
   } finally { if (n) await n.fechar(); }
-  for (const parte of [realAdvogada, realCoordenador]) {
+  for (const parte of [realAdvogada, realCoordenador, realInjecao, realAcervoFora]) {
     try { await parte(); } catch (e) { c.ok(false, `roteiro ${parte.name} interrompido: ${String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')}`); }
   }
   c.fim();

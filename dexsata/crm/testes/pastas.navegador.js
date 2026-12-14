@@ -8,6 +8,7 @@
 const path = require('node:path');
 const { abrir, conferidor, pdfMinimo } = require('./navegador');
 const Demo = require('../demo');
+const D = require('../dominio');
 const IDS = require('../../bitrix/ids.json');
 
 const MODULOS = ['pastas'];
@@ -653,8 +654,112 @@ async function semExemplo() {
   } finally { await n.fechar(); }
 }
 
+/* ───── marcação HTML nos dados: nome do cliente, título, parceira, comentário, arquivo, chamado, diligência, conversa e anotação ───── */
+
+const XSS_IMG = '<img src=x onerror=alert(1)>', XSS_SCRIPT = '"><script>alert(1)</script>';
+// Nada do que veio nos dados virou elemento: nenhuma imagem "x", nenhum atributo onerror, nenhum script dentro da tela.
+const marcacaoViva = (n) => n.pagina.evaluate(() => document.querySelectorAll('img[src="x"], [onerror], main#tela script, .dx-modal script').length);
+// Todo link da tela é rota do CRM (DX.rota): nada de javascript:, de endereço externo nem de dado colado no href.
+const linksForaDaRota = (n) => n.pagina.$$eval('main#tela a[href], .dx-modal a[href]', (l) => l.map((a) => a.getAttribute('href')).filter((h) => !/^#[a-z][a-z0-9/_-]*(\?[\w%.=&+-]*)?$/i.test(h) || /[<>"']/.test(h)));
+
+async function marcacaoNosDados() {
+  const n = await abrir({ real: true, rota: '#pastas', modulos: MODULOS });
+  try {
+    const p = n.pagina, f = n.f, agora = new Date().toISOString();
+    const empresa = f.empresa({ nome: `Parceira ${XSS_IMG}` });
+    const contato = f.contato({ nome: `Ana ${XSS_IMG}`, cpf: '52998224725', email: `ana${XSS_SCRIPT}@exemplo.com`, telefone: '51999990000' });
+    const raiz = f.pasta(f.pasta(IDS.drive.Clientes, '52998224725 - Ana'), 'SOL-2026-0101');
+    f.arquivo(f.pasta(raiz, 'Protocolos'), `${XSS_SCRIPT}.pdf`, pdfMinimo());
+    const procuracao = f.arquivo(f.pasta(raiz, 'Pedido da parceira'), `${XSS_IMG}.pdf`, pdfMinimo());
+    const id = f.novo(FUNIL, 'Com o advogado · conferência', {
+      TITLE: `${XSS_SCRIPT} — Revisão de veículos`, NUMERO: 'SOL-2026-0101', TESE: 'Revisão de veículos', CONTACT_ID: contato, COMPANY_ID: empresa,
+      ADVOGADO: '905', ASSIGNED_BY_ID: 905, ENVEM: agora, PASTA: raiz,
+      CHECKLIST: JSON.stringify({ procuracao: { situacao: 'enviado', arquivos: [{ id: procuracao, nome: `${XSS_IMG}.pdf`, tamanho: 300, em: agora }], justificativa: '' } }),
+    });
+    f.comentario(id, `${D.MARCA_PARCEIRA} Ana ${XSS_IMG}\n${XSS_SCRIPT} mandou o contrato.`);
+    const ch = f.novo('Chamados', 'Aberto', { TITLE: `Dúvida ${XSS_IMG}`, COMPANY_ID: empresa, NUMERO: 'CH-0101', DESTINO: 'Dúvida técnica', ABERTOPOR: `Ana ${XSS_SCRIPT}`, CASO: id, DATE_CREATE: agora });
+    f.comentario(ch, `${D.MARCA_PARCEIRA} Ana ${XSS_SCRIPT}\nO cliente pergunta ${XSS_IMG}`);
+    f.novo('Diligências da parceira', 'Novo · dar ciência', { TITLE: `Extrato ${XSS_IMG}`, COMPANY_ID: empresa, CASO: id, PEDIDO: `Envie ${XSS_SCRIPT}`, ITENS: [XSS_IMG], VENCE: '2026-12-21', DECISAO: 'Pendente', RECUSAS: 0, DATE_CREATE: agora });
+    const conversa = n.db.ins('ia_conversas', { caso_id: id, ia: 'caroline', cliente: `Ana ${XSS_IMG}`, telefone: '5551999990000', estado: 'aguarda_humano', aguarda_desde: agora, atualizado_em: agora });
+    n.db.ins('ia_mensagens', { conversa_id: conversa, de: 'cliente', texto: `${XSS_SCRIPT} *quero* falar ${XSS_IMG}`, quando: agora });
+    n.db.ins('eventos', { caso_id: id, quando: agora, quem_id: '902', quem_nome: `Carlos ${XSS_IMG}`, tipo: 'coordenador', titulo: `Orientação ${XSS_SCRIPT}`, texto: XSS_IMG });
+
+    await n.ir('#pastas');
+    c.ok((await texto(n, 'main#tela table')).includes(`Ana ${XSS_IMG}`), 'marcação nos dados, #pastas: o nome do cliente aparece como texto');
+    c.ok((await p.$$eval('main#tela select[name="parceira"] option', (l) => l.map((o) => o.textContent))).includes(`Parceira ${XSS_IMG}`), 'marcação nos dados, #pastas: a parceira no filtro como texto');
+    c.igual(await marcacaoViva(n), 0, 'marcação nos dados, #pastas: nada virou elemento');
+    c.igual(await linksForaDaRota(n), [], 'marcação nos dados, #pastas: todo link é rota do CRM');
+    const esperado = {
+      historico: [`Orientação ${XSS_SCRIPT}`, `${XSS_SCRIPT} mandou o contrato.`],
+      resumo: [`ana${XSS_SCRIPT}@exemplo.com`, `Parceira ${XSS_IMG}`],
+      prazos: [`Extrato ${XSS_IMG}`],
+      documentos: [`${XSS_SCRIPT}.pdf`, `${XSS_IMG}.pdf`],
+      conferir: [`${XSS_IMG}.pdf`],
+      ia: [`${XSS_SCRIPT} quero falar ${XSS_IMG}`],
+      chamados: [`Dúvida ${XSS_IMG}`, `O cliente pergunta ${XSS_IMG}`],
+      processo: [], jurisprudencias: [], anotacoes: [],
+    };
+    for (const [secao, trechos] of Object.entries(esperado)) {
+      await n.ir(`#pasta/${id}/${secao}`);
+      const t = await texto(n, 'main#tela');
+      c.igual(await texto(n, 'main#tela h1'), `Ana ${XSS_IMG}`, `marcação nos dados, ${secao}: o título é o nome como foi escrito`);
+      for (const trecho of trechos) c.ok(t.includes(trecho), `marcação nos dados, ${secao}: "${trecho}" aparece como texto`);
+      c.igual(await marcacaoViva(n), 0, `marcação nos dados, ${secao}: nada virou elemento`);
+      c.igual(await linksForaDaRota(n), [], `marcação nos dados, ${secao}: todo link é rota do CRM`);
+    }
+    // a linha do caso nos formulários (texto puro, escapado uma vez)
+    await n.ir(`#pasta/${id}/conferir`);
+    await p.click(acao('reprovar'));
+    c.igual(await texto(n, `${MODAL} .dx-confirma`), `SOL-2026-0101 · Ana ${XSS_IMG}. O caso não segue.`, 'marcação nos dados, Reprovar: o nome no formulário como foi escrito');
+    c.igual(await marcacaoViva(n), 0, 'marcação nos dados, Reprovar: nada virou elemento no formulário');
+    await p.click(`${MODAL} [data-dx-nao]`);
+    await semModal(n);
+    // anotação digitada com marcação: gravada e mostrada como texto
+    await n.ir(`#pasta/${id}/anotacoes`);
+    await p.fill('form[data-f="pastas.anotar"] textarea[name="texto"]', `${XSS_IMG} ${XSS_SCRIPT}`);
+    await acionar(n, 'form[data-f="pastas.anotar"] button[type=submit]');
+    await feito(n, 'Anotação salva', 'marcação nos dados, anotação');
+    c.ok((await texto(n, 'main#tela')).includes(`${XSS_IMG} ${XSS_SCRIPT}`), 'marcação nos dados, anotação: aparece como foi escrita');
+    c.igual(n.db.get("SELECT texto FROM eventos WHERE caso_id = ? AND tipo = 'anotacao'", id).texto, `${XSS_IMG} ${XSS_SCRIPT}`, 'marcação nos dados, anotação: gravada como foi escrita');
+    c.igual(await marcacaoViva(n), 0, 'marcação nos dados, anotação: nada virou elemento');
+    // a conversa assumida mostra a resposta digitada com marcação como texto
+    await n.ir(`#pasta/${id}/ia`);
+    await acionar(n, 'main#tela [data-a="pastas.ia-assumir"]');
+    await feito(n, 'Conversa assumida', 'marcação nos dados, assumir a conversa');
+    await p.fill('form[data-f="pastas.ia-responder"] textarea[name="texto"]', `Oi ${XSS_SCRIPT}`);
+    await acionar(n, 'form[data-f="pastas.ia-responder"] button[type=submit]');
+    await feito(n, 'Resposta registrada', 'marcação nos dados, resposta na conversa');
+    c.ok((await texto(n, '#pastas-ia')).includes(`Oi ${XSS_SCRIPT}`), 'marcação nos dados, resposta na conversa: aparece como foi escrita');
+    c.igual(await marcacaoViva(n), 0, 'marcação nos dados, resposta na conversa: nada virou elemento');
+    await imagem(n, 'pasta-marcacao-1500.png');
+    // os links da pasta levam aonde dizem: a categoria do Drive aos Documentos, a trilha de volta à lista
+    await n.ir(`#pasta/${id}`);
+    c.ok(await navegar(n, () => p.click('main#tela .pastas-cats a'), `#pasta/${id}/documentos`), 'categoria do Drive sob o menu: abre os Documentos');
+    c.ok(await navegar(n, () => p.click('main#tela .dx-trilha a'), '#pastas') && (await texto(n, 'main#tela table')).includes(`Ana ${XSS_IMG}`), 'trilha "Pastas dos clientes": volta para a lista');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `marcação nos dados: nenhum diálogo nativo, erro de JavaScript ou violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+/* ───── o perfil perdeu as indicações com a tela aberta: a lista explica, em vez de mostrar erro ───── */
+
+async function perfilMudou() {
+  const n = await abrir({ real: true, rota: '#pastas', modulos: MODULOS });
+  try {
+    const p = n.pagina;
+    await p.route('**/api/pastas/lista**', (r) => r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ erro: 'Seu perfil não tem acesso a esta área.' }) }));
+    await n.ir('#pastas');
+    const t = await texto(n, 'main#tela');
+    c.ok(t.includes('Seu perfil não acessa estas pastas') && t.includes('Ir para a Pasta trabalhista'), 'perfil sem as indicações (403): cartão explicativo com "Ir para a Pasta trabalhista"');
+    c.ok(await navegar(n, () => p.click('main#tela a.dx-bt[href="#trabalhista"]'), '#trabalhista'), '"Ir para a Pasta trabalhista" leva a #trabalhista');
+    await p.unroute('**/api/pastas/lista**');
+    const problemas = await n.problemas([/status of 403/, /\/api\/pastas\/lista/]);
+    c.ok(!problemas.length, `perfil sem as indicações: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, parte] of [['advogada', advogada], ['coordenação técnica', coordenacaoTecnica], ['coordenação administrativa', coordenacaoAdministrativa], ['comercial', comercial], ['sem exemplo', semExemplo]]) {
+  for (const [nome, parte] of [['advogada', advogada], ['coordenação técnica', coordenacaoTecnica], ['coordenação administrativa', coordenacaoAdministrativa], ['comercial', comercial], ['sem exemplo', semExemplo], ['marcação nos dados', marcacaoNosDados], ['perfil mudou', perfilMudou]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   c.fim();

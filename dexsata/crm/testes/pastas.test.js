@@ -961,3 +961,189 @@ test('modo de exemplo: a pasta da vitrine abre para a advogada com o que a pági
   assert.deepEqual([vazia.corpo.itens, vazia.corpo.cortado], [[], false]);
   assert.equal((await a.get(`/api/pastas/abrir?id=${id}`, { usuario: BEATRIZ })).status, 404, 'a pasta de exemplo não existe no modo real');
 });
+
+// ---------- revisão: cada rota com cada perfil, entrada maliciosa, Bitrix24 falhando, clique duplo, meia-noite ----------
+
+// Cada perfil numa cena nova (o que um grava não muda o que o próximo encontra): uma pasta da Dra. Beatriz com arquivo no
+// Drive, diligência com documento entregue, conversa da IA esperando alguém e chamado aberto pela parceira.
+test('tabela de acesso: cada rota com cada perfil, com a outra advogada, sem perfil e sem identidade do Gateway', async (t) => {
+  const SIM = 200, NAO = 403, SUMIU = 404, ANONIMO = 401;
+  const COLUNAS = [DIRETOR, COORD_TEC, COORD_ADM, FINANCEIRO, BEATRIZ, COMERCIAL, RENATA, SEM_PERFIL, null];
+  const TABELA = {
+    //                          diretor coord.téc coord.adm financeiro dona  comercial outra  sem perfil sem identidade
+    'GET lista':               [SIM, SIM, SIM, NAO, SIM, NAO, SIM, NAO, ANONIMO],
+    'GET abrir':               [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'GET arquivo':             [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'GET diligencia-arquivo':  [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    // movimentar é dos técnicos: a coordenação administrativa passa pela rota e o domínio recusa
+    'POST transicao':          [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST prazo-novo':         [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST diligencia-nova':    [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST enviar':             [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST anotar':             [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST ia-assumir':         [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST ia-responder':       [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST ia-devolver':        [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST chamado-responder':  [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST chamado-resolver':   [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+  };
+  for (const [i, usuario] of COLUNAS.entries()) {
+    const a = await montar({ modulos: ['pastas'], relogio: () => new Date(AGORA) });
+    try {
+      if (i === 0) {
+        const doModulo = a.app.rotas.filter((r) => r.caminho.startsWith('/api/pastas/')).map((r) => `${r.metodo} ${r.caminho.slice('/api/pastas/'.length)}`);
+        assert.deepEqual(Object.keys(TABELA).sort(), doModulo.sort(), 'a tabela tem todas as rotas do módulo, e só elas');
+      }
+      const d = drive(a, { Protocolos: ['protocolo.pdf'], 'Retornos da parceira': ['Comprovante de renda.pdf'] });
+      const id = pasta(a, { PASTA: d.raiz }), c = conversa(a, id), ch = chamado(a, id), dil = diligencia(a, id, { etapa: 'Com o advogado · validando' });
+      bruto(a, dil)[dx('TENTATIVAS')] = JSON.stringify({ itens: { 1: { id: d.ids['Comprovante de renda.pdf'], nome: 'Comprovante de renda.pdf', tamanho: PDF_BYTES.length, em: ha(3) } }, tentativas: [] });
+      const o = { usuario };
+      const pedidos = {
+        'GET lista': () => a.get('/api/pastas/lista', o),
+        'GET abrir': () => a.get(`/api/pastas/abrir?id=${id}`, o),
+        'GET arquivo': () => a.get(`/api/pastas/arquivo?id=${id}&arquivo=${d.ids['protocolo.pdf']}`, o),
+        'GET diligencia-arquivo': () => a.get(`/api/pastas/diligencia-arquivo?id=${id}&diligencia=${dil}&n=1`, o),
+        'POST transicao': () => a.post('/api/pastas/transicao', { id, acao: 'movimentar', dados: { fase: 'Citação', detalhe: 'Carta de citação expedida.' } }, o),
+        'POST prazo-novo': () => a.post('/api/pastas/prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18', dataFatal: '2026-12-22' }, o),
+        'POST diligencia-nova': () => a.post('/api/pastas/diligencia-nova', { id, titulo: 'Extrato do financiamento', pedido: 'Envie o extrato atualizado do financiamento.', itens: ['Extrato'], vence: '2026-12-21' }, o),
+        'POST enviar': () => a.post('/api/pastas/enviar', { id, categoria: 'Peças do escritório', nome: 'peca.pdf', base64: PDF }, o),
+        'POST anotar': () => a.post('/api/pastas/anotar', { id, texto: 'Cliente prefere contato à tarde.' }, o),
+        'POST ia-assumir': () => a.post('/api/pastas/ia-assumir', { id, conversa: c }, o),
+        'POST ia-responder': () => a.post('/api/pastas/ia-responder', { id, conversa: c, texto: 'Bom dia! Aqui é do escritório.' }, o),
+        'POST ia-devolver': () => a.post('/api/pastas/ia-devolver', { id, conversa: c }, o),
+        'POST chamado-responder': () => a.post('/api/pastas/chamado-responder', { id, chamado: ch, texto: 'A decisão deve sair nesta semana.' }, o),
+        'POST chamado-resolver': () => a.post('/api/pastas/chamado-resolver', { id, chamado: ch }, o),
+      };
+      for (const [rota, fazer] of Object.entries(pedidos)) {
+        const esperado = TABELA[rota][i], rotulo = `${rota} como ${usuario === null ? 'ninguém' : usuario}`;
+        if (esperado !== SIM) { await recusa(a, esperado, fazer, rotulo); continue; }
+        const r = await fazer();
+        assert.equal(r.status, SIM, `${rotulo}: ${JSON.stringify(r.corpo).slice(0, 300)}`);
+        if (rota === 'GET lista') assert.equal(r.corpo.itens.some((x) => x.id === id), usuario !== RENATA, `${rotulo}: a pasta da Dra. Beatriz só não aparece para a outra advogada`);
+        if (rota === 'GET arquivo' || rota === 'GET diligencia-arquivo') assert.ok(r.bytes.equals(PDF_BYTES), `${rotulo}: o PDF inteiro`);
+      }
+    } finally { await a.fechar(); }
+  }
+});
+
+test('entrada maliciosa: protótipo, lista ou objeto no lugar de número e texto, texto invisível, data absurda, base64 torto e arquivo ou corpo grandes demais', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a), c = conversa(a, id, { estado: 'humano', assumidaPor: DIRETOR }), ch = chamado(a, id);
+  const movimentar = { fase: 'Citação', detalhe: 'Carta de citação expedida.' };
+  const prototipo = JSON.parse('{"__proto__": {"fase": "Citação"}, "constructor": {"prototype": {"fase": "Citação"}}}');
+  const diligenciaOk = { id, titulo: 'Comprovante de renda', pedido: 'Envie o comprovante de renda atualizado.', vence: '2026-12-21' };
+  const ruins = [
+    ['transicao', { id: [id], acao: 'movimentar', dados: movimentar }], ['transicao', { id: { id }, acao: 'movimentar', dados: movimentar }],
+    ['transicao', { id: -id, acao: 'movimentar', dados: movimentar }], ['transicao', { id: 1e21, acao: 'movimentar', dados: movimentar }],
+    ['transicao', { id: `0x${id.toString(16)}`, acao: 'movimentar', dados: movimentar }], ['transicao', { id: true, acao: 'movimentar', dados: movimentar }],
+    ['transicao', { id, acao: '__proto__', dados: {} }], ['transicao', { id, acao: 'toString', dados: {} }], ['transicao', { id, acao: ['movimentar'], dados: movimentar }],
+    ['transicao', { id, acao: 'movimentar', dados: prototipo }], ['transicao', { id, acao: 'movimentar', dados: { fase: ['Citação'] } }],
+    ['transicao', { id, acao: 'movimentar', dados: { fase: 'Citação', detalhe: { toString: 'x' } } }],
+    ['prazo-novo', { id, tipo: '__proto__', dataInterna: '2026-12-18' }], ['prazo-novo', { id, tipo: 'Réplica', dataInterna: ['2026-12-18'] }],
+    ['prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18T10:00' }], ['prazo-novo', { id, tipo: 'Réplica', dataInterna: '+02026-12-18' }],
+    ['prazo-novo', { id, tipo: 'Réplica', dataInterna: '1900-01-01' }], ['prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18', dataFatal: '9999-12-31' }],
+    ['prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18', advogadoId: -BEATRIZ }],
+    ['anotar', { id, texto: ['Cliente', 'prefere', 'tarde'] }], ['anotar', { id, texto: '​​​​' }], ['anotar', { id, texto: '‮‮‮ab' }],
+    ['enviar', { id, categoria: 'Protocolos', nome: 'protocolo.pdf', base64: '%%% isto não é base64 %%%' }], ['enviar', { id, categoria: '__proto__', nome: 'x.pdf', base64: PDF }],
+    ['enviar', { id, categoria: 'Protocolos', nome: ['x.pdf'], base64: PDF }], ['enviar', { id, categoria: 'Protocolos', nome: 'x.pdf', base64: { a: 1 } }],
+    ['enviar', { id, categoria: 'Protocolos', nome: 'x.pdf.exe', base64: PDF }],
+    ['diligencia-nova', { ...diligenciaOk, itens: Array.from({ length: 21 }, (_, n) => `Item ${n + 1}`) }], ['diligencia-nova', { ...diligenciaOk, titulo: { $gt: '' } }],
+    ['diligencia-nova', { ...diligenciaOk, vence: '2100-01-01' }], ['diligencia-nova', { ...diligenciaOk, itens: ['​​'] }],
+    ['ia-responder', { id, conversa: c, texto: '​⁠' }], ['ia-responder', { id, conversa: [c], texto: 'Bom dia!' }],
+    ['chamado-responder', { id, chamado: ch, texto: ['Resposta ao chamado'] }], ['chamado-resolver', { id, chamado: [ch] }], ['chamado-resolver', { id, chamado: `${ch}; DROP TABLE eventos` }],
+  ];
+  for (const [rota, corpo] of ruins) await recusa(a, 400, () => a.post(`/api/pastas/${rota}`, corpo, { usuario: DIRETOR }), `${rota} ${JSON.stringify(corpo).slice(0, 120)}`);
+  // o texto que não se vê não conta: a anotação só de caracteres invisíveis é "em branco" pela regra do domínio (D.texto)
+  assert.match((await a.post('/api/pastas/anotar', { id, texto: '​​​​' }, { usuario: DIRETOR })).corpo.erro, /Anotação: preencha/);
+  for (const q of ['busca=a%E2%80%8B', 'busca=%E2%80%AEa', 'etapa=__proto__', 'tese=constructor', 'advogado=905%20OR%201=1', 'parceira=__proto__']) {
+    await recusa(a, 400, () => a.get(`/api/pastas/lista?${q}`, { usuario: DIRETOR }), q);
+  }
+  for (const q of [`id=${id}&secao=__proto__`, `id=${id}&secao=constructor`, `id=${id}&secao=toString`, `id[]=${id}`]) await recusa(a, 400, () => a.get(`/api/pastas/abrir?${q}`, { usuario: DIRETOR }), q);
+
+  // texto enorme: o corpo passa do limite da rota e é recusado inteiro, sem chegar ao módulo
+  await recusa(a, 413, () => a.post('/api/pastas/anotar', { id, texto: 'x'.repeat(300000) }, { usuario: DIRETOR }), 'anotação de 300 mil caracteres');
+  // PDF acima de 10 MB: o corpo cabe no limite da rota de envio, e o domínio recusa o arquivo
+  const grande = Buffer.concat([PDF_BYTES, Buffer.alloc(10 * 1024 * 1024 + 4096, 0x20)]).toString('base64');
+  const r = await recusa(a, 413, () => a.post('/api/pastas/enviar', { id, categoria: 'Protocolos', nome: 'grande.pdf', base64: grande }, { usuario: DIRETOR }), 'PDF de 10 MB e pouco');
+  assert.match(r.erro, /passa de 10 MB/);
+  await recusa(a, 413, () => a.post('/api/pastas/enviar', { id, categoria: 'Protocolos', nome: 'enorme.pdf', base64: 'A'.repeat(15_000_000) }, { usuario: DIRETOR }), 'corpo acima do limite da rota');
+  // nome de arquivo com caminho: vira nome simples (sem barra), dentro da pasta deste caso
+  const ok = await a.post('/api/pastas/enviar', { id, categoria: 'Protocolos', nome: '../../Financeiro/folha.pdf', base64: PDF }, { usuario: DIRETOR });
+  assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+  assert.ok(!/[\\/]/.test(ok.corpo.arquivo.nome), ok.corpo.arquivo.nome);
+  assert.deepEqual((await aberta(a, id, DIRETOR, 'documentos')).arquivos.map((x) => [x.categoria, x.arquivos.map((f) => f.nome)]), [['Protocolos', [ok.corpo.arquivo.nome]]]);
+});
+
+// O que mudou no banco, no Bitrix24 de mentira e no negócio do caso — sem contar a chamada que falhou (não gravou nada) e a
+// preparação da pasta do caso no Drive (achar ou criar a pasta é refeito igual na próxima tentativa).
+const rastro = (a, ids) => JSON.stringify({
+  banco: ['eventos', 'auditoria', 'prazos', 'ia_mensagens'].map((n) => a.db.get(`SELECT COUNT(*) AS n FROM ${n}`).n),
+  bitrix: a.f.chamadas.filter((c) => !c.falha && /\.(add|update|delete|complete|uploadfile)$/.test(c.metodo) && !(c.metodo === 'crm.deal.update' && Object.keys(c.params.fields || {}).every((k) => k === dx('PASTA')))).length,
+  comentarios: a.f.comentarios.size, arquivos: [...a.f.arquivos.values()].filter((f) => f.TYPE !== 'folder').length, negocios: a.f.negocios.size,
+  casos: ids.map((id) => (({ [dx('PASTA')]: _p, DATE_MODIFY: _m, ...resto }) => resto)(bruto(a, id))),
+});
+
+test('Bitrix24 falhando no meio da ação: erro claro, nada gravado pela metade — e a mesma ação passa quando ele volta', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a), ch = chamado(a, id), conferencia = pasta(a, { etapa: 'Com o advogado · conferência' });
+  const casos = [
+    ['crm.deal.update', '/api/pastas/transicao', { id, acao: 'movimentar', dados: { fase: 'Citação', detalhe: 'Carta de citação expedida.' } }],
+    ['crm.deal.update', '/api/pastas/transicao', { id: conferencia, acao: 'aceitar-pasta', dados: {} }],
+    ['disk.folder.uploadfile', '/api/pastas/enviar', { id, categoria: 'Peças do escritório', nome: 'peca.pdf', base64: PDF }],
+    ['crm.timeline.comment.add', '/api/pastas/chamado-responder', { id, chamado: ch, texto: 'A decisão deve sair nesta semana.' }],
+    ['crm.deal.add', '/api/pastas/diligencia-nova', { id, titulo: 'Comprovante de renda', pedido: 'Envie o comprovante de renda atualizado.', itens: ['Comprovante'], vence: '2026-12-21' }],
+    ['crm.deal.get', '/api/pastas/prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18' }],
+  ];
+  for (const [metodo, rota, corpo] of casos) {
+    const rotulo = `${rota} com ${metodo} falhando`, antes = rastro(a, [id, ch, conferencia]);
+    a.f.falhar(metodo, 1);
+    const { r } = await calado(() => a.post(rota, corpo, { usuario: BEATRIZ }));
+    assert.equal(r.status, 502, `${rotulo}: ${JSON.stringify(r.corpo)}`);
+    assert.match(r.corpo.erro, /Bitrix24 não respondeu/, rotulo);
+    assert.equal(rastro(a, [id, ch, conferencia]), antes, `${rotulo}: ficou alguma coisa pela metade`);
+    // de novo, com o Bitrix24 de volta: nada ficou preso (nem a trava de uma ação por vez no caso)
+    const s = await a.post(rota, corpo, { usuario: BEATRIZ });
+    assert.equal(s.status, 200, `${rotulo}, na segunda tentativa: ${JSON.stringify(s.corpo)}`);
+  }
+  naEtapa(a, conferencia, 'Aprovada · em elaboração');
+  assert.equal(a.db.all('SELECT id FROM prazos WHERE caso_id = ?', conferencia).length, 1, 'o aceite que falhou não deixou prazo; o que passou criou um');
+  // a leitura também: a pasta não abre pela metade, diz que o Bitrix24 não respondeu
+  a.f.falhar('crm.timeline.comment.list', 1);
+  const { r: lida } = await calado(() => abrir(a, id, BEATRIZ, 'historico'));
+  assert.deepEqual([lida.status, /Bitrix24 não respondeu/.test(lida.corpo.erro)], [502, true]);
+});
+
+test('clique duplo: a mesma ação enviada duas vezes ao mesmo tempo passa uma vez só', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a, { etapa: 'Com o advogado · conferência' }), aceita = pasta(a, { etapa: 'Aguardando anuência do cliente', advogado: 0, ANURESP: 'Sem resposta' });
+  const dois = (fazer) => Promise.all([fazer(), fazer()]).then((rs) => rs.map((r) => r.status).sort());
+  assert.deepEqual(await dois(() => transita(a, BEATRIZ, id, 'aceitar-pasta', {})), [200, 409]);
+  naEtapa(a, id, 'Aprovada · em elaboração');
+  assert.equal(a.db.all('SELECT id FROM prazos WHERE caso_id = ?', id).length, 1, 'um prazo só');
+  assert.equal(auditoriaDe(a, 'casos.aceitar-pasta').length, 1, 'uma auditoria só');
+  assert.deepEqual(await dois(() => transita(a, COORD_ADM, aceita, 'anuencia-sim', { como: 'A cliente confirmou por telefone à coordenação.' })), [200, 409]);
+  assert.equal(auditoriaDe(a, 'casos.anuencia-sim').length, 1);
+});
+
+test('perto da meia-noite: a conferência prevê o limite pelo dia de Brasília, e o aceite grava esse mesmo dia', async (t) => {
+  const a = await cena(t, { relogio: () => new Date('2026-12-15T02:30:00.000Z') });      // 23h30 de segunda-feira, 14/12, em Brasília
+  const id = pasta(a, { etapa: 'Com o advogado · conferência' });
+  const p = await aberta(a, id, BEATRIZ, 'conferir');
+  assert.equal(p.apoio.limitePrevisto, R.somaUteis('2026-12-14', 5));
+  await transitou(a, BEATRIZ, id, 'aceitar-pasta', {}, 'Aprovada · em elaboração');
+  assert.equal(bruto(a, id)[dx('LIMPROT')].slice(0, 10), p.apoio.limitePrevisto);
+  assert.equal(a.db.get('SELECT inicio FROM prazos WHERE caso_id = ?', id).inicio, '2026-12-14');
+});
+
+test('marcação HTML e marcas de direção: a anotação, a resposta e a diligência guardam o texto como foi escrito, sem as marcas de direção', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a), ch = chamado(a, id);
+  const xss = '<img src=x onerror=alert(1)> "><script>alert(1)</script>';
+  assert.equal((await a.post('/api/pastas/anotar', { id, texto: `${xss} ‮fdp.exe` }, { usuario: BEATRIZ })).status, 200);
+  assert.deepEqual((await aberta(a, id, BEATRIZ, 'anotacoes')).anotacoes.map((x) => x.texto), [`${xss} fdp.exe`]);
+  assert.equal((await a.post('/api/pastas/chamado-responder', { id, chamado: ch, texto: `${xss} ⁦ok⁩` }, { usuario: BEATRIZ })).status, 200);
+  assert.ok(comentariosDe(a, ch).includes(`${D.MARCA_DEXSATA} ${xss} ok`), 'a parceira recebe o texto sem as marcas de direção');
+  const r = await a.post('/api/pastas/diligencia-nova', { id, titulo: `${xss}‮`, pedido: `Envie o documento. ${xss}`, itens: [xss], vence: '2026-12-21' }, { usuario: BEATRIZ });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(bruto(a, r.corpo.diligencia).TITLE, xss);
+});

@@ -37,18 +37,6 @@ function umDe(v, lista, rotulo) {
 }
 const vazio = (v) => v === undefined || v === null || v === '';
 const opcional = (v, lista, rotulo) => (vazio(v) ? '' : umDe(v, lista, rotulo));
-const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, INVISIVEL = /[\p{Cc}\p{Cf}]/gu;
-function textoDe(v, rotulo, { min = 0, max, linha = false }) {
-  if (vazio(v)) v = '';
-  if (typeof v !== 'string') throw new Erro(400, `${rotulo}: texto inválido.`);
-  let t = v.replace(/\r\n?/g, '\n').replace(CONTROLE, '');
-  if (linha) t = t.replace(/\s+/g, ' ');
-  t = t.trim();
-  // o que não se vê (largura zero, marcas de direção) não conta para o mínimo
-  if (t.replace(INVISIVEL, '').trim().length < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
-  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
-  return t;
-}
 function diaDe(v, rotulo, podeFaltar = false) {
   if (vazio(v)) {
     if (podeFaltar) return '';
@@ -257,13 +245,13 @@ module.exports = (app) => {
     const bx = ctx.bx, q = ctx.q, dic = await bx.dic(), proprios = ctx.proprios('indicacoes');
     const etapas = dic.etapas[FUNIL].map((e) => e.nome), teses = (dic.listas.TESE || []).map((i) => i.nome).filter((n) => n !== 'Trabalhista');
     const f = {
-      busca: textoDe(q.get('busca'), 'Busca', { max: 80, linha: true }),
+      busca: D.texto(q.get('busca'), 'Busca', { max: 80, linha: true }),
       etapa: opcional(q.get('etapa'), etapas, 'Etapa'), tese: opcional(q.get('tese'), teses, 'Tese'),
       // advogado só vê as pastas dele: o filtro por advogado não existe para ele (D.casos põe o dono no lugar)
       advogado: vazio(q.get('advogado')) || proprios ? '' : String(idDe(q.get('advogado'), 'Advogado')),
       parceira: vazio(q.get('parceira')) ? 0 : idDe(q.get('parceira'), 'Parceira'),
     };
-    if (f.busca && f.busca.length < 2) throw new Erro(400, 'Busca: escreva pelo menos 2 caracteres.');
+    if (f.busca && D.oQueSeLe(f.busca).length < 2) throw new Erro(400, 'Busca: escreva pelo menos 2 caracteres.');
     const filtro = {};
     if (f.etapa) filtro.STAGE_ID = await bx.etapa(FUNIL, f.etapa);
     if (f.tese) filtro[D.dx('TESE')] = await bx.lista('TESE', f.tese);
@@ -386,7 +374,7 @@ module.exports = (app) => {
     const c = ctx.corpo, id = idDe(c.id);
     if (!vazio(c.itens) && (!Array.isArray(c.itens) || c.itens.length > 20 || c.itens.some((i) => typeof i !== 'string'))) throw new Erro(400, 'Itens: no máximo 20, um por linha.');
     const dados = {
-      casoId: id, titulo: textoDe(c.titulo, 'Título', { min: 5, max: 160, linha: true }), pedido: textoDe(c.pedido, 'Pedido', { min: 10, max: 4000 }),
+      casoId: id, titulo: D.texto(c.titulo, 'Título', { min: 5, max: 160, linha: true }), pedido: D.texto(c.pedido, 'Pedido', { min: 10, max: 4000 }),
       itens: (c.itens || []).map((i) => i.trim()).filter(Boolean), vence: diaDe(c.vence, 'Vencimento'), prazoFatal: diaDe(c.prazoFatal, 'Prazo fatal', true),
     };
     await naPasta(ctx, id);
@@ -404,7 +392,7 @@ module.exports = (app) => {
 
   // Anotação interna: evento do caso com a cópia interna na linha do tempo — nunca com a marca que o Portal mostra à parceira.
   app.post('/api/pastas/anotar', { modulo: 'indicacoes', acao: 'editar' }, async (ctx) => {
-    const id = idDe(ctx.corpo.id), texto = textoDe(ctx.corpo.texto, 'Anotação', { min: 3, max: 4000 });
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Anotação', { min: 3, max: 4000 });
     await naPasta(ctx, id);
     const evento = await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'anotacao', titulo: 'Anotação interna', texto });
     ctx.auditar('pastas.anotar', `caso:${id}`, { evento });
@@ -426,7 +414,7 @@ module.exports = (app) => {
     return { ok: true, estado: D.ia.devolver(ctx, conversa, { caso: d }) };
   });
   app.post('/api/pastas/ia-responder', { perfis: ATENDE }, async (ctx) => {
-    const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa'), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
+    const id = idDe(ctx.corpo.id), conversa = idDe(ctx.corpo.conversa, 'Conversa'), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 1, max: 4000 });
     const { d } = await naPasta(ctx, id);
     conversaDestaPasta(ctx, id, d, conversa);
     return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto, { caso: d }) };
@@ -434,7 +422,7 @@ module.exports = (app) => {
 
   // Chamados que a parceira abriu sobre este caso: a resposta vai para ela, no Portal.
   app.post('/api/pastas/chamado-responder', { perfis: ATENDE }, async (ctx) => {
-    const id = idDe(ctx.corpo.id), chamado = idDe(ctx.corpo.chamado, 'Chamado'), texto = textoDe(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
+    const id = idDe(ctx.corpo.id), chamado = idDe(ctx.corpo.chamado, 'Chamado'), texto = D.texto(ctx.corpo.texto, 'Resposta', { min: 2, max: 4000 });
     await naPasta(ctx, id);
     await chamadoDestaPasta(ctx, id, chamado);
     return { ok: true, etapa: await D.chamados.responder(ctx, chamado, texto) };

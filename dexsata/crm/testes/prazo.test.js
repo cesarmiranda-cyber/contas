@@ -424,6 +424,20 @@ test('pacote .zip: id que só o checklist cita (gravado pelo Portal) e está for
   c.f.negocios.get(c.linha(p).caso_id).UF_CRM_DX_CHECKLIST = JSON.stringify({ contrato: { situacao: 'enviado', arquivos: [{ id: Number(alheio.ID), nome: 'Contrato.pdf', tamanho: 10, em: AGORA }] } });
   const r = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
   assert.equal(r.status, 404, JSON.stringify(r.corpo));
+  assert.match(r.corpo.erro, /"Contrato\.pdf" não está mais na pasta do caso/, 'a recusa diz qual documento faltou');
+  assert.ok(!r.bytes.includes(PDF_BYTES));
+});
+
+// O checklist (gravado pelo Portal) cita um documento que já foi apagado do Drive: o pacote não sai pela metade nem em
+// silêncio — a recusa diz qual documento faltou.
+test('pacote .zip: documento do checklist apagado do Drive recusa o pacote dizendo qual', async (t) => {
+  const c = await cena(t);
+  const { p } = await comDecisoes(c, 3);
+  c.f.negocios.get(c.linha(p).caso_id).UF_CRM_DX_CHECKLIST = JSON.stringify({ contrato: { situacao: 'enviado', arquivos: [{ id: 987654, nome: 'Contrato assinado.pdf', tamanho: 10, em: AGORA }] } });
+  const r = await c.a.get(`/api/prazo/pacote?id=${p}`, { usuario: 905 });
+  assert.equal(r.status, 404, JSON.stringify(r.corpo));
+  assert.match(r.corpo.erro, /"Contrato assinado\.pdf" não está mais na pasta do caso/);
+  assert.ok(!r.bytes.includes(PDF_BYTES));
 });
 
 // O acervo do Drive com uma tese do caso e outra de fora.
@@ -717,7 +731,7 @@ test('entrada estranha do navegador: objeto, lista, __proto__, texto gigante, da
   await c.recusa(() => c.a.post('/api/prazo/cumprir', `{"__proto__":{"id":${p}},"semProtocolo":"${justa}"}`, { usuario: 905 }), 400);
   await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: { texto: justa } }), 400);
   await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: 'x'.repeat(1001) }), 400, /1000/);
-  await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: '‮​⁦          ⁩' }), 400);
+  await c.recusa(() => c.post('cumprir', { id: p, semProtocolo: '\u202e\u200b\u2066          \u2069' }), 400);
   for (const data of ['2026-13-01', '2026-12-32', '08/12/2026', 20261208, '2026-12-08T00:00:00Z', ['2026-12-08']]) {
     await c.recusa(() => c.post('reagendar', { id: p, data, motivo: 'motivo qualquer válido' }), 400);
   }
@@ -738,11 +752,11 @@ test('entrada estranha do navegador: objeto, lista, __proto__, texto gigante, da
   await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', itens: Array.from({ length: 21 }, (_, i) => `Item ${i}`), vence: '2026-12-07' }), 400);
   await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', vence: '2026-02-30' }), 400);
   await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', vence: '2026-12-01' }), 400, /já passou/);
-  for (const q of [`id=${p}&busca=${'b'.repeat(81)}`, `id[]=${p}`, 'id=', `id=${p}&id=${p + 1}x`]) {
+  for (const q of [`id=${p}&busca=${'b'.repeat(81)}`, `id[]=${p}`, 'id=', `id=${p}%00`]) {
     assert.equal((await c.a.get(`/api/prazo/abrir?${q}`, { usuario: 905 })).status, 400, q);
   }
   // caractere de controle na busca é limpo (como no domínio), não quebra a tela
-  const limpa = await c.a.get(`/api/prazo/abrir?id=${p}&busca=${encodeURIComponent('\u0000juros‮')}`, { usuario: 905 });
+  const limpa = await c.a.get(`/api/prazo/abrir?id=${p}&busca=${encodeURIComponent('\u0000juros\u202e')}`, { usuario: 905 });
   assert.equal(limpa.status, 200);
   assert.equal(limpa.corpo.jurisprudencias.busca, 'juros');
   assert.equal((await c.a.get(`/api/prazo/arquivo?id=${p}&arquivo=-3`, { usuario: 905 })).status, 400);
@@ -798,7 +812,7 @@ test('abrir a frio: o dobro de documentos, decisões, modelos, eventos e mensage
     for (let i = 1; i < n; i++) {
       c.f.arquivo(pasta, `Decisão ${i}.pdf`, PDF_BYTES);
       c.f.comentario(casoId, `[Portal do Parceiro] Revisa Mais\nMensagem ${i} da parceira.`);
-      c.db.ins('eventos', { caso_id: casoId, prazo_id: p, quando: AGORA, quem_id: '905', quem_nome: 'Dra. Beatriz Lopes', tipo: 'anotacao', titulo: `Anotação ${i}`, texto: 'texto' });
+      c.db.ins('eventos', { caso_id: casoId, prazo_id: p, quando: AGORA, quem_id: '905', quem_nome: 'Dra. Beatriz Lopes', tipo: 'cliente', titulo: `Contato com o cliente ${i}`, texto: 'texto' });
       await c.post('consultar', { id: p, assunto: `Consulta ${i}`, texto: 'Pergunta longa o bastante.' });
     }
     const antes = c.f.chamadas.length;
@@ -810,6 +824,8 @@ test('abrir a frio: o dobro de documentos, decisões, modelos, eventos e mensage
   }
   const poucos = await medir(4), dobro = await medir(8);
   assert.equal(dobro.length, poucos.length, `com 4: ${poucos.join(', ')}\ncom 8: ${dobro.join(', ')}`);
+  // e o número em si fica travado: o caso, o contato, a parceira, a pasta do caso, as mensagens e as pastas do acervo
+  assert.ok(poucos.length <= 11, `abrir o prazo passou a fazer ${poucos.length} chamadas: ${poucos.join(', ')}`);
 });
 
 // O acervo fora do ar não derruba o prazo: os dois cartões dizem que não deu para ler (com o registro no servidor), e a
@@ -829,4 +845,140 @@ test('acervo fora do ar: o prazo abre, a tela diz que não deu para ler e a falh
   assert.ok(v.corpo.resumo.fatos.length === 3 && v.corpo.caso, 'o resto da tela veio');
   const depois = (await c.abrir(p)).corpo;
   assert.deepEqual([depois.modelos.indisponivel, depois.modelos.total, depois.jurisprudencias.total], [false, 3, 3]);
+});
+
+// A data de hoje é a de Brasília: às 23h59 do dia 9 a data interna (e fatal) do dia 10 ainda não é "hoje" e dá para
+// antecipar; à meia-noite vira "hoje" (sem para onde reagendar); à meia-noite do dia 11 fica atrasada. A hora da ciência
+// também sai na hora de Brasília.
+test('meia-noite em Brasília: "hoje", "atrasado" e o horário da ciência viram na hora certa', async (t) => {
+  let agora = '2026-12-10T02:59:59.000Z';
+  const a = await montar({ modulos: ['prazo'], relogio: () => new Date(agora) });
+  t.after(() => a.fechar());
+  const contato = a.f.contato({ nome: 'Ana Paula Ribeiro', cpf: '529.982.247-25' });
+  const casoId = a.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: 'Ana Paula Ribeiro', CONTACT_ID: contato, COMPANY_ID: a.empresas['Revisa Mais Consultoria'], NUMERO: 'SOL-2026-0101', TESE: 'Revisão de veículos', ADVOGADO: '905' });
+  const p = a.db.ins('prazos', {
+    caso_id: casoId, funil: 'Indicações', cliente: 'Ana Paula Ribeiro', processo: '', parceira: '', tese: 'Revisão de veículos', tipo: 'Réplica', nivel: 'N2', prioridade: 'P2', auto: 0,
+    advogado_id: '905', advogado_nome: 'Dra. Beatriz Lopes', inicio: '2026-12-01', data_interna: '2026-12-10', data_fatal: '2026-12-10', status: 'aberto', criado_por: 'teste', criado_em: agora,
+  });
+  const ver = async () => (await a.get(`/api/prazo/abrir?id=${p}`, { usuario: 905 })).corpo;
+  const interna = (v) => v.etiquetas.find((e) => e.texto.startsWith('Data interna')).texto;
+  let v = await ver();
+  assert.deepEqual([v.acoes.reagendar.pode, v.acoes.cumprir.atrasado, interna(v)], [true, false, 'Data interna: 10/12 · limite para reagendar 10/12']);
+  const r = await a.post('/api/prazo/ciencia', { id: p }, { usuario: 905 });
+  assert.equal(r.status, 200);
+  assert.ok((await ver()).etiquetas.some((e) => e.texto === 'Ciência registrada 09/12 23:59'), 'a ciência às 02h59 UTC é 23h59 do dia 9 em Brasília');
+  agora = '2026-12-10T03:00:00.000Z';
+  v = await ver();
+  assert.deepEqual([v.acoes.reagendar.pode, v.acoes.cumprir.atrasado, interna(v)], [false, false, 'Data interna: hoje · limite para reagendar 10/12']);
+  assert.match(v.acoes.reagendar.motivo, /é hoje/);
+  agora = '2026-12-11T02:59:59.000Z';
+  assert.equal((await ver()).acoes.cumprir.atrasado, false, 'às 23h59 do dia 10 ainda não atrasou');
+  agora = '2026-12-11T03:00:00.000Z';
+  v = await ver();
+  assert.deepEqual([v.acoes.cumprir.atrasado, interna(v)], [true, 'Data interna: 10/12 (atrasada) · limite para reagendar 10/12']);
+  assert.match(v.acoes.reagendar.motivo, /já passou/);
+});
+
+// Dois cliques seguidos (ou duas abas) não cumprem duas vezes, não mandam a peça duas vezes e não duplicam a ciência.
+test('clique duplo: cumprir, enviar a peça e a ciência ao mesmo tempo gravam uma vez só', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId), q = c.prazo(casoId, { tipo: 'Contrarrazões' });
+  const ciencias = await Promise.all([c.post('ciencia', { id: p }), c.post('ciencia', { id: p })]);
+  assert.deepEqual(ciencias.map((r) => r.status), [200, 200]);
+  assert.equal(c.titulos(casoId).filter((x) => x === 'Ciência do prazo').length, 1);
+  const pecas = await Promise.all([1, 2].map(() => c.post('revisao-enviar', { id: q, arquivo: { nome: 'contrarrazoes.docx', base64: DOCX } })));
+  assert.deepEqual(pecas.map((r) => r.status).sort(), [200, 409], JSON.stringify(pecas.map((r) => r.corpo)));
+  assert.equal([...c.f.arquivos.values()].filter((x) => /^contrarrazoes/.test(x.NAME)).length, 1, 'a segunda peça não ficou solta no Drive');
+  const cumprir = await Promise.all([1, 2].map(() => c.post('cumprir', { id: p, arquivo: { nome: 'protocolo.pdf', base64: PDF } })));
+  assert.deepEqual(cumprir.map((r) => r.status).sort(), [200, 409], JSON.stringify(cumprir.map((r) => r.corpo)));
+  assert.equal(c.titulos(casoId).filter((x) => /Prazo cumprido/.test(x)).length, 1);
+  assert.equal([...c.f.arquivos.values()].filter((x) => /^protocolo/.test(x.NAME)).length, 1, 'o segundo comprovante não ficou solto no Drive');
+});
+
+// O Bitrix24 falha no meio do envio: a resposta diz que não deu, e nada fica gravado pela metade (nem evento, nem arquivo).
+test('Bitrix24 falha no envio de documento, da peça e do comprovante: mensagem clara e nada gravado pela metade', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId);
+  for (const [rota, corpo] of [
+    ['documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Decisão.pdf', base64: PDF } }],
+    ['revisao-enviar', { id: p, arquivo: { nome: 'peça.docx', base64: DOCX } }],
+    ['cumprir', { id: p, arquivo: { nome: 'protocolo.pdf', base64: PDF } }],
+  ]) {
+    c.f.falhar('disk.folder.uploadfile');
+    const antes = c.db.all('SELECT * FROM eventos'), linha = c.linha(p), arquivos = c.f.arquivos.size;
+    const r = await c.post(rota, corpo);
+    assert.ok(r.status >= 500, `${rota}: ${r.status} ${JSON.stringify(r.corpo)}`);
+    assert.match(r.corpo.erro, /Bitrix24/, `${rota}: a mensagem diz quem falhou`);
+    assert.deepEqual(c.db.all('SELECT * FROM eventos'), antes, `${rota}: gravou evento`);
+    assert.deepEqual(c.linha(p), linha, `${rota}: mexeu no prazo`);
+    assert.equal(c.f.arquivos.size, arquivos, `${rota}: ficou arquivo no Drive`);
+  }
+  // e, com o Bitrix24 de volta, o mesmo pedido passa
+  assert.equal((await c.post('cumprir', { id: p, arquivo: { nome: 'protocolo.pdf', base64: PDF } })).status, 200);
+});
+
+// O Portal mostra à parceira todo comentário do caso que começa com uma das marcas. O trabalho interno do prazo (ciência,
+// reagendamento, consulta, revisão, documento, cumprimento) não vira mensagem para ela; o pedido de documentos leva só o que
+// a advogada escreveu no pedido.
+test('mensagem à parceira: só o pedido de documentos (e a orientação da pasta devolvida) chega a ela, nada do trabalho interno', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId);
+  const visiveis = (id) => [...c.f.comentarios.values()].filter((x) => Number(x.ENTITY_ID) === Number(id) && /^\[(Para a parceira|Portal do Parceiro)\]/.test(x.COMMENT)).map((x) => x.COMMENT);
+  const ok = async (r) => { const x = await r; assert.equal(x.status, 200, JSON.stringify(x.corpo)); return x.corpo; };
+  await ok(c.post('ciencia', { id: p }));
+  await ok(c.post('reagendar', { id: p, data: '2026-12-08', motivo: 'NOTA INTERNA do reagendamento' }));
+  const consulta = await ok(c.post('consultar', { id: p, assunto: 'Assunto interno', texto: 'NOTA INTERNA da consulta ao coordenador' }));
+  await ok(c.post('consulta-responder', { id: p, consulta: consulta.consultaId, texto: 'NOTA INTERNA da resposta' }, 902));
+  await ok(c.post('revisao-enviar', { id: p, arquivo: { nome: 'replica.docx', base64: DOCX }, nota: 'NOTA INTERNA da peça' }));
+  await ok(c.post('revisao-ajuste', { id: p, nota: 'NOTA INTERNA do ajuste pedido pelo supervisor' }, 902));
+  await ok(c.post('documento', { id: p, categoria: 'Peças do escritório', arquivo: { nome: 'minuta.docx', base64: DOCX } }));
+  assert.deepEqual(visiveis(casoId), [], 'trabalho interno do prazo virou mensagem para a parceira');
+  const r = await ok(c.post('devolver', { id: p, titulo: 'Documentos para a réplica', pedido: 'Enviar o contrato original assinado.', itens: 'Contrato original', vence: '2026-12-07' }));
+  const d = c.f.negocios.get(r.diligenciaId);
+  const tudo = JSON.stringify(d);
+  assert.ok(!tudo.includes('NOTA INTERNA') && !tudo.includes('Dra. Beatriz'), `a diligência levou dado interno: ${tudo.slice(0, 400)}`);
+  assert.deepEqual([d.TITLE, d.UF_CRM_DX_PEDIDO, d.UF_CRM_DX_ITENS], ['Documentos para a réplica', 'Enviar o contrato original assinado.', ['Contrato original']]);
+  await ok(c.post('cumprir', { id: p, semProtocolo: 'NOTA INTERNA: ciência de decisão sem peça.' }));
+  assert.deepEqual(visiveis(casoId), [], 'cumprir o prazo virou mensagem para a parceira');
+  // na conferência, a pasta volta com a orientação escrita — e só ela
+  const naConferencia = c.caso({ etapa: 'Com o advogado · conferência' }), p2 = c.prazo(naConferencia, { tipo: 'Petição inicial' });
+  await ok(c.post('devolver', { id: p2, orientacao: 'Falta o contrato legível e o comprovante de residência.' }));
+  const msgs = visiveis(naConferencia);
+  assert.equal(msgs.length, 1, JSON.stringify(msgs));
+  assert.equal(msgs[0], '[Para a parceira] A pasta foi devolvida para complementação de documentos.\nOrientação do advogado: Falta o contrato legível e o comprovante de residência.\nDepois de anexar o que falta, envie os documentos de novo pelo Portal.');
+});
+
+// Cada rota de download só entrega o que é dela: arquivo do acervo não sai pela rota da pasta do caso, arquivo de caso não sai
+// pelas rotas do acervo, modelo não sai como jurisprudência — e nenhuma recusa leva os bytes.
+test('download pela rota errada: acervo pela pasta do caso, caso pelo acervo, modelo como jurisprudência — 404 sem bytes', async (t) => {
+  const c = await cena(t);
+  const x = acervo(c);
+  const p = c.prazo(c.caso());
+  const up = await c.post('documento', { id: p, categoria: 'Juízo e decisões', arquivo: { nome: 'Decisão.pdf', base64: PDF } });
+  const doCaso = up.corpo.arquivo.id;
+  for (const caminho of [
+    `/api/prazo/arquivo?id=${p}&arquivo=${x.juros}`, `/api/prazo/arquivo?id=${p}&arquivo=${x.melhor}`,
+    `/api/prazo/jurisprudencia?arquivo=${doCaso}`, `/api/prazo/modelo?arquivo=${doCaso}`, `/api/prazo/jurisprudencia?arquivo=${x.melhor}`,
+  ]) {
+    const r = await c.a.get(caminho, { usuario: 905 });
+    assert.equal(r.status, 404, caminho);
+    assert.ok(!r.bytes.includes(PDF_BYTES) && !r.bytes.includes(DOCX_BYTES), `${caminho}: a recusa levou o arquivo`);
+  }
+});
+
+// "Enviar peça para revisão" aceita Word ou PDF; o supervisor valida e a peça (em PDF) baixa pela rota do prazo.
+test('revisão da peça em PDF: entra em "Peças do escritório", o supervisor valida e o PDF baixa pela rota do prazo', async (t) => {
+  const c = await cena(t);
+  const casoId = c.caso(), p = c.prazo(casoId);
+  await c.recusa(() => c.post('revisao-enviar', { id: p, arquivo: { nome: 'replica.txt', base64: Buffer.from('texto').toString('base64') } }), 400);
+  const r = await c.post('revisao-enviar', { id: p, arquivo: { nome: 'replica_v1.pdf', base64: PDF } });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(c.pastaDe(c.doDrive('replica_v1.pdf')), 'Peças do escritório');
+  const v = await c.post('revisao-validar', { id: p, nota: 'Pode protocolar.' }, 902);
+  assert.equal(v.status, 200, JSON.stringify(v.corpo));
+  assert.deepEqual([c.linha(p).status, c.linha(p).revisao], ['aberto', 'validada']);
+  const baixada = await c.a.get(`/api/prazo/revisao?id=${p}`, { usuario: 905 });
+  assert.equal(baixada.status, 200);
+  assert.deepEqual(baixada.bytes, PDF_BYTES);
+  assert.ok(c.titulos(casoId).some((x) => /validou|validada/i.test(x)), c.titulos(casoId).join(' | '));
 });

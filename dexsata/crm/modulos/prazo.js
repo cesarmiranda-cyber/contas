@@ -495,10 +495,16 @@ module.exports = (app) => {
     if (paraPeca.length > PACOTE_MAX_ARQUIVOS) throw new Erro(413, `São mais de ${PACOTE_MAX_ARQUIVOS} documentos para um arquivo só: baixe um a um.`);
     if (paraPeca.reduce((n, a) => n + (Number(a.tamanho) || 0), 0) > PACOTE_MAX) throw new Erro(413, PACOTE_GRANDE);
     const listados = new Set(categorias.flatMap((g) => g.arquivos.map((a) => a.id)));
+    // Documento que saiu da pasta (ou que só o checklist cita, fora dela) recusa o pacote dizendo qual: um .zip sem ele faria
+    // a advogada achar que tem tudo.
+    const baixar = (a) => (listados.has(a.id) ? ctx.bx.baixar(a.id) : D.arquivos.baixar(ctx, x.d, a.id)).catch((e) => {
+      if (e && e.status === 404) throw new Erro(404, `O documento "${String(a.nome || a.id).slice(0, 120)}" não está mais na pasta do caso. Atualize a tela e baixe os outros um a um.`);
+      throw e;
+    });
     const baixados = [];
     let total = 0;
     for (let k = 0; k < paraPeca.length; k += 4) {
-      const lote = await Promise.all(paraPeca.slice(k, k + 4).map((a) => (listados.has(a.id) ? ctx.bx.baixar(a.id) : D.arquivos.baixar(ctx, x.d, a.id))));
+      const lote = await Promise.all(paraPeca.slice(k, k + 4).map(baixar));
       for (const b of lote) {
         total += b.bytes.length;
         if (total > PACOTE_MAX) throw new Erro(413, PACOTE_GRANDE);
