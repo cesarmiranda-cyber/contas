@@ -36,10 +36,11 @@
 //                             pagamento, dia agendado ou vencimento. No mês corrente entram também os em aberto de meses anteriores.
 // LEITURA — nunca o funil inteiro (o histórico só cresce). Faturas e Despesas são lidas pelo dia em que o dinheiro se moveu, só na
 // janela que a tela usa (os três períodos do comparativo, os seis meses do gráfico e o mês dos lançamentos): recebidas e pagas
-// (PAGOEM), repasses (REPEM), o que vence no mês dos lançamentos (VENCE) e, pela etapa, o que está em aberto hoje, de qualquer
-// data (atrasadas e "a repassar"). Leads de tráfego pela criação e pela assinatura no período. Tudo em paralelo, com o contexto de
-// nomes em lote — nunca uma chamada por item. Cada leitura para em TETO registros, do mais recente para o mais antigo pela data que
-// a filtrou; a que bate no teto vira aviso na tela (`corte`: até que dia os valores podem estar incompletos).
+// (PAGOEM, ou RECEBEM quando só ele foi preenchido), repasses (REPEM), o que vence no mês dos lançamentos (VENCE) e, pela etapa,
+// o que está em aberto hoje, de qualquer data (atrasadas e "a repassar"). Leads de tráfego pela criação e pela assinatura no
+// período. Tudo em paralelo, com o contexto de nomes em lote — nunca uma chamada por item. Cada leitura para em TETO registros,
+// do mais recente para o mais antigo pela data que a filtrou; a que bate no teto vira aviso na tela (`corte`: até que dia os
+// valores podem estar incompletos).
 const R = require('../../lib/regras');
 const CAMPOS = require('../../bitrix/campos.json');
 const D = require('../dominio');
@@ -318,6 +319,11 @@ function lancamentos(dados, mes, hoje, p) {
 }
 
 // ---------- leitura (ver LEITURA no topo) ----------
+// Até TETO registros; um a mais lido só diz que a lista passou do teto (cortada), sem confundir com uma lista de TETO exatos.
+async function lerAteOTeto(bx, funil, filtro, ordem) {
+  const l = await bx.negocios(funil, filtro, { ...(ordem ? { ordem } : {}), max: TETO + 1 });
+  return Object.assign(l.slice(0, TETO), { cortada: l.length > TETO });
+}
 // A janela: do começo do mais antigo dos períodos do comparativo e dos meses do gráfico até o fim do período. O mês dos
 // lançamentos entra junto quando encosta nela; longe dela (DRE de um ano antigo), é lido à parte.
 function janelasDe(f, atual) {
@@ -340,23 +346,25 @@ async function carregar(ctx, P, mes, janelas) {
   // [funil, filtro, campo de data da ordem, o que o corte afeta]. Sem grupo, o corte é por data (pagamentos e repasses).
   const leituras = [
     ...janelas.map((j) => ['Faturas', faixa('PAGOEM', j), 'PAGOEM']),
+    // recebida com só o "Recebido em" preenchido (à mão no Bitrix24): o dia do recebimento conta (diaDoRecebimento)
+    ...janelas.map((j) => ['Faturas', { [dx('PAGOEM')]: false, ...faixa('RECEBEM', j) }, 'RECEBEM']),
     ...janelas.map((j) => ['Faturas', faixa('REPEM', j), 'REPEM']),
     ...janelas.map((j) => ['Despesas', faixa('PAGOEM', j), 'PAGOEM']),
     ['Faturas', faixa('VENCE', mes), 'VENCE', 'mes'], ['Despesas', faixa('VENCE', mes), 'VENCE', 'mes'],
     ['Faturas', { STAGE_ID: abertasF }, 'VENCE', 'abertos'], ['Despesas', { STAGE_ID: abertasD }, 'VENCE', 'abertos'],
   ];
   // Do mais recente para o mais antigo pela data que filtrou: no teto, o que fica de fora é o mais antigo.
-  const ler = (funil, filtro, campo) => bx.negocios(funil, filtro, { ordem: { [dx(campo)]: 'DESC', ID: 'DESC' }, max: TETO });
-  const fim = R.somaDias(P.ate, 1), lead = (extra) => bx.negocios('Trabalhista', { [dx('ORIGEM')]: origem, ...extra }, { max: TETO });
+  const ler = (funil, filtro, campo) => lerAteOTeto(bx, funil, filtro, campo ? { [dx(campo)]: 'DESC', ID: 'DESC' } : undefined);
+  const fim = R.somaDias(P.ate, 1), lead = (extra) => ler('Trabalhista', { [dx('ORIGEM')]: origem, ...extra });
   const [criados, assinados, ...lidas] = await Promise.all([
     lead({ '>=DATE_CREATE': P.de, '<DATE_CREATE': fim }),
     lead({ [`>=${dx('CONTASSEM')}`]: P.de, [`<${dx('CONTASSEM')}`]: fim }),
     ...leituras.map(([funil, filtro, campo]) => ler(funil, filtro, campo)),
   ]);
-  const corte = { ate: '', mes: false, abertos: false, leads: criados.length >= TETO || assinados.length >= TETO };
+  const corte = { ate: '', mes: false, abertos: false, leads: criados.cortada || assinados.cortada };
   leituras.forEach(([, , campo, grupo], i) => {
     const l = lidas[i];
-    if (l.length < TETO) return;
+    if (!l.cortada) return;
     if (grupo) { corte[grupo] = true; return; }
     const dia = D.dia(l[l.length - 1][dx(campo)]);
     if (dia > corte.ate) corte.ate = dia;
@@ -482,14 +490,14 @@ function mesDasRecorrentes(ctx, v) {
 // Só as despesas dos dois meses que a prévia compara (competência ou vencimento no mês anterior e no mês das recorrentes).
 // cortado: uma das leituras bateu no teto — sem ver todas as do mês, a prévia não garante que nada sai repetido.
 async function despesasDasRecorrentes(ctx, mes) {
-  const bx = ctx.bx, anterior = somaMes(mes, -1), opcoes = { ordem: { ID: 'DESC' }, max: TETO };
+  const bx = ctx.bx, anterior = somaMes(mes, -1);
   const [porCompetencia, porVencimento, c] = await Promise.all([
-    bx.negocios('Despesas', { [`=${bx.dx('COMPET')}`]: [anterior, mes] }, opcoes),
-    bx.negocios('Despesas', { [`>=${bx.dx('VENCE')}`]: `${anterior}-01`, [`<${bx.dx('VENCE')}`]: R.somaDias(ultimoDia(mes), 1) }, opcoes),
+    lerAteOTeto(bx, 'Despesas', { [`=${bx.dx('COMPET')}`]: [anterior, mes] }),
+    lerAteOTeto(bx, 'Despesas', { [`>=${bx.dx('VENCE')}`]: `${anterior}-01`, [`<${bx.dx('VENCE')}`]: R.somaDias(ultimoDia(mes), 1) }),
     D.contexto(ctx, []),
   ]);
   const porId = new Map([...porCompetencia, ...porVencimento].map((d) => [Number(d.ID), d]));
-  return { despesas: [...porId.values()].map((d) => D.despesa(c, d)), cortado: porCompetencia.length >= TETO || porVencimento.length >= TETO };
+  return { despesas: [...porId.values()].map((d) => D.despesa(c, d)), cortado: porCompetencia.cortada || porVencimento.cortada };
 }
 
 // ---------- PDF da DRE (texto simples, fontes padrão do PDF, sem biblioteca) ----------

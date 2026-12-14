@@ -41,18 +41,23 @@ const LINHAS = '#dre-lancamentos tbody tr';
 const MODAL = '.dx-modal';
 const kpi = (n, rotulo) => n.pagina.locator('main#tela .dx-kpi', { hasText: rotulo }).first();
 const tituloDre = (n) => texto(n, '#dre-dre h2');
-// Notas do gráfico "Entradas × saídas" (o resultado de cada mês): só ganham cor quando todos os meses com movimento têm o mesmo
-// sinal — verde no lucro, vermelho no prejuízo, na cor de texto do tom da base; sinais misturados ficam na cor comum da nota.
+// Notas do gráfico "Entradas × saídas" (o resultado de cada mês): cada uma com a cor do próprio resultado — verde no lucro,
+// vermelho no prejuízo, na cor de texto do tom da base (como na página 22); resultado zero fica na cor comum da nota.
 const CORES_DA_NOTA = { verde: 'rgb(10, 107, 60)', vermelho: 'rgb(179, 36, 36)', '': 'rgb(102, 112, 133)' };
-const tomDasNotas = (meses) => {
-  const r = meses.filter((x) => x.entradas || x.saidas).map((x) => x.resultado);
-  return r.every((v) => v >= 0) ? 'verde' : r.every((v) => v < 0) ? 'vermelho' : '';
-};
+const tomDaNota = (v) => (v > 0 ? 'verde' : v < 0 ? 'vermelho' : '');
+const tomDasNotas = (meses) => meses.filter((x) => x.entradas || x.saidas).map((x) => tomDaNota(x.resultado) || 'sem cor').join(', ');
 const notasDe = (grafico) => grafico.locator('.dx-g-rn').evaluateAll((l) => l.map((e) => [e.textContent, e.getAttribute('class'), getComputedStyle(e).fill]));
+// Cada nota termina pelo menos 2 px antes de a seguinte começar (a do lado não vira uma palavra só com ela).
+const notasSeparadas = (n) => n.pagina.evaluate(() => {
+  const r = [...document.querySelectorAll('main#tela .dre-meses .dx-g-rn')].map((e) => e.getBoundingClientRect());
+  return r.length > 1 && r.slice(1).every((b, i) => b.left - r[i].right >= 2);
+});
 async function notasPintadas(grafico, meses) {
-  const tom = tomDasNotas(meses), notas = await notasDe(grafico);
-  return notas.length === meses.filter((x) => x.entradas || x.saidas).length && notas.length > 0
-    && notas.every(([, classe, cor]) => classe === (tom ? `dx-g-rn tom t-${tom}` : 'dx-g-rn') && cor === CORES_DA_NOTA[tom]);
+  const comMovimento = meses.filter((x) => x.entradas || x.saidas), notas = await notasDe(grafico);
+  return notas.length === comMovimento.length && notas.length > 0 && notas.every(([, classe, cor], i) => {
+    const tom = tomDaNota(comMovimento[i].resultado);
+    return classe === (tom ? `dx-g-rn tom t-${tom}` : 'dx-g-rn') && cor === CORES_DA_NOTA[tom];
+  });
 }
 
 // O exemplo é criado pelo servidor; guardar a instância deixa o roteiro conferir o que a tela gravou nela.
@@ -124,7 +129,8 @@ async function financeiro() {
     c.igual(await grafico.locator('.dx-g-rx').allTextContents(), P.meses.map((x) => maiuscula(MESES[Number(x.mes.slice(5, 7)) - 1].slice(0, 3))), 'gráfico com os seis meses que terminam no mês da DRE');
     c.igual(await grafico.locator('.dx-leg span').allInnerTexts(), ['Entradas', 'Saídas'], 'colunas agrupadas: entradas e saídas');
     c.igual(await grafico.locator('.dx-g-rn').count(), P.meses.filter((x) => x.entradas || x.saidas).length, 'o resultado de cada mês embaixo das colunas');
-    c.ok(await notasPintadas(grafico, P.meses), `as notas do gráfico só ganham cor quando todos os meses com movimento têm o mesmo sinal (aqui: ${tomDasNotas(P.meses) || 'sinais misturados, sem cor'})`);
+    c.ok(await notasPintadas(grafico, P.meses), `cada nota do gráfico tem a cor do resultado do mês: verde no lucro, vermelho no prejuízo (aqui: ${tomDasNotas(P.meses)})`);
+    c.ok(await notasSeparadas(n), 'as notas do gráfico não encostam umas nas outras');
     await grafico.locator('summary', { hasText: 'Ver números' }).click();
     c.ok(await esperar(n, () => { const d = document.querySelector('.dx-g-num'); return !!d && d.open && d.querySelectorAll('tbody tr').length === 6; }), '"Ver números" abre a tabela dos seis meses');
     const cem = await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Para onde vai cada R$ 100 recebido"))');
@@ -181,11 +187,11 @@ async function financeiro() {
     c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(outro)), `trocar o mês de referência mostra a DRE de ${rotuloDoMes(outro)}`);
     const O = await api(n, `/api/dre/painel?ref=${outro}`);
     c.ok((await kpi(n, 'Receita bruta').innerText()).includes(await dinheiro(n, O.indicadores.receitaBruta.valor)), 'a receita bruta acompanha o mês escolhido');
-    c.ok(await notasPintadas(grafico, O.meses), `o gráfico acompanha o mês escolhido, com as notas pintadas pela mesma regra (${tomDasNotas(O.meses) || 'sinais misturados, sem cor'})`);
+    c.ok(await notasPintadas(grafico, O.meses), `o gráfico acompanha o mês escolhido, com as notas pintadas pela mesma regra (${tomDasNotas(O.meses)})`);
     await p.selectOption('select[data-a="dre.ref"]', ATUAL);
     c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(ATUAL)), 'o mês corrente também pode ser escolhido');
     const A = await api(n, `/api/dre/painel?ref=${ATUAL}`);
-    c.ok(await notasPintadas(grafico, A.meses), `no mês corrente o gráfico vai até ele, com as notas pintadas pela mesma regra (${tomDasNotas(A.meses) || 'sinais misturados, sem cor'})`);
+    c.ok(await notasPintadas(grafico, A.meses), `no mês corrente o gráfico vai até ele, com as notas pintadas pela mesma regra (${tomDasNotas(A.meses)})`);
     await p.selectOption('select[data-a="dre.ref"]', REF);
     c.ok(await comTexto(n, '#dre-dre h2', rotuloDoMes(REF)), 'volta ao último mês fechado');
 
@@ -401,6 +407,7 @@ async function financeiro() {
     // ----- larguras -----
     await n.largura(1070);
     c.ok(await semTransbordo(n), 'em 1070 px a tela não transborda para os lados');
+    c.ok(await notasSeparadas(n), 'em 1070 px as notas do gráfico não encostam umas nas outras');
     await imagem(n, 'dre-904-1070.png');
     await n.largura(884);
     c.igual(await p.evaluate(() => document.getElementById('tela').clientWidth), 820, 'janela de 884 px: a área da tela fica com 820 px, o mínimo do Bitrix24');
@@ -530,8 +537,150 @@ async function semAcesso() {
   } finally { await n.fechar(); }
 }
 
+// Texto do Bitrix24 com cara de HTML (nome de parceira, título, favorecido, origem, campanha, nome de arquivo, motivo) aparece
+// como texto na tela, nos modais e na planilha: nenhuma imagem nasce, nenhum script entra na página, nenhum diálogo abre.
+const IMG = '<img src=x onerror=alert(1)>', SCRIPT = '"><script>alert(1)</script>';
+const FORMULA = '=HYPERLINK("https://exemplo.invalid";"clique")';
+const semInjecao = (n) => n.pagina.evaluate(() => !document.querySelector('img[src="x"], [onerror], main#tela script, .dx-modal script') && [...document.scripts].every((s) => s.src));
+async function injecao() {
+  const ids = {};
+  const n = await abrir({ real: true, usuario: 904, rota: '#dre', modulos: MODULOS, antes: async (pagina, t) => {
+    const f = t.f, emRef = `${REF}-10`;
+    const parceira = f.empresa({ nome: IMG });
+    ids.pacote = f.novo('Faturas', 'A vencer', { TITLE: `Pacote mensal ${SCRIPT}`, OPPORTUNITY: 3000, VENCE: dentroDoMes(3), COMPET: ATUAL, FATTIPO: 'Pacote mensal', COMPANY_ID: parceira });
+    ids.avulsa = f.novo('Faturas', 'A vencer', { TITLE: IMG, OPPORTUNITY: 800, VENCE: dentroDoMes(4), COMPET: ATUAL });
+    ids.acordo = f.novo('Faturas', 'Recebida · aguardando repasse', { TITLE: `Parcela 1/3 · ${IMG} × ${SCRIPT}`, OPPORTUNITY: 3000, VENCE: HOJE, COMPET: ATUAL, FATTIPO: 'Parcela de acordo', HONOR: 900, PAGOEM: HOJE, RECEBEM: HOJE, VLPAGO: 3000, PARCELA: '1/3' });
+    ids.aPagar = f.novo('Despesas', 'A pagar', { TITLE: `${SCRIPT} aluguel`, OPPORTUNITY: 1500, VENCE: dentroDoMes(5), COMPET: ATUAL, DESPCAT: 'Aluguel e condomínio', FAVOREC: IMG, RECORR: 'Não repete', DESPORIG: SCRIPT });
+    ids.aCancelar = f.novo('Despesas', 'A pagar', { TITLE: FORMULA, OPPORTUNITY: 90, VENCE: dentroDoMes(6), COMPET: ATUAL, DESPCAT: 'Outras', FAVOREC: SCRIPT, RECORR: 'Não repete' });
+    ids.trafego = f.novo('Despesas', 'Paga', { TITLE: `Tráfego pago · ${SCRIPT}`, OPPORTUNITY: 1000, VENCE: emRef, COMPET: REF, DESPCAT: 'Tráfego pago', FAVOREC: IMG, RECORR: 'Mensal', DESPORIG: `Campanha ${IMG}`, PAGOEM: emRef, VLPAGO: 1000 });
+    f.novo('Trabalhista', 'Novo lead', { TITLE: 'Lead trabalhista', ORIGEM: 'Lead de tráfego', CAMPANHA: SCRIPT, DATE_CREATE: `${REF}-05T15:00:00.000Z` });
+  } });
+  try {
+    const p = n.pagina;
+    const tela = await texto(n, 'main#tela');
+    c.ok(tela.includes(`Pacote mensal ${SCRIPT}`) && tela.includes(`Parcela 1/3 · ${IMG} × ${SCRIPT}`) && tela.includes(`${SCRIPT} aluguel`), 'injeção: títulos com HTML aparecem como texto nos lançamentos');
+    c.ok((await p.locator(`${LINHAS} td:nth-child(4)`).allInnerTexts()).filter((t) => t.trim() === IMG).length >= 2, 'injeção: nome da parceira e favorecido com HTML aparecem como texto em "Favorecido / origem"');
+    c.ok((await p.locator(`${LINHAS} td:nth-child(3)`).allInnerTexts()).some((t) => t.split('\n')[0].trim() === IMG), 'injeção: receita avulsa com título em HTML aparece como texto');
+    c.ok(await semInjecao(n), 'injeção: nenhum <img> nem <script> vindo dos dados entrou na página');
+
+    // "Mais" da despesa: título, favorecido e origem
+    await p.click(`[data-a="dre.despesa"][data-id="${ids.aPagar}"]`);
+    c.ok(await comModal(n, 'Origem ou campanha'), 'injeção: "Mais" abre a despesa');
+    c.igual(await texto(n, `${MODAL} h2`), `${SCRIPT} aluguel`, 'injeção: o título do modal é o título da despesa, como texto');
+    const valorDoMais = (rotulo) => p.locator(`${MODAL} .dx-lista > div`, { has: p.locator('dt', { hasText: new RegExp(`^${rotulo}$`) }) }).locator('dd').first().innerText().catch(() => '');
+    c.igual(await valorDoMais('Favorecido'), IMG, 'injeção: favorecido com HTML, como texto, no "Mais"');
+    c.igual(await valorDoMais('Origem ou campanha'), SCRIPT, 'injeção: origem com HTML, como texto, no "Mais"');
+    c.ok(await semInjecao(n), 'injeção: o modal "Mais" não cria elemento a partir dos dados');
+
+    // Pagar com um comprovante cujo nome de arquivo é HTML
+    await p.click(`${MODAL} [data-a="dre.pagar"]`);
+    c.ok(await comModal(n, 'Registrar pagamento'), 'injeção: "Pagar" abre o pagamento');
+    c.ok((await texto(n, `${MODAL} h2`)).includes(`Pagar · ${SCRIPT} aluguel`) && (await texto(n, MODAL)).includes(IMG), 'injeção: título e favorecido no modal de pagamento, como texto');
+    await n.escolherArquivo(() => p.click('[data-a="dre.pagar.anexar"]'), { nome: `${IMG}.pdf`, bytes: pdfMinimo('Comprovante de pagamento') });
+    c.ok(await comTexto(n, '#dre-comprovante-nome', `${IMG}.pdf`), 'injeção: nome de arquivo com HTML aparece como texto antes de enviar');
+    c.ok(await semInjecao(n), 'injeção: o nome do arquivo não vira elemento');
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Pagamento registrado'), 'injeção: pagar com o comprovante de nome estranho funciona');
+    await semModal(n);
+    await n.pronto();
+    c.igual(etapaDe(n.f, 'Despesas', ids.aPagar), 'Paga', 'injeção: a despesa ficou paga no Bitrix24');
+    const anexo = n.db.get("SELECT nome FROM anexos WHERE tipo = 'comprovante_despesa' AND negocio_id = ?", ids.aPagar);
+    c.ok(!!anexo && anexo.nome.endsWith('.pdf'), `injeção: o comprovante ficou guardado (nome ${anexo && JSON.stringify(anexo.nome)})`);
+    const baixado = await n.baixar(() => p.click(`[data-a="dre.comprovante"][data-id="${ids.aPagar}"]`));
+    c.ok(baixado.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && !/[<>"]/.test(baixado.nome), `injeção: o comprovante baixa, com nome de arquivo sem < > " (veio ${baixado.nome})`);
+
+    // Receber a receita avulsa: o título vai no modal
+    await p.click(`[data-a="dre.receber"][data-id="${ids.avulsa}"]`);
+    c.ok(await comModal(n, 'Registrar recebimento'), 'injeção: "Receber" abre o recebimento');
+    c.igual(await texto(n, `${MODAL} h2`), `Receber · ${IMG}`, 'injeção: título da receita no modal de recebimento, como texto');
+    c.ok(await semInjecao(n), 'injeção: o modal de recebimento não cria elemento a partir dos dados');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+
+    // Campanhas do tráfego pago (da despesa e do lead)
+    await p.click('[data-a="dre.campanhas"]');
+    c.ok(await comModal(n, 'Tráfego pago por campanha'), 'injeção: "Ver por campanha" abre');
+    const campanhas = await p.locator(`${MODAL} tbody tr td:first-child`).allInnerTexts();
+    c.ok(campanhas.some((t) => t.trim() === IMG) && campanhas.some((t) => t.trim() === SCRIPT), `injeção: campanhas com HTML (origem da despesa e campanha do lead) aparecem como texto (veio ${JSON.stringify(campanhas)})`);
+    c.ok(await semInjecao(n), 'injeção: a tabela de campanhas não cria elemento a partir dos dados');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+
+    // Planilha dos lançamentos: HTML fica como texto; fórmula vira texto
+    const planilha = (await n.baixar(() => p.click('[data-a="dre.exportarLancamentos"]'))).bytes.toString('utf8');
+    c.ok(planilha.includes(`"${IMG}"`) && planilha.includes(`"${SCRIPT.replace(/"/g, '""')} aluguel"`), 'injeção: a planilha traz os textos com HTML como estão (texto, não marcação)');
+    c.ok(planilha.includes(`"'${FORMULA.replace(/"/g, '""')}"`), 'injeção: título que começa com "=" sai na planilha com apóstrofo (texto, não fórmula)');
+
+    // Cancelar com motivo em HTML: o motivo vai para a linha do tempo do Bitrix24 como texto
+    await p.click(`[data-a="dre.despesa"][data-id="${ids.aCancelar}"]`);
+    c.ok(await comModal(n, 'Origem ou campanha'), 'injeção: "Mais" da despesa com título de fórmula');
+    c.igual(await texto(n, `${MODAL} h2`), FORMULA, 'injeção: título que parece fórmula aparece como está');
+    await p.click(`${MODAL} [data-a="dre.cancelar"]`);
+    c.ok(await comModal(n, 'Motivo'), 'injeção: "Cancelar despesa" pede o motivo');
+    const motivo = `Lançada em duplicidade ${IMG} ${SCRIPT}`;
+    await p.fill(`${MODAL} textarea[name=motivo]`, motivo);
+    await p.click(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'Despesa cancelada'), 'injeção: cancelar com motivo em HTML funciona');
+    await semModal(n);
+    await n.pronto();
+    c.igual(etapaDe(n.f, 'Despesas', ids.aCancelar), 'Cancelada', 'injeção: a despesa ficou cancelada');
+    c.ok([...n.f.comentarios.values()].some((x) => Number(x.ENTITY_ID) === ids.aCancelar && x.COMMENT.includes(motivo)), 'injeção: o motivo foi para a linha do tempo do Bitrix24 exatamente como digitado');
+
+    // Recorrentes: a prévia mostra título e favorecido como texto; dois cliques em "Gerar" criam uma despesa só
+    await p.click('[data-a="dre.recorrentes"]');
+    c.ok(await comModal(n, 'Prévia'), 'injeção: a prévia das recorrentes abre');
+    const previa = await texto(n, MODAL);
+    c.ok(previa.includes(`Tráfego pago · ${SCRIPT}`) && previa.includes(IMG), 'injeção: a prévia mostra título e favorecido com HTML como texto');
+    c.ok(await semInjecao(n), 'injeção: a prévia não cria elemento a partir dos dados');
+    const antesDeGerar = n.f.negocios.size;
+    await p.dblclick(`${MODAL} button[type=submit]`);
+    c.ok(await avisou(n, 'despesa gerada'), 'injeção: gerar a recorrente avisa');
+    await semModal(n);
+    await n.pronto();
+    c.igual(n.f.negocios.size, antesDeGerar + 1, 'dois cliques em "Gerar as despesas marcadas" criam a despesa uma vez só');
+    const gerada = [...n.f.negocios.values()].slice(-1)[0];
+    c.igual(gerada.TITLE, `Tráfego pago · ${SCRIPT}`, 'injeção: a despesa gerada guarda o título exatamente como estava');
+    c.ok(await comTexto(n, '#dre-lancamentos', `Tráfego pago · ${SCRIPT}`), 'injeção: a despesa gerada aparece como texto nos lançamentos');
+    c.ok(await semInjecao(n), 'injeção: depois de tudo, nenhum elemento vindo dos dados na página');
+    await imagem(n, 'dre-injecao-904.png');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `injeção: nenhum diálogo, erro de JavaScript, pedido a "x" nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
+// Mais registros do que uma leitura traz (o teto): a tela avisa o corte e a prévia das recorrentes não propõe nada.
+async function corte() {
+  const n = await abrir({ real: true, usuario: 904, rota: '#dre', modulos: MODULOS, antes: async (pagina, t) => {
+    for (let i = 0; i <= 3000; i++) t.f.novo('Despesas', 'Paga', { TITLE: `Reembolso de despesa ${i + 1}`, OPPORTUNITY: 10, VENCE: `${REF}-10`, COMPET: REF, DESPCAT: 'Outras', FAVOREC: 'Equipe', RECORR: 'Mensal', PAGOEM: `${REF}-10`, VLPAGO: 10 });
+  } });
+  try {
+    const p = n.pagina;
+    const aviso = await texto(n, 'main#tela .dre-corte');
+    c.ok(aviso.includes('Há registros demais para uma leitura só do Bitrix24 (mais de 3.000 numa lista).'), `corte: a tela avisa que a leitura passou do teto (veio ${JSON.stringify(aviso)})`);
+    const dia = await p.evaluate((d) => window.DX.fmt.data(d), `${REF}-10`);
+    c.ok(aviso.includes(`até ${dia} podem estar incompletos, inclusive nesta DRE`), `corte: o aviso diz até que dia (${dia}) os valores podem estar incompletos e que a DRE do período é alcançada`);
+    c.igual(await quantos(n, 'main#tela .dre-corte .dx-nota.t-laranja'), 1, 'corte: o aviso é uma faixa laranja');
+    c.ok(await p.evaluate(() => !!(document.querySelector('main#tela .dre-corte').compareDocumentPosition(document.querySelector('main#tela .dx-kpi')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'corte: a faixa fica acima dos indicadores');
+    const antesDeLer = escritas(n.f);
+    await p.click('[data-a="dre.periodo"][data-id="trimestre"]');
+    c.ok(await comTexto(n, 'main#tela .dre-corte', 'Escolha "Mês" para ler menos de uma vez.'), 'corte: no trimestre, o aviso sugere voltar ao mês');
+    await p.click('[data-a="dre.periodo"][data-id="mes"]');
+    c.ok(await esperar(n, () => !(document.querySelector('main#tela .dre-corte') || { innerText: '' }).innerText.includes('Escolha "Mês"')), 'corte: no mês, sem a sugestão');
+    await p.click('[data-a="dre.recorrentes"]');
+    c.ok(await comModal(n, 'uma a uma'), 'corte: com despesas demais nos dois meses, a prévia das recorrentes não propõe nada e explica');
+    c.igual(await quantos(n, `${MODAL} input[name=ids]`), 0, 'corte: nenhuma recorrente marcada para gerar');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    c.igual(escritas(n.f), antesDeLer, 'corte: ler, trocar o período e abrir a prévia não gravam nada');
+    c.ok(await semLixo(n), 'corte: nenhum NaN, undefined ou null');
+    await imagem(n, 'dre-corte-904.png');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `sem erro de JavaScript nem violação de CSP (corte): ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso]]) {
+  for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso], ['injeção', injecao], ['corte', corte]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `roteiro "${nome}" parou: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' ') : e}`); }
   }
   c.fim();

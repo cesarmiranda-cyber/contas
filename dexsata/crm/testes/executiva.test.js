@@ -1,7 +1,8 @@
 'use strict';
 // Módulo "executiva" (crm/modulos/executiva.js): #executiva — Visão executiva (página 21 do layout).
 // Quem entra, a validação do período, cada conta do painel conferida com negócios montados à mão no Bitrix24 de mentira,
-// o painel vazio sem número quebrado, a leitura que não grava nada e a trava de desempenho (uma lista por funil).
+// o painel vazio sem número quebrado, a leitura que não grava nada, o Bitrix24 falhando e a trava de desempenho (listas filtradas
+// por período ou etapa, com teto e aviso de corte; nunca uma chamada por negócio).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { montar, USUARIOS } = require('./apoio');
@@ -116,6 +117,31 @@ test('só a diretoria abre o painel: sem perfil e todos os outros perfis recebem
   assert.equal((await a.get(C, { usuario: 904, como: 'diretor' })).status, 403);
 });
 
+test('acesso, perfil a perfil e pelo Gateway: só a diretoria — e o administrador do Bitrix24 sem perfil no CRM, que entra como ela', async (t) => {
+  const a = await cena(t);
+  const agora = new Date(AGORA).toISOString();
+  a.db.run('INSERT INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?)', '950', 'Diretor bloqueado', 'diretor', 0, agora, 'teste');
+  a.db.run('INSERT INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?)', '951', 'Gente da parceira', 'parceira', 1, agora, 'teste');
+  const tabela = [
+    ['diretor (901)', { usuario: 901 }, 200], ['coord_tecnico (902)', { usuario: 902 }, 403], ['coord_adm (903)', { usuario: 903 }, 403],
+    ['financeiro (904)', { usuario: 904 }, 403], ['advogado (905)', { usuario: 905 }, 403], ['comercial (906)', { usuario: 906 }, 403],
+    ['sem perfil (999)', { usuario: 999 }, 403], ['sem identidade do Gateway', { usuario: null }, 401],
+    ['administrador do Bitrix24 sem perfil no CRM', { usuario: 999, papel: 'ADMIN' }, 200],
+    ['administrador do Bitrix24 com perfil de advogado', { usuario: 905, papel: 'ADMIN' }, 403],
+    ['administrador do Bitrix24 com linha de parceira', { usuario: 951, papel: 'ADMIN' }, 403],
+    ['diretor bloqueado', { usuario: 950 }, 403],
+    ['diretoria vendo como coordenação técnica', { usuario: 901, como: 'coord_tecnico' }, 403],
+  ];
+  for (const [quem, o, status] of tabela) {
+    const r = await a.get(C, o);
+    assert.equal(r.status, status, quem);
+    if (status !== 200) assert.deepEqual(Object.keys(r.corpo), ['erro'], quem);
+    else assert.ok(Array.isArray(r.corpo.parceiras) && r.corpo.indicadores, quem);
+  }
+  // outros métodos no mesmo endereço não chegam a manipulador nenhum
+  for (const metodo of ['PUT', 'DELETE', 'PATCH']) assert.equal((await a.pedir(metodo, C, { usuario: 901 })).status, 405, metodo);
+});
+
 // ───────────── entrada do navegador ─────────────
 
 test('período: só um mês de verdade, que já começou e está entre os últimos 12', async (t) => {
@@ -132,6 +158,18 @@ test('período: só um mês de verdade, que já começou e está entre os últim
   const p = await painel(a, '?mes=2026-11');
   assert.deepEqual([p.mes, p.mesAnterior, p.mesAtual, p.emCurso, p.hoje], ['2026-11', '2026-10', '2026-12', false, HOJE]);
   assert.deepEqual(p.meses, ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+});
+
+test('período: o que vem no endereço é texto livre — gigante, com __proto__, controle ou espaço não passa; repetido vale o primeiro', async (t) => {
+  const a = await cena(t);
+  for (const q of ['?mes=__proto__', '?mes=constructor', `?mes=${'2'.repeat(5000)}`, '?mes=2026-12%00', '?mes=%202026-12', '?mes=2026-00', '?mes=1999-12', '?mes=2026-12-', '?mes=-2026-12', '?mes=2026%2D12x']) {
+    const r = await a.get(C + q);
+    assert.equal(r.status, 400, q);
+    assert.deepEqual(Object.keys(r.corpo), ['erro'], q);
+  }
+  assert.equal((await painel(a, '?mes=2026-11&mes=2020-01')).mes, '2026-11');
+  // nome com colchetes é outro parâmetro, e o que a rota não lê não muda nada
+  assert.equal((await painel(a, '?mes[]=2020-01&__proto__=x&constructor=y')).mes, '2026-12');
 });
 
 // ───────────── painel vazio ─────────────
@@ -472,7 +510,7 @@ test('Bitrix24 fora do ar: erro inteiro, nunca um painel pela metade', async (t)
   assert.deepEqual(Object.keys(r.corpo), ['erro']);
 });
 
-test('desempenho: uma lista por funil e uma de parceiras; com o dobro de negócios o número de chamadas não cresce', async (t) => {
+test('desempenho: uma lista filtrada por conta (período ou etapa), nunca uma por negócio; o dobro de negócios e o histórico velho não mudam nada', async (t) => {
   const a = await cena(t);
   const encher = (quantos) => {
     for (let i = 0; i < quantos; i++) {
@@ -487,13 +525,93 @@ test('desempenho: uma lista por funil e uma de parceiras; com o dobro de negóci
   encher(12);
   const com24 = await chamadas();
   assert.deepEqual(com24, com12);
-  assert.equal(com24.filter((m) => m === 'crm.deal.list').length, 4);
+  // 15 listas: Indicações 3 (recebidas na janela com e sem data de envio, casos ativos), Trabalhista 4 (leads, contratos e protocolos
+  // do mês, processos ativos), Faturas 4 (em aberto, pagas na janela, pagas só com a data do recebimento, pagas sem data nenhuma),
+  // Despesas 3 (em aberto, pagas na janela, pagas sem data) e o histórico das parceiras que parecem novas (as duas do teste começaram
+  // agora); mais a lista de parceiras
+  assert.equal(com24.filter((m) => m === 'crm.deal.list').length, 15);
   assert.equal(com24.filter((m) => m === 'crm.company.list').length, 1);
-  assert.deepEqual(com24.filter((m) => /contact|deal\.get|company\.get|timeline|disk|task/.test(m)), []);
-  assert.ok(com24.length <= 6, `chamadas por abertura: ${com24.join(', ')}`);
-  // só a paginação soma: o funil Faturas passa de 50 e ganha uma página
-  for (let i = 0; i < 30; i++) fatura(a);
+  assert.deepEqual(com24.filter((m) => m !== 'crm.deal.list' && m !== 'crm.company.list'), []);
+  // o histórico de antes da janela (pagas, encerradas, desqualificados) não entra em leitura nenhuma: nem uma página a mais
+  for (let i = 0; i < 60; i++) {
+    fatura(a, { competencia: '2025-03', vence: '2025-03-10', pagoEm: '2025-03-10' }); despesa(a, { competencia: '2025-03', vence: '2025-03-10', pagoEm: '2025-03-10' });
+    indicacao(a, { empresa: null, em: '2025-03-10', etapa: 'Encerrada com êxito', anuencia: 'SIM', simEm: '2025-03-11', aceiteEm: '2025-03-20', protocoloEm: '2025-03-25' });
+    lead(a, { em: '2025-03-10', etapa: 'Desqualificado' });
+  }
+  assert.deepEqual(await chamadas(), com24);
+  // só a paginação soma: as faturas em aberto passam de 50 e ganham uma página
+  for (let i = 0; i < 50; i++) fatura(a);
   assert.equal((await chamadas()).length, com24.length + 1);
+});
+
+test('leitura por período e por etapa: a fatura vencida mais antiga que 3.000 negócios novos continua na inadimplência, e a leitura que bate no teto vira aviso', async (t) => {
+  const a = await cena(t);
+  fatura(a, { valor: 700, competencia: '2026-06', vence: '2026-06-10', etapa: 'Vencida' });          // o negócio mais antigo do funil
+  let p = await painel(a);
+  assert.deepEqual([p.cortes, p.corte], [[], 3000]);
+  for (let i = 0; i < 3001; i++) fatura(a, { valor: 10, vence: '2026-12-05', pagoEm: '2026-12-05' });
+  p = await calado(() => painel(a));
+  // lido o funil inteiro, os 3.000 mais novos (as pagas) empurrariam a vencida para fora
+  assert.deepEqual(p.indicadores.inadimplencia, { valor: 700, faturas: 1, parceiras: 1, dias: 187 });
+  assert.equal(daParceira(p, RM).emAberto, 700);
+  assert.deepEqual(p.cortes, ['faturas pagas desde o começo dos 6 meses']);
+  assert.equal(p.faturamento.totais[5], 30000);                                      // o que coube: os 3.000 mais recentes
+  // as outras contas não dependem da leitura cortada
+  assert.equal(p.provisao.entradas, 0);
+});
+
+test('paga direto no quadro do Bitrix24, sem data de pagamento: conta no faturado, no recebido e nas despesas do mês; a de antes da janela nem é lida', async (t) => {
+  const a = await cena(t);
+  fatura(a, { valor: 1200, etapa: 'Paga' });                                   // arrastada para "Paga" hoje, sem PAGOEM nem RECEBEM
+  fatura(a, { valor: 800, competencia: '2026-11', vence: '2026-11-20', etapa: 'Paga' });
+  despesa(a, { valor: 300, etapa: 'Paga' });
+  const p = await painel(a);
+  assert.deepEqual([p.indicadores.faturado.valor, p.indicadores.faturado.anterior, p.indicadores.recebido.valor, p.indicadores.recebido.pctDoFaturado], [1200, 800, 1200, 100]);
+  assert.deepEqual([p.indicadores.resultado.despesas, p.indicadores.resultado.valor], [300, 900]);
+  assert.deepEqual([daParceira(p, RM).faturado, daParceira(p, RM).recebido], [1200, 1200]);
+  // sem a data do pagamento, o caixa não sabe em que mês o dinheiro entrou: o gráfico não inventa
+  assert.deepEqual(p.faturamento.totais, ZEROS);
+  // pagas sem data que mudaram de etapa antes da janela: fora da leitura, sem página a mais e sem mudar as contas
+  const de = a.f.chamadas.length;
+  await painel(a);
+  const chamadas = a.f.chamadas.length - de;
+  for (let i = 0; i < 60; i++) {
+    a.f.novo('Faturas', 'Paga', { TITLE: `Fatura velha ${i}`, OPPORTUNITY: 500, CURRENCY_ID: 'BRL', COMPANY_ID: a.empresas[RM], FATTIPO: 'Pacote mensal', COMPET: '2026-12', VENCE: '2026-12-20', DATE_CREATE: as('2026-06-30', '23:59') });
+    a.f.novo('Despesas', 'Paga', { TITLE: `Despesa velha ${i}`, OPPORTUNITY: 50, CURRENCY_ID: 'BRL', DESPCAT: 'Outras', COMPET: '2026-12', VENCE: '2026-12-20', DATE_CREATE: as('2026-06-30', '23:59') });
+  }
+  const de2 = a.f.chamadas.length;
+  const p2 = await painel(a);
+  assert.equal(a.f.chamadas.length - de2, chamadas);
+  assert.deepEqual([p2.indicadores.faturado.valor, p2.indicadores.resultado.despesas], [1200, 300]);
+});
+
+test('parceira nova: só quem nunca indicou antes do mês — nem nos 6 meses da janela, nem antes dela', async (t) => {
+  const a = await cena(t);
+  parceira(a, 'Estreante'); parceira(a, 'Voltou Depois De Um Ano'); parceira(a, 'Rascunho Antigo');
+  indicacoes(a, 2, { empresa: 'Estreante' });
+  indicacao(a, { empresa: 'Voltou Depois De Um Ano', em: '2025-11-10', etapa: 'Encerrada com êxito', anuencia: 'SIM', simEm: '2025-11-11', aceiteEm: '2025-11-20' });
+  indicacoes(a, 3, { empresa: 'Voltou Depois De Um Ano' });
+  indicacao(a, { empresa: 'Rascunho Antigo', em: '2026-03-02', etapa: 'Rascunho', semEnvio: true });          // rascunho nunca enviado não é histórico
+  indicacao(a, { empresa: 'Rascunho Antigo' });
+  const p = await painel(a);
+  assert.deepEqual(['Estreante', 'Voltou Depois De Um Ano', 'Rascunho Antigo'].map((x) => daParceira(p, x).nova), [true, false, true]);
+  assert.deepEqual(p.alertas.filter((x) => x.tipo === 'nova').map((x) => x.empresa).sort(), ['Estreante', 'Rascunho Antigo']);
+  // a série e a conta dos 6 meses são da janela: o caso de um ano atrás não entra nelas
+  assert.deepEqual([daParceira(p, 'Voltou Depois De Um Ano').seisMeses, daParceira(p, 'Voltou Depois De Um Ano').serie], [3, [0, 0, 0, 0, 0, 3]]);
+});
+
+test('Bitrix24 falhando só numa das leituras (a das parceiras): erro inteiro, sem painel pela metade', async (t) => {
+  const a = await cena(t);
+  fatura(a); indicacao(a);
+  const antes = foto(a);
+  a.f.falhar('crm.company.list', 1);
+  const r = await calado(() => a.get(C));
+  assert.equal(r.status, 502);
+  assert.deepEqual(Object.keys(r.corpo), ['erro']);
+  assert.match(r.corpo.erro, /Bitrix24/);
+  assert.equal(foto(a), antes);
+  // na próxima abertura, com o Bitrix24 de volta, o painel vem inteiro
+  assert.equal((await a.get(C)).status, 200);
 });
 
 // ───────────── modo de exemplo ─────────────

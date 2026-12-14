@@ -4,11 +4,14 @@
 // detalhe pelo clique e pelo teclado), alertas, concentração, produtividade, funil, tese trabalhista, as três exportações,
 // o seletor de período e os links para as telas de detalhe — cada número conferido contra a própria API. As personas 902 e
 // 904 não abrem a tela (o servidor responde 403). Sem dados de exemplo, cada bloco vazio explica o que vai aparecer; com o
-// Bitrix24 fora do ar, a tela mostra o erro e volta com "Tentar de novo". A tela só lê: nada pode ter sido gravado.
+// Bitrix24 fora do ar, a tela mostra o erro e volta com "Tentar de novo". A tela só lê: nada pode ter sido gravado. Nomes com
+// HTML e fórmula aparecem como texto (e no CSV a fórmula vira texto); clique duplo não fecha o modal que abriu nem baixa duas
+// vezes; leitura que bate no teto de 3.000 registros vira aviso na tela e no relatório.
 //   node crm/testes/executiva.navegador.js          EXECUTIVA_IMAGENS=/pasta guarda imagens das telas
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
 const Demo = require('../demo');
+const R = require('../../lib/regras');
 
 const MODULOS = ['executiva'];
 const IMAGENS = process.env.EXECUTIVA_IMAGENS || '';
@@ -186,7 +189,7 @@ async function diretoria() {
     c.ok(await comModal(n), '#executiva: clicar na linha abre o detalhe da parceira');
     c.igual(await texto(n, '.dx-modal h2'), devedora.nome, '#executiva: o detalhe tem o nome da parceira');
     const detalhe = await texto(n, '.dx-modal');
-    c.ok(['Situação do portal', 'Termos de conformidade', 'Indicações no total', 'Taxa de aprovação', 'Faturado no mês', 'Recebido', 'Em aberto (vencido)'].every((t) => detalhe.includes(t)), '#executiva: o detalhe traz portal, termos, total, ativos, aprovação, faturado, recebido e em aberto');
+    c.ok(['Situação do portal', 'Termos de conformidade', 'Indicações em 6 meses', 'Taxa de aprovação · 6 meses', 'Faturado no mês', 'Recebido', 'Em aberto (vencido)'].every((t) => detalhe.includes(t)), '#executiva: o detalhe traz portal, termos, total, ativos, aprovação, faturado, recebido e em aberto');
     c.ok(detalhe.includes(await fmt(n, 'plural', devedora.ativos, 'caso ativo', 'casos ativos')) && detalhe.includes(await fmt(n, 'dinheiro', devedora.emAberto)), '#executiva: os números do detalhe são os da API');
     c.ok(devedora.taxaAprovacao === null ? detalhe.includes('—') : detalhe.includes(await fmt(n, 'pct', devedora.taxaAprovacao)), '#executiva: a taxa de aprovação no detalhe');
     c.igual(await p.locator('.dx-modal a').evaluateAll((l) => l.map((a) => a.getAttribute('href'))), ['#faturas', '#pastas'], '#executiva: o detalhe leva a Faturas e a Pastas dos clientes');
@@ -198,11 +201,20 @@ async function diretoria() {
     c.igual(await texto(n, '.dx-modal h2'), (await nomes())[1], '#executiva: o detalhe aberto pelo teclado é o da linha focada');
     await p.click('.dx-modal .dx-modal-x');
     c.ok(await semModal(n), '#executiva: o X fecha o detalhe');
+    // clique duplo na linha: o segundo clique cai no fundo do modal que o primeiro abriu (o canto esquerdo da linha fica fora
+    // da caixa do modal) e não pode fechá-lo
+    await p.locator(PARCEIRAS).nth(2).dblclick({ position: { x: 12, y: 12 } });
+    await p.waitForTimeout(400);
+    c.igual(await quantos(n, '.dx-modal'), 1, '#executiva: clique duplo na linha deixa o detalhe aberto (um só)');
+    c.igual(await texto(n, '.dx-modal h2'), (await nomes())[2], '#executiva: o detalhe do clique duplo é o da linha clicada');
+    await p.waitForTimeout(1100);
+    await p.mouse.click(5, 300);
+    c.ok(await semModal(n), '#executiva: passado o clique duplo, um clique no fundo ainda fecha o detalhe');
 
     const csvParceiras = await n.baixar(() => p.click('[data-a="executiva.exportar.parceiras"]'));
     c.igual(csvParceiras.nome, `parceiras-${d.mes}.csv`, '#executiva: nome do arquivo das parceiras');
     const lp = lerCsv(csvParceiras), cab = lp[0].join(';');
-    c.ok(cab.startsWith('Empresa;Código;Situação do portal;Termos de conformidade;Indicações;Com anuência;Defesas;') && cab.includes('Indicações no total;Casos ativos;Taxa de aprovação (%);Faturado no mês;Recebido;Em aberto'), `#executiva: o CSV das parceiras traz as colunas da tela e as do detalhe (${cab})`);
+    c.ok(cab.startsWith('Empresa;Código;Situação do portal;Termos de conformidade;Indicações;Com anuência;Defesas;') && cab.includes('Indicações em 6 meses;Casos ativos;Taxa de aprovação em 6 meses (%);Faturado no mês;Recebido;Em aberto'), `#executiva: o CSV das parceiras traz as colunas da tela e as do detalhe (${cab})`);
     c.igual(lp.length, d.parceiras.length + 1, '#executiva: o CSV das parceiras tem uma linha por parceira');
     c.ok(d.parceiras.every((x) => lp.some((l) => l[0] === x.nome)) && !lixo.test(plano(lp)), '#executiva: o CSV das parceiras tem cada parceira e nenhum valor quebrado');
     c.igual(lp.find((l) => l[0] === devedora.nome)[lp[0].indexOf('Em aberto')], String(devedora.emAberto).replace('.', ','), `#executiva: o em aberto de ${devedora.nome} no CSV`);
@@ -257,6 +269,9 @@ async function diretoria() {
     for (const e of d.funil) esperado.push(`${e.rotulo} ${e.pct === null ? await fmt(n, 'numero', e.valor) : `${await fmt(n, 'numero', e.valor)} · ${await fmt(n, 'pct', e.pct)}`}`);
     c.igual(funil, esperado, '#executiva: os quatro passos do funil com a conversão sobre as recebidas');
     c.igual(await texto(n, '#executiva-funil h2'), 'Funil das indicações · mês', '#executiva: título do funil');
+    c.ok(d.funil.every((e, k) => !k || (e.valor <= d.funil[k - 1].valor && e.pct <= 100)), '#executiva: cada passo do funil cabe no anterior (nunca mais de 100%)');
+    c.ok((await texto(n, '#executiva-funil')).includes('Das recebidas no mês, quantas já passaram de cada etapa.'), '#executiva: o funil diz que conta as recebidas no mês');
+    c.igual(await quantos(n, 'main#tela .executiva-corte'), 0, '#executiva: sem leitura cortada, sem aviso de corte');
     c.igual(await href(n, '#executiva-funil .executiva-elo a'), '#pastas', '#executiva: o funil leva a Pastas dos clientes');
     const t = d.trabalhista, trab = await texto(n, '#executiva-trabalhista');
     c.igual(await texto(n, '#executiva-trabalhista h2'), 'Tese trabalhista · mês', '#executiva: título da tese trabalhista');
@@ -294,6 +309,15 @@ async function diretoria() {
     const blocos = new Set(lr.slice(1).map((l) => l[0]));
     c.ok(['Indicadores', 'Faturamento por linha (caixa)', 'Provisão 30 dias', 'Empresas parceiras', 'Alertas comerciais', 'Concentração da receita', 'Produtividade 30 dias úteis', 'Funil das indicações', 'Tese trabalhista'].every((b) => blocos.has(b)), `#executiva: o relatório tem todos os blocos da tela (${[...blocos].join(', ')})`);
     c.ok(!lixo.test(plano(lr)), '#executiva: o relatório não tem valor quebrado');
+    // clique duplo nos "Exportar": um arquivo por clique duplo
+    let baixados = 0;
+    const contar = () => { baixados++; };
+    p.on('download', contar);
+    for (const a of ['executiva.exportar', 'executiva.exportar.parceiras', 'executiva.exportar.produtividade']) await p.locator(`[data-a="${a}"]`).dblclick();
+    await ate(() => baixados >= 3);
+    await p.waitForTimeout(1000);
+    p.off('download', contar);
+    c.igual(baixados, 3, '#executiva: clique duplo em cada "Exportar" baixa o arquivo uma vez só');
 
     // ----- período -----
     await p.click('[data-a="executiva.periodo"]');
@@ -303,6 +327,11 @@ async function diretoria() {
     await p.keyboard.press('Escape');
     c.ok(await semModal(n), '#executiva: Esc desiste da troca');
     c.igual(await p.evaluate(() => location.hash), '#executiva', '#executiva: desistir não muda o período');
+    await p.locator('[data-a="executiva.periodo"]').dblclick();
+    await p.waitForTimeout(400);
+    c.igual(await quantos(n, '.dx-modal'), 1, '#executiva: clique duplo em "Período" deixa a escolha do mês aberta (uma só)');
+    await p.keyboard.press('Escape');
+    c.ok(await semModal(n), '#executiva: Esc fecha a escolha aberta pelo clique duplo');
     const outro = d.periodos[1], nomeOutro = await fmt(n, 'mes', outro);
     await p.click('[data-a="executiva.periodo"]');
     await comModal(n);
@@ -426,8 +455,79 @@ async function foraDoAr() {
   }
 }
 
+// HTML vindo do Bitrix24 (nome de parceira, título de negócio) e do banco (nome de advogado): a tela mostra como texto, nenhum
+// diálogo abre, nenhum elemento nasce dele; o CSV leva o texto como está e neutraliza a fórmula.
+const XSS = '<img src=x onerror=alert(1)>"><script>alert(1)</script>', FORMULA = '=HYPERLINK("https://exemplo.invalid","clique")';
+async function injecao() {
+  let dialogos = 0;
+  const hoje = R.hojeBR(new Date()), ontem = R.somaDias(hoje, -1), agora = new Date().toISOString();
+  const parceira = `Parceira ${XSS}`, advogada = `Dra. ${XSS}`;
+  const n = await abrir({ real: true, usuario: 901, rota: '#executiva', modulos: MODULOS, antes: async (pagina, t) => {
+    pagina.on('dialog', (x) => { dialogos++; x.dismiss().catch(() => {}); });
+    const emp = t.f.empresa({ nome: parceira, cnpj: '11444777000161', codigo: 'XS', sitPortal: 'Ativa' });
+    const outra = t.f.empresa({ nome: FORMULA, cnpj: '19131243000197', codigo: 'FO', sitPortal: 'Ativa' });
+    for (const [empresa, quantas] of [[emp, 2], [outra, 1]]) {
+      for (let i = 0; i < quantas; i++) t.f.novo('Indicações', 'Aguardando anuência do cliente', { TITLE: `Caso ${XSS}`, COMPANY_ID: empresa, ENVEM: `${hoje}T09:00:00-03:00`, TESE: 'Revisão de empréstimos', ANURESP: 'Sem resposta' });
+    }
+    t.f.novo('Faturas', 'Vencida', { TITLE: `Fatura ${XSS}`, COMPANY_ID: emp, OPPORTUNITY: 900, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: hoje.slice(0, 7), VENCE: ontem });
+    t.db.run('UPDATE colaboradores SET nome = ? WHERE bitrix_id = ?', advogada, '905');
+    const id = t.db.ins('prazos', { funil: 'Indicações', tipo: 'Réplica', nivel: 'N2', prioridade: 'P2', advogado_id: '905', advogado_nome: advogada, status: 'cumprido', data_interna: hoje, data_fatal: hoje, cumprido_em: agora, reagendamentos: 0, criado_em: agora });
+    t.db.ins('tempos', { usuario_id: '905', data: hoje, categoria: 'peca', prazo_id: id, minutos: 60 });
+  } });
+  try {
+    const p = n.pagina;
+    c.ok((await textos(n, `${PARCEIRAS} td:first-child`)).some((x) => x.includes(parceira)), 'injeção: o nome da parceira aparece como texto na tabela');
+    c.ok((await textos(n, `${ALERTAS} .dx-ficha-n`)).some((x) => x.includes(XSS)), 'injeção: e no título do alerta');
+    c.ok((await textos(n, '#executiva-produtividade tbody td')).includes(advogada), 'injeção: o nome da advogada aparece como texto na produtividade');
+    const criados = () => p.evaluate(() => document.querySelectorAll('img[src="x"], main#tela script, .dx-modal script').length);
+    c.igual(await criados(), 0, 'injeção: nenhum <img> nem <script> nasceu dos dados');
+    await imagem(n, 'executiva-injecao.png');
+    await p.locator(PARCEIRAS).filter({ hasText: 'Parceira <img' }).first().click();
+    c.ok(await comModal(n), 'injeção: o detalhe da parceira abre');
+    c.igual(await conteudo(n, '.dx-modal h2'), parceira, 'injeção: o título do detalhe é o texto do nome');
+    c.igual(await criados(), 0, 'injeção: nada nasce no detalhe');
+    await p.keyboard.press('Escape');
+    await semModal(n);
+    const csv = lerCsv(await n.baixar(() => p.click('[data-a="executiva.exportar.parceiras"]')));
+    c.ok(csv.some((l) => l[0] === `'${FORMULA}`), `injeção: no CSV a fórmula vira texto (${csv.map((l) => l[0]).join(' | ')})`);
+    c.ok(csv.some((l) => l[0] === parceira), 'injeção: no CSV o nome vai como texto, igual ao do Bitrix24 (planilha não interpreta HTML)');
+    await p.waitForTimeout(300);
+    c.igual(dialogos, 0, 'injeção: nenhum diálogo abriu');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `injeção: sem erro de JavaScript, pedido falho nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
+// Uma leitura que bate no teto de 3.000 registros: a tela diz qual e que os números podem estar incompletos, e o relatório também.
+async function corte() {
+  const hoje = R.hojeBR(new Date());
+  const original = console.error;
+  console.error = () => {};                     // o cliente do Bitrix24 registra o corte no servidor: aqui ele é esperado
+  const n = await abrir({ real: true, usuario: 901, rota: '#executiva', modulos: MODULOS, antes: async (pagina, t) => {
+    for (let i = 0; i < 3001; i++) t.f.novo('Faturas', 'Paga', { TITLE: `Pacote ${i}`, COMPANY_ID: t.empresas['Revisa Mais Consultoria'], OPPORTUNITY: 10, CURRENCY_ID: 'BRL', FATTIPO: 'Pacote mensal', COMPET: hoje.slice(0, 7), VENCE: hoje, PAGOEM: hoje, VLPAGO: 10 });
+  } });
+  try {
+    const d = await api(n, '/api/executiva/painel');
+    c.igual(d.cortes, ['faturas pagas desde o começo dos 6 meses'], 'corte: a API diz qual leitura foi cortada');
+    const aviso = await texto(n, 'main#tela .executiva-corte .dx-nota');
+    c.ok(aviso.includes('A leitura de faturas pagas desde o começo dos 6 meses passou de 3.000 registros e foi cortada') && aviso.includes('podem estar incompletos'), `corte: a tela avisa (${aviso})`);
+    c.ok((await classeDe(n, 'main#tela .executiva-corte .dx-nota')).includes('t-laranja'), 'corte: o aviso é laranja');
+    await imagem(n, 'executiva-corte.png');
+    const rel = lerCsv(await n.baixar(() => n.pagina.click('[data-a="executiva.exportar"]')));
+    c.ok(rel.some((l) => l[0] === 'Aviso' && l[1] === 'Leituras cortadas' && l[3].includes('3.000 registros')), 'corte: o relatório leva o aviso');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `corte: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+    console.error = original;
+  }
+}
+const classeDe = (n, seletor) => n.pagina.locator(seletor).first().getAttribute('class').then((x) => x || '', () => '');
+
 (async () => {
-  for (const etapa of [diretoria, semAcesso, vazio, foraDoAr]) {
+  for (const etapa of [diretoria, semAcesso, vazio, foraDoAr, injecao, corte]) {
     try { await etapa(); } catch (e) { c.ok(false, `${etapa.name}: ${e.stack || e.message}`); }
   }
   c.fim();

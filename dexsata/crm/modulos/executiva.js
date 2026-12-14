@@ -10,10 +10,12 @@
 // que terminam no mês)
 //   Receita de uma fatura .. pacote, orçamento e outras receitas pelo valor; parcela de acordo só pelos honorários (o resto é do cliente). Cancelada não conta.
 //   Faturado no mês ........ receita das faturas com competência no mês (sem competência, o mês do vencimento); variação contra o mês anterior.
-//                            Lidas: as em aberto (etapa) e as pagas desde o começo da janela (fatura paga mais de 5 meses antes da competência fica de fora).
+//                            Lidas: as em aberto (etapa) e as pagas desde o começo da janela (fatura paga mais de 5 meses antes da competência fica de fora);
+//                            a arrastada para "Paga" no Bitrix24 sem a data do pagamento conta se mudou de etapa desde o começo da janela.
 //   Recebido ............... do faturado no mês, o que já foi pago (o valor pago; na parcela de acordo, os honorários); % sobre o faturado.
 //   Inadimplência .......... faturas de pacote, orçamento e outras receitas vencidas hoje (D.faturas.situacao) e quantas parceiras devem. Parcela de acordo vencida é conta de terceiros: fica em #acordos.
-//   Resultado do mês ....... faturado − despesas com competência no mês (as em aberto e as pagas desde o começo da janela; canceladas não); margem = resultado ÷ faturado.
+//   Resultado do mês ....... faturado − despesas com competência no mês (as em aberto e as pagas desde o começo da janela, pela data do pagamento ou,
+//                            sem ela, pela mudança para "Paga"; canceladas não); margem = resultado ÷ faturado.
 //   Faturamento por linha .. regime de caixa: o recebido em cada um dos 6 meses, pela data do pagamento (sem ela, a do recebimento), por tipo de fatura (sem tipo = outras receitas).
 //   Provisão 30 dias ....... entradas: receita das faturas em aberto que vencem de hoje a hoje + 30 (as já vencidas ficam na inadimplência);
 //                            saídas: despesas em aberto com pagamento previsto até hoje + 30 (data agendada ou vencimento; as atrasadas entram); saldo = entradas − saídas.
@@ -308,7 +310,7 @@ async function ler(ctx, { mes, inicio, mesInicio, fim, diaDe }) {
     return l;
   };
   const janela = 'indicações recebidas nos 6 meses', pagas = 'faturas pagas desde o começo dos 6 meses';
-  const [c, empresas, recebidas, semEnvio, ativas, leads, contratos, protocolos, processos, fatAbertas, fatPagas, fatSoRecebidas, despAbertas, despPagas] = await Promise.all([
+  const [c, empresas, recebidas, semEnvio, ativas, leads, contratos, protocolos, processos, fatAbertas, fatPagas, fatSoRecebidas, fatSemData, despAbertas, despPagas, despSemData] = await Promise.all([
     D.contexto(ctx, []), bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }),
     lista(janela, 'Indicações', faixa(dx('ENVEM'), inicio, fim)),
     lista(janela, 'Indicações', { [dx('ENVEM')]: false, ...faixa('DATE_CREATE', inicio, fim) }),
@@ -320,8 +322,11 @@ async function ler(ctx, { mes, inicio, mesInicio, fim, diaDe }) {
     lista('faturas em aberto', 'Faturas', { STAGE_ID: emAndamento('Faturas') }),
     lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }),
     lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [`>=${dx('RECEBEM')}`]: inicio }),
+    // arrastada para "Paga" no quadro do Bitrix24, sem data nenhuma: o dia em que mudou de etapa diz se é da janela
+    lista('faturas pagas sem data de pagamento', 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [dx('RECEBEM')]: false, '>=MOVED_TIME': inicio }),
     lista('despesas em aberto', 'Despesas', { STAGE_ID: emAndamento('Despesas') }),
     lista('despesas pagas desde o começo dos 6 meses', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }),
+    lista('despesas pagas sem data de pagamento', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [dx('PAGOEM')]: false, '>=MOVED_TIME': inicio }),
   ]);
   const casos = porId(recebidas, semEnvio).map((d) => D.caso(c, d));
 
@@ -348,8 +353,8 @@ async function ler(ctx, { mes, inicio, mesInicio, fim, diaDe }) {
   return {
     empresas, casos, ativos, historico, cortes,
     leads: leads.map((d) => D.caso(c, d)), contratos: contratos.length, protocoladas: protocolos.length, processos: processos.length,
-    faturas: porId(fatAbertas, fatPagas, fatSoRecebidas).map((d) => D.fatura(c, d)),
-    despesas: porId(despAbertas, despPagas).map((d) => D.despesa(c, d)),
+    faturas: porId(fatAbertas, fatPagas, fatSoRecebidas, fatSemData).map((d) => D.fatura(c, d)),
+    despesas: porId(despAbertas, despPagas, despSemData).map((d) => D.despesa(c, d)),
   };
 }
 

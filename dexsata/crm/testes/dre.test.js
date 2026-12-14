@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { montar } = require('./apoio');
 const { pdfMinimo } = require('./navegador');
 const R = require('../../lib/regras');
+const IDS = require('../../bitrix/ids.json');
 const { regras } = require('../modulos/dre');
 
 const AGORA = '2026-12-14T15:00:00.000Z';        // segunda-feira, 12h em Brasília
@@ -708,7 +709,13 @@ test('o número de chamadas ao Bitrix24 não cresce com o número de faturas, de
       lead(a, { criado: `2026-11-1${i}T15:00:00.000Z`, assinado: `2026-11-2${i}T15:00:00.000Z`, campanha: `Campanha ${k}${i}` });
     }
   };
-  const medir = async () => { const antes = a.f.chamadas.length; await painel(a); return a.f.chamadas.length - antes; };
+  let listas = [];
+  const medir = async () => {
+    const antes = a.f.chamadas.length;
+    await painel(a);
+    listas = a.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.deal.list');
+    return a.f.chamadas.length - antes;
+  };
   lote(4, 'a');
   await painel(a);                          // dicionário e usuários entram no cache
   const com4 = await medir();
@@ -716,5 +723,226 @@ test('o número de chamadas ao Bitrix24 não cresce com o número de faturas, de
   const com8 = await medir();
   assert.ok(com4 > 0);
   assert.equal(com8, com4);
-  assert.ok(com4 <= 6, `${com4} chamadas`);
+  // Uma listagem por critério — pagas e recebidas (pelo "Pago em" ou, sem ele, pelo "Recebido em"), repasses e vencimentos do
+  // mês na janela, o que está em aberto, leads criados e assinados — e os nomes em lote: 10 listagens e as empresas. Nenhuma lê
+  // Faturas ou Despesas inteiras.
+  assert.ok(com4 <= 11, `${com4} chamadas`);
+  const funil = (c) => Number(c.params.filter.CATEGORY_ID);
+  assert.equal(listas.filter((c) => [29, 31].includes(funil(c))).length, 8);
+  for (const c of listas.filter((x) => [29, 31].includes(funil(x)))) {
+    assert.ok(Object.keys(c.params.filter).some((k) => /^(>=UF_CRM_DX_(PAGOEM|RECEBEM|REPEM|VENCE)|STAGE_ID)$/.test(k)), `listagem sem filtro de data nem de etapa: ${JSON.stringify(c.params.filter)}`);
+  }
+});
+
+test('leitura por período: o que se moveu fora da janela da tela não é lido; a janela junta comparativo, gráfico e lançamentos', async (t) => {
+  const a = await cena(t);
+  cenario(a);
+  const antiga = fatura(a, { tipo: 'Orçamento', valor: 4321, vence: '2025-01-10', pagoEm: '2025-01-10' });
+  despesa(a, { titulo: 'Contabilidade de fevereiro de 2025', categoria: 'Contabilidade', valor: 1234, vence: '2025-02-05', pagoEm: '2025-02-05', recorrencia: 'Não repete' });
+  const antes = a.f.chamadas.length;
+  const p = await painel(a);
+  const filtros = a.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.deal.list' && [29, 31].includes(Number(c.params.filter.CATEGORY_ID))).map((c) => c.params.filter);
+  // novembro com o comparativo (setembro e outubro), o gráfico (junho a novembro) e os lançamentos de dezembro: uma janela só
+  const desde = filtros.filter((f) => f['>=UF_CRM_DX_PAGOEM']).map((f) => [f['>=UF_CRM_DX_PAGOEM'], f['<UF_CRM_DX_PAGOEM']]);
+  assert.deepEqual(desde, [['2026-06-01', '2027-01-01'], ['2026-06-01', '2027-01-01']]);
+  assert.ok(!JSON.stringify(p).includes('4321') && !JSON.stringify(p).includes('1234'), 'o que foi pago em 2025 não vem para a tela de novembro de 2026');
+  // a mesma fatura antiga, quando o período a alcança, entra (a leitura vai ao período pedido)
+  const jan = await painel(a, 'ref=2025-01&periodo=mes');
+  assert.equal(linha(jan, 'orcamentos').valor, 4321);
+  assert.ok(jan.lancamentos.itens.every((i) => i.id !== antiga), 'os lançamentos continuam no mês corrente');
+  assert.equal(linha(await painel(a, 'ref=2025-02'), 'contabilidade').valor, -1234);
+  assert.deepEqual(regras.janelasDe({ tipo: 'mes', ref: '2025-01', mes: '2026-12' }, '2026-12').janelas, [{ de: '2024-08-01', ate: '2025-01-31' }, { de: '2026-12-01', ate: '2026-12-31' }]);
+  assert.deepEqual(regras.janelasDe({ tipo: 'ano', ref: '2026-03', mes: '2026-12' }, '2026-12').janelas, [{ de: '2024-01-01', ate: '2026-12-31' }]);
+  assert.deepEqual(regras.janelasDe({ tipo: 'trimestre', ref: '2026-11', mes: '2027-03' }, '2026-12').janelas, [{ de: '2026-04-01', ate: '2026-12-31' }, { de: '2027-03-01', ate: '2027-03-31' }]);
+  assert.deepEqual(regras.janelasDe({ tipo: 'mes', ref: '2026-11', mes: '2026-05' }, '2026-12').janelas, [{ de: '2026-05-01', ate: '2026-11-30' }], 'o mês dos lançamentos colado à janela entra nela');
+});
+
+test('no teto de uma leitura, o painel avisa o corte (até que dia os valores podem estar incompletos); abaixo dele, nada de aviso', async (t) => {
+  const a = await cena(t);
+  const original = console.error;
+  console.error = () => {};                        // o cliente do Bitrix24 registra o corte da lista: aqui ele é esperado
+  t.after(() => { console.error = original; });
+  const pago = (dia) => a.f.novo('Faturas', 'Paga', { TITLE: 'Orçamento · teste', OPPORTUNITY: 10, VENCE: dia, FATTIPO: 'Orçamento', COMPANY_ID: a.empresas['Revisa Mais Consultoria'], PAGOEM: dia, VLPAGO: 10 });
+  pago('2026-11-03');                              // a mais antiga: é ela que fica de fora
+  for (let i = 1; i < regras.TETO; i++) pago('2026-11-20');
+  let p = await painel(a);
+  assert.equal(p.corte, null);
+  assert.equal(linha(p, 'orcamentos').valor, regras.TETO * 10);
+  pago('2026-11-21');
+  p = await painel(a);
+  assert.deepEqual(p.corte, { ate: '2026-11-20', mes: false, abertos: false, leads: false, teto: regras.TETO, periodo: true });
+  assert.equal(linha(p, 'orcamentos').valor, regras.TETO * 10, 'o mais antigo ficou de fora, e a tela diz isso');
+  // a DRE de dezembro não é alcançada pelo corte (só o gráfico e o comparativo)
+  const dez = await painel(a, 'ref=2026-12');
+  assert.deepEqual([dez.corte.ate, dez.corte.periodo], ['2026-11-20', false]);
+});
+
+test('recorrentes: no teto da leitura das despesas dos dois meses, a prévia não propõe nada e gerar é recusado, sem gravar', async (t) => {
+  const a = await cena(t);
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  const X = recorrentes(a);
+  for (let i = 0; i <= regras.TETO; i++) a.f.novo('Despesas', 'Paga', { TITLE: `Reembolso ${i}`, OPPORTUNITY: 10, VENCE: '2026-12-02', COMPET: '2026-12', PAGOEM: '2026-12-02', VLPAGO: 10 });
+  const antes = foto(a);
+  const r = await a.get('/api/dre/recorrentes?mes=2026-12', { usuario: FINANCEIRO });
+  assert.deepEqual([r.status, r.corpo.cortado, r.corpo.itens], [200, true, []]);
+  const g = await a.post('/api/dre/recorrentes', { mes: '2026-12', ids: [X.aluguel] }, { usuario: FINANCEIRO });
+  assert.equal(g.status, 409);
+  assert.match(g.corpo.erro, /uma a uma/);
+  assert.equal(foto(a), antes);
+});
+
+// ---------- segurança: cada rota com cada perfil ----------
+
+test('tabela de acesso: cada rota com cada um dos seis perfis e sem perfil — só diretoria e financeiro passam da regra', async (t) => {
+  const a = await cena(t);
+  const { D } = cenario(a);
+  const rotas = [
+    ['GET', '/api/dre/painel'], ['GET', '/api/dre/pdf'], ['GET', '/api/dre/recorrentes'], ['GET', `/api/dre/comprovante?id=${D.folha}`],
+    ['POST', '/api/dre/lancar'], ['POST', '/api/dre/pagar'], ['POST', '/api/dre/agendar'], ['POST', '/api/dre/cancelar'], ['POST', '/api/dre/receber'], ['POST', '/api/dre/recorrentes'],
+  ];
+  const antes = foto(a);
+  const quem = { [DIRETOR]: true, [COORD_TEC]: false, [COORD_ADM]: false, [FINANCEIRO]: true, [ADVOGADO]: false, [COMERCIAL]: false, [SEM_PERFIL]: false };
+  for (const [usuario, entra] of Object.entries(quem)) {
+    for (const [metodo, caminho] of rotas) {
+      // POST com corpo vazio: quem passa da regra recebe 400 da validação, sem gravar nada.
+      const r = metodo === 'GET' ? await a.get(caminho, { usuario: Number(usuario) }) : await a.post(caminho, {}, { usuario: Number(usuario) });
+      const esperado = !entra ? [403] : metodo === 'POST' ? [400] : caminho.includes('comprovante') ? [404] : [200];
+      assert.ok(esperado.includes(r.status), `${usuario} ${metodo} ${caminho} → ${r.status} ${JSON.stringify(r.corpo).slice(0, 120)}`);
+    }
+  }
+  assert.equal(foto(a), antes);
+  // o administrador do Bitrix24 sem linha no CRM entra como diretoria; com linha de parceira, nunca
+  assert.equal((await a.get('/api/dre/painel', { usuario: 950, papel: 'ADMIN' })).status, 200);
+  a.db.ins('colaboradores', { bitrix_id: '951', nome: 'Parceira', perfil: 'parceira', ativo: 1, criado_em: AGORA, criado_por: 'teste' });
+  assert.equal((await a.get('/api/dre/painel', { usuario: 951, papel: 'ADMIN' })).status, 403);
+  // GET numa rota que grava não faz nada
+  for (const caminho of ['/api/dre/lancar', '/api/dre/pagar', '/api/dre/recorrentes?mes=2026-12&ids=1']) {
+    const r = await a.get(caminho, { usuario: FINANCEIRO });
+    assert.ok([404, 405].includes(r.status) || (caminho.includes('recorrentes') && r.status === 200), `${caminho} → ${r.status}`);
+  }
+  assert.equal(foto(a), antes);
+});
+
+test('entrada estranha: id em lista, objeto ou texto, __proto__, texto gigante, data impossível e valor fora da lista são recusados sem gravar', async (t) => {
+  const a = await cena(t);
+  const { D } = cenario(a);
+  const antes = foto(a);
+  for (const id of [[D.atrasada], { id: D.atrasada }, `${D.atrasada} `.repeat(2), `${D.atrasada};DROP`, -D.atrasada, D.atrasada + 0.5, true]) {
+    for (const caminho of ['/api/dre/pagar', '/api/dre/agendar', '/api/dre/cancelar', '/api/dre/receber']) {
+      assert.equal((await a.post(caminho, { id, para: '2026-12-20', motivo: 'Lançada em duplicidade.' }, { usuario: FINANCEIRO })).status, 400, `${caminho} ${JSON.stringify(id)}`);
+    }
+  }
+  const certo = { tipo: 'despesa', titulo: 'Aluguel de dezembro', valor: '2.500,00', vence: '2026-12-20', categoria: 'Aluguel e condomínio' };
+  const cru = (texto) => a.post('/api/dre/lancar', texto, { usuario: FINANCEIRO, tipo: 'application/json' });
+  assert.equal((await cru('{"__proto__": {"tipo": "despesa"}, "titulo": "Aluguel", "valor": 10, "vence": "2026-12-20", "categoria": "Outras"}')).status, 400);
+  assert.equal((await cru('[1, 2]')).status, 400);
+  assert.equal((await a.post('/api/dre/lancar', { ...certo, titulo: 'x'.repeat(300000) }, { usuario: FINANCEIRO })).status, 413);
+  for (const errado of [{ tipo: ['despesa'] }, { categoria: ['Outras'] }, { categoria: 'outras' }, { recorrencia: 'mensal' }, { vence: '2026-02-29' }, { vence: '2026-12-20T10:00' },
+    { competencia: '2026-00' }, { competencia: ['2026-12'] }, { titulo: ['Aluguel'] }, { titulo: '   ' }, { valor: ['10'] }, { origem: 12 }]) {
+    const r = await a.post('/api/dre/lancar', { ...certo, ...errado }, { usuario: FINANCEIRO });
+    assert.equal(r.status, 400, `${JSON.stringify(errado)} → ${JSON.stringify(r.corpo)}`);
+  }
+  for (const corpo of [{ mes: ['2026-12'], ids: [1] }, { mes: '2026-12', ids: [[1]] }, { mes: '2026-12', ids: { 0: 1 } }]) {
+    assert.equal((await a.post('/api/dre/recorrentes', corpo, { usuario: FINANCEIRO })).status, 400, JSON.stringify(corpo));
+  }
+  for (const q of ['periodo=MES', 'periodo=m%C3%AAs', 'ref=2026-11%00', 'mes=2026-12-01', 'ref=0000-01']) {
+    assert.equal((await a.get(`/api/dre/painel?${q}`, { usuario: FINANCEIRO })).status, 400, q);
+  }
+  assert.equal(foto(a), antes);
+});
+
+test('comprovante: base64 inválido, PDF acima de 10 MB e o comprovante de repasse de uma fatura não saem pela rota das despesas', async (t) => {
+  const a = await cena(t);
+  const { F, D } = cenario(a);
+  const antes = foto(a);
+  assert.equal((await a.post('/api/dre/pagar', { id: D.atrasada, comprovante: { nome: 'comprovante.pdf', base64: '%%% não é base64 %%%' } }, { usuario: FINANCEIRO })).status, 400);
+  const grande = Buffer.concat([pdfMinimo('grande'), Buffer.alloc(10.2 * 1024 * 1024, 0x20)]);
+  assert.equal((await a.post('/api/dre/pagar', { id: D.atrasada, comprovante: { nome: 'grande.pdf', base64: grande.toString('base64') } }, { usuario: FINANCEIRO })).status, 413);
+  assert.equal(foto(a), antes);
+  assert.equal(nomeDaEtapa(a, negocio(a, D.atrasada)), 'Atrasada');
+  // um comprovante de repasse (de outra tela) guardado para a fatura: pelo id dela, a rota das despesas não acha nada
+  a.db.ins('anexos', { tipo: 'comprovante_repasse', negocio_id: F.aguardando, arquivo_id: 1, nome: 'repasse.pdf', tamanho: 10, criado_em: AGORA, criado_por: 'teste' });
+  assert.equal((await a.get(`/api/dre/comprovante?id=${F.aguardando}`, { usuario: FINANCEIRO })).status, 404);
+  // anexo cujo arquivo não está na pasta dos comprovantes (o id veio de outro lugar): 404, sem baixar
+  const outro = a.f.arquivo(a.f.pasta(IDS.drive.DEXSATA, 'Outra pasta'), 'contrato.pdf', pdfMinimo('contrato'));
+  a.db.ins('anexos', { tipo: 'comprovante_despesa', negocio_id: D.folha, arquivo_id: outro, nome: 'contrato.pdf', tamanho: 10, criado_em: AGORA, criado_por: 'teste' });
+  const r = await a.get(`/api/dre/comprovante?id=${D.folha}`, { usuario: FINANCEIRO });
+  assert.equal(r.status, 404);
+  assert.ok(!a.f.chamadas.some((c) => /disk\.file\.get$|download/i.test(c.metodo) && String(JSON.stringify(c.params)).includes(String(outro))), 'o arquivo de fora não é baixado');
+});
+
+// ---------- robustez ----------
+
+test('Bitrix24 fora do ar: o painel responde 502 com mensagem para a pessoa, sem detalhe interno', async (t) => {
+  const a = await cena(t);
+  cenario(a);
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  a.f.falhar('crm.deal.list', 1);
+  const r = await a.get('/api/dre/painel', { usuario: FINANCEIRO });
+  assert.equal(r.status, 502);
+  assert.match(r.corpo.erro, /Bitrix24/);
+  assert.ok(!/stack|at |crm\.deal|https?:/i.test(r.corpo.erro), r.corpo.erro);
+  assert.equal((await a.get('/api/dre/painel', { usuario: FINANCEIRO })).status, 200, 'na tentativa seguinte, abre');
+});
+
+test('recorrentes: o Bitrix24 falha no meio da geração — a mensagem diz quantas saíram, e gerar de novo cria só as que faltam', async (t) => {
+  const a = await cena(t);
+  const X = recorrentes(a);
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  // a segunda criação de negócio falha (a primeira passa)
+  const segunda = /crm\.deal\.add/;
+  let adds = 0;
+  segunda.test = (metodo) => metodo === 'crm.deal.add' && ++adds === 2;
+  a.f.falhar(segunda, 1);
+  const r = await a.post('/api/dre/recorrentes', { mes: '2026-12', ids: [X.aluguel, X.simples] }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 502, JSON.stringify(r.corpo));
+  assert.match(r.corpo.erro, /^1 de 2 despesas foram geradas antes da falha/);
+  assert.ok(!/stack|at |crm\.deal|https?:|undefined/i.test(r.corpo.erro), r.corpo.erro);
+  assert.equal(a.db.get("SELECT COUNT(*) n FROM auditoria WHERE acao = 'despesas.criar'").n, 1);
+  const previa = (await a.get('/api/dre/recorrentes?mes=2026-12', { usuario: FINANCEIRO })).corpo.itens;
+  assert.deepEqual(previa.filter((i) => !i.jaLancada).map((i) => i.id), [X.simples]);
+  const de_novo = await a.post('/api/dre/recorrentes', { mes: '2026-12', ids: [X.aluguel, X.simples] }, { usuario: FINANCEIRO });
+  assert.deepEqual([de_novo.status, de_novo.corpo.criadas.length, de_novo.corpo.puladas], [200, 1, 1]);
+  assert.equal(a.db.get("SELECT COUNT(*) n FROM auditoria WHERE acao = 'despesas.criar'").n, 2);
+});
+
+test('virada do dia em Brasília: às 23h30 de 30/11 (já 1º/12 em UTC) a tela, o pagamento e o agendamento ainda estão em novembro', async (t) => {
+  const a = await cena(t, { relogio: () => new Date('2026-12-01T02:30:00.000Z') });
+  const d = despesa(a, { titulo: 'Contabilidade de novembro', categoria: 'Contabilidade', valor: 900, vence: '2026-11-30', recorrencia: 'Não repete' });
+  const p = await painel(a);
+  assert.deepEqual([p.hoje, p.ref, p.lancamentos.mes], ['2026-11-30', '2026-10', '2026-11'], 'hoje, a DRE do último mês fechado e os lançamentos do mês, pelo dia de Brasília');
+  assert.equal(p.lancamentos.itens.find((i) => i.id === d).situacao, 'aberto', 'vence hoje em Brasília: ainda não está atrasada');
+  const antes = foto(a);
+  assert.equal((await a.post('/api/dre/pagar', { id: d, pagoEm: '2026-12-01' }, { usuario: FINANCEIRO })).status, 400, 'pago em 1º/12: o dia ainda não chegou em Brasília');
+  assert.equal(foto(a), antes);
+  assert.equal((await a.post('/api/dre/agendar', { id: d, para: '2026-11-30' }, { usuario: FINANCEIRO })).status, 200, 'agendar para hoje (30/11) vale');
+  const r = await a.post('/api/dre/pagar', { id: d }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(diaDe(negocio(a, d)[dx('PAGOEM')]), '2026-11-30', 'pago sem data: o dia de hoje em Brasília');
+  assert.equal(linha(await painel(a, 'ref=2026-11'), 'contabilidade').valor, -900, 'o pagamento entra na DRE de novembro');
+  // meia-noite em Brasília (03h em UTC): o mês vira
+  const b = await cena(t, { relogio: () => new Date('2026-12-01T03:00:00.000Z') });
+  const q = await painel(b);
+  assert.deepEqual([q.hoje, q.ref, q.lancamentos.mes], ['2026-12-01', '2026-11', '2026-12']);
+});
+
+test('fatura recebida só com o "Recebido em" preenchido (à mão no Bitrix24) entra pelo dia do recebimento, como antes da leitura por período', async (t) => {
+  const a = await cena(t);
+  cenario(a);
+  const antes = linha(await painel(a), 'pacotes').valor;
+  const manual = a.f.novo('Faturas', 'Paga', { TITLE: 'Pacote mensal · baixa manual', OPPORTUNITY: 777, VENCE: '2026-11-10', COMPET: '2026-11', FATTIPO: 'Pacote mensal', COMPANY_ID: a.empresas['Revisa Mais Consultoria'], RECEBEM: '2026-11-12', VLPAGO: 777 });
+  // parcela de acordo de 2025 recebida e repassada fora da janela de dezembro de 2026: só a leitura pelo "Recebido em" a alcança
+  a.f.novo('Faturas', 'Paga', { TITLE: 'Parcela 1/2 · baixa manual', OPPORTUNITY: 3000, VENCE: '2025-03-10', COMPET: '2025-03', FATTIPO: 'Parcela de acordo', HONOR: 900, RECEBEM: '2025-03-10', VLPAGO: 3000, REPEM: '2025-04-02', REPVALOR: 2100 });
+  const nov = await painel(a);
+  assert.equal(linha(nov, 'pacotes').valor, antes + 777, 'a fatura com só o "Recebido em" entra na receita de novembro');
+  assert.ok(nov.lancamentos.itens.every((i) => i.id !== manual), 'recebida em novembro, não aparece nos lançamentos de dezembro');
+  const mar = await painel(a, 'ref=2025-03');
+  assert.equal(linha(mar, 'honorarios').valor, 900, 'a parcela de acordo de março de 2025 entra pelos honorários');
+  assert.equal(mar.terceiros.recebido, 3000);
 });

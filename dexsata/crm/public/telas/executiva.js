@@ -53,6 +53,17 @@ const elo = (...pares) => H`<p class="executiva-elo">${DX.juntar(pares.map(([rot
 const periodo = (d) => (d.emCurso ? 'mês' : fmt.mes(d.mes));
 // O "Exportar" de cada tabela fica no pé dela: no cabeçalho do cartão ele empurraria o título e as pílulas da página 21.
 const exportar = (qual) => ui.botao({ rotulo: 'Exportar', icone: 'baixar', pequeno: true, acao: `executiva.exportar.${qual}` });
+// O segundo clique de um clique duplo não baixa o arquivo de novo.
+const umaVez = (fn) => (dados, el, ev) => { if (!(ev && ev.detail > 1)) fn(dados, el, ev); };
+// No clique duplo, o primeiro clique abre o modal e o segundo cai no fundo que acabou de aparecer, e o fundo fecha o modal
+// na hora. Por um segundo, o fundo do modal novo ignora o segundo aperto de um clique duplo; um clique simples ainda fecha.
+function segurarCliqueDuplo() {
+  const fundos = document.querySelectorAll('.dx-modal-fundo'), fundo = fundos[fundos.length - 1];
+  if (!fundo) return;
+  const barrar = (ev) => { if (ev.target === fundo && ev.detail > 1) ev.stopPropagation(); };
+  document.addEventListener('mousedown', barrar, true);
+  setTimeout(() => document.removeEventListener('mousedown', barrar, true), 1000);
+}
 
 /* ───────────── topo e indicadores ───────────── */
 
@@ -284,6 +295,7 @@ function cartaoFunil(d) {
   }
   return ui.cartao({ id: 'executiva-funil',
     titulo,
+    sub: d.emCurso ? 'Das recebidas no mês, quantas já passaram de cada etapa.' : `Das recebidas em ${fmt.mes(d.mes)}, quantas já passaram de cada etapa.`,
     corpo: H`${ui.barras(d.funil.map((e) => ({ rotulo: e.rotulo, valor: e.valor, texto: e.pct === null ? fmt.numero(e.valor) : `${fmt.numero(e.valor)} · ${fmt.pct(e.pct)}` })), { degrade: true })}${elo([DX.rota('pastas'), 'Abrir pastas dos clientes'])}`,
   });
 }
@@ -333,6 +345,7 @@ DX.acao('executiva.parceira', ({ id }) => {
   ], { linhas: true })}${ui.fila([
     ui.botao({ rotulo: 'Faturas e cobrança', href: DX.rota('faturas') }), ui.botao({ rotulo: 'Pastas dos clientes', href: DX.rota('pastas') }),
   ], { fim: true })}</div>`, { largura: 'media' });
+  segurarCliqueDuplo();
 });
 
 /* ───────────── ordenar, período e exportar ───────────── */
@@ -349,17 +362,19 @@ DX.acao('executiva.ordem', ({ id }) => {
 DX.acao('executiva.periodo', async () => {
   const d = painel;
   if (!d) return;
-  const r = await DX.perguntar('Período', [{
+  const pergunta = DX.perguntar('Período', [{
     nome: 'mes', rotulo: 'Mês', tipo: 'selecao', obrigatorio: true, valor: d.mes,
     opcoes: d.periodos.map((m) => ({ valor: m, rotulo: m === d.mesAtual ? `${fmt.mes(m)} (mês atual)` : fmt.mes(m) })),
     ajuda: 'Mudam com o mês: faturado, recebido, resultado, gráfico, parceiras, concentração, funil e tese trabalhista. Inadimplência, provisão e produtividade são sempre os de hoje.',
   }], { botao: 'Ver período' });
+  segurarCliqueDuplo();
+  const r = await pergunta;
   if (r) DX.ir(DX.rota('executiva', { mes: r.mes === d.mesAtual ? '' : r.mes }));
 });
 
 const ouVazio = (v) => (v === null || v === undefined ? '' : v);
 
-DX.acao('executiva.exportar.parceiras', () => {
+DX.acao('executiva.exportar.parceiras', umaVez(() => {
   const d = painel;
   if (!d) return;
   DX.csv(`parceiras-${d.mes}.csv`,
@@ -367,18 +382,18 @@ DX.acao('executiva.exportar.parceiras', () => {
       .concat(d.meses.map((m) => `${fmt.mesCurto(m)}/${m.slice(2, 4)}`), ['Indicações em 6 meses', 'Casos ativos', 'Taxa de aprovação em 6 meses (%)', 'Faturado no mês', 'Recebido', 'Em aberto', 'Participação no faturado (%)']),
     ordenadas(d).map((p) => [p.nome, p.codigo, p.sitPortal, termosEmTexto(p.termos), p.indicacoes, p.comAnuencia, p.defesas, p.total, p.anterior, p.nova ? 'nova' : ouVazio(p.variacao)]
       .concat(p.serie, [p.seisMeses, p.ativos, ouVazio(p.taxaAprovacao), p.faturado, p.recebido, p.emAberto, ouVazio(p.participacao)])));
-});
+}));
 
-DX.acao('executiva.exportar.produtividade', () => {
+DX.acao('executiva.exportar.produtividade', umaVez(() => {
   const d = painel;
   if (!d) return;
   DX.csv(`produtividade-${d.hoje}.csv`,
     ['#', 'Advogado', 'Prazos N1', 'Prazos N2', 'Prazos N3', 'Horas-padrão (min)', 'Horas líquidas na peça (min)', 'Tempo indireto (min)', 'Índice ajustado (%)', 'Atrasados', 'Reagendamentos', 'Prazos reagendados (%)'],
     d.produtividade.linhas.map((l, k) => [k + 1, l.nome, l.n1, l.n2, l.n3, l.minPadrao, l.minLiquido, l.minIndireto, l.indice === null ? '' : Math.round(l.indice * 100), l.atrasados, l.reagendados, ouVazio(l.reagendadosPct)]));
-});
+}));
 
 // O relatório é a tela em linhas: bloco, item, valor e detalhe, para abrir no Excel.
-DX.acao('executiva.exportar', () => {
+DX.acao('executiva.exportar', umaVez(() => {
   const d = painel;
   if (!d) return;
   const L = [], por = (bloco, item, valor, detalhe) => L.push([bloco, item, ouVazio(valor), detalhe || '']);
@@ -414,7 +429,7 @@ DX.acao('executiva.exportar', () => {
   por('Tese trabalhista', 'Processos ativos', t.ativos, `${fmt.plural(t.protocoladas, 'ação protocolada', 'ações protocoladas')} no mês`);
   por('Tese trabalhista', `Acordos a receber (${t.acordos.dias} dias)`, t.acordos.valor, `${fmt.plural(t.acordos.parcelas, 'parcela')} · honorários: ${fmt.dinheiro(t.acordos.honorarios)}`);
   DX.csv(`visao-executiva-${d.mes}.csv`, ['Bloco', 'Item', 'Valor', 'Detalhe'], L);
-});
+}));
 
 /* ───────────── a tela ───────────── */
 

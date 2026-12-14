@@ -34,6 +34,8 @@ DX.css(`
   /* Na área estreita a recorrência sai da coluna própria e vai para baixo da descrição: a descrição não vira uma palavra por linha. */
   .dre-lanc .dx-tabela :is(th, td):nth-child(7) { display: none; }
   .dre-desc small.dre-rec-curta { display: block; }
+  /* Seis notas em negrito num cartão de ~330 px encostam umas nas outras ("+4,4 mil+15 mil"): a letra um ponto menor as separa. */
+  .dre-meses .dx-g-rn { font-size: 10px; }
 }
 `);
 
@@ -174,7 +176,7 @@ function cartaoMeses(d) {
     ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? { texto: comSinal(x.resultado), tom: tom(x.resultado) } : '')),
       series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })
     : ui.vazio('Nenhuma entrada nem saída paga nestes seis meses. O gráfico aparece com as primeiras faturas recebidas e despesas pagas.', { icone: 'grafico' });
-  return ui.cartao({ titulo: 'Entradas × saídas · 6 meses', acoes: H`<span class="dx-mt dx-pq">em R$</span>`, corpo,
+  return ui.cartao({ titulo: 'Entradas × saídas · 6 meses', classe: 'dre-meses', acoes: H`<span class="dx-mt dx-pq">em R$</span>`, corpo,
     rodape: algum ? H`<p class="dre-nota-pe">Embaixo de cada mês, o resultado (entradas − saídas).</p>` : null });
 }
 
@@ -546,7 +548,18 @@ DX.acao('dre.recorrentes', async () => {
 });
 DX.form('dre.recorrentes', async (c) => {
   const ids = [].concat(c.ids || []);
-  const r = await DX.api('/api/dre/recorrentes', { mes: c.mes, ids });
+  let r;
+  try {
+    r = await DX.api('/api/dre/recorrentes', { mes: c.mes, ids });
+  } catch (e) {
+    // O Bitrix24 falhou no meio ("N de M despesas foram geradas antes da falha"): a prévia aberta ficou velha e as que saíram
+    // têm de aparecer na lista — fecha, avisa como erro e refaz a tela.
+    if (!/antes da falha/.test(e && e.message)) throw e;
+    DX.fecharModal();
+    DX.aviso(e.message, true);
+    await DX.recarregar();
+    return;
+  }
   DX.fecharModal();
   DX.aviso(r.criadas.length ? `${fmt.plural(r.criadas.length, 'despesa gerada', 'despesas geradas')}${r.puladas ? `; ${fmt.plural(r.puladas, 'já estava lançada', 'já estavam lançadas')}` : ''}.` : 'Nada foi gerado: as despesas marcadas já estavam lançadas.');
   await DX.recarregar();
