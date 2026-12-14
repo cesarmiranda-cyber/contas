@@ -201,6 +201,8 @@ const ARQUIVO_DO_ITEM = {
 };
 const PROCEDIMENTO = { 'Revisão de veículos': 'Financiamento veicular', 'Revisão de empréstimos': 'Empréstimo', 'Revisão de imóveis': 'Financiamento imobiliário' };
 const RM = 'Revisa Mais Consultoria', CJ = 'Crédito Justo Assessoria', AD = 'Agro Direito Consultoria', PR = 'Ponte Revisional', NR = 'Nova Revisão Ltda.', BC = 'Bom Crédito Assessoria';
+// Idade (dias úteis) do caso mais antigo da parceira nova (BC): a partir dela, o que a BC fez é espremido dentro do mês (s.daNova).
+const NOVA_DIAS = 9;
 const VEI = 'Revisão de veículos', EMP = 'Revisão de empréstimos', IMO = 'Revisão de imóveis', AGRO = 'Agronegócio', EXI = 'Exibição de documentos', BUSCA = 'Busca e apreensão', DEF = 'Defesa da empresa';
 // Quem usa o Portal em cada parceira. O Portal grava "Nome <e-mail>" em quem enviou e só o nome nas conversas.
 const GENTE = {
@@ -251,12 +253,27 @@ function contexto(relogio) {
   const mesDe = (n, base = hoje) => { const t = Number(base.slice(0, 4)) * 12 + Number(base.slice(5, 7)) - 1 + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
   const diaDoMes = (mes, d) => `${mes}-${String(Math.min(d, new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate())).padStart(2, '0')}`;
   const somaMeses = (d, n) => diaDoMes(mesDe(n, d), Number(d.slice(8, 10)));
+  // O que a vitrine mostra "neste mês" (página 20: a parcela recebida, o repasse feito, a parcela a receber) tem de cair no mês
+  // de hoje em qualquer dia, também nos primeiros e nos últimos. desteMes(d): o dia d que já passou, se é deste mês; senão o
+  // primeiro dia útil deste mês, se já chegou, ou hoje. ateOFimDoMes(d): o dia d que ainda vem, sem passar do último dia do mês.
+  const primeiroDoMes = `${hoje.slice(0, 7)}-01`, ultimoDoMes = diaDoMes(hoje.slice(0, 7), 31);
+  const primeiroUtil = R.diaUtil(primeiroDoMes) ? primeiroDoMes : R.somaUteis(primeiroDoMes, 1);
+  const desteMes = (d) => (d >= primeiroDoMes ? d : primeiroUtil <= hoje ? primeiroUtil : hoje);
+  const ateOFimDoMes = (d) => (d <= ultimoDoMes ? d : ultimoDoMes);
+  // A parceira nova (Bom Crédito, página 21: "nova parceira") começou a indicar neste mês. O caso mais antigo dela tem NOVA_DIAS
+  // dias úteis; quando essa idade passaria do começo do mês, o que ela fez é espremido, na mesma ordem, entre a meia-noite do
+  // dia 1º e agora (como jaHoje faz com o dia). Nos outros dias, nada muda.
+  const inicioDoMes = ms(primeiroDoMes, '00:00'), desdeANova = ms(antes(hoje, NOVA_DIAS), '00:00');
+  const daNova = (instante) => {
+    const t = Date.parse(instante);
+    if (desdeANova >= inicioDoMes || t > agoraMs || agoraMs <= desdeANova) return instante;
+    return iso(inicioDoMes + Math.round((Math.max(t, desdeANova) - desdeANova) * (agoraMs - inicioDoMes) / (agoraMs - desdeANova)));
+  };
   const P = Object.fromEntries(PERSONAS.map((p) => [p.id, p]));
-  const s = { f, db, bx: f.bx, relogio, agora, agoraMs, agoraIso: iso(agoraMs), hoje, dia, util, antes, recente, iso, ms, as, em, jaHoje, ha, mesDe, diaDoMes, somaMeses, P,
+  const s = { f, db, bx: f.bx, relogio, agora, agoraMs, agoraIso: iso(agoraMs), hoje, dia, util, antes, recente, iso, ms, as, em, jaHoje, ha, mesDe, diaDoMes, somaMeses, desteMes, ateOFimDoMes, daNova, P,
     empresas: {}, cnpjs: {}, casos: {}, clientes: {}, porId: new Map(), sorteio: gerador(20261207), totalDeClientes: 0, nomesUsados: 0, numerosUsados: new Set(), processos: 0, pdfs: new Map(), c: {} };
   // Número do caso no estilo do documento (SOL-2026-0981): quanto mais antigo o caso, menor o número.
-  s.numero = (criadoEm, pedido) => {
-    const ano = criadoEm.slice(0, 4);
+  s.numero = (criadoEm, pedido, ano = criadoEm.slice(0, 4)) => {
     let n = pedido;
     if (!n) { n = Math.max(20, 989 - Math.round(R.uteisEntre(criadoEm, hoje) * 3.1)); while (s.numerosUsados.has(n)) n--; }
     s.numerosUsados.add(n);
@@ -357,6 +374,8 @@ function trabalhista(s, etapa, o) {
 
 // Nos construtores por idade, nenhuma data da cadeia passa de hoje (num sábado, "o dia útil seguinte" ainda não chegou).
 const ateHoje = (s, d) => (d > s.hoje ? s.hoje : d);
+// O ano do número do caso é o da criação. Só o da parceira nova pode sair do ano da idade (s.daNova a leva para o ano novo).
+const anoDe = (s, parceira, criado) => (parceira === BC ? R.hojeBR(new Date(criado)).slice(0, 4) : undefined);
 
 // Indicação de tese revisional com a cadeia de datas montada pela idade (dias úteis desde o envio) e pela etapa em que parou:
 // envio → mensagem 1 → anuência (+1) → [orçamento (+2) → aprovação (+3)] → distribuição (dia útil seguinte, 07:00) → aceite → protocolo (+4).
@@ -365,7 +384,9 @@ const PASSO = { 'Rascunho': 0, 'Cancelada': 0, 'Aguardando anuência do cliente'
   'Aguardando distribuição': 4, 'Com o advogado · conferência': 5, 'Devolvida · complementar documentos': 5, 'Reprovada': 5, 'Aprovada · em elaboração': 6,
   'Protocolada · processo ativo': 7, 'Encerrada com êxito': 7, 'Encerrada sem êxito': 7 };
 function revisional(s, etapa, nome, parceira, tese, idade, o = {}) {
-  const { util, em, ha } = s, passo = PASSO[etapa], orc = COM_ORCAMENTO.includes(tese);
+  const { util } = s, passo = PASSO[etapa], orc = COM_ORCAMENTO.includes(tese);
+  // A parceira nova só indicou neste mês: os instantes dela passam por s.daNova (nos dias em que já cabem no mês, nada muda).
+  const doMes = parceira === BC ? s.daNova : (instante) => instante, em = (d, hhmm) => doMes(s.em(d, hhmm)), ha = (minutos) => doMes(s.ha(minutos));
   const d0 = util(-idade), d = (n) => ateHoje(s, R.somaUteis(d0, n)), min = 3 + Math.floor(s.sorteio() * 50), relativo = o.horas !== undefined;
   const lista = RESUMOS[tese] || RESUMOS[VEI];
   const c = { RESUMO: o.resumo || lista[Math.floor(s.sorteio() * lista.length)], URGENTE: o.urgente || undefined, PARTECONT: o.banco || BANCOS[Math.floor(s.sorteio() * BANCOS.length)] };
@@ -395,7 +416,7 @@ function revisional(s, etapa, nome, parceira, tese, idade, o = {}) {
   if (o.motivo) c.MOTENC = o.motivo;
   Object.assign(c, o.campos);
   const lgpdEm = c.ANURESP === 'SIM' ? anuenciaEm : undefined;
-  const caso = indicacao(s, etapa, { cliente: cliente(s, nome, { lgpdEm }), empresa: parceira || '', tese, numero: s.numero(d0, o.numero), criado, advogado: passo >= 5 ? o.adv : undefined, ...c });
+  const caso = indicacao(s, etapa, { cliente: cliente(s, nome, { lgpdEm }), empresa: parceira || '', tese, numero: s.numero(d0, o.numero, anoDe(s, parceira, criado)), criado, advogado: passo >= 5 ? o.adv : undefined, ...c });
   caso.dias = dias;
   caso.enviadoEm = c.ENVEM || '';
   caso.anuenciaEm = anuenciaEm;
@@ -408,7 +429,8 @@ function revisional(s, etapa, nome, parceira, tese, idade, o = {}) {
 const PASSO_DEFESA = { 'Captado · novo': 0, 'Não reconheço': 0, 'Arquivado': 0, 'Aguardando precificação': 1, 'Orçamento para aprovar': 2, 'Orçamento recusado': 2, 'Aprovado · enviar documentos': 3,
   'Aguardando distribuição': 4, 'Com o advogado · conferência': 5, 'Aprovada · em elaboração': 6, 'Em defesa · processo ativo': 7 };
 function defesa(s, etapa, parceira, idade, o = {}) {
-  const { util, em, antes } = s, passo = PASSO_DEFESA[etapa];
+  const { util, antes } = s, passo = PASSO_DEFESA[etapa];
+  const doMes = parceira === BC ? s.daNova : (instante) => instante, em = (d, hhmm) => doMes(s.em(d, hhmm));   // a parceira nova: ver revisional
   const d0 = util(-idade), d = (n) => ateHoje(s, R.somaUteis(d0, n)), min = 3 + Math.floor(s.sorteio() * 50), foro = o.foro || FOROS[Math.floor(s.sorteio() * FOROS.length)], vara = 1 + Math.floor(s.sorteio() * 9);
   const ar = antes(d0, 3), captada = passo === 0 || !!o.captada, criado = em(d0, captada ? hm(7, min) : hm(13, min));
   const c = {
@@ -429,7 +451,7 @@ function defesa(s, etapa, parceira, idade, o = {}) {
     dias.prot = prot;
   }
   Object.assign(c, o.campos);
-  const caso = indicacao(s, etapa, { empresa: parceira, tese: DEF, numero: s.numero(d0, o.numero), criado, advogado: passo >= 5 ? o.adv : undefined, ...c });
+  const caso = indicacao(s, etapa, { empresa: parceira, tese: DEF, numero: s.numero(d0, o.numero, anoDe(s, parceira, criado)), criado, advogado: passo >= 5 ? o.adv : undefined, ...c });
   caso.dias = dias;
   caso.enviadoEm = c.ENVEM || '';
   caso.prazoDefesa = c.PRZDEFESA || '';
@@ -732,10 +754,13 @@ function vitrine(s) {
     LIMPROT: mais(d0, 11), PROTEM: as(mais(d0, 9), '16:00'), PROCESSO: cnj(20933, mais(d0, 9).slice(0, 4), 5, 4, 12),
     FASEDET: 'Acordo', FASEEM: as(acordoSergio, '15:30'), ULTMOVEM: acordoSergio, RESULTADO: 'Acordo', ACVALOR: 18000, ACPARC: 6, ACPERC: 30,
   });
-  Object.assign(v.repasse, { dias: { d0, assinado: mais(d0, 2), reuniao: mais(d0, 3), dist: mais(d0, 5), aceite: mais(d0, 6), prot: mais(d0, 9), acordo: acordoSergio }, reclamada: 'Mercado Bom Preço Ltda.', curta: 'Mercado Bom Preço', acordo: [18000, 6] });
+  // A 4/6 entrou no último dia útil, mas sempre dentro deste mês (no primeiro dia útil do mês, entrou hoje): a pílula "Recebidas"
+  // e a remuneração do mês (pág. 20) contam com ela em qualquer dia.
+  const recebida = s.desteMes(util(-1));
+  Object.assign(v.repasse, { dias: { d0, assinado: mais(d0, 2), reuniao: mais(d0, 3), dist: mais(d0, 5), aceite: mais(d0, 6), prot: mais(d0, 9), acordo: acordoSergio, parcela: recebida }, reclamada: 'Mercado Bom Preço Ltda.', curta: 'Mercado Bom Preço', acordo: [18000, 6] });
   v.parcelaRepasse = f.novo('Faturas', 'Recebida · aguardando repasse', {
     TITLE: 'Parcela 4/6 · Sérgio T. Lima × Mercado Bom Preço', DATE_CREATE: as(acordoSergio, '16:00'), OPPORTUNITY: 3000, CURRENCY_ID: 'BRL',
-    FATTIPO: 'Parcela de acordo', CASO: v.repasse.id, PARCELA: '4/6', VENCE: util(-1), HONOR: 900, COMPET: util(-1).slice(0, 7), PAGOEM: util(-1), RECEBEM: util(-1), VLPAGO: 3000,
+    FATTIPO: 'Parcela de acordo', CASO: v.repasse.id, PARCELA: '4/6', VENCE: recebida, HONOR: 900, COMPET: recebida.slice(0, 7), PAGOEM: recebida, RECEBEM: recebida, VLPAGO: 3000,
   });
 
   // 1021 e 1022 — José P. Lima: a Revisa Mais entregou hoje os documentos da emenda (pág. 11, "Retornos das parceiras")
@@ -861,7 +886,7 @@ function indicacoes(s, v) {
   def('Arquivado', AD, 40, { autor: 'Agropecuária Três Irmãos Ltda.', acao: 'Cobrança', seq: 5005219 });
 
   // Conversa com a parceira (com as marcas que o Portal lê) e anotações internas.
-  const fim = (caso, n, hhmm) => em(R.somaUteis(caso.dias.d0, n) > hoje ? hoje : R.somaUteis(caso.dias.d0, n), hhmm);
+  const fim = (caso, n, hhmm) => { const t = em(R.somaUteis(caso.dias.d0, n) > hoje ? hoje : R.somaUteis(caso.dias.d0, n), hhmm); return caso.empresa === BC ? s.daNova(t) : t; };
   const [dev1, dev2] = c.devolvidas;
   paraParceira(s, dev1.id, '908', fim(dev1, 3, '11:20'), 'A pasta foi devolvida para complementação de documentos.\nOrientação do advogado: O contrato de financiamento veio sem a página das assinaturas e falta o extrato com as parcelas pagas.\nDepois de anexar o que falta, envie os documentos de novo pelo Portal.');
   daParceira(s, dev1.id, daCasa(PR), fim(dev1, 4, '09:15'), 'Recebido. Já pedimos ao cliente a via completa do contrato; o extrato enviamos até amanhã.');
@@ -1124,12 +1149,14 @@ function financeiro(s, v) {
   };
   for (const x of c.acordos) x.dias.acordo = x.dias.acordo || R.hojeBR(new Date(s.f.negocios.get(x.id).UF_CRM_DX_FASEEM));
   parcelas(v.acordo, 2, dia(-2), 'aberta', { vitrine: v.parcelaAtrasada });
-  parcelas(v.repasse, 4, s.util(-1), 'recebida', { vitrine: v.parcelaRepasse });
-  parcelas(c.marcelo, 3, dia(5), 'aberta');
+  parcelas(v.repasse, 4, v.repasse.dias.parcela, 'recebida', { vitrine: v.parcelaRepasse });
+  // Neste mês há sempre parcela a receber (a do Marcelo, que no fim do mês vence até o último dia) e repasse feito (o da
+  // metalúrgica, três dias depois do pagamento e nunca antes do dia 1º): página 20, "A receber" e "Repasses feitos no mês".
+  parcelas(c.marcelo, 3, s.ateOFimDoMes(dia(5)), 'aberta');
   parcelas(c.igor, 1, dia(10), 'aberta');
   c.parcelaRepasseAtrasado = parcelas(c.frigorifico, 4, dia(-8), 'recebida')[4];
   parcelas(c.hotel, 2, dia(-6), 'aberta');
-  parcelas(c.metalurgica, 1, dia(-9), 'repassada');
+  parcelas(c.metalurgica, 1, R.somaDias(s.desteMes(dia(-6)), -3), 'repassada');
   parcelas(c.supermercado, 8, dia(2), 'aberta');             // a mais antiga: há honorários recebidos em cada um dos últimos seis meses
   // Os dois acordos já quitados (casos encerrados): à vista, e em três parcelas.
   const [fabiana, oficina] = c.trabEncerrados;
@@ -1173,17 +1200,20 @@ function financeiro(s, v) {
   for (let k = 6; k >= 0; k--) {
     const i = 6 - k, atras = (d) => somaMeses(d, -k), pago = (vence) => (k ? { pago: vence } : {});
     // cada uma se refere ao mês anterior ao do próprio vencimento
-    const base = mesDe(-1, atras(dia(8))), deQue = mesPorExtenso(base), baseR = mesDe(-1, atras(dia(5))), deQueR = mesPorExtenso(baseR), honor = honorariosDe[baseR] || 0;
+    // (a remuneração do ciclo atual vence até o último dia deste mês: é sempre a dos honorários do mês passado, e a deste mês
+    // ainda está por lançar, como na página 20)
+    const venceR = atras(s.ateOFimDoMes(dia(5)));
+    const base = mesDe(-1, atras(dia(8))), deQue = mesPorExtenso(base), baseR = mesDe(-1, venceR), deQueR = mesPorExtenso(baseR), honor = honorariosDe[baseR] || 0;
     // (a folha do ciclo atual é a despesa agendada da vitrine)
     if (k) despesa({ titulo: 'Folha de salários', valor: folha[i], categoria: 'Folha e encargos', favorecido: 'Equipe (14)', vence: atras(dia(2)), origem: 'Folha', pago: atras(dia(2)) });
     despesa({ titulo: 'Pró-labore dos sócios', valor: prolabore[i], categoria: 'Pró-labore', favorecido: 'Sócios (2)', vence: atras(dia(3)), origem: 'Pró-labore', ...pago(atras(dia(3))) });
     despesa({ titulo: `Simples Nacional · receita de ${deQue}`, valor: centavos((receitaDe[base] || 98000) * 0.06), categoria: 'Impostos e taxas', favorecido: 'Receita Federal', vence: atras(dia(8)),
       origem: `6% sobre a receita de ${deQue}`, ...pago(atras(dia(8))) });
     if (!honor) continue;                                  // mês sem honorários recebidos: não há remuneração a pagar
-    despesa({ titulo: `Remuneração da advogada · honorários de ${deQueR}`, valor: centavos(honor * 0.2), categoria: 'Remuneração sobre honorários', favorecido: 'Dra. Renata Moura', vence: atras(dia(5)),
-      origem: `20% dos honorários de acordos recebidos em ${deQueR}`, ...pago(atras(dia(5))) });
-    despesa({ titulo: `Remuneração do comercial · honorários de ${deQueR}`, valor: centavos(honor * 0.1), categoria: 'Remuneração sobre honorários', favorecido: 'Lúcia Andrade', vence: atras(dia(5)),
-      origem: `10% dos honorários de acordos recebidos em ${deQueR}`, ...pago(atras(dia(5))) });
+    despesa({ titulo: `Remuneração da advogada · honorários de ${deQueR}`, valor: centavos(honor * 0.2), categoria: 'Remuneração sobre honorários', favorecido: 'Dra. Renata Moura', vence: venceR,
+      origem: `20% dos honorários de acordos recebidos em ${deQueR}`, ...pago(venceR) });
+    despesa({ titulo: `Remuneração do comercial · honorários de ${deQueR}`, valor: centavos(honor * 0.1), categoria: 'Remuneração sobre honorários', favorecido: 'Lúcia Andrade', vence: venceR,
+      origem: `10% dos honorários de acordos recebidos em ${deQueR}`, ...pago(venceR) });
   }
   // As demais categorias: seis vencimentos passados, todos pagos.
   for (let k = 6; k >= 1; k--) {

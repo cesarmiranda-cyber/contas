@@ -44,6 +44,7 @@ dexsata/
     public/telas/<m>.js    telas de cada módulo
     testes/apoio.js        montagem de app de teste (Bitrix de mentira + banco em memória)
     testes/navegador.js    ajudante dos roteiros de navegador (Playwright) e ferramenta de imagem de tela (substitui o ver.js previsto antes)
+    testes/relogio.js      relógio falso dos roteiros (DX_RELOGIO), carregado no topo de navegador.js e de base.navegador.js
     testes/real.js         conferência manual contra o Bitrix24 de verdade (registros temporários, apagados no fim)
     testes/<m>.test.js     testes de cada módulo (node --test)
 ```
@@ -497,8 +498,10 @@ DX.ui.vazio(texto)      DX.ui.naoConectado(nome, explicacao)      DX.ui.linhaTem
 DX.ui.conversa(mensagens, { altura, comeco })      DX.ui.prioridade('P1')      DX.ui.avatar(nome)
                                        // conversa abre rolada no fim (a última mensagem); comeco: true abre no começo (texto longo, para ler de cima)
 DX.ui.colunas({ rotulos, series:[{ nome, tom, valores }], empilhado, formato, notas })   // gráfico de colunas (SVG, sem biblioteca)
-                                       // notas: linha extra sob cada rótulo; cada posição é texto ou { texto, tom } (tom da base: a nota sai pintada, ex.:
+                                       // notas: linha extra sob cada rótulo; cada posição é texto ou { texto, tom, curto, dica } (tom da base: a nota sai pintada, ex.:
                                        // notas: resultados.map((v) => ({ texto: DX.fmt.dinheiro(v), tom: v < 0 ? 'vermelho' : 'verde' })))
+                                       // curto: a forma que entra só enquanto a nota encostaria na vizinha (menos de 3 px entre elas; no navegador,
+                                       // refeito a cada mudança de largura) — "+3 mil" no lugar de "+2,8 mil"; dica: linha a mais na dica da coluna (o valor cheio)
 DX.ui.barras([{ rotulo, valor, tom, texto }], { total })                           // barras horizontais
 DX.ui.rosca([{ rotulo, valor, tom }], { centro })      DX.ui.progresso(valor, total, tom)
 DX.ui.quadro([{ titulo, selo, tom, cartoes:[h] }])     // kanban (colunas com rolagem própria)
@@ -561,6 +564,7 @@ Ver a tela: `node crm/testes/navegador.js --persona 905 --rota '#prazos' --saida
 Roteiro de navegador de um módulo (`crm/testes/<m>.navegador.js`): `const { abrir, conferidor, pdfMinimo, wordMinimo } = require('./navegador')` — o uso está documentado no topo de `crm/testes/navegador.js`. Com `modulos: [...]`, o app de teste carrega só esses módulos e o navegador só recebe essas telas (o arquivo do vizinho, talvez pela metade, não interfere).
 No roteiro, `await n.imagem(caminho)` salva a tela inteira e `await n.imagem(caminho, { janela: true })` só a janela, no tamanho de agora (o mesmo que `--janela`); `await n.largura(1366, 600)` muda a janela antes. `n.problemas(tolerados)` e `n.semErros(tolerados)` aceitam a lista de expressões a tolerar.
 O roteiro roda com o relógio de verdade, e o exemplo nasce dele: o texto que depende do dia ou da hora se confere contra o que o servidor devolveu, não contra o texto fixo do PDF. Em dia útil, por exemplo, a distribuição automática de `#publicacoes` sai "hoje, a partir das 07:00", e o "amanhã 07:00" da página 14 só aparece quando o próximo dia útil é amanhã. Logo depois da meia-noite de Brasília, o "hoje" do exemplo cabe em poucos segundos, e "há N min" vira "agora". O que vence em dias úteis pode cair fora de uma janela contada em dias corridos (numa sexta-feira, por exemplo).
+Outro dia: `DX_RELOGIO=2027-01-04T13:00:00Z node crm/testes/<m>.navegador.js` (instante ISO; `T02:50:00Z` é 23:50 da véspera em Brasília). `crm/testes/relogio.js`, carregado no topo de `navegador.js` (e de `base.navegador.js`, que abre o Chromium por conta própria), desloca pelo mesmo tanto o "agora" do processo do roteiro (o servidor em memória, o exemplo, o Bitrix24 de mentira e as contas do próprio roteiro) e o de cada página do Chromium, e os dois andam juntos dali: como numa máquina cujo relógio marcasse esse dia. Só o "agora" muda (`Date` sem argumento ou chamado como função, `Date.now`, `Intl.DateTimeFormat#format` e `#formatToParts` sem data); datas com argumento, temporizadores e `performance.now` ficam como são. Sem a variável nada muda; instante inválido sai com código 2. O `page.clock` do Playwright não serve para isto: a cada documento novo a página volta ao instante em que ele foi instalado.
 
 ## 9. Módulos, telas e donos dos arquivos
 
@@ -707,7 +711,12 @@ const m = await Demo.criar({ relogio });   // → { bx, db, f, personas } — Bi
 //   Demo.VITRINE = { prazoId, casoId, casoTrabId, … } — ids dos itens que o PDF mostra abertos (páginas 12, 13 e 19)
 //   s = { f, db, bx, relogio, hoje /*'AAAA-MM-DD'*/, dia(n) /*hoje + n dias*/, util(n) /*hoje + n dias úteis*/, P /*personas por id*/, empresas /*nome → id*/, casos /*número → id*/,
 //         as(d, 'HH:MM') /*instante ISO do dia d nessa hora de Brasília*/, jaHoje('HH:MM') /*hoje nessa hora, nunca no futuro: antes das 14h05 o dia é espremido até agora, na mesma ordem*/,
-//         em(d, 'HH:MM') /*algo que já aconteceu: dia passado → as(); hoje → jaHoje()*/, ha(minutos) /*agora menos n minutos*/ }
+//         em(d, 'HH:MM') /*algo que já aconteceu: dia passado → as(); hoje → jaHoje()*/, ha(minutos) /*agora menos n minutos*/,
+//         desteMes(d) /*o dia d que já passou, sem sair do mês: antes do dia 1º, o primeiro dia útil do mês (ou hoje, se ele ainda não chegou)*/,
+//         ateOFimDoMes(d) /*o dia d que ainda vem, sem passar do último dia do mês*/,
+//         daNova(instante) /*o que a parceira nova fez cabe no mês dela: nos primeiros dias úteis do mês, espremido, na mesma ordem, entre o dia 1º e agora*/ }
+//   O que a vitrine mostra "no mês" (pág. 20: parcela recebida, repasse feito, parcela a receber, remuneração ainda por lançar; pág. 21: a
+//   parceira nova) passa por esses três: a vitrine de cada página tem os estados do PDF em qualquer dia, também no primeiro e no último do mês.
 
 // crm/testes/apoio.js
 const { montar } = require('./apoio');

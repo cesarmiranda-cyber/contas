@@ -167,8 +167,10 @@
  *  Gráficos (SVG; passe o ponteiro para ver os valores; "Ver números" abre a tabela)
  *  DX.ui.colunas({ rotulos, series: [{ nome, tom, valores }], empilhado, formato, altura, destaque, notas, rotular })
  *                                  formato: 'numero' | 'dinheiro' | 'pct' | (v) => texto. destaque: 'ultimo' | índice.
- *                                  notas: linha extra sob cada rótulo; cada posição é texto ou { texto, tom } (tom da base: a nota sai
- *                                  pintada, ex.: verde no mês de lucro e vermelho no de prejuízo).
+ *                                  notas: linha extra sob cada rótulo; cada posição é texto ou { texto, tom, curto, dica } (tom da base: a nota
+ *                                  sai pintada, ex.: verde no mês de lucro e vermelho no de prejuízo; curto: a forma que entra só enquanto a nota
+ *                                  encostaria na vizinha — no cartão estreito, "+3 mil" no lugar de "+2,8 mil" — e sai quando volta o espaço;
+ *                                  dica: linha a mais na dica da coluna, com o valor cheio).
  *                                  DX.ui.colunas({ rotulos: ['Jul', 'Ago'], series: [{ nome: 'Pacote mensal', tom: 'marinho', valores: [62, 68] }], empilhado: true, formato: 'dinheiro' })
  *                                  notas: resultados.map((v) => ({ texto: DX.fmt.dinheiro(v), tom: v < 0 ? 'vermelho' : 'verde' }))
  *  DX.ui.barras([{ rotulo, valor, tom, texto }], { total, formato, degrade })   barras horizontais (degrade: do escuro ao claro, para funil).
@@ -344,6 +346,7 @@ function montar(alvo, h) {
   const el = typeof alvo === 'string' ? document.querySelector(alvo) : alvo;
   if (!el) return null;
   el.innerHTML = html;
+  observarNotas(el);
   // Quem confere os campos é a casca: o erro sai em português, embaixo de cada campo, igual em todo formulário (o balão do
   // navegador vem no idioma do navegador e some sozinho). Formulário que a tela já escreveu com novalidate fica como está.
   for (const f of el.querySelectorAll('form[data-f]:not([novalidate])')) { f.noValidate = true; f.setAttribute('data-dx-confere', ''); }
@@ -910,9 +913,46 @@ function marca(x, y, w, h, cor, ponta) {
   return H`<svg class="dx-g-marca g-${cor}" x="${r2(x)}%" y="${r2(y)}" width="${r2(w)}%" height="${r2(alt)}"><rect width="100%" y="${ponta === 'baixo' ? -folga : 0}" height="${r2(alt + folga)}" rx="${ponta ? 4 : 0}"></rect></svg>`;
 }
 
-// A nota sob o rótulo é texto ou { texto, tom }: com o tom ela sai pintada (verde no mês de lucro, vermelho no de prejuízo).
+// A nota sob o rótulo é texto ou { texto, tom, curto, dica }: com o tom ela sai pintada (verde no mês de lucro, vermelho no de
+// prejuízo); curto é a forma que entra enquanto ela encostaria na vizinha (encaixarNotas); dica vai para a dica da coluna.
 function notaDoGrafico(v) {
-  return v && typeof v === 'object' && !(v instanceof Html) && !Array.isArray(v) ? { texto: v.texto, tom: v.tom } : { texto: v, tom: '' };
+  return v && typeof v === 'object' && !(v instanceof Html) && !Array.isArray(v) ? { texto: v.texto, tom: v.tom, curto: v.curto, dica: v.dica } : { texto: v, tom: '' };
+}
+// Notas lado a lado: cada uma termina pelo menos FOLGA_DAS_NOTAS px antes de a seguinte começar. A que encostaria na vizinha e
+// tem forma curta (data-curto) passa a ela; quando o gráfico alarga de novo, volta a forma cheia. A largura de cada uma só se sabe
+// no navegador (a letra, o cartão): DX.montar entrega o gráfico ao observador, que refaz a conta a cada mudança de largura.
+const FOLGA_DAS_NOTAS = 3;
+function encaixarNotas(svg) {
+  const notas = Array.from(svg.querySelectorAll('text.dx-g-rn'));
+  if (!notas.some((t) => t.hasAttribute('data-curto')) || !svg.getBoundingClientRect().width) return;      // escondido: fica para quando aparecer
+  for (const t of notas) {
+    if (!t.hasAttribute('data-cheio')) t.setAttribute('data-cheio', t.textContent);
+    if (t.textContent !== t.getAttribute('data-cheio')) t.textContent = t.getAttribute('data-cheio');
+  }
+  for (let volta = 0; volta < notas.length; volta++) {
+    const caixas = notas.map((t) => t.getBoundingClientRect());
+    let mudou = false;
+    for (let i = 1; i < notas.length; i++) {
+      if (caixas[i].left - caixas[i - 1].right >= FOLGA_DAS_NOTAS) continue;
+      for (const t of [notas[i - 1], notas[i]]) {
+        const curto = t.getAttribute('data-curto');
+        if (curto && t.textContent !== curto) { t.textContent = curto; mudou = true; }
+      }
+    }
+    if (!mudou) break;
+  }
+}
+const graficosComNotas = new Set();
+const observadorDasNotas = typeof ResizeObserver === 'function'
+  ? new ResizeObserver((mudancas) => { for (const m of mudancas) if (m.target.isConnected) encaixarNotas(m.target); })
+  : null;
+function observarNotas(el) {
+  for (const svg of graficosComNotas) if (!svg.isConnected) { graficosComNotas.delete(svg); if (observadorDasNotas) observadorDasNotas.unobserve(svg); }
+  for (const svg of el.querySelectorAll('svg.dx-g-svg')) {
+    if (!svg.querySelector('text.dx-g-rn[data-curto]')) continue;
+    graficosComNotas.add(svg);
+    if (observadorDasNotas) observadorDasNotas.observe(svg); else encaixarNotas(svg);
+  }
 }
 function colunas(o) {
   o = o || {};
@@ -941,7 +981,8 @@ function colunas(o) {
   const grupos = [], textos = [];
   for (let j = 0; j < n; j++) {
     const centro = slot * (j + 0.5), marcas = [];
-    const dica = [rot[j]].concat(series.map((s) => (ns > 1 || s.nome ? (s.nome || 'Valor') + ': ' : '') + F.cheio(s.v[j])), emp ? ['Total: ' + F.cheio(totais[j])] : []).join('\n');
+    const nota = o.notas ? notaDoGrafico(o.notas[j]) : null, comNota = !!(nota && cheio(nota.texto));
+    const dica = [rot[j]].concat(series.map((s) => (ns > 1 || s.nome ? (s.nome || 'Valor') + ': ' : '') + F.cheio(s.v[j])), emp ? ['Total: ' + F.cheio(totais[j])] : [], comNota && cheio(nota.dica) ? [semTags(nota.dica)] : []).join('\n');
     let topo = y0, fundo = y0;
     if (emp) {
       const larg = Math.min(slot * 0.72, 16);
@@ -968,8 +1009,10 @@ function colunas(o) {
     grupos.push(H`<g class="dx-g-grupo" data-dica="${dica}"><rect class="dx-g-alvo" x="${r2(slot * j)}%" y="${TOPO}" width="${r2(slot)}%" height="${A}"></rect>${marcas}</g>`);
     if (rotular && totais[j]) textos.push(H`<text class="dx-g-rv" x="${r2(centro)}%" y="${r2(totais[j] > 0 ? topo - 6 : fundo + 14)}" text-anchor="middle">${F.curto(ns === 1 ? series[0].v[j] : totais[j])}</text>`);
     if (j % pulo === 0 || j === destaque) textos.push(H`<text class="${classes('dx-g-rx', j === destaque && 'forte')}" x="${r2(centro)}%" y="${TOPO + A + FOLGA + 18}" text-anchor="middle">${rot[j]}</text>`);
-    const nota = o.notas ? notaDoGrafico(o.notas[j]) : null;
-    if (nota && cheio(nota.texto)) textos.push(H`<text class="${classes('dx-g-rn', ct(nota.tom))}" x="${r2(centro)}%" y="${TOPO + A + FOLGA + 35}" text-anchor="middle">${semTags(nota.texto)}</text>`);
+    if (comNota) {
+      const curto = cheio(nota.curto) && semTags(nota.curto) !== semTags(nota.texto) ? semTags(nota.curto) : null;
+      textos.push(H`<text class="${classes('dx-g-rn', ct(nota.tom))}" x="${r2(centro)}%" y="${TOPO + A + FOLGA + 35}" text-anchor="middle"${attrs({ 'data-curto': curto })}>${semTags(nota.texto)}</text>`);
+    }
   }
   const marcasDoEixo = E.marcas.map((m) => [m, F.curto(m)]);
   const maisLongo = marcasDoEixo.reduce((a, m) => (m[1].length > a.length ? m[1] : a), '');

@@ -131,6 +131,11 @@ async function financeiro() {
     c.igual(await grafico.locator('.dx-g-rn').count(), P.meses.filter((x) => x.entradas || x.saidas).length, 'o resultado de cada mês embaixo das colunas');
     c.ok(await notasPintadas(grafico, P.meses), `cada nota do gráfico tem a cor do resultado do mês: verde no lucro, vermelho no prejuízo (aqui: ${tomDasNotas(P.meses)})`);
     c.ok(await notasSeparadas(n), 'as notas do gráfico não encostam umas nas outras');
+    const dicasDasColunas = await grafico.locator('.dx-g-grupo').evaluateAll((l) => l.map((g) => g.getAttribute('data-dica')));
+    const resultadosCheios = [];
+    for (const x of P.meses) resultadosCheios.push(x.entradas || x.saidas ? await dinheiro(n, x.resultado) : null);
+    c.ok(dicasDasColunas.length === P.meses.length && dicasDasColunas.every((d, i) => (resultadosCheios[i] ? d.endsWith(`\nResultado: ${resultadosCheios[i]}`) : !d.includes('Resultado'))),
+      'a dica de cada coluna traz o resultado cheio do mês (a nota embaixo dela pode sair sem a casa decimal)');
     await grafico.locator('summary', { hasText: 'Ver números' }).click();
     c.ok(await esperar(n, () => { const d = document.querySelector('.dx-g-num'); return !!d && d.open && d.querySelectorAll('tbody tr').length === 6; }), '"Ver números" abre a tabela dos seis meses');
     const cem = await texto(n, 'main#tela .dx-cartao:has(h2:text-is("Para onde vai cada R$ 100 recebido"))');
@@ -415,9 +420,15 @@ async function financeiro() {
     await semModal(n);
 
     // ----- larguras -----
+    const notasLargas = await notasDe(p.locator('main#tela .dre-meses').first());
     await n.largura(1070);
     c.ok(await semTransbordo(n), 'em 1070 px a tela não transborda para os lados');
     c.ok(await notasSeparadas(n), 'em 1070 px as notas do gráfico não encostam umas nas outras');
+    // sem espaço, a nota perde só a casa decimal ("+2,8 mil" → "+3 mil"): o mesmo mês, o mesmo sinal, a mesma cor
+    const notasEstreitas = await notasDe(p.locator('main#tela .dre-meses').first());
+    const semDecimal = (t) => t.replace(/^([+−])(\d+),(\d) mil$/, (_, sinal, a, b) => `${sinal}${Math.round(Number(`${a}.${b}`))} mil`);
+    c.ok(notasEstreitas.length === notasLargas.length && notasEstreitas.every(([t, classe], i) => classe === notasLargas[i][1] && (t === notasLargas[i][0] || t === semDecimal(notasLargas[i][0]))),
+      `em 1070 px a nota que não cabe perde só a casa decimal (${notasLargas.map((x) => x[0]).join(' ')} → ${notasEstreitas.map((x) => x[0]).join(' ')})`);
     await imagem(n, 'dre-904-1070.png');
     await n.largura(884);
     c.igual(await p.evaluate(() => document.getElementById('tela').clientWidth), 820, 'janela de 884 px: a área da tela fica com 820 px, o mínimo do Bitrix24');

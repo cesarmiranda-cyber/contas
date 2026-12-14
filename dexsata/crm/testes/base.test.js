@@ -260,6 +260,16 @@ test('DX.ui.colunas: nota de tom fora da base sai sem cor; o texto é escapado; 
   assert.doesNotMatch(html(g), /onload|<img/);
 });
 
+test('DX.ui.colunas: nota com forma curta (data-curto, só quando é outra) e com o valor cheio numa linha a mais da dica da coluna', () => {
+  const g = html(DX.ui.colunas({ rotulos: ['Mai', 'Jun', 'Jul'], formato: 'dinheiro', series: [{ nome: 'Entradas', valores: [10, 20, 30] }],
+    notas: [{ texto: '+2,8 mil', curto: '+3 mil', tom: 'verde', dica: 'Resultado: R$ 2.812,00' }, { texto: '+20 mil', curto: '+20 mil', tom: 'verde' }, { texto: '+1 mil', curto: '<b>', dica: '' }] }));
+  // no HTML a nota sai sempre cheia: a curta só entra no navegador, enquanto a nota encostaria na vizinha (base.navegador.js e dre.navegador.js)
+  assert.deepEqual(notasDe(g), [['dx-g-rn tom t-verde', '+2,8 mil'], ['dx-g-rn tom t-verde', '+20 mil'], ['dx-g-rn', '+1 mil']]);
+  assert.deepEqual([...g.matchAll(/data-curto="([^"]*)"/g)].map((m) => m[1]), ['+3 mil', '&lt;b&gt;'], 'data-curto só onde a forma curta é outra, escapado');
+  assert.deepEqual([...g.matchAll(/class="dx-g-grupo" data-dica="([^"]*)"/g)].map((m) => m[1]),
+    ['Mai\nEntradas: R$ 10,00\nResultado: R$ 2.812,00', 'Jun\nEntradas: R$ 20,00', 'Jul\nEntradas: R$ 30,00'], 'a dica da coluna ganha a linha do valor cheio; sem dica, fica como era');
+});
+
 test('DX.ui.conversa abre no fim; com { comeco: true }, no começo (a classe troca o column-reverse)', () => {
   const msgs = [{ de: 'cliente', texto: 'Oi' }, { de: 'ia', texto: 'Olá!' }];
   assert.match(html(DX.ui.conversa(msgs)), /^<div class="dx-conversa" role="log"/);
@@ -293,4 +303,44 @@ test('navegador.js: --tolerar sem expressão (toleraria tudo) ou com expressão 
 
 test('navegador.js carrega sem subir o servidor do CRM (base.navegador.js só usa a imagem)', () => {
   assert.ok(!Object.keys(require.cache).some((k) => k.endsWith(path.join('crm', 'server.js'))), 'crm/server.js não foi carregado');
+});
+
+/* ───────────── Relógio falso dos roteiros (crm/testes/relogio.js, DX_RELOGIO) ───────────── */
+
+const { spawnSync } = require('node:child_process');
+const RELOGIO = JSON.stringify(path.join(__dirname, 'relogio.js'));
+const semRelogio = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'DX_RELOGIO'));
+const rodarComRelogio = (valor, codigo) => spawnSync(process.execPath, ['-e', codigo], { env: valor === undefined ? semRelogio : { ...semRelogio, DX_RELOGIO: valor }, encoding: 'utf8' });
+
+test('relogio.js: sem DX_RELOGIO não mexe em nada', () => {
+  const r = rodarComRelogio(undefined, `const D = Date, P = Intl.DateTimeFormat.prototype.formatToParts; const R = require(${RELOGIO});
+    console.log(JSON.stringify([R.deslocamento, Date === D, Intl.DateTimeFormat.prototype.formatToParts === P]));`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), [0, true, true]);
+  assert.equal(r.stderr, '', 'nem o aviso do relógio falso');
+});
+
+test('relogio.js: com DX_RELOGIO, o "agora" do processo começa no instante pedido e anda dali; data com argumento não muda', () => {
+  const r = rodarComRelogio('2027-01-04T13:00:00Z', `require(${RELOGIO}); const a = Date.now(), d = new Date(), f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
+    console.log(JSON.stringify([d.toISOString().slice(0, 16), d instanceof Date, Date.name, Date.length, typeof Date(), String(Date()).includes('2027'), new Date(2020, 0, 1).getFullYear(),
+      new Date('2026-12-14T15:00:00Z').toISOString(), f.format(), f.formatToParts().find((p) => p.type === 'day').value, f.format(new Date('2026-12-14T15:00:00Z')), Date.now() >= a && Date.now() - a < 5000]));`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), ['2027-01-04T13:00', true, 'Date', 7, 'string', true, 2020, '2026-12-14T15:00:00.000Z', '2027-01-04', '04', '2026-12-14', true]);
+  assert.match(r.stderr, /\(relógio falso, DX_RELOGIO\) agora = 2027-01-04T13:00:00\.\d{3}Z · Brasília segunda-feira, 4 de janeiro de 2027 às 10:00/);
+});
+
+test('relogio.js: DX_RELOGIO que não é instante para o roteiro antes de começar (código 2)', () => {
+  const r = rodarComRelogio('amanhã', `require(${RELOGIO}); console.log('não devia chegar aqui');`);
+  assert.equal(r.status, 2);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /DX_RELOGIO: "amanhã" não é um instante \(ex\.: 2027-01-04T13:00:00Z\)\./);
+});
+
+test('relogio.js: deslocamentoDe — sem valor é 0; com valor, o instante menos o agora', () => {
+  const { deslocamentoDe } = require('./relogio');
+  assert.equal(deslocamentoDe(undefined), 0);
+  assert.equal(deslocamentoDe(''), 0);
+  assert.equal(deslocamentoDe('2027-01-04T13:00:00Z', Date.parse('2027-01-04T12:00:00Z')), 3600000);
+  assert.equal(deslocamentoDe('2027-01-01T02:50:00Z', Date.parse('2027-01-01T02:50:00Z')), 0);
+  assert.throws(() => deslocamentoDe('ontem'), /DX_RELOGIO: "ontem" não é um instante/);
 });

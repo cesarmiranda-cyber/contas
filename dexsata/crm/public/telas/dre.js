@@ -34,7 +34,9 @@ DX.css(`
   /* Na área estreita a recorrência sai da coluna própria e vai para baixo da descrição: a descrição não vira uma palavra por linha. */
   .dre-lanc .dx-tabela :is(th, td):nth-child(7) { display: none; }
   .dre-desc small.dre-rec-curta { display: block; }
-  /* Seis notas em negrito num cartão de ~330 px encostam umas nas outras ("+4,4 mil+15 mil"): a letra um ponto menor as separa. */
+  /* Seis notas em negrito num cartão de ~330 px encostam umas nas outras ("+4,4 mil+15 mil"): a letra um ponto menor as separa.
+     Menor do que isso não fica legível: quando nem assim duas vizinhas cabem ("+2,2 mil" ao lado de "+2,8 mil", com o passo de
+     ~40 px entre as colunas), as duas perdem a casa decimal ("+2 mil", "+3 mil"; DX.ui.colunas, nota.curto). O valor cheio fica na dica da coluna. */
   .dre-meses .dx-g-rn { font-size: 10px; }
   /* "Pagar" e "Mais" um sobre o outro: lado a lado, com a data que traz o ano (dezembro visto em janeiro), a tabela rolava para o lado em 820 px. */
   .dre-acoes { flex-wrap: wrap; }
@@ -65,11 +67,12 @@ const umaCasaNoMax = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }
 const pct1 = (v) => (v === null || v === undefined ? null : `${umaCasa.format(v)}%`);
 const negativo = (v) => (v ? -Math.abs(v) : 0);
 // Nota de cada mês no gráfico (o resultado): curta, para caber sob a coluna mesmo na área estreita — "+22 mil", "−R$ 39".
-const comSinal = (v) => {
+// semDecimal: a forma que entra quando a nota encostaria na vizinha — entre 1 e 10 mil, sem a casa decimal ("+2,8 mil" → "+3 mil").
+const comSinal = (v, semDecimal) => {
   const a = Math.abs(v), sinal = v > 0 ? '+' : '−';
   if (a < 0.5) return '0';
   const mil = a / 1000;
-  return sinal + (a >= 999500 ? fmt.compacto(a) : a >= 9999.5 ? `${Math.round(mil)} mil` : a >= 999.5 ? `${umaCasaNoMax.format(mil)} mil` : `R$ ${Math.round(a)}`);
+  return sinal + (a >= 999500 ? fmt.compacto(a) : a >= 9999.5 || (semDecimal && a >= 999.5) ? `${Math.round(mil)} mil` : a >= 999.5 ? `${umaCasaNoMax.format(mil)} mil` : `R$ ${Math.round(a)}`);
 };
 const noCampo = (v) => (Number.isFinite(v) ? duasCasas.format(v) : '');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
@@ -172,10 +175,12 @@ function cartaoDre(d) {
 // ---------- coluna lateral ----------
 function cartaoMeses(d) {
   const m = d.meses, mexeu = (x) => !!(x.entradas || x.saidas), algum = m.some(mexeu);
-  // A nota de cada mês tem a cor do resultado dele: verde no lucro, vermelho no prejuízo (como na página 22).
+  // A nota de cada mês tem a cor do resultado dele: verde no lucro, vermelho no prejuízo (como na página 22). Sem espaço, ela perde
+  // a casa decimal; o resultado inteiro está sempre na dica da coluna.
   const tom = (v) => (v > 0 ? 'verde' : v < 0 ? 'vermelho' : '');
+  const nota = (x) => ({ texto: comSinal(x.resultado), curto: comSinal(x.resultado, true), tom: tom(x.resultado), dica: `Resultado: ${fmt.dinheiro(x.resultado)}` });
   const corpo = algum
-    ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? { texto: comSinal(x.resultado), tom: tom(x.resultado) } : '')),
+    ? ui.colunas({ rotulos: m.map((x) => fmt.mesCurto(x.mes)), formato: 'dinheiro', destaque: 'ultimo', notas: m.map((x) => (mexeu(x) ? nota(x) : '')),
       series: [{ nome: 'Entradas', tom: 'azul', valores: m.map((x) => x.entradas) }, { nome: 'Saídas', tom: 'laranja', valores: m.map((x) => x.saidas) }] })
     : ui.vazio('Nenhuma entrada nem saída paga nestes seis meses. O gráfico aparece com as primeiras faturas recebidas e despesas pagas.', { icone: 'grafico' });
   return ui.cartao({ titulo: 'Entradas × saídas · 6 meses', classe: 'dre-meses', acoes: H`<span class="dx-mt dx-pq">em R$</span>`, corpo,

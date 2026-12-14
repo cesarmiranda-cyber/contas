@@ -2013,6 +2013,23 @@ async function rodar() {
         d.remove();
         return pintadas.concat([simples]);
       }), [['+22 mil', 'dx-g-rn tom t-verde', 'rgb(10, 107, 60)', '600'], ['−6 mil', 'dx-g-rn tom t-vermelho', 'rgb(179, 36, 36)', '600'], ['+1 mil', 'dx-g-rn', 'rgb(102, 112, 133)', '400']], 'gráfico: nota { texto, tom } sai pintada (verde no mês de lucro, vermelho no de prejuízo); nota de texto, na cor apagada');
+      // gráfico: a nota que encostaria na vizinha passa à forma curta (nota.curto) e volta à cheia quando o gráfico alarga
+      igual(await page.evaluate(async () => {
+        const quadros = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+        const d = document.createElement('div');
+        d.style.width = '250px';
+        document.getElementById('tela').appendChild(d);
+        const notas = [2.2, 2.8, 6.8, 20, 48, 47].map((v) => ({ texto: `+${String(v).replace('.', ',')} mil`, curto: `+${Math.round(v)} mil`, tom: 'verde' }));
+        DX.montar(d, DX.ui.colunas({ rotulos: ['Dez', 'Jan', 'Fev', 'Mar', 'Abr', 'Mai'], series: [{ nome: 'Entradas', valores: [1, 2, 3, 4, 5, 6] }], notas }));
+        const textos = () => Array.from(d.querySelectorAll('.dx-g-rn')).map((e) => e.textContent).join(' ');
+        await quadros();
+        const estreito = textos();
+        d.style.width = '900px';
+        await quadros();
+        const largo = textos();
+        d.remove();
+        return [estreito, largo];
+      }), ['+2 mil +3 mil +7 mil +20 mil +48 mil +47 mil', '+2,2 mil +2,8 mil +6,8 mil +20 mil +48 mil +47 mil'], 'gráfico: sem espaço, a nota que tem forma curta perde a casa decimal; com espaço, volta a cheia');
       igual(await page.evaluate(() => ['juntar', 'juntarTexto', 'fecharModais'].filter((k) => typeof DX[k] !== 'function')), [], 'DX.juntar, DX.juntarTexto e DX.fecharModais estão no DX');
       // conversa: abre no fim
       igual(await page.evaluate(() => { const c = document.querySelector('#gal-conversa .dx-conversa'); const u = c.querySelector('.dx-msg:last-child').getBoundingClientRect(), r = c.getBoundingClientRect(); return [c.scrollHeight > c.clientHeight, u.bottom <= r.bottom + 1 && u.top >= r.top, c.querySelectorAll('.de-data').length, c.querySelector('.de-ia .dx-msg-t b').textContent]; }), [true, true, 2, '5001234-12.2026.8.21.0001'], 'conversa: abre na última mensagem, separa os dias e aceita *negrito*');

@@ -165,6 +165,7 @@ async function diretoria() {
     c.igual(celulas[8], await dinheiro(dl.faturado), `#executiva: faturado de ${lider}`);
     c.igual(await quantos(n, `${PARCEIRAS} svg.dx-mini`), d.parceiras.length, '#executiva: a série de 6 meses em cada linha');
     const nova = d.parceiras.find((x) => x.nova);
+    c.ok(!!nova, '#executiva: o exemplo tem a parceira nova em qualquer dia (página 21: "Bom Crédito · nova parceira")');
     if (nova) c.igual((await textos(n, `${PARCEIRAS}:has-text("${nova.nome}") td`))[6], 'nova', `#executiva: ${nova.nome} aparece como "nova" na variação`);
     const devedora = d.parceiras.find((x) => x.emAberto > 0);
     c.ok(!!devedora, '#executiva: o exemplo tem parceira com fatura vencida');
@@ -226,6 +227,7 @@ async function diretoria() {
     c.igual(await texto(n, '#executiva-alertas h2'), 'Alertas comerciais', '#executiva: título dos alertas');
     c.igual(await quantos(n, ALERTAS), d.alertas.length, '#executiva: um aviso por alerta da API');
     c.ok(d.alertas.length >= 3, '#executiva: o exemplo tem alertas de tipos diferentes');
+    c.ok(d.alertas.some((x) => x.tipo === 'nova' && x.tom === 'azul'), '#executiva: o alerta azul da parceira nova (página 21)');
     const tons = await p.locator(ALERTAS).evaluateAll((l) => l.map((a) => (a.className.match(/t-(\w+)/) || [])[1]));
     c.igual(tons, d.alertas.map((x) => x.tom), '#executiva: o tom de cada alerta (vermelhos, depois laranjas e azuis)');
     const titulos = await textos(n, `${ALERTAS} .dx-ficha-n`);
