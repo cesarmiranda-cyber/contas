@@ -469,6 +469,28 @@ test('rotina faturas.etapas: só com a automação ligada em Parâmetros', async
   await a.rotina('faturas.etapas');
   assert.equal(etapaDe(a, id), a.f.etapa('Faturas', 'Vencida'));
   assert.deepEqual(auditoriaDe(a, 'faturas.sincronizarEtapas').map((l) => [l.quem_id, l.detalhe]), [['0', { mudaram: 1 }]]);
+  const depois = foto(a);
+  await a.rotina('faturas.etapas');
+  assert.equal(foto(a), depois, 'idempotente: rodar de novo não grava nada nem audita');
+  a.db.run("UPDATE config SET v = 'false' WHERE k = 'auto_faturas_etapa'");
+  a.f.negocios.get(id).STAGE_ID = a.f.etapa('Faturas', 'A vencer');
+  await a.rotina('faturas.etapas');
+  assert.equal(etapaDe(a, id), a.f.etapa('Faturas', 'A vencer'), 'desligada de novo: para de agir');
+});
+
+test('nova fatura: a parceira escolhida tem de ser do cadastro de parceiras (lista fechada)', async (t) => {
+  const a = await cena(t);
+  const outra = a.f.empresa({ nome: 'Reclamada Qualquer S.A.', cnpj: '11444777000161', codigo: 'RQ', tipo: 'CUSTOMER' });
+  fatura(a, { empresa: null, vence: '2026-12-28', titulo: 'Fatura antiga' });
+  a.f.negocios.get([...a.f.negocios.keys()].pop()).COMPANY_ID = outra;   // empresa que só aparece numa fatura antiga
+  const antes = foto(a);
+  for (const empresaId of [outra, 987654]) {
+    const r = await a.post('/api/faturas/nova', { tipo: 'outras', empresaId, titulo: 'Fatura avulsa', valor: 100, vence: '2026-12-20' }, { usuario: FINANCEIRO });
+    assert.deepEqual([r.status, r.corpo.erro], [400, 'Parceira: escolha uma parceira do cadastro.'], String(empresaId));
+  }
+  assert.equal(foto(a), antes);
+  const op = (await painel(a)).opcoes.parceiras;
+  assert.deepEqual([op.find((p) => p.id === outra).parceira, op.find((p) => p.id === a.empresas[RM]).parceira], [false, true], 'o filtro mostra a empresa; a fatura nova, só as parceiras');
 });
 
 test('modo de exemplo: o financeiro vê a régua com lembretes do dia; a coordenadora administrativa só lê; nada vai ao Bitrix24 de verdade', async (t) => {

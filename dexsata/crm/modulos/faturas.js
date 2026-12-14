@@ -336,7 +336,8 @@ async function painel(ctx) {
     filtros,
     opcoes: {
       tipos: Object.keys(TIPOS).map((id) => ({ id, nome: NOME_DO_TIPO[id] })),
-      parceiras: [...empresas].map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+      // parceira: false é empresa que só aparece numa fatura antiga (vale no filtro, não numa fatura nova)
+      parceiras: [...empresas].map(([id, nome]) => ({ id, nome, parceira: porId.has(id) })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
       meses, competencias: competencias(hoje),
     },
     indicadores,
@@ -397,6 +398,11 @@ module.exports = (app) => {
     if (typeof b.titulo !== 'string') throw new Erro(400, 'Título: preencha.');
     if (tipo === 'pacote' && numero) throw new Erro(400, 'Caso: o pacote mensal é da parceira, não de um caso.');
     const bx = ctx.bx;
+    // A parceira escolhida vê a fatura no Portal: só empresa do cadastro de parceiras (lista fechada, não qualquer empresa do Bitrix24).
+    if (empresaId) {
+      const e = await bx.empresa(empresaId);
+      if (!e || e.tipo !== IDS.tipoEmpresaParceira) throw new Erro(400, 'Parceira: escolha uma parceira do cadastro.');
+    }
     let casoId = 0;
     if (numero) {
       const funil = numero.startsWith('TRB') ? 'Trabalhista' : 'Indicações';

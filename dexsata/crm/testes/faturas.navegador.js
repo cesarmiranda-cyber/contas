@@ -268,15 +268,15 @@ async function financeiro() {
 
     // com a tabela num filtro que deixa de fora as faturas do dia, a régua continua funcionando (a linha vem inteira no painel)
     await n.ir('#faturas?situacao=pagas');
-    const fora = (await painel(n, '?situacao=pagas')).lembretes[0];
-    c.ok(!!fora && await quantos(n, linha(fora.id)) === 0, 'com o filtro "Pagas", a fatura do lembrete do dia não está na tabela');
-    await p.click(`.faturas-hoje [data-a="faturas.lembrete"][data-id="${fora.id}"]`);
-    c.ok(await comModal(n, `Lembrete ${fora.passo}`), 'com o filtro "Pagas", "Enviar lembrete" na régua abre o lembrete do dia (não é botão morto)');
-    c.ok((await p.inputValue('#faturas-msg-texto')).includes(fora.titulo), 'o lembrete aberto fora da tabela traz o texto da fatura');
+    const doDia = (await painel(n, '?situacao=pagas')).lembretes[0];
+    c.ok(!!doDia && await quantos(n, linha(doDia.id)) === 0, 'com o filtro "Pagas", a fatura do lembrete do dia não está na tabela');
+    await p.click(`.faturas-hoje [data-a="faturas.lembrete"][data-id="${doDia.id}"]`);
+    c.ok(await comModal(n, `Lembrete ${doDia.passo}`), 'com o filtro "Pagas", "Enviar lembrete" na régua abre o lembrete do dia (não é botão morto)');
+    c.ok((await p.inputValue('#faturas-msg-texto')).includes(doDia.titulo), 'o lembrete aberto doDia da tabela traz o texto da fatura');
     await p.keyboard.press('Escape');
     await semModal(n);
-    await p.click(`.faturas-hoje .dx-ficha[data-id="${fora.id}"] .dx-ficha-t`);
-    c.ok(await comModal(n, fora.titulo) && (await modalTexto(n)).includes('Régua de cobrança'), 'com o filtro "Pagas", a ficha da régua abre o detalhe da fatura');
+    await p.click(`.faturas-hoje .dx-ficha[data-id="${doDia.id}"] .dx-ficha-t`);
+    c.ok(await comModal(n, doDia.titulo) && (await modalTexto(n)).includes('Régua de cobrança'), 'com o filtro "Pagas", a ficha da régua abre o detalhe da fatura');
     await p.keyboard.press('Escape');
     await semModal(n);
     await n.ir('#faturas');

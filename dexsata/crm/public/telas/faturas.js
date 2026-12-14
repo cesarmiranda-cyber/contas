@@ -481,7 +481,7 @@ DX.acao('faturas.nova', async () => {
   const r = await DX.perguntar('Nova fatura', [
     { nome: 'tipo', rotulo: 'Tipo', tipo: 'escolha', valor: 'orcamento', obrigatorio: true, opcoes: [{ valor: 'orcamento', rotulo: 'Orçamento aprovado' }, { valor: 'outras', rotulo: 'Outras receitas' }, { valor: 'pacote', rotulo: 'Pacote mensal' }] },
     { nome: 'caso', rotulo: 'Número do caso', dica: 'SOL-2026-0981', max: 20, ajuda: 'No orçamento, o número do caso: a parceira vem do caso. Deixe em branco nos outros tipos.' },
-    { nome: 'empresaId', rotulo: 'Parceira', tipo: 'selecao', vazio: 'Sem parceira (cliente direto ou a do caso)', opcoes: d.opcoes.parceiras.map((p) => ({ valor: p.id, rotulo: p.nome })) },
+    { nome: 'empresaId', rotulo: 'Parceira', tipo: 'selecao', vazio: 'Sem parceira (cliente direto ou a do caso)', opcoes: d.opcoes.parceiras.filter((p) => p.parceira).map((p) => ({ valor: p.id, rotulo: p.nome })) },
     { nome: 'titulo', rotulo: 'Título', obrigatorio: true, min: 3, max: 200, dica: 'Orçamento · revisão imobiliária' },
     { nome: 'valor', rotulo: 'Valor', tipo: 'dinheiro', obrigatorio: true, min: 0.01 },
     { nome: 'vence', rotulo: 'Vencimento', tipo: 'data', obrigatorio: true, min: hoje },
