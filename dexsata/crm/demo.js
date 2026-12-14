@@ -1556,8 +1556,9 @@ function banco(s, v) {
     ['ia', 'Recebeu todas as verbas da rescisão? Fazia horas extras?', s.iso(q + 70000)],
     ['cliente', 'Não recebi a multa do FGTS e fazia extra todo dia.', s.iso(q + 110000)],
   ]);
-  // Juliana A. Neves espera há 2h — nunca mais do que Ana, que é quem abre a fila.
-  const espera = Math.min(120 * 60000, Math.max(60000, s.agoraMs - t0 - 600000)), j0 = s.agoraMs - espera;
+  // Juliana A. Neves espera há 2h — nunca mais do que Ana, que é quem abre a fila. Logo depois da meia-noite, quando Ana espera há
+  // menos de um minuto, o piso de 1 minuto passaria Juliana à frente: então ela chegou um segundo depois de Ana.
+  const espera = Math.min(120 * 60000, Math.max(60000, s.agoraMs - t0 - 600000)), j0 = Math.min(s.agoraMs, Math.max(s.agoraMs - espera, t0 + 1000));
   conversaIa(s, v.leadHumano, 'fernanda', 'aguarda_humano', [
     ['ia', 'Olá, Juliana! Sou a Fernanda, assistente virtual do escritório. Você trabalhou com carteira assinada?', s.iso(j0 - 28 * 60000)],
     ['cliente', 'Sim, mas a empresa não depositou meu FGTS. Prefiro falar com uma pessoa.', s.iso(j0 - 60000)],

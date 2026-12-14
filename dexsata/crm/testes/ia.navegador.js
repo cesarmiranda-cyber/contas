@@ -57,7 +57,9 @@ async function coordenacao() {
     // ----- fila -----
     c.igual(await quantos(n, FILA), 7, '#ia: a fila tem as 7 conversas do exemplo');
     const nomes = await p.locator(`${FILA} .dx-ficha-n`).allInnerTexts();
-    c.ok(nomes[0].includes('Ana C. Prado') && nomes[0].includes('Aguardando há') && nomes[1].includes('Juliana A. Neves') && nomes[1].includes('Aguardando há'), `#ia: quem aguarda uma pessoa vem primeiro (veio ${nomes.slice(0, 2).join(' | ')})`);
+    // "Aguardando agora": logo depois da meia-noite o exemplo espreme o dia em poucos segundos e a espera tem menos de um minuto.
+    const aguardando = (t) => /Aguardando (há \d|agora)/.test(t);
+    c.ok(nomes[0].includes('Ana C. Prado') && aguardando(nomes[0]) && nomes[1].includes('Juliana A. Neves') && aguardando(nomes[1]), `#ia: quem aguarda uma pessoa vem primeiro (veio ${nomes.slice(0, 2).join(' | ')})`);
     c.ok(nomes[2].includes('Otávio B. Ramos') && nomes[2].includes('Com você'), '#ia: depois, a conversa que está com a coordenação ("Com você")');
     c.ok(nomes[6].includes('Encerrada'), '#ia: a conversa encerrada fica por último');
     const selo = (acao, id) => texto(n, `[data-a="${acao}"][data-id="${id}"] .dx-nselo`);

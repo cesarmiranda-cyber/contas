@@ -99,7 +99,14 @@ async function coordenador() {
     const kpiPub = (await texto(n, 'main#tela .dx-kpi')).replace(/\s+/g, ' ');
     c.ok(kpiPub.includes('17 distribuídas') && kpiPub.includes('faltam 6 para zerar'), `indicador de publicações: "17 distribuídas · faltam 6 para zerar", como a página 14 (veio "${kpiPub}")`);
     c.ok(await quantos(n, 'main#tela .dx-kpi .dx-progresso, main#tela .dx-kpi [role="progressbar"]') >= 1, 'indicador de publicações tem a barra de progresso');
-    c.ok((await texto(n, '[data-a="publicacoes.pastas"]')).includes('automático amanhã 07:00'), 'pastas: "automático amanhã 07:00" (automação ligada no exemplo)');
+    // O dia da distribuição automática depende do dia em que o roteiro roda: em dia útil, as duas pastas do exemplo livres desde
+    // antes de hoje (a de Eduardo S. Brandão e a de imóveis) saem hoje, a partir das 07:00; sem pasta de antes, sai no próximo dia
+    // útil ("automático amanhã 07:00", como na página 14, quando ele é amanhã). O texto da tela segue o dia que o servidor calculou.
+    const auto = i.automatico, amanha = new Date(Date.parse(`${d.hoje}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const rotuloAuto = auto.quando === d.hoje ? 'automático hoje, a partir das 07:00' : auto.quando === amanha ? 'automático amanhã 07:00'
+      : `automático ${auto.quando.slice(8, 10)}/${auto.quando.slice(5, 7)}${auto.quando.slice(0, 4) === d.hoje.slice(0, 4) ? '' : `/${auto.quando.slice(0, 4)}`}, 07:00`;
+    c.ok(auto.ligado === true && auto.hora === 7, 'pastas: automação ligada no exemplo, às 07:00');
+    c.ok((await texto(n, '[data-a="publicacoes.pastas"]')).includes(rotuloAuto), `pastas: "${rotuloAuto}" (o dia que o servidor calculou para a automação, ${auto.quando})`);
     c.ok(!lixo(await texto(n, 'main#tela')), 'nenhum "undefined", "NaN" ou "null" na tela');
 
     // ----- os quatro cartões -----

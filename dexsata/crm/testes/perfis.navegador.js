@@ -101,7 +101,8 @@ async function permissoes(n) {
   const parceiras = [...m.f.empresas.values()].filter((e) => e.COMPANY_TYPE === IDS.tipoEmpresaParceira).length;
   c.ok(termos.includes(`${parceiras} parceiras ·`) && /\d+ em dia/.test(termos), `#perfis: o cartão dos termos resume as ${parceiras} parceiras do exemplo`);
   const total = m.db.get('SELECT COUNT(*) AS n FROM auditoria').n;
-  c.ok(auditoria.includes(`${total.toLocaleString('pt-BR')} ações registradas · a última há`), `#perfis: o cartão da auditoria conta os ${total} registros do exemplo`);
+  // "a última agora": logo depois da meia-noite o exemplo espreme o dia em poucos segundos e o último registro tem menos de um minuto.
+  c.ok(new RegExp(`${total.toLocaleString('pt-BR')} ações registradas · a última (há \\d|agora)`).test(auditoria), `#perfis: o cartão da auditoria conta os ${total} registros do exemplo`);
   c.ok(await semTransbordo(n), '#perfis: nada transborda na largura 1500');
   await imagem(n, 'perfis-permissoes-1500.png');
 

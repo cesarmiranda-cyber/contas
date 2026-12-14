@@ -693,6 +693,19 @@ test('VITRINE: cada chave aponta para o registro que o documento mostra aberto (
   assert.deepEqual([follow.caso_id, follow.oque, follow.auto, follow.status, R.hojeBR(new Date(follow.quando))], [V.leadContratoId, 'Cobrar assinatura', 1, 'aberto', e.hoje]);
 });
 
+// Logo depois da meia-noite o "já aconteceu hoje" cabe em poucos segundos: a espera de Ana tem menos de um minuto, e o piso de
+// 1 minuto da espera de Juliana a punha à frente de Ana na fila da IA.
+test('logo depois da meia-noite, Ana C. Prado continua a primeira da fila da IA: Juliana A. Neves nunca espera mais do que ela, e as duas esperas são de hoje, nunca do futuro', async (t) => {
+  const V = Demo.VITRINE;
+  for (const quando of ['2026-12-14T03:00:01.000Z', '2026-12-14T03:00:20.000Z', '2026-12-14T03:01:30.000Z', '2026-12-14T03:04:00.000Z', '2026-12-14T03:20:00.000Z', SEGUNDA]) {
+    const e = await exemplo(t, quando);
+    const desde = (id) => e.db.get('SELECT aguarda_desde FROM ia_conversas WHERE id = ?', id).aguarda_desde;
+    const ana = desde(V.conversaId), juliana = desde(V.conversaHumanoId);
+    assert.ok(ms(ana) < ms(juliana), `${quando}: Ana C. Prado espera desde ${ana}, antes de Juliana A. Neves (${juliana})`);
+    for (const v of [ana, juliana]) assert.ok(ms(v) <= e.agoraMs && R.hojeBR(new Date(v)) === e.hoje, `${quando}: a espera começa hoje e não no futuro (${v})`);
+  }
+});
+
 // ---------- criação ----------
 test('duas criações dão estados independentes e, com o mesmo relógio, exatamente os mesmos dados', async (t) => {
   const a = await exemplo(t), b = await exemplo(t);

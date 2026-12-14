@@ -141,7 +141,8 @@ async function advogada() {
 
     // ----- IA Caroline · conversa (pé da página 13) -----
     c.igual(await texto(n, '#pastas-ia h2'), 'IA Caroline · conversa', '#pasta: cartão da conversa da IA no pé da pasta');
-    c.ok((await texto(n, '#pastas-ia .dx-sub')).includes('Cliente pediu a advogada · aguardando há'), '#pasta: a conversa diz que o cliente pediu a advogada e há quanto tempo espera');
+    // "aguardando agora": logo depois da meia-noite o exemplo espreme o dia em poucos segundos e a espera tem menos de um minuto.
+    c.ok(/Cliente pediu a advogada · aguardando (há \d|agora)/.test(await texto(n, '#pastas-ia .dx-sub')), '#pasta: a conversa diz que o cliente pediu a advogada e há quanto tempo espera');
     c.igual(await quantos(n, '#pastas-ia .dx-msg:not(.de-data)'), base.ia.mensagens.length, '#pasta: as mensagens da conversa');
     c.ok(!(await desabilitado(n, '[data-a="pastas.ia-assumir"]')) && await desabilitado(n, '[data-a="pastas.ia-devolver"]'), '#pasta: conversa aguardando — "Assumir" ligado, "Devolver à IA" desligado');
     c.ok(((await atributo(n, '[data-a="pastas.ia-devolver"]', 'title')) || '').includes('Ninguém assumiu'), '#pasta: o "Devolver à IA" desligado diz o motivo');
