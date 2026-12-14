@@ -340,6 +340,40 @@ test('registrar recebimento e cancelar: caminho feliz no Bitrix24 e no banco; fa
   assert.equal((await a.post('/api/faturas/receber', { id: 99999 }, { usuario: FINANCEIRO })).status, 404);
 });
 
+test('valor da fatura nova e do recebimento: lidos por D.reais, com as mensagens do domínio e sem gravar o que é recusado', async (t) => {
+  const a = await cena(t);
+  const nova = (valor) => a.post('/api/faturas/nova', { tipo: 'outras', empresaId: a.empresas[CJ], titulo: 'Parecer avulso', valor, vence: '2026-12-20' }, { usuario: FINANCEIRO });
+  const id = fatura(a, { etapa: 'Vencida', vence: '2026-12-10', valor: 2500 });
+  const antes = foto(a);
+  const ruins = [
+    [undefined, 'Valor: informe o valor.'], ['', 'Valor: informe o valor.'], ['   ', 'Valor: informe o valor.'], [null, 'Valor: informe o valor.'],
+    ['0', 'Valor: valor inválido.'], [0.004, 'Valor: valor inválido.'], [-5, 'Valor: valor inválido.'], ['1.000.00', 'Valor: valor inválido.'],
+    ['2.500,555', 'Valor: valor inválido.'], ['1.2345', 'Valor: valor inválido.'], [1e9 + 1, 'Valor: valor inválido.'], [true, 'Valor: valor inválido.'],
+  ];
+  for (const [valor, msg] of ruins) {
+    const r = await nova(valor);
+    assert.equal(r.status, 400, `${JSON.stringify(valor)} → ${JSON.stringify(r.corpo)}`);
+    assert.equal(r.corpo.erro, msg, JSON.stringify(valor));
+  }
+  for (const valorPago of ['-5', '2.550,555', 'dois mil']) {
+    const r = await a.post('/api/faturas/receber', { id, pagoEm: '2026-12-12', valorPago }, { usuario: FINANCEIRO });
+    assert.equal(r.status, 400, valorPago);
+    assert.equal(r.corpo.erro, 'Valor pago: valor inválido.', valorPago);
+  }
+  assert.equal(foto(a), antes, 'valor recusado não grava nada');
+
+  const r = await nova('R$ 3.200,75');
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(Number(bruto(a, r.corpo.id).OPPORTUNITY), 3200.75);
+  // Recebimento com o valor em branco (ou só espaços): vale o valor da fatura.
+  const pago = await a.post('/api/faturas/receber', { id, pagoEm: '2026-12-12', valorPago: '  ' }, { usuario: FINANCEIRO });
+  assert.equal(pago.status, 200, JSON.stringify(pago.corpo));
+  assert.deepEqual([Number(String(bruto(a, id)[dx('VLPAGO')]).split('|')[0]), bruto(a, id)[dx('MULTA')] || ''], [2500, '']);
+  const outra = fatura(a, { etapa: 'Vencida', vence: '2026-12-10', valor: 900 });
+  assert.equal((await a.post('/api/faturas/receber', { id: outra, pagoEm: '2026-12-12', valorPago: 'R$ 925' }, { usuario: FINANCEIRO })).status, 200);
+  assert.deepEqual([Number(String(bruto(a, outra)[dx('VLPAGO')]).split('|')[0]), Number(String(bruto(a, outra)[dx('MULTA')]).split('|')[0])], [925, 25]);
+});
+
 test('lembrete: "Marquei como enviado" grava o lembrete da vez no campo REGUA, com hora e quem marcou, e no histórico', async (t) => {
   const a = await cena(t);
   const id = fatura(a, { etapa: 'Vencida', vence: '2026-12-11', regua: ['D-3 · 2026-12-08T11:00:00.000Z · Setor financeiro', 'D0'] });

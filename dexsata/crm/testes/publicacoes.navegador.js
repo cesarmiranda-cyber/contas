@@ -290,7 +290,7 @@ async function coordenador() {
       c.ok(await avisou(n, 'Prazo "Dar andamento" criado'), 'parados: aviso do prazo criado');
       await n.pronto();
       const andamento = m.db.get("SELECT * FROM prazos WHERE caso_id = ? AND tipo = 'Dar andamento' ORDER BY id DESC", semPrazo.id);
-      c.ok(andamento && andamento.advogado_id === semPrazo.advogadoId && andamento.status === 'aberto', 'parados: o prazo "Dar andamento" foi para o advogado do caso');
+      c.ok(andamento && andamento.advogado_id === semPrazo.advogadoId && andamento.status === 'aberto' && andamento.auto === 0, 'parados: o prazo "Dar andamento" foi para o advogado do caso, criado pelo botão (não pela automação)');
     } else c.ok(false, 'parados: o exemplo tem processo parado sem prazo');
     await fecharModais(n);
 
@@ -370,8 +370,11 @@ async function coordenador() {
     const aviso = m.db.get('SELECT * FROM avisos ORDER BY id DESC');
     c.ok(aviso.alvo === '909' && aviso.texto === 'Priorizar a emenda do Ricardo antes das réplicas.' && aviso.ativo === 1 && aviso.autor_id === '902', 'publicar aviso: gravado para a Dra. Juliana, pelo coordenador');
     c.ok(await comTexto(n, '.publicacoes-avisos', 'Priorizar a emenda do Ricardo'), 'publicar aviso: aparece na lista de avisos ativos');
+    const auditado = (acao) => m.db.get('SELECT COUNT(*) AS n FROM auditoria WHERE acao = ? AND alvo = ?', acao, `aviso:${aviso.id}`).n;
+    c.igual([auditado('avisos.criar'), auditado('publicacoes.aviso')], [1, 1], 'publicar aviso: gravado pelo domínio (avisos.criar), com a auditoria do módulo junto');
     await feito(n, async () => { await p.click(`[data-a="publicacoes.aviso-encerrar"][data-id="${aviso.id}"]`); await confirmar(n); }, 'Aviso encerrado.', 'encerrar aviso');
     c.igual(m.db.get('SELECT ativo FROM avisos WHERE id = ?', aviso.id).ativo, 0, 'encerrar aviso: ativo = 0');
+    c.igual([auditado('avisos.encerrar'), auditado('publicacoes.aviso-encerrar')], [1, 1], 'encerrar aviso: pelo domínio (avisos.encerrar), com a auditoria do módulo junto');
 
     // ----- larguras -----
     for (const largura of [820, 1070, 1600]) {

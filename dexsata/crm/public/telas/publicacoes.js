@@ -80,8 +80,6 @@ let painel = null;                      // última resposta de /api/publicacoes/
 let aberta = 0;                         // publicação aberta para ajuste (0 = a primeira da caixa)
 let lista = null;                       // modal de lista aberto: { caixa, corpo } — refeito depois de cada ação
 
-// Texto simples (DX.juntar devolve HTML): serve também para título de modal e para montar frases.
-const unir = (itens, separador) => itens.filter((x) => x != null && x !== false && x !== '').join(separador || ' · ');
 const semTitulo = (nome) => String(nome || '').replace(/^Dra?\.\s+/, '');
 const outroDia = (dia, n) => new Date(Date.parse(`${dia}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const diaDe = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(t)); };
@@ -120,7 +118,7 @@ function textoDoAutomatico(d) {
 function indicadores(d) {
   const i = d.indicadores, p = i.publicacoes, n = NO_PERIODO[d.periodo], tratadas = p.distribuidas + p.cientes;
   const resumo = !p.total ? `nenhuma publicação registrada ${n.quando}`
-    : unir([fmt.plural(p.distribuidas, 'distribuída'), p.cientes ? fmt.plural(p.cientes, 'ciente') : '', p.pendentes ? `${p.pendentes === 1 ? 'falta' : 'faltam'} ${p.pendentes} para zerar` : 'caixa zerada']);
+    : DX.juntarTexto([fmt.plural(p.distribuidas, 'distribuída'), p.cientes ? fmt.plural(p.cientes, 'ciente') : '', p.pendentes ? `${p.pendentes === 1 ? 'falta' : 'faltam'} ${p.pendentes} para zerar` : 'caixa zerada'], ' · ');
   return ui.kpis([
     { rotulo: n.publicacoes, valor: p.total, progresso: p.total ? [tratadas, p.total] : null, sub: p.deAntes ? `${resumo} · ${p.deAntes} de antes na caixa` : resumo },
     { rotulo: n.prazos, valor: i.prazosDoPeriodo },
@@ -134,10 +132,10 @@ function indicadores(d) {
 
 function cartoes(d) {
   const c = d.cartoes, pr = c.precificar, va = c.validar, pa = c.parados, es = c.esperando;
-  const linhasDoPedido = pr.itens.slice(0, 2).map((x) => H`<p>${unir([x.teseCurta, x.defesa ? x.empresa : x.cliente || x.empresa, x.desde && `recebido ${quandoFoi(x.desde)}`])}</p>`);
+  const linhasDoPedido = pr.itens.slice(0, 2).map((x) => H`<p>${DX.juntarTexto([x.teseCurta, x.defesa ? x.empresa : x.cliente || x.empresa, x.desde && `recebido ${quandoFoi(x.desde)}`], ' · ')}</p>`);
   const linhasDaPeca = va.total === 1
-    ? [H`<p>${unir([va.itens[0].tipo, va.itens[0].cliente, semTitulo(va.itens[0].advogado)])}</p>`, va.itens[0].dataFatal ? H`<p>fatal ${fmt.data(va.itens[0].dataFatal)}</p>` : '']
-    : va.itens.slice(0, 2).map((x) => H`<p>${unir([x.tipo, x.cliente, x.dataFatal && `fatal ${fmt.data(x.dataFatal)}`])}</p>`);
+    ? [H`<p>${DX.juntarTexto([va.itens[0].tipo, va.itens[0].cliente, semTitulo(va.itens[0].advogado)], ' · ')}</p>`, va.itens[0].dataFatal ? H`<p>fatal ${fmt.data(va.itens[0].dataFatal)}</p>` : '']
+    : va.itens.slice(0, 2).map((x) => H`<p>${DX.juntarTexto([x.tipo, x.cliente, x.dataFatal && `fatal ${fmt.data(x.dataFatal)}`], ' · ')}</p>`);
   const comPrazo = pa.comAdvogado + pa.peticionados, esperam = es.totalChamados + es.totalIa;
   return H`<div class="publicacoes-cartoes">${ui.grade([
     ui.cartao({
@@ -173,18 +171,18 @@ function resumoDaSugestao(p) {
   const s = p.sugestao;
   if (!p.caso) return s.falta;
   if (s.semPrazo) return 'Sugestão por regra: sem prazo · arquivar como ciente';
-  return `Sugestão por regra: ${unir([s.tipo, s.dias ? `${s.dias} dias úteis` : '', s.advogado, s.prioridade])}${s.completa ? '' : ` — ${s.falta}`}`;
+  return `Sugestão por regra: ${DX.juntarTexto([s.tipo, s.dias ? `${s.dias} dias úteis` : '', s.advogado, s.prioridade], ' · ')}${s.completa ? '' : ` — ${s.falta}`}`;
 }
 function explicacao(p) {
   const s = p.sugestao;
   if (s.semPrazo) return H`<p class="publicacoes-dica">Sugestão por regra: sem prazo. A regra não encontrou intimação nem prazo neste texto. Para criar um prazo mesmo assim, escolha o tipo, o advogado e as datas.</p>`;
   const fatal = s.dataFatal ? `prazo fatal calculado ${fmt.data(s.dataFatal)}${s.dias ? ` (${s.dias} dias úteis${s.diasDoTexto ? ', como está no texto' : `, padrão de ${s.tipo}`})` : ''}` : 'a regra não calcula a data deste tipo de prazo: informe as datas';
-  const regra = unir([
+  const regra = DX.juntarTexto([
     s.pista ? `tipo pela expressão "${s.pista}" no texto` : 'tipo: intimação sem palavra-chave conhecida',
     `${s.prioridade}: ${s.motivoPrioridade}`,
     s.folga ? `data interna ${fmt.plural(s.folga, 'dia útil', 'dias úteis')} antes do fatal` : '',
     'a conta usa dias úteis e feriados nacionais, sem recesso forense nem suspensões do tribunal: confira o fatal',
-  ]);
+  ], ' · ');
   return H`<p class="publicacoes-dica">Sugestão por regra: ${fatal}.${s.advogado ? ` Sugerido: ${s.advogado} — ${s.motivoAdvogado}.` : ''} ${ui.botao({ rotulo: 'Corrigir o prazo fatal', tipo: 'texto', pequeno: true, acao: 'publicacoes.fatal' })}</p><p class="publicacoes-regra">Como a regra decidiu: ${regra}.</p>`;
 }
 const botaoCiente = (p) => ui.botao({ rotulo: 'Marcar ciente', acao: 'publicacoes.ciente', dados: { id: p.id }, confirma: 'Marcar como ciente, sem criar prazo? A publicação sai da caixa.' });
@@ -201,7 +199,7 @@ function publicacaoAberta(p) {
       { rotulo: 'Prioridade', nome: 'prioridade', tipo: 'selecao', opcoes: PRIORIDADES, valor: s.prioridade || 'P2', obrigatorio: true },
     ], { colunas: 5 })}<div class="publicacoes-fatal"${DX.attrs({ hidden: !s.semPrazo })}>${ui.campo({ rotulo: 'Prazo fatal', nome: 'dataFatal', tipo: 'data', valor: s.dataFatal, ajuda: 'Em branco: sem prazo fatal.' })}</div>
     <div class="publicacoes-pe"><div>${explicacao(p)}</div>${ui.fila([s.semPrazo ? botaoCiente(p) : '', ui.botao({ rotulo: 'Distribuir', tipo: 'primario', enviar: true })])}</div></form>`;
-  return H`<article class="publicacoes-item" id="publicacoes-pub-${p.id}" data-aberta="1"><div class="publicacoes-cab">${ui.chip(unir([p.fonte || 'Sem fonte', p.publicadaEm && fmt.data(p.publicadaEm)]), 'azul')}<span>${unir([p.processo, p.caso && p.caso.cliente, p.caso && p.caso.empresa])}</span></div>
+  return H`<article class="publicacoes-item" id="publicacoes-pub-${p.id}" data-aberta="1"><div class="publicacoes-cab">${ui.chip(DX.juntarTexto([p.fonte || 'Sem fonte', p.publicadaEm && fmt.data(p.publicadaEm)], ' · '), 'azul')}<span>${DX.juntarTexto([p.processo, p.caso && p.caso.cliente, p.caso && p.caso.empresa], ' · ')}</span></div>
     <div class="publicacoes-texto">${p.texto ? `“${p.texto}”` : 'Publicação sem texto.'}</div>${corpo}</article>`;
 }
 function publicacaoFechada(p) {
@@ -209,7 +207,7 @@ function publicacaoFechada(p) {
   const botoes = !p.caso ? [ui.botao({ rotulo: 'Ver', acao: 'publicacoes.ajustar', dados: { id: p.id } }), botaoCiente(p)]
     : [ui.botao({ rotulo: 'Ajustar', acao: 'publicacoes.ajustar', dados: { id: p.id } }),
       s.completa ? ui.botao({ rotulo: 'Distribuir', tipo: 'primario', acao: 'publicacoes.aceitar', dados: { id: p.id } }) : s.semPrazo ? botaoCiente(p) : ''];
-  return H`<article class="publicacoes-item" id="publicacoes-pub-${p.id}">${linha({ chip: ui.chip(p.fonte || 'Sem fonte', 'azul'), titulo: unir([s.titulo, p.caso ? p.caso.cliente : p.processo]), sub: resumoDaSugestao(p), falta: !p.caso || (!s.completa && !s.semPrazo), botoes })}</article>`;
+  return H`<article class="publicacoes-item" id="publicacoes-pub-${p.id}">${linha({ chip: ui.chip(p.fonte || 'Sem fonte', 'azul'), titulo: DX.juntarTexto([s.titulo, p.caso ? p.caso.cliente : p.processo], ' · '), sub: resumoDaSugestao(p), falta: !p.caso || (!s.completa && !s.semPrazo), botoes })}</article>`;
 }
 function itensDaCaixa() {
   const itens = painel.caixa.itens, escolhida = achar(itens, aberta) || itens[0];
@@ -254,7 +252,7 @@ function cartaoDoTempo(d) {
 function cartaoDosAtrasados(d) {
   const item = (p) => ui.ficha({
     tom: 'vermelho', titulo: H`${p.tipo}<span> · ${semTitulo(p.advogado) || 'sem advogado'}</span>`,
-    rodape: unir([p.cliente, p.dataInterna && `interno venceu ${p.dataInterna === outroDia(d.hoje, -1) ? 'ontem' : fmt.data(p.dataInterna)}`, p.dataFatal && `fatal ${fmt.data(p.dataFatal)}`, p.prioridade === 'P1' ? 'já é P1 · urgente' : '']),
+    rodape: DX.juntarTexto([p.cliente, p.dataInterna && `interno venceu ${p.dataInterna === outroDia(d.hoje, -1) ? 'ontem' : fmt.data(p.dataInterna)}`, p.dataFatal && `fatal ${fmt.data(p.dataFatal)}`, p.prioridade === 'P1' ? 'já é P1 · urgente' : ''], ' · '),
     acoes: [ui.botao({ rotulo: 'Transferir para…', pequeno: true, acao: 'publicacoes.transferir', dados: { id: p.id } }),
       p.prioridade === 'P1' ? '' : ui.botao({ rotulo: 'Marcar urgente', pequeno: true, acao: 'publicacoes.urgente', dados: { id: p.id }, confirma: 'Marcar este prazo como P1 · urgente? Ele sobe para o topo da agenda do advogado.' }),
       ui.botao({ rotulo: 'Abrir', tipo: 'texto', pequeno: true, href: DX.rota('prazo', p.id) })],
@@ -269,7 +267,7 @@ function cartaoDosAtrasados(d) {
 function cartaoDasConsultas(d) {
   const item = (x) => ui.ficha({
     titulo: H`${semTitulo(x.autor)}<span> · ${x.assunto}</span>`, texto: x.pergunta,
-    rodape: unir([x.dataFatal && `fatal ${fmt.data(x.dataFatal)}`, x.enviadaEm && `enviada ${quandoFoi(x.enviadaEm)}`, x.status === 'respondida' ? 'respondida: falta validar' : '']),
+    rodape: DX.juntarTexto([x.dataFatal && `fatal ${fmt.data(x.dataFatal)}`, x.enviadaEm && `enviada ${quandoFoi(x.enviadaEm)}`, x.status === 'respondida' ? 'respondida: falta validar' : ''], ' · '),
     acoes: [ui.botao({ rotulo: 'Responder', pequeno: true, acao: 'publicacoes.consulta', dados: { id: x.id } }),
       ui.botao({ rotulo: 'Validar e devolver', tipo: 'verde', pequeno: true, acao: 'publicacoes.consulta-validar', dados: { id: x.id }, confirma: 'Validar a consulta e devolver ao advogado? Ela é fechada e sai desta lista.' })],
   });
@@ -281,7 +279,7 @@ function cartaoDasConsultas(d) {
 }
 
 function cartaoDosAvisos(d) {
-  const ativo = (a) => H`<div class="publicacoes-bloco"><p>${a.texto}</p><small>${unir([a.alvo === 'equipe' ? 'Para toda a equipe' : `Para ${a.alvoNome || 'um advogado'}`, a.autor, a.criadoEm && fmt.dataHora(a.criadoEm)])}</small>
+  const ativo = (a) => H`<div class="publicacoes-bloco"><p>${a.texto}</p><small>${DX.juntarTexto([a.alvo === 'equipe' ? 'Para toda a equipe' : `Para ${a.alvoNome || 'um advogado'}`, a.autor, a.criadoEm && fmt.dataHora(a.criadoEm)], ' · ')}</small>
     ${ui.fila([ui.botao({ rotulo: 'Encerrar', pequeno: true, acao: 'publicacoes.aviso-encerrar', dados: { id: a.id }, confirma: 'Encerrar este aviso? Ele sai do topo da agenda.' })])}</div>`;
   return ui.cartao({
     titulo: 'Avisos de prioridade',
@@ -299,7 +297,7 @@ function listaDePedidos() {
   const itens = painel.cartoes.precificar.itens;
   if (!itens.length) return ui.vazio('Nenhum pedido aguardando orçamento.', { icone: 'check' });
   return H`${ui.nota('Ao enviar o valor, o pedido vai para "Orçamento para aprovar" e a parceira recebe o aviso no Portal, onde aprova ou recusa.')}${itens.map((x) => H`<div class="publicacoes-bloco">
-    ${linha({ titulo: unir([x.teseCurta, x.defesa ? x.empresa : x.cliente || x.empresa]), sub: unir([x.numero, x.defesa ? '' : x.empresa, x.desde && `recebido ${fmt.dataHora(x.desde)}`]),
+    ${linha({ titulo: DX.juntarTexto([x.teseCurta, x.defesa ? x.empresa : x.cliente || x.empresa], ' · '), sub: DX.juntarTexto([x.numero, x.defesa ? '' : x.empresa, x.desde && `recebido ${fmt.dataHora(x.desde)}`], ' · '),
       botoes: [x.urgente ? ui.chip('Urgente', 'vermelho') : '', ui.botao({ rotulo: 'Abrir pasta', tipo: 'texto', pequeno: true, href: DX.rota('pasta', x.id) })] })}
     ${x.resumo ? H`<p>${x.resumo}</p>` : ''}
     <form data-f="publicacoes.precificar">${ui.campo({ tipo: 'oculto', nome: 'id', valor: x.id })}${ui.campo({ rotulo: 'Valor do orçamento', nome: 'valor', tipo: 'dinheiro', obrigatorio: true, min: 0.01 })}${ui.botao({ rotulo: 'Enviar orçamento', tipo: 'primario', enviar: true })}</form></div>`)}`;
@@ -309,7 +307,7 @@ function listaDePecas() {
   const itens = painel.cartoes.validar.itens;
   if (!itens.length) return ui.vazio('Nenhuma peça esperando a sua revisão.', { icone: 'check' });
   return itens.map((x) => H`<div class="publicacoes-bloco">
-    ${linha({ titulo: unir([x.tipo, x.cliente, semTitulo(x.advogado)]), sub: unir([x.dataFatal && `fatal ${fmt.data(x.dataFatal)}`, x.enviadaEm && `enviada ${quandoFoi(x.enviadaEm)}`, x.arquivo]),
+    ${linha({ titulo: DX.juntarTexto([x.tipo, x.cliente, semTitulo(x.advogado)], ' · '), sub: DX.juntarTexto([x.dataFatal && `fatal ${fmt.data(x.dataFatal)}`, x.enviadaEm && `enviada ${quandoFoi(x.enviadaEm)}`, x.arquivo], ' · '),
       botoes: [ui.prioridade(x.prioridade), ui.botao({ rotulo: 'Abrir prazo', tipo: 'texto', pequeno: true, href: DX.rota('prazo', x.id) })] })}
     ${x.nota ? H`<p>${x.nota}</p>` : ''}
     ${ui.fila([ui.botao({ rotulo: 'Baixar a peça', icone: 'baixar', pequeno: true, acao: 'publicacoes.peca', dados: { id: x.id } }),
@@ -323,7 +321,7 @@ function listaDeParados() {
   const situacao = (x) => (!x.andamento ? (x.advogadoId ? ui.botao({ rotulo: 'Criar prazo "Dar andamento"', pequeno: true, acao: 'publicacoes.andamento', dados: { id: x.id } }) : ui.chip('sem advogado: distribua o caso', 'laranja'))
     : x.andamento.situacao === 'peticionado' ? ui.chip('já peticionado', 'verde') : ui.chip(`prazo com o advogado${x.andamento.dataInterna ? ` · até ${fmt.data(x.andamento.dataInterna)}` : ''}`, 'azul'));
   return H`${ui.nota(`Processos ativos sem movimentação há ${pa.dias} dias ou mais. O prazo "Dar andamento" vai para o advogado do caso, com data interna ${pa.diasAndamento == null ? 'em [DIAS] dias úteis (ainda não definidos em Parâmetros: a data é pedida na hora)' : `em ${fmt.plural(pa.diasAndamento, 'dia útil', 'dias úteis')}`}.`)}${pa.itens.map((x) => H`<div class="publicacoes-bloco">
-    ${linha({ titulo: unir([x.cliente, x.numero]), sub: unir([`parado há ${x.dias} dias`, `última movimentação ${fmt.data(x.ultimaMovimentacao)}`, semTitulo(x.advogado) || 'sem advogado', x.processo]),
+    ${linha({ titulo: DX.juntarTexto([x.cliente, x.numero], ' · '), sub: DX.juntarTexto([`parado há ${x.dias} dias`, `última movimentação ${fmt.data(x.ultimaMovimentacao)}`, semTitulo(x.advogado) || 'sem advogado', x.processo], ' · '),
       botoes: [situacao(x), ui.botao({ rotulo: 'Abrir', tipo: 'texto', pequeno: true, href: rotaDoCaso(x.funil, x.id) })] })}</div>`)}${pa.total > pa.itens.length ? H`<p class="publicacoes-regra">Mostrando os ${pa.itens.length} mais antigos de ${pa.total}.</p>` : ''}`;
 }
 
@@ -332,11 +330,11 @@ function listaDeEspera() {
   if (!es.chamados.length && !es.ia.length) return ui.vazio('Ninguém esperando resposta.', { icone: 'check' });
   const cobrar = (texto) => ui.botao({ rotulo: 'Cobrar', pequeno: true, acao: 'publicacoes.cobrar', dados: { texto } });
   return H`<h3>Chamados da parceira sem resposta</h3>${es.chamados.length ? es.chamados.map((x) => H`<div class="publicacoes-bloco">${linha({
-      titulo: unir([x.numero, x.assunto]), sub: unir([x.empresa, x.destino && `para ${x.destino}`, `aguardando ${fmt.ha(x.abertoEm)}`]),
+      titulo: DX.juntarTexto([x.numero, x.assunto], ' · '), sub: DX.juntarTexto([x.empresa, x.destino && `para ${x.destino}`, `aguardando ${fmt.ha(x.abertoEm)}`], ' · '),
       botoes: [ui.botao({ rotulo: 'Responder', tipo: 'primario', pequeno: true, acao: 'publicacoes.chamado', dados: { id: x.id } }), cobrar(`Chamado ${x.numero} da parceira aguardando resposta ${fmt.ha(x.abertoEm)}.`)] })}</div>`)
     : H`<p class="publicacoes-sub">Nenhum chamado aberto sem resposta.</p>`}
     <h3>Clientes que pediram uma pessoa à IA</h3>${es.ia.length ? es.ia.map((x) => H`<div class="publicacoes-bloco">${linha({
-      titulo: x.cliente || 'Cliente sem nome', sub: unir([x.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline', `aguardando ${fmt.ha(x.desde)}`]),
+      titulo: x.cliente || 'Cliente sem nome', sub: DX.juntarTexto([x.ia === 'fernanda' ? 'IA Fernanda' : 'IA Caroline', `aguardando ${fmt.ha(x.desde)}`], ' · '),
       botoes: [ui.botao({ rotulo: 'Abrir conversa', tipo: 'primario', pequeno: true, href: DX.rota('ia', { conversa: x.id }) }), cobrar(`${x.cliente || 'Cliente'} aguardando atendimento na IA ${fmt.ha(x.desde)}.`)] })}</div>`)
     : H`<p class="publicacoes-sub">Nenhum cliente aguardando atendimento humano.</p>`}`;
 }
@@ -347,7 +345,7 @@ function listaDePastas() {
     : 'A distribuição automática está desligada em Parâmetros: as pastas ficam aqui até serem distribuídas à mão.';
   if (!p.itens.length) return H`${ui.nota(regra)}${ui.vazio('Nenhuma pasta aguardando distribuição. As pastas com a anuência do cliente e os documentos conferidos aparecem aqui, com a sugestão de advogado.', { icone: 'check' })}`;
   return H`${ui.nota(regra)}${p.itens.map((x) => H`<div class="publicacoes-bloco">
-    ${linha({ titulo: unir([x.defesa ? x.empresa : x.cliente || x.empresa, x.teseCurta]), sub: unir([x.numero, x.defesa ? '' : x.empresa, x.desde && `livre desde ${fmt.dataHora(x.desde)}`]),
+    ${linha({ titulo: DX.juntarTexto([x.defesa ? x.empresa : x.cliente || x.empresa, x.teseCurta], ' · '), sub: DX.juntarTexto([x.numero, x.defesa ? '' : x.empresa, x.desde && `livre desde ${fmt.dataHora(x.desde)}`], ' · '),
       botoes: [x.urgente ? ui.chip('Urgente', 'vermelho') : '', ui.botao({ rotulo: 'Abrir pasta', tipo: 'texto', pequeno: true, href: DX.rota('pasta', x.id) })] })}
     <small>${x.sugestao ? `Sugestão por regra: ${x.sugestao.advogado} — menor carga (${x.sugestao.carga} em curso, já contando as pastas acima).` : 'Sem sugestão: não há advogado ativo em Perfis e permissões.'}</small>
     <form data-f="publicacoes.pasta">${ui.campo({ tipo: 'oculto', nome: 'id', valor: x.id })}${ui.campo({ rotulo: 'Advogado', nome: 'advogadoId', tipo: 'selecao', opcoes: opcoesDeAdvogado(true), valor: x.sugestao ? x.sugestao.advogadoId : '', obrigatorio: true })}${ui.botao({ rotulo: 'Distribuir', tipo: 'primario', enviar: true })}</form></div>`)}${p.total > p.itens.length ? H`<p class="publicacoes-regra">Mostrando ${p.itens.length} de ${p.total}.</p>` : ''}`;
@@ -455,7 +453,7 @@ DX.acao('publicacoes.andamento', async ({ id }) => {
 });
 DX.acao('publicacoes.chamado', async ({ id }) => {
   const r = await DX.api(DX.url('/api/publicacoes/chamado', { id })), ch = r.chamado;
-  DX.modal(unir([ch.numero, ch.assunto]), H`${ui.conversa(r.conversa.map((m) => ({ de: m.de === 'parceira' ? 'cliente' : 'humano', quem: m.quem, texto: m.texto, quando: m.quando })), { altura: 300, rotulo: 'Conversa do chamado', vazio: 'A parceira abriu o chamado sem mensagem.' })}
+  DX.modal(DX.juntarTexto([ch.numero, ch.assunto], ' · '), H`${ui.conversa(r.conversa.map((m) => ({ de: m.de === 'parceira' ? 'cliente' : 'humano', quem: m.quem, texto: m.texto, quando: m.quando })), { altura: 300, rotulo: 'Conversa do chamado', vazio: 'A parceira abriu o chamado sem mensagem.' })}
     <form data-f="publicacoes.chamado-responder" class="dx-pilha">${ui.campo({ tipo: 'oculto', nome: 'id', valor: ch.id })}${ui.campo({ rotulo: 'Resposta', nome: 'texto', tipo: 'area', linhas: 4, obrigatorio: true, min: 2, max: 4000, ajuda: 'A parceira lê a resposta no Portal.' })}
     ${ui.fila([ui.botao({ rotulo: 'Enviar resposta', tipo: 'primario', enviar: true })], { fim: true })}</form>`, { largura: 'media' });
 });
@@ -484,7 +482,7 @@ DX.acao('publicacoes.transferir', async ({ id }) => {
   const p = achar(painel.atrasados, id);
   if (!p) return;
   const r = await DX.perguntar('Transferir prazo', [{ rotulo: 'Novo advogado', nome: 'advogadoId', tipo: 'selecao', opcoes: opcoesDeAdvogado(true).filter((a) => a.valor !== p.advogadoId), obrigatorio: true }],
-    { botao: 'Transferir', texto: `${unir([p.tipo, p.cliente])} está com ${p.advogado || 'ninguém'}.`, enviar: (v) => DX.api('/api/publicacoes/prazo-transferir', { id, advogadoId: v.advogadoId }) });
+    { botao: 'Transferir', texto: `${DX.juntarTexto([p.tipo, p.cliente], ' · ')} está com ${p.advogado || 'ninguém'}.`, enviar: (v) => DX.api('/api/publicacoes/prazo-transferir', { id, advogadoId: v.advogadoId }) });
   if (!r) return;
   DX.aviso('Prazo transferido.');
   await DX.recarregar();
@@ -497,7 +495,7 @@ DX.acao('publicacoes.urgente', async ({ id }) => {
 DX.acao('publicacoes.consulta', ({ id }) => {
   const x = achar(painel.consultas.itens, id);
   if (!x) return;
-  DX.modal(unir([semTitulo(x.autor), x.assunto]), H`${ui.conversa(x.mensagens.map((m) => ({ de: m.deQuem === 'advogado' ? 'cliente' : 'humano', quem: m.autor, texto: m.texto, quando: m.quando })), { altura: 300, rotulo: 'Consulta do advogado' })}
+  DX.modal(DX.juntarTexto([semTitulo(x.autor), x.assunto], ' · '), H`${ui.conversa(x.mensagens.map((m) => ({ de: m.deQuem === 'advogado' ? 'cliente' : 'humano', quem: m.autor, texto: m.texto, quando: m.quando })), { altura: 300, rotulo: 'Consulta do advogado' })}
     <form data-f="publicacoes.consulta-responder" class="dx-pilha">${ui.campo({ tipo: 'oculto', nome: 'id', valor: x.id })}${ui.campo({ rotulo: 'Resposta ao advogado', nome: 'texto', tipo: 'area', linhas: 4, obrigatorio: true, min: 2, max: 4000 })}
     ${ui.fila([ui.botao({ rotulo: 'Enviar resposta', tipo: 'primario', enviar: true })], { fim: true })}</form>`, { largura: 'media' });
 });

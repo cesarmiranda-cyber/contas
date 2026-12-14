@@ -50,18 +50,6 @@ function dataDe(v, rotulo) {
   if (typeof v !== 'string' || v.length !== 10 || D.dia(v) !== v || v < '2000-01-01' || v > '2099-12-31') throw new Erro(400, `${rotulo}: data inválida.`);
   return v;
 }
-// Reais como a pessoa digita ("2.500,00", "2500,5", "2.500") ou como número; vai ao domínio já em número.
-function valorDe(v, rotulo) {
-  let n = NaN;
-  if (typeof v === 'number') n = v;
-  else if (typeof v === 'string') {
-    const s = v.trim().replace(/^R\$\s*/i, '');
-    if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d{1,12}(,\d{1,2})?$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
-    else if (/^\d{1,12}\.\d{1,2}$/.test(s)) n = Number(s);
-  }
-  if (!Number.isFinite(n) || n <= 0 || n > 1e9) throw new Erro(400, `${rotulo}: valor inválido.`);
-  return Math.round(n * 100) / 100;
-}
 function idsDe(v, rotulo) {
   if (!Array.isArray(v) || !v.length) throw new Erro(400, `${rotulo}: escolha pelo menos uma.`);
   if (v.length > 200) throw new Erro(400, `${rotulo}: no máximo 200 de cada vez.`);
@@ -367,7 +355,8 @@ module.exports = (app) => {
     const vence = dataDe(b.vence, 'Vencimento');
     if (vence < hoje) throw new Erro(400, 'Vencimento: a data já passou (a fatura nasceria vencida).');
     const competencia = vazio(b.competencia) ? vence.slice(0, 7) : mesDe(b.competencia, 'Competência');
-    const valor = valorDe(b.valor, 'Valor');
+    // reais como a pessoa digita ("2.500,00", "2500,5", "R$ 2.500") ou como número; vai ao domínio já em número
+    const valor = D.reais(b.valor, 'Valor');
     if (typeof b.titulo !== 'string') throw new Erro(400, 'Título: preencha.');
     if (tipo === 'pacote' && numero) throw new Erro(400, 'Caso: o pacote mensal é da parceira, não de um caso.');
     const bx = ctx.bx;
@@ -397,7 +386,7 @@ module.exports = (app) => {
   });
 
   app.post('/api/faturas/receber', { modulo: 'faturas', acao: 'total' }, async (ctx) => {
-    const b = ctx.corpo, id = idDe(b.id, 'Fatura'), valorPago = vazio(b.valorPago) ? undefined : valorDe(b.valorPago, 'Valor pago');
+    const b = ctx.corpo, id = idDe(b.id, 'Fatura'), valorPago = D.reais(b.valorPago, 'Valor pago', true);   // vazio: o valor da fatura
     return { ok: true, etapa: await D.faturas.receber(ctx, id, { pagoEm: b.pagoEm, valorPago }) };
   });
 
