@@ -1,13 +1,16 @@
 'use strict';
 // Roteiro de navegador do módulo "publicacoes": #publicacoes (Publicações e distribuição, página 14 do layout).
 // Modo de exemplo como o coordenador técnico (902) e a diretoria (901); a advogada (905) não entra; e o CRM sem dados de
-// exemplo (Bitrix24 de mentira): vazio e depois com uma publicação registrada à mão e distribuída. Cada botão, pílula,
-// formulário, download e link da tela é exercitado, e o que a tela grava é conferido no Bitrix24 de mentira e no banco.
+// exemplo (Bitrix24 de mentira): vazio e depois com uma publicação registrada à mão e distribuída; e com HTML nos dados (nome
+// de cliente, título, comentário, nome de arquivo), que tem de aparecer como texto. Cada botão, pílula, formulário, download e
+// link da tela é exercitado, e o que a tela grava é conferido no Bitrix24 de mentira e no banco.
 //   node crm/testes/publicacoes.navegador.js        PUBLICACOES_IMAGENS=/pasta guarda imagens das telas
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
 const Demo = require('../demo');
+const R = require('../../lib/regras');
 const ETAPAS = require('../../bitrix/etapas.json');
+const IDS = require('../../bitrix/ids.json');
 
 const MODULOS = ['publicacoes'];
 const IMAGENS = process.env.PUBLICACOES_IMAGENS || '';
@@ -63,10 +66,11 @@ async function fecharModais(n) {
   return semModal(n);
 }
 
-// O navegador registra como erro de console cada resposta 400; o roteiro provoca algumas de propósito (número de processo
-// inválido, recusado pelo servidor). Elas são contadas, não ignoradas: qualquer outro problema é falha.
+// O navegador registra como erro de console cada resposta 400 e 502; o roteiro provoca algumas de propósito (número de processo
+// inválido, recusado pelo servidor; o Bitrix24 de exemplo derrubado no meio de uma distribuição). Elas são contadas, não
+// ignoradas: qualquer outro problema é falha.
 function conferirProblemas(problemas, provocados, quem) {
-  const recusas = problemas.filter((x) => /status of 400 \(Bad Request\)/.test(x)), outros = problemas.filter((x) => !recusas.includes(x));
+  const recusas = problemas.filter((x) => /status of (400 \(Bad Request\)|502 \(Bad Gateway\))/.test(x)), outros = problemas.filter((x) => !recusas.includes(x));
   c.igual(recusas.length, provocados, `${quem}: só as recusas 400 provocadas pelo roteiro`);
   c.ok(!outros.length, `${quem}: sem erro de JavaScript nem violação de CSP — ${outros.join(' | ')}`);
 }
@@ -201,9 +205,17 @@ async function coordenador() {
     // ----- "Distribuir" na linha fechada (contrarrazões; a primeira da caixa, agora a de provas, fica aberta) -----
     const contra = caixa.find((x) => x.sugestao.tipo === 'Contrarrazões');
     c.igual(await quantos(n, `#publicacoes-pub-${contra.id}[data-aberta]`), 0, 'a de contrarrazões está fechada, com o botão "Distribuir" na linha');
-    await feito(n, () => p.click(`#publicacoes-pub-${contra.id} [data-a="publicacoes.aceitar"]`), `Prazo criado para ${contra.sugestao.advogado}: Contrarrazões.`, '"Distribuir" na linha');
+    // O Bitrix24 cai na hora de tirar a publicação da caixa: o prazo já existe, e a tela diz isso e o que fazer
+    m.f.falhar('crm.deal.update', 1);
+    await limparAvisos(n);
+    await p.click(`#publicacoes-pub-${contra.id} [data-a="publicacoes.aceitar"]`);
+    c.ok(await avisou(n, 'O prazo foi criado'), 'Bitrix24 fora do ar no meio: o aviso diz que o prazo ficou criado e para clicar de novo');
+    await n.pronto();
+    c.ok(etapaDe(m.f, PUB, contra.id) === 'Pendente' && m.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', contra.id).n === 1, 'Bitrix24 fora do ar no meio: a publicação segue na caixa, com um prazo só');
+    await feito(n, () => p.click(`#publicacoes-pub-${contra.id} [data-a="publicacoes.aceitar"]`), 'Uma tentativa anterior já tinha criado o prazo', '"Distribuir" de novo aproveita o prazo e avisa');
     const pContra = m.db.get('SELECT * FROM prazos WHERE publicacao_id = ?', contra.id);
     c.ok(pContra && pContra.tipo === 'Contrarrazões' && pContra.advogado_id === contra.sugestao.advogadoId && pContra.prioridade === contra.sugestao.prioridade && pContra.data_interna === contra.sugestao.dataInterna, '"Distribuir" na linha grava a sugestão que estava na tela');
+    c.ok(etapaDe(m.f, PUB, contra.id) === 'Distribuída · prazo criado' && m.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', contra.id).n === 1, '"Distribuir" de novo: a publicação saiu da caixa, sem prazo em dobro');
 
     // ----- Marcar ciente (ato sem prazo) -----
     const juntada = caixa.find((x) => x.sugestao.semPrazo && x.caso);
@@ -268,6 +280,7 @@ async function coordenador() {
     await p.click('[data-a="publicacoes.validar"]');
     c.ok(await comModal(n, 'Validar peças'), '"Validar ou pedir correção" abre a lista');
     const pecas = d.cartoes.validar.itens;
+    c.igual(await p.locator('.dx-modal a[href^="#prazo/"]').first().getAttribute('href'), `#prazo/${pecas[0].id}`, 'validar peças: "Abrir prazo" leva ao prazo da peça');
     const baixada = await n.baixar(() => p.click(`.dx-modal [data-a="publicacoes.peca"][data-id="${pecas[0].id}"]`));
     c.ok(baixada.bytes.length > 0 && /\.(pdf|docx)$/i.test(baixada.nome), `"Baixar a peça" baixa o arquivo enviado pelo advogado (veio ${baixada.nome}, ${baixada.bytes.length} bytes)`);
     await p.click(`.dx-modal [data-a="publicacoes.peca-validar"][data-id="${pecas[0].id}"]`);
@@ -394,7 +407,7 @@ async function coordenador() {
 
     c.igual(escritas(m.f) > 0, true, 'as ações gravaram no Bitrix24 de exemplo');
     c.igual(n.f.chamadas.filter((x) => /\.(add|update|delete|complete)$/.test(x.metodo)).length, 0, 'nada foi gravado no Bitrix24 "real" do app de teste');
-    conferirProblemas(await n.problemas(), 1, 'coordenador');
+    conferirProblemas(await n.problemas(), 2, 'coordenador');
   } finally { await n.fechar(); }
 }
 
@@ -463,8 +476,146 @@ async function real() {
   } finally { await n.fechar(); }
 }
 
+// ======================= CRM sem dados de exemplo, com HTML nos dados =======================
+// Nome de cliente, título de caso e de chamado, comentário da parceira, nome de arquivo, prazo, consulta, aviso, conversa da IA
+// e nome de advogado com HTML: a tela mostra o texto como foi escrito, nenhum elemento novo nasce e nenhum alerta abre (o
+// navegador conta diálogo nativo como problema). Os modais, as perguntas e os avisos da tela também.
+const IMG = '<img src=x onerror=alert(1)>', SCRIPT = '"><script>alert(1)</script>';
+async function realComHtml() {
+  const ids = {};
+  const n = await abrir({
+    real: true, usuario: 902, rota: '#publicacoes', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      const hoje = R.hojeBR(new Date()), agora = new Date().toISOString(), RM = t.empresas['Revisa Mais Consultoria'];
+      t.f.usuario({ id: 905, nome: `Dra. Beatriz ${IMG}`, cargo: 'Advogada' });
+      t.db.run('UPDATE colaboradores SET nome = ? WHERE bitrix_id = ?', `Dra. Beatriz ${IMG}`, '905');
+      const processo = cnj(7101);
+      const pasta = t.f.pasta(t.f.pasta(IDS.drive.Clientes, '10000000003 - Ana'), 'SOL-2026-9101');
+      ids.caso = t.f.novo(IND, 'Protocolada · processo ativo', { TITLE: `Caso ${SCRIPT}`, CONTACT_ID: t.f.contato({ nome: `Ana ${IMG}` }), NUMERO: 'SOL-2026-9101', PASTA: pasta, COMPANY_ID: RM,
+        TESE: 'Revisão de veículos', PROCESSO: processo, TRIBUNAL: 'TJRS', ADVOGADO: '905', ULTMOVEM: R.somaDias(hoje, -90) });
+      // Sem contato: a tela mostra o título do caso no lugar do nome do cliente.
+      ids.trabalhista = t.f.novo('Trabalhista', 'Protocolada · processo ativo', { TITLE: `Caso trabalhista ${SCRIPT}`, NUMERO: 'TRB-2026-0901', PROCESSO: cnj(7102), TRIBUNAL: 'TRT4', ADVOGADO: '905', ULTMOVEM: R.somaDias(hoje, -120) });
+      ids.publicacao = t.f.novo(PUB, 'Pendente', { TITLE: `DJE-RS · ${processo}`, FONTE: 'DJE-RS', PUBEM: hoje, PROCESSO: processo, TEXTO: `Intime-se a parte autora para apresentar réplica. ${IMG} ${SCRIPT}`, CASO: ids.caso });
+      t.f.novo(IND, 'Aguardando distribuição', { TITLE: `Pasta ${SCRIPT}`, CONTACT_ID: t.f.contato({ nome: `Bruno ${SCRIPT}` }), NUMERO: 'SOL-2026-9102', COMPANY_ID: RM, TESE: 'Revisão de veículos', RESUMO: `Resumo ${IMG}` });
+      t.f.novo(IND, 'Aguardando precificação', { TITLE: `Pedido ${IMG}`, CONTACT_ID: t.f.contato({ nome: `Carla ${IMG}` }), NUMERO: 'SOL-2026-9103', COMPANY_ID: RM, TESE: 'Revisão de veículos', RESUMO: `Pedido da parceira ${SCRIPT}` });
+      const base = { caso_id: ids.caso, funil: IND, cliente: `Ana ${IMG}`, nivel: 'N2', advogado_id: '905', advogado_nome: `Dra. Beatriz ${IMG}`, inicio: R.somaDias(hoje, -10), criado_em: agora };
+      ids.atrasado = t.db.ins('prazos', { ...base, tipo: `Réplica ${SCRIPT}`, prioridade: 'P2', data_interna: R.somaDias(hoje, -2), data_fatal: R.somaDias(hoje, 3), status: 'aberto' });
+      const peca = t.f.arquivo(t.f.pasta(pasta, 'Peças do escritório'), `${SCRIPT}.docx`, 'PK peça com nome de HTML');
+      ids.peca = t.db.ins('prazos', { ...base, tipo: `Apelação ${IMG}`, prioridade: 'P1', data_interna: R.somaDias(hoje, 2), data_fatal: R.somaDias(hoje, 5), status: 'com_supervisor',
+        revisao: 'enviada', revisao_arquivo: peca, revisao_nome: `${SCRIPT}.docx`, revisao_nota: `Nota da advogada ${IMG}`, revisao_em: agora, revisao_por: `Beatriz ${SCRIPT}` });
+      const consulta = t.db.ins('consultas', { prazo_id: ids.atrasado, caso_id: ids.caso, autor_id: '905', autor_nome: `Dra. Beatriz ${IMG}`, assunto: `Assunto ${SCRIPT}`, status: 'aguardando', criado_em: agora });
+      t.db.ins('consulta_msgs', { consulta_id: consulta, autor_id: '905', autor_nome: `Dra. Beatriz ${IMG}`, texto: `Consulta ${IMG} e ${SCRIPT}`, quando: agora });
+      ids.consulta = consulta;
+      t.db.ins('avisos', { autor_id: '902', autor_nome: `Carlos ${SCRIPT}`, alvo: 'equipe', texto: `Aviso ${IMG}`, ativo: 1, criado_em: agora });
+      ids.chamado = t.f.novo('Chamados', 'Aberto', { TITLE: `Chamado ${IMG}`, COMPANY_ID: RM, NUMERO: 'CH-0901' });
+      t.f.comentario(ids.chamado, `[Portal do Parceiro] Ana da Revisa ${SCRIPT}\nMensagem da parceira ${IMG}`);
+      t.db.ins('ia_conversas', { ia: 'caroline', cliente: `Cliente da IA ${IMG}`, estado: 'aguarda_humano', aguarda_desde: agora, atualizado_em: agora });
+    },
+  });
+  try {
+    const p = n.pagina, hoje = await p.evaluate(() => window.DX.hoje());
+    const limpo = () => p.evaluate(() => !document.querySelector('img[src="x"], [onerror]') && ![...document.scripts].some((s) => s.textContent.includes('alert(1)')));
+    const naTela = async (seletor, trecho) => (await texto(n, seletor)).includes(trecho);
+    c.ok(await limpo(), 'HTML nos dados: nenhum elemento novo nasce na tela');
+    const caixaTxt = await texto(n, '#publicacoes-caixa');
+    c.ok(caixaTxt.includes(`Intime-se a parte autora para apresentar réplica. ${IMG} ${SCRIPT}`), 'HTML nos dados: o texto da publicação aparece como texto');
+    c.ok(caixaTxt.includes(`Ana ${IMG}`) && caixaTxt.includes(`Sugerido: Dra. Beatriz ${IMG}`), 'HTML nos dados: o cliente e o advogado sugerido aparecem como texto na caixa');
+    c.ok((await p.locator(`#publicacoes-pub-${ids.publicacao} select[name="advogadoId"] option[value="905"]`).innerText()).includes(`Dra. Beatriz ${IMG}`), 'HTML nos dados: a opção do advogado mostra o nome como texto');
+    const cartoesTxt = await texto(n, '.publicacoes-cartoes');
+    c.ok(cartoesTxt.includes(`Carla ${IMG}`), 'HTML nos dados: o cartão "Precificar pedidos" mostra o cliente como texto');
+    c.ok(cartoesTxt.includes(`Apelação ${IMG} · Ana ${IMG} · Beatriz ${IMG}`), 'HTML nos dados: o cartão "Validar peças" mostra o prazo, o cliente e o advogado como texto');
+    c.ok(cartoesTxt.includes(`Cliente da IA ${IMG}`), 'HTML nos dados: o cartão "Esperando resposta" mostra o cliente da IA como texto');
+    const tela = await texto(n, 'main#tela');
+    c.ok(tela.includes(`Réplica ${SCRIPT} · Beatriz ${IMG}`) && tela.includes(`Ana ${IMG} · interno venceu`), 'HTML nos dados: o prazo em atraso aparece como texto');
+    c.ok(tela.includes(`Beatriz ${IMG} · Assunto ${SCRIPT}`) && tela.includes(`Consulta ${IMG} e ${SCRIPT}`), 'HTML nos dados: a consulta do advogado aparece como texto');
+    c.ok(tela.includes(`Aviso ${IMG}`) && tela.includes(`Carlos ${SCRIPT}`), 'HTML nos dados: o aviso e o autor aparecem como texto');
+    c.ok((await p.locator('.publicacoes-adv b').allInnerTexts()).includes(`Beatriz ${IMG}`), 'HTML nos dados: "Tempo por complexidade" mostra o nome do advogado como texto');
+    await p.selectOption('main#tela form[data-f="publicacoes.aviso"] select[name="alvo"]', '905');
+    c.igual(await texto(n, 'main#tela form[data-f="publicacoes.aviso"] button[type=submit]'), `Publicar aviso para Beatriz ${IMG}`, 'HTML nos dados: o botão do aviso troca para o nome do advogado, como texto');
+    c.ok(await limpo(), 'HTML nos dados: trocar o alvo do aviso não cria elemento');
+
+    // Validar peças: o nome do arquivo, a nota e o link do prazo
+    await p.click('[data-a="publicacoes.validar"]');
+    c.ok(await comModal(n, 'Validar peças'), 'HTML nos dados: "Validar peças" abre');
+    const pecas = await texto(n, '.dx-modal');
+    c.ok(pecas.includes(`${SCRIPT}.docx`) && pecas.includes(`Nota da advogada ${IMG}`) && pecas.includes(`Apelação ${IMG}`), 'HTML nos dados: o nome do arquivo, a nota e o tipo da peça aparecem como texto');
+    c.igual(await p.locator('.dx-modal a[href^="#prazo/"]').first().getAttribute('href'), `#prazo/${ids.peca}`, 'HTML nos dados: "Abrir prazo" leva ao prazo, montado por DX.rota');
+    const baixada = await n.baixar(() => p.click(`.dx-modal [data-a="publicacoes.peca"][data-id="${ids.peca}"]`));
+    c.ok(baixada.bytes.toString() === 'PK peça com nome de HTML' && /\.docx$/.test(baixada.nome) && !/[<>"]/.test(baixada.nome), `HTML nos dados: a peça com nome de HTML baixa, com nome de arquivo limpo (${baixada.nome})`);
+    c.ok(await limpo(), 'HTML nos dados: a lista de peças não cria elemento');
+    await fecharModais(n);
+
+    // Precificar pedidos: o cliente e o resumo do pedido
+    await p.click('[data-a="publicacoes.precificar"]');
+    c.ok(await comModal(n, 'Precificar pedidos'), 'HTML nos dados: "Precificar pedidos" abre');
+    c.ok(await naTela('.dx-modal', `Carla ${IMG}`) && await naTela('.dx-modal', `Pedido da parceira ${SCRIPT}`), 'HTML nos dados: o cliente e o resumo do pedido aparecem como texto');
+    c.ok(await limpo(), 'HTML nos dados: a lista de pedidos não cria elemento');
+    await fecharModais(n);
+
+    // Pastas a distribuir
+    await p.click('[data-a="publicacoes.pastas"]');
+    c.ok(await comModal(n, 'Pastas novas a distribuir'), 'HTML nos dados: "Pastas novas a distribuir" abre');
+    c.ok(await naTela('.dx-modal', `Bruno ${SCRIPT}`) && await naTela('.dx-modal', `Beatriz ${IMG}`), 'HTML nos dados: o cliente da pasta e o advogado sugerido aparecem como texto');
+    c.ok(await limpo(), 'HTML nos dados: a lista de pastas não cria elemento');
+    await fecharModais(n);
+
+    // Parados: o nome do cliente, o título do caso sem contato, a pergunta e o aviso com o nome do advogado
+    await p.click('[data-a="publicacoes.parados"]');
+    c.ok(await comModal(n, 'Processos parados'), 'HTML nos dados: a lista de parados abre');
+    const parados = await texto(n, '.dx-modal');
+    c.ok(parados.includes(`Ana ${IMG} · SOL-2026-9101`) && parados.includes(`Caso trabalhista ${SCRIPT} · TRB-2026-0901`), 'HTML nos dados: o cliente e o título do caso sem contato aparecem como texto');
+    c.igual(await p.locator(`.dx-modal a[href="#trabalhista/${ids.trabalhista}"]`).count(), 1, 'HTML nos dados: "Abrir" do caso trabalhista vai para #trabalhista, montado por DX.rota');
+    await p.click(`.dx-modal [data-a="publicacoes.andamento"][data-id="${ids.caso}"]`);
+    c.ok(await comTexto(n, '.dx-modal', `O prazo vai para Dra. Beatriz ${IMG}`), 'HTML nos dados: a pergunta do prazo "Dar andamento" mostra o advogado como texto');
+    await feito(n, () => preencher(n, { data: R.somaUteis(hoje, 3) }), `Prazo "Dar andamento" criado para Dra. Beatriz ${IMG}.`, 'HTML nos dados: criar o prazo "Dar andamento"');
+    c.ok(n.db.get("SELECT COUNT(*) AS n FROM prazos WHERE caso_id = ? AND tipo = 'Dar andamento'", ids.caso).n === 1, 'HTML nos dados: o prazo "Dar andamento" foi criado no banco');
+    c.ok(await limpo(), 'HTML nos dados: a pergunta e o aviso não criam elemento');
+    await fecharModais(n);
+
+    // Esperando resposta: o chamado (título e comentário da parceira) e a cobrança do cliente da IA
+    await p.click('[data-a="publicacoes.esperando"]');
+    c.ok(await comModal(n, 'Esperando resposta'), 'HTML nos dados: "Esperando resposta" abre');
+    c.ok(await naTela('.dx-modal', `CH-0901 · Chamado ${IMG}`) && await naTela('.dx-modal', `Cliente da IA ${IMG}`), 'HTML nos dados: o chamado e o cliente da IA aparecem como texto');
+    await p.click(`.dx-modal [data-a="publicacoes.chamado"][data-id="${ids.chamado}"]`);
+    c.ok(await comModal(n, `CH-0901 · Chamado ${IMG}`), 'HTML nos dados: o chamado abre com o título como texto');
+    await comTexto(n, '.dx-modal', `Mensagem da parceira ${IMG}`);
+    const conversa = await p.locator('.dx-modal').last().innerText();
+    c.ok(conversa.includes(`Mensagem da parceira ${IMG}`) && conversa.includes(`Ana da Revisa ${SCRIPT}`), 'HTML nos dados: o comentário da parceira e o nome de quem escreveu aparecem como texto');
+    c.ok(await limpo(), 'HTML nos dados: o chamado não cria elemento');
+    await p.locator('.dx-modal .dx-modal-x').last().click();
+    await p.locator('.dx-modal [data-a="publicacoes.cobrar"]').last().click();
+    const cobranca = p.locator('.dx-modal form.dx-pergunta textarea[name="texto"]').last();
+    await cobranca.waitFor({ timeout: 10000 });
+    c.ok((await cobranca.inputValue()).startsWith(`Cliente da IA ${IMG} aguardando atendimento na IA`), 'HTML nos dados: a cobrança vem com o nome do cliente como texto');
+    await feito(n, () => preencher(n, {}), 'Aviso de prioridade publicado.', 'HTML nos dados: publicar a cobrança');
+    c.ok(n.db.get("SELECT COUNT(*) AS n FROM avisos WHERE ativo = 1 AND texto LIKE 'Cliente da IA <img%'").n === 1, 'HTML nos dados: a cobrança virou um aviso no banco, com o texto como foi escrito');
+    await fecharModais(n);
+    c.ok(await naTela('main#tela', `Cliente da IA ${IMG} aguardando atendimento na IA`), 'HTML nos dados: o aviso da cobrança aparece como texto');
+
+    // Consulta do advogado: o título do modal e a conversa
+    await p.click(`[data-a="publicacoes.consulta"][data-id="${ids.consulta}"]`);
+    c.ok(await comModal(n, `Beatriz ${IMG} · Assunto ${SCRIPT}`), 'HTML nos dados: a consulta abre com o advogado e o assunto como texto');
+    c.ok(await naTela('.dx-modal', `Consulta ${IMG} e ${SCRIPT}`), 'HTML nos dados: a pergunta do advogado aparece como texto');
+    await fecharModais(n);
+
+    // Transferir o prazo em atraso: a pergunta mostra o prazo e o advogado
+    await p.click(`[data-a="publicacoes.transferir"][data-id="${ids.atrasado}"]`);
+    c.ok(await comTexto(n, '.dx-modal', `Réplica ${SCRIPT} · Ana ${IMG} está com Dra. Beatriz ${IMG}.`), 'HTML nos dados: a pergunta de transferir mostra o prazo e o advogado como texto');
+    await fecharModais(n);
+
+    // Um aviso digitado com HTML
+    await p.fill('main#tela form[data-f="publicacoes.aviso"] textarea[name="texto"]', `Aviso digitado ${SCRIPT}`);
+    await feito(n, () => p.click('main#tela form[data-f="publicacoes.aviso"] button[type=submit]'), 'Aviso de prioridade publicado.', 'HTML nos dados: publicar um aviso digitado com HTML');
+    c.ok(await naTela('main#tela', `Aviso digitado ${SCRIPT}`), 'HTML nos dados: o aviso digitado aparece como texto');
+
+    c.ok(await limpo(), 'HTML nos dados: depois de abrir os modais, nenhum elemento novo');
+    await imagem(n, 'publicacoes-real-html.png');
+    c.igual(await n.problemas(), [], 'HTML nos dados: nenhum alerta, erro de JavaScript ou violação de CSP');
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, roteiro] of [['coordenador', coordenador], ['diretoria e advogada', diretoriaEAdvogada], ['real', real]]) {
+  for (const [nome, roteiro] of [['coordenador', coordenador], ['diretoria e advogada', diretoriaEAdvogada], ['real', real], ['HTML nos dados', realComHtml]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`); }
   }
   c.fim();

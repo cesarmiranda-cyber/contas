@@ -431,7 +431,9 @@ function distribuir(ctx, id, ajuste) {
     } catch (e) {
       // O prazo já vale (está na agenda do advogado); só a publicação não saiu da caixa. Quem clicou precisa saber disso.
       console.error(`${new Date().toISOString()} publicações: prazo ${prazoId} criado e a publicação ${id} não saiu da caixa — ${String((e && e.message) || e).slice(0, 200)}`);
-      throw new Erro(e && e.status >= 400 && e.status < 500 ? e.status : 502, `O prazo foi criado (${final.tipo} para ${final.nome || 'o advogado'}), mas o Bitrix24 não respondeu ao tirar a publicação da caixa. Clique em "Distribuir" de novo: o mesmo prazo é aproveitado, sem criar outro.`);
+      const criado = `O prazo foi criado (${final.tipo} para ${final.nome || 'o advogado'})`;
+      if (e && e.status === 404) throw new Erro(404, `${criado}, mas a publicação não foi encontrada no Bitrix24 para sair da caixa (foi apagada?). Confira o prazo na agenda do advogado.`);
+      throw new Erro(e && e.status >= 400 && e.status < 500 ? e.status : 502, `${criado}, mas o Bitrix24 não respondeu ao tirar a publicação da caixa. Clique em "Distribuir" de novo: o mesmo prazo é aproveitado, sem criar outro.`);
     }
     await noHistorico(ctx, { casoId: caso.id, prazoId, tipo: 'processo', titulo: 'Publicação distribuída', texto: `${cabecalhoDaPub(pub)}\n${trecho(pub.texto)}` }, avisos);
     ctx.auditar('publicacoes.distribuir', `publicacao:${id}`, { prazoId, casoId: caso.id, tipo: final.tipo, advogadoId: final.dono, dataInterna: final.interna, dataFatal: final.fatal || null, prioridade: final.prioridade, porRegra: !!regra, reaproveitado: !!ja });

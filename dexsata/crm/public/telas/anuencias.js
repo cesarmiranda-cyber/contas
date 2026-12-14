@@ -86,9 +86,12 @@ function providencia(i) {
 function acaoDaProvidencia(i) {
   const a = i.acao;
   if (!a) return '';
-  if (a.tipo === 'link') return H`<span class="anuencias-acao">${ui.botao({ rotulo: a.rotulo, href: a.href })}</span>`;
+  if (a.tipo === 'link') return H`<span class="anuencias-acao">${ui.botao({ rotulo: a.rotulo, href: DX.rota(String(a.href || '').replace(/^#/, '')) })}</span>`;
   return H`<span class="anuencias-acao">${ui.botao({ rotulo: a.rotulo, acao: 'anuencias.agir', dados: { chave: i.chave } })}</span>`;
 }
+
+// O que faz um item entrar na agenda (dito na agenda vazia).
+const AGENDA_VAZIA = 'Entram aqui, pelo vencimento: a indicação sem resposta do cliente além do prazo de aviso, os documentos e as diligências parados com a parceira, o follow-up atrasado do comercial, a fatura e a parcela de acordo vencidas, o chamado da parceira sem resposta, o repasse ao cliente e os termos de conformidade a vencer.';
 
 function cartaoDaAgenda(d) {
   const k = d.agenda.contagem;
@@ -105,8 +108,7 @@ function cartaoDaAgenda(d) {
         { rotulo: 'Ação', largura: 190, celula: acaoDaProvidencia },
       ],
       linhas: d.agenda.itens, altura: false,
-      vazio: d.periodo === 'mes' ? 'Nenhuma providência nos próximos 30 dias: anuências, documentos, follow-ups, cobranças, chamados, repasses e termos estão em dia.'
-        : 'Nenhuma providência para hoje, amanhã e depois: anuências, documentos, follow-ups, cobranças, chamados, repasses e termos estão em dia.',
+      vazio: `${d.periodo === 'mes' ? 'Nenhuma providência nos próximos 30 dias.' : 'Nenhuma providência para hoje e os próximos dois dias úteis.'} ${AGENDA_VAZIA}`,
     }),
   });
 }
@@ -120,7 +122,7 @@ function cartaoAnuencias(d) {
     corpo: listaRolavel(d.anuencias.map((a) => ({
       rotulo: link('anuencias.anuencia', a.id, DX.juntar([a.cliente || a.numero, a.parceira], ' · ')),
       valor: a.nao ? 'respondeu NÃO' : `${a.horas}h`,
-    })), 'Nenhuma indicação aguardando a anuência do cliente.'),
+    })), 'Nenhuma indicação aguardando a anuência do cliente. O pedido da parceira que chega à etapa "Aguardando anuência do cliente" aparece aqui, com as horas desde a mensagem 1, até o cliente responder SIM.'),
   });
 }
 
@@ -130,7 +132,7 @@ function cartaoFollowups(d) {
     corpo: listaRolavel(d.followups.map((l) => ({
       rotulo: link('anuencias.followup', l.id, DX.juntar([l.cliente, l.oque], ' · ')),
       valor: l.dias ? dias(l.dias) : `hoje ${fmt.hora(l.quando)}`,
-    })), 'Nenhum follow-up atrasado.'),
+    })), 'Nenhum follow-up atrasado. O follow-up da agenda do comercial que passa do dia e da hora marcados sem ser concluído aparece aqui, para cobrar o responsável.'),
   });
 }
 
@@ -144,11 +146,12 @@ function descricaoDaCobranca(f) {
   return DX.juntar([f.empresa || f.cliente, tipo], ' · ');
 }
 function cartaoCobrancas(d) {
+  // A borda vermelha da página 15 é alerta: sem fatura vencida, o cartão fica neutro, como os indicadores zerados.
   return ui.cartao({
-    id: 'anuencias-cobrancas', titulo: 'Cobranças', contorno: 'vermelho',
-    acoes: ui.botao({ rotulo: 'Faturas e cobrança', href: '#faturas', tipo: 'texto', pequeno: true, icone: 'seta' }),
+    id: 'anuencias-cobrancas', titulo: 'Cobranças', contorno: d.cobrancas.length ? 'vermelho' : '',
+    acoes: ui.botao({ rotulo: 'Faturas e cobrança', href: DX.rota('faturas'), tipo: 'texto', pequeno: true, icone: 'seta' }),
     corpo: listaRolavel(d.cobrancas.map((f) => ({ rotulo: link('anuencias.cobranca', f.id, descricaoDaCobranca(f)), sub: encargosTexto(f, d.parametros), valor: dias(f.dias) })),
-      'Nenhuma fatura vencida.'),
+      'Nenhuma fatura vencida. A fatura da parceira e a parcela de acordo que passam do vencimento sem pagamento aparecem aqui, com multa e juros.'),
   });
 }
 
@@ -160,7 +163,7 @@ function cartaoDocumentos(d) {
       sub: g.tipo === 'caso' ? `${g.etapa} · ${g.docs.resolvidos} de ${g.docs.total} documentos` : `Diligência: ${g.titulo} · ${g.itens.entregues} de ${g.itens.total} itens entregues`,
       valor: g.tipo === 'caso' ? `há ${dias(g.dias)}` : venceTexto(g.vence, d.hoje),
       tom: g.tipo === 'diligencia' && g.vence <= d.hoje ? 'vermelho' : null,
-    })), 'Nenhum documento parado com as parceiras.'),
+    })), 'Nenhum documento parado com as parceiras. O pedido devolvido para complementar, o aprovado à espera dos documentos e a diligência aberta no Portal aparecem aqui.'),
   });
 }
 
@@ -170,7 +173,7 @@ function cartaoChamados(d) {
     corpo: listaRolavel(d.chamados.map((h) => ({
       rotulo: link('anuencias.chamado', h.id, DX.juntar([h.numero, h.empresa], ' · ')), sub: DX.juntar([h.assunto, h.destino], ' · '),
       valor: h.etapa !== 'Aberto' ? 'respondido' : h.horas ? `${h.horas}h sem resposta` : 'menos de 1h', tom: h.etapa === 'Aberto' ? 'laranja' : null,
-    })), 'Nenhum chamado em aberto.'),
+    })), 'Nenhum chamado em aberto. O chamado que a parceira abre no Portal do Parceiro aparece aqui até ser resolvido.'),
   });
 }
 
@@ -423,7 +426,7 @@ function cobrarFatura(id) {
     ${ui.naoConectado('asaas', 'Boleto, segunda via e régua de cobrança automática dependem do Asaas, que ainda não está conectado. Enquanto isso, cobre a parceira pelo contato do financeiro dela e marque a providência como feita.')}
     ${ui.campo({ id: 'anuencias-cobranca-texto', rotulo: 'Mensagem de cobrança', nome: 'texto', tipo: 'area', valor: texto, linhas: 6 })}
     ${contatos(contato.email, contato.whats, 'anuencias-cobranca-texto', `Fatura em aberto · ${f.titulo}`)}
-    ${ui.nota(H`Suspender a parceira no Portal é decisão do financeiro e da diretoria, em ${H`<a href="#faturas">Faturas e cobrança</a>`}.`, 'cinza')}
+    ${ui.nota(H`Suspender a parceira no Portal é decisão do financeiro e da diretoria, em ${H`<a href="${DX.rota('faturas')}">Faturas e cobrança</a>`}.`, 'cinza')}
     <div class="dx-modal-pe">${marcarPeloModal(item, 'Marquei como cobrada', 'Cobrança enviada à parceira por fora do CRM.')}</div>
   </div>`, { largura: 'grande' });
 }

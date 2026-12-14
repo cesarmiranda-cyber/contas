@@ -160,6 +160,140 @@ test('validação da entrada: período, chave, feito, nota, resposta, textos, id
   assert.equal(foto(a), antes);
 });
 
+// Cada rota, com cada um dos seis perfis do escritório e com quem não tem perfil. Nenhum dos perfis que entram tem "só os
+// próprios" nestes módulos: advogado e comercial (os perfis de "proprios") ficam de fora já na regra da rota, e por id direto
+// também não alcançam nada. Sem a identidade do Gateway, 401.
+test('tabela de acesso: cada rota com os seis perfis e sem perfil; quem é barrado não grava nada', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 80 }), ch = chamado(a, { horas: 3 });
+  const caso = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: 'Marcos A. Silva', advogado: RENATA });
+  const parcela = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso, parcela: '3/10', vence: dia(-2) });
+  const fup = followup(a, { casoId: caso });
+  const TELA = ['diretor', 'coord_adm'], ANUENCIA = ['diretor', 'coord_adm', 'coord_tecnico'];
+  const rotas = [
+    ['GET', '/api/anuencias/painel', null, TELA], ['GET', '/api/anuencias/painel?periodo=mes', null, TELA],
+    ['GET', `/api/anuencias/mensagem?id=${id}`, null, ANUENCIA], ['GET', `/api/anuencias/chamado?id=${ch}`, null, TELA],
+    ['POST', '/api/anuencias/providencia', { chave: `anuencia:${id}:${HOJE}`, feito: true }, TELA],
+    ['POST', '/api/anuencias/mensagem-enviada', { id, envios: 1 }, ANUENCIA],
+    ['POST', '/api/anuencias/avisar-parceira', { id, assunto: 'anuencia', texto: 'Por favor, falem com o cliente ainda hoje.' }, TELA],
+    ['POST', '/api/anuencias/cobrar-comercial', { id: fup, texto: 'Por favor, retome o contato hoje.' }, TELA],
+    ['POST', '/api/anuencias/avisar-advogado', { id: parcela, texto: 'A reclamada não pagou a parcela 3/10.' }, TELA],
+    ['POST', '/api/anuencias/responder-chamado', { id: ch, texto: 'Conferimos e respondemos por aqui.' }, TELA],
+    ['POST', '/api/anuencias/resolver-chamado', { id: ch }, TELA],
+    ['POST', '/api/anuencias/anuencia', { id, resposta: 'nao', como: '' }, ANUENCIA],
+  ];
+  const perfis = { [DIRETOR]: 'diretor', [COORD_TEC]: 'coord_tecnico', [COORD_ADM]: 'coord_adm', [FINANCEIRO]: 'financeiro', [BEATRIZ]: 'advogado', [COMERCIAL]: 'comercial', [SEM_PERFIL]: '' };
+  // os barrados primeiro: o que eles tentam não pode ter gravado nada quando a vez de quem entra chegar
+  const ordem = Object.entries(perfis).sort(([, x], [, y]) => (TELA.includes(x) ? 1 : 0) - (TELA.includes(y) ? 1 : 0));
+  for (const [metodo, caminho, corpo, entram] of rotas) {
+    for (const [usuario, perfil] of ordem) {
+      const antes = foto(a);
+      const r = metodo === 'GET' ? await a.get(caminho, { usuario: Number(usuario) }) : await a.post(caminho, corpo, { usuario: Number(usuario) });
+      if (entram.includes(perfil)) assert.ok(r.status !== 403 && r.status < 500, `${perfil} ${metodo} ${caminho} → ${r.status} ${JSON.stringify(r.corpo)}`);
+      else {
+        assert.equal(r.status, 403, `${perfil || 'sem perfil'} ${metodo} ${caminho}`);
+        assert.equal(foto(a), antes, `${perfil || 'sem perfil'} ${metodo} ${caminho}: nada gravado`);
+      }
+    }
+    const antes = foto(a);
+    const r = metodo === 'GET' ? await a.get(caminho, { usuario: null }) : await a.post(caminho, corpo, { usuario: null });
+    assert.equal(r.status, 401, `sem identidade ${metodo} ${caminho}`);
+    assert.equal(foto(a), antes);
+  }
+  // a diretoria "vendo como" advogado também fica de fora
+  assert.equal((await a.get('/api/anuencias/painel', { usuario: DIRETOR, como: 'advogado' })).status, 403);
+});
+
+test('validação: id negativo, zero, fracionário, gigante, em texto, em lista, em objeto e por __proto__; listas fora dos valores; texto gigante — 400 sem gravar', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 80 });
+  const antes = foto(a);
+  const ruins = [-1, 0, 1.5, '1.5', ' ', '1e3', '0x10', 'NaN', 1e16, '9'.repeat(16), [id], { id }, null, true, '__proto__', `${id} OR 1=1`];
+  const comId = [
+    ['/api/anuencias/anuencia', { resposta: 'nao' }], ['/api/anuencias/mensagem-enviada', { envios: 1 }],
+    ['/api/anuencias/avisar-parceira', { assunto: 'anuencia', texto: 'Por favor, falem com o cliente.' }],
+    ['/api/anuencias/cobrar-comercial', { texto: 'Por favor, retome o contato hoje.' }], ['/api/anuencias/avisar-advogado', { texto: 'A parcela não foi paga.' }],
+    ['/api/anuencias/responder-chamado', { texto: 'Bom dia!' }], ['/api/anuencias/resolver-chamado', {}],
+  ];
+  for (const v of ruins) {
+    for (const [caminho, corpo] of comId) {
+      const r = await a.post(caminho, { ...corpo, id: v }, { usuario: COORD_ADM });
+      assert.equal(r.status, 400, `${caminho} id=${JSON.stringify(v)} → ${r.status} ${JSON.stringify(r.corpo)}`);
+    }
+    for (const caminho of ['/api/anuencias/mensagem', '/api/anuencias/chamado']) {
+      const r = await a.get(`${caminho}?id=${encodeURIComponent(typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v))}`, { usuario: COORD_ADM });
+      assert.equal(r.status, 400, `${caminho} id=${JSON.stringify(v)} → ${r.status}`);
+    }
+  }
+  const recusa = async (caminho, corpo) => { const r = await a.post(caminho, corpo, { usuario: COORD_ADM }); assert.equal(r.status, 400, `${caminho} ${String(corpo).slice(0, 80)} → ${r.status} ${JSON.stringify(r.corpo)}`); };
+  // "__proto__" no corpo não passa nada adiante (o núcleo tira a chave): o campo que ele carregaria continua faltando
+  await recusa('/api/anuencias/providencia', `{"__proto__":{"feito":true},"chave":"anuencia:${id}:${HOJE}"}`);
+  await recusa('/api/anuencias/anuencia', `{"__proto__":{"id":${id}},"resposta":"nao"}`);
+  await recusa('/api/anuencias/mensagem-enviada', `{"id":${id},"envios":{"__proto__":{"valueOf":1}}}`);
+  // listas fechadas e tipos
+  for (const resposta of ['SIM', 'Sim', 'yes', '', null, ['sim'], { sim: true }]) await recusa('/api/anuencias/anuencia', { id, resposta, como: 'Respondeu "1" no WhatsApp do escritório.' });
+  for (const assunto of ['ANUENCIA', 'documento', '', ['anuencia'], '__proto__', 'constructor']) await recusa('/api/anuencias/avisar-parceira', { id, assunto, texto: 'Por favor, falem com o cliente.' });
+  for (const periodo of ['semana', 'MES', '__proto__', 'constructor', 'toString']) assert.equal((await a.get(`/api/anuencias/painel?periodo=${periodo}`, { usuario: COORD_ADM })).status, 400, periodo);
+  for (const chave of [`anuencia:${id}:2026-02-30`, `anuencia:${id}:2026-13-01`, `anuencia:${id}:2026-00-10`, `__proto__:${id}:${HOJE}`, `constructor:${id}:${HOJE}`, `anuencia:${'9'.repeat(16)}:${HOJE}`, ['anuencia', id, HOJE]]) {
+    await recusa('/api/anuencias/providencia', { chave, feito: true });
+  }
+  // textos gigantes, em lista ou em objeto
+  await recusa('/api/anuencias/anuencia', { id, resposta: 'sim', como: 'R'.repeat(1001) });
+  await recusa('/api/anuencias/anuencia', { id, resposta: 'sim', como: ['Respondeu pelo WhatsApp.'] });
+  await recusa('/api/anuencias/avisar-parceira', { id, assunto: 'anuencia', texto: { texto: 'Por favor, falem com o cliente.' } });
+  await recusa('/api/anuencias/cobrar-comercial', { id: 1, texto: 'x'.repeat(351) });
+  await recusa('/api/anuencias/responder-chamado', { id: 1, texto: 'x'.repeat(4001) });
+  await recusa('/api/anuencias/providencia', { chave: `anuencia:${id}:${HOJE}`, feito: true, nota: ['Liguei.'] });
+  assert.equal(foto(a), antes);
+});
+
+test('os três GET só leem: painel (hoje e mês), mensagem 1 e chamado não gravam nada no banco nem no Bitrix24', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 80 }), ch = chamado(a, { horas: 3 });
+  a.f.comentario(ch, `${B.MARCA_PARCEIRA} Crédito Justo\nO boleto veio com valor diferente.`, { quando: ha(3) });
+  const antes = foto(a);
+  for (const caminho of ['/api/anuencias/painel', '/api/anuencias/painel?periodo=mes', `/api/anuencias/mensagem?id=${id}`, `/api/anuencias/chamado?id=${ch}`]) {
+    const r = await a.get(caminho, { usuario: COORD_ADM });
+    assert.equal(r.status, 200, `${caminho}: ${JSON.stringify(r.corpo)}`);
+  }
+  assert.equal(foto(a), antes);
+  assert.equal(bruto(a, ch).STAGE_ID, a.f.etapa('Chamados', 'Aberto'));
+});
+
+// Bitrix24 fora do ar no meio do caminho: a tela recebe a mensagem clara do núcleo, e a ação que falha não deixa metade gravada.
+test('Bitrix24 fora do ar: o painel responde com a mensagem clara; "Marquei como enviada", o aviso à parceira e a resposta do cliente não gravam pela metade', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 80 });
+  // o pedido que falhou também fica em f.chamadas: aqui vale o que ficou gravado (banco, campos e comentários do negócio)
+  const foto = (x) => JSON.stringify({ eventos: conta(x, 'eventos'), auditoria: conta(x, 'auditoria'), avisos: conta(x, 'avisos'), providencias: conta(x, 'providencias'), negocio: bruto(x, id), comentarios: comentariosDe(x, id) });
+  await painel(a);
+  a.f.falhar('crm.deal.list');
+  let r = await calado(() => a.get('/api/anuencias/painel', { usuario: COORD_ADM }));
+  assert.equal(r.status, 502, JSON.stringify(r.corpo));
+  assert.match(r.corpo.erro, /Bitrix24/);
+  assert.doesNotMatch(JSON.stringify(r.corpo), /crm\.deal|FALSO|stack/i);
+  const antes = foto(a);
+  a.f.falhar('crm.deal.update');
+  r = await calado(() => a.post('/api/anuencias/mensagem-enviada', { id, envios: 1 }, { usuario: COORD_ADM }));
+  assert.equal(r.status, 502, JSON.stringify(r.corpo));
+  assert.equal(foto(a), antes, 'sem o Bitrix24, nada de auditoria nem histórico de um envio que não ficou gravado');
+  assert.ok(!Number(bruto(a, id).UF_CRM_DX_LEMBRETES));
+  a.f.falhar('crm.timeline.comment.add');
+  r = await calado(() => a.post('/api/anuencias/avisar-parceira', { id, assunto: 'anuencia', texto: 'Por favor, falem com o cliente ainda hoje.' }, { usuario: COORD_ADM }));
+  assert.equal(r.status, 502, JSON.stringify(r.corpo));
+  assert.equal(foto(a), antes, 'a mensagem que não chegou à parceira não aparece como enviada');
+  assert.deepEqual(comentariosDe(a, id), []);
+  a.f.falhar('crm.deal.update');
+  r = await calado(() => a.post('/api/anuencias/anuencia', { id, resposta: 'sim', como: 'Respondeu "1" no WhatsApp do escritório.' }, { usuario: COORD_ADM }));
+  assert.equal(r.status, 502, JSON.stringify(r.corpo));
+  assert.equal(bruto(a, id).STAGE_ID, a.f.etapa('Indicações', 'Aguardando anuência do cliente'));
+  assert.equal(foto(a), antes);
+  // de volta, o envio entra uma vez só
+  r = await a.post('/api/anuencias/mensagem-enviada', { id, envios: 1 }, { usuario: COORD_ADM });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(Number(bruto(a, id).UF_CRM_DX_LEMBRETES), 1);
+});
+
 // ---------- o painel ----------
 
 test('painel sem dados: indicadores zerados, listas e agenda vazias, nada gravado', async (t) => {
@@ -305,7 +439,7 @@ test('chamados abertos entram na agenda no dia em que chegaram; repasses se junt
   assert.deepEqual(item(p, `chamado:${aberto}:${dia(-1)}`).acao, { tipo: 'chamado', rotulo: 'Responder', id: aberto });
   assert.equal(p.agenda.itens.filter((i) => i.tipo === 'chamado').length, 1);
   const repasse = item(p, `repasse:${dia(1).replace(/-/g, '')}:${dia(1)}`);
-  assert.deepEqual([repasse.titulo, repasse.acao], ['Repasse de acordo a 2 clientes', { tipo: 'link', rotulo: 'Conferir lista', href: '#acordos' }]);
+  assert.deepEqual([repasse.titulo, repasse.acao], ['Repasse a 2 clientes trabalhistas', { tipo: 'link', rotulo: 'Conferir lista', href: '#acordos' }]);
   const termos = item(p, `termos:${agro}:${dia(1)}`);
   assert.equal(termos.titulo, 'Termos de conformidade da Agro Direito Consultoria vencem');
   assert.deepEqual(termos.empresa, { id: agro, nome: 'Agro Direito Consultoria', termosVenc: dia(1), email: 'financeiro@agro.example', whats: '5551987654321' });
@@ -366,6 +500,69 @@ test('o número de chamadas ao Bitrix24 não cresce com o número de negócios',
   assert.equal(com8, com4);
 });
 
+// Os casos das parcelas e dos repasses que estão em etapas que o painel não lista (processo ativo) entram numa leitura por
+// funil, pelos ids: o advogado e a reclamada de cada parcela saem dela, e o número de chamadas continua o mesmo com o dobro.
+test('chamadas ao Bitrix24: casos de parcelas, repasses, chamados e diligências fora das etapas listadas são lidos em lote', async (t) => {
+  const a = await cena(t);
+  const lote = (n, de) => {
+    for (let i = de; i < de + n; i++) {
+      const tr = trabalhista(a, { cliente: `Cliente P${i} Prado`, etapa: 'Protocolada · processo ativo', advogado: RENATA, reclamada: `Reclamada ${i} Ltda.` });
+      const ind = pedido(a, { cliente: `Cliente Q${i} Lima`, etapa: 'Protocolada · processo ativo', numero: `SOL-2026-2${i}` });
+      fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso: tr, vence: dia(-3), parcela: `${i}/10` });
+      fatura(a, { etapa: 'Recebida · aguardando repasse', tipo: 'Parcela de acordo', empresa: null, caso: ind, recebido: dia(-1), vence: dia(-1) });
+      chamado(a, { caso: ind, numero: `CH-2${i}` });
+      diligencia(a, ind);
+    }
+  };
+  const medir = async () => { const antes = a.f.chamadas.length; const p = await painel(a); return [a.f.chamadas.length - antes, p]; };
+  lote(3, 0);
+  await painel(a);
+  const [com3, p3] = await medir();
+  lote(3, 3);
+  const [com6, p6] = await medir();
+  assert.equal(com6, com3);
+  assert.equal(p6.cobrancas.length, 2 * p3.cobrancas.length);
+  // o caso de cada parcela veio na leitura em lote: a advogada e a reclamada aparecem
+  assert.ok(p6.cobrancas.every((f) => f.advogadoId === String(RENATA) && /^Reclamada \d Ltda\.$/.test(f.reclamada)), JSON.stringify(p6.cobrancas.map((f) => [f.advogadoId, f.reclamada])));
+});
+
+// ---------- a agenda "Hoje" conta dias úteis ----------
+// A página 15 mostra "Vence hoje", "Amanhã" e "Em 2 dias": a agenda do dia vai até o segundo dia útil seguinte. Na sexta-feira e
+// na véspera de feriado, o que vence no primeiro e no segundo dia útil seguintes continua na agenda de quem fecha o dia.
+for (const [nome, agora, dentro, fora] of [
+  ['numa sexta-feira', '2026-12-18T15:00:00.000Z', ['2026-12-21', '2026-12-22'], '2026-12-23'],
+  ['na véspera de feriado (24/12; o Natal cai na sexta)', '2026-12-24T15:00:00.000Z', ['2026-12-28', '2026-12-29'], '2026-12-30'],
+  ['numa véspera de feriado no meio da semana (quinta, 19/11; Consciência Negra na sexta)', '2026-11-19T15:00:00.000Z', ['2026-11-23', '2026-11-24'], '2026-11-25'],
+]) {
+  test(`"Hoje" vai até o segundo dia útil seguinte ${nome}`, async (t) => {
+    const a = await cena(t, { relogio: () => new Date(agora) });
+    const caso = pedido(a, { etapa: 'Aguardando distribuição', cliente: 'Yasmin N. Martins' });
+    const ids = [...dentro, fora].map((vence) => diligencia(a, caso, { vence, titulo: `Extratos ${vence}` }));
+    const p = await painel(a);
+    assert.equal(p.ate, dentro[1]);
+    assert.deepEqual(p.agenda.itens.map((i) => i.chave), dentro.map((v, i) => `diligencia:${ids[i]}:${v}`));
+    // a coluna "Quando" diz "Em N dias" (dias corridos): o primeiro dia útil seguinte não é "amanhã" no chip da agenda
+    assert.deepEqual(p.agenda.contagem, { hoje: 0, amanha: 0, depois: 2, feitas: 0 });
+    // o "Mês" (30 dias corridos) tem as três, e marcar a do terceiro dia útil vale (a chave é conferida contra o mês)
+    const m = await painel(a, { periodo: 'mes' });
+    assert.ok(item(m, `diligencia:${ids[2]}:${fora}`));
+    const r = await a.post('/api/anuencias/providencia', { chave: `diligencia:${ids[2]}:${fora}`, feito: true }, { usuario: COORD_ADM });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  });
+}
+
+test('virada do dia em Brasília: às 23h30 (já é o dia seguinte em UTC) o "hoje" e os vencimentos são os de Brasília', async (t) => {
+  const a = await cena(t, { relogio: () => new Date('2026-12-15T02:30:00.000Z') });       // 14/12 às 23h30 em Brasília
+  // mensagem 1 em 11/12 às 23h (02h UTC de 12/12): as 72h fecham em 14/12 às 23h de Brasília
+  const id = pedido(a, { msg1Ha: 61 });
+  const ch = a.f.novo('Chamados', 'Aberto', { TITLE: 'Dúvida sobre o boleto', COMPANY_ID: a.empresas[CJ], DATE_CREATE: '2026-12-15T02:00:00.000Z', NUMERO: 'CH-0300', DESTINO: 'Financeiro' });
+  const p = await painel(a);
+  assert.equal(p.hoje, HOJE);
+  assert.ok(item(p, `anuencia:${id}:${HOJE}`), JSON.stringify(p.agenda.itens.map((i) => i.chave)));
+  assert.ok(item(p, `chamado:${ch}:${HOJE}`), JSON.stringify(p.agenda.itens.map((i) => i.chave)));
+  assert.deepEqual(p.agenda.contagem, { hoje: 2, amanha: 0, depois: 0, feitas: 0 });
+});
+
 // ---------- marcar providência ----------
 
 test('marcar e desmarcar uma providência: grava quem e quando, registra no histórico do caso e na auditoria', async (t) => {
@@ -413,7 +610,7 @@ test('repasse marcado como feito vai para o histórico de cada caso do dia', asy
   fatura(a, { etapa: 'Recebida · aguardando repasse', tipo: 'Parcela de acordo', empresa: null, caso: c2, recebido: dia(-5), vence: dia(-5) });
   const r = await a.post('/api/anuencias/providencia', { chave: `repasse:${HOJE.replace(/-/g, '')}:${HOJE}`, feito: true }, { usuario: COORD_ADM });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
-  for (const c of [c1, c2]) assert.deepEqual(eventosDe(a, c).map((e) => e.titulo), ['Providência feita: Repasse de acordo a 2 clientes']);
+  for (const c of [c1, c2]) assert.deepEqual(eventosDe(a, c).map((e) => e.titulo), ['Providência feita: Repasse a 2 clientes trabalhistas']);
 });
 
 // ---------- anuência ----------

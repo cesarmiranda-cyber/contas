@@ -774,3 +774,228 @@ test('modo de exemplo: a persona do coordenador vê a caixa com as sugestões e 
   assert.equal((await a.get('/api/publicacoes/painel', exemplo)).corpo.caixa.total, 5);
   assert.deepEqual([escritas(a), a.db.get('SELECT COUNT(*) AS n FROM auditoria').n, (await painel(a)).caixa.total], [0, 0, 0], 'nada chegou ao Bitrix24 nem ao banco de verdade');
 });
+
+// ---------- revisão: tabela de acesso, GET sem efeito, a peça só da pasta do caso, Bitrix24 fora do ar, envio dobrado ----------
+
+test('tabela de acesso: cada rota com os seis perfis, sem perfil, bloqueado e sem identidade', async (t) => {
+  const a = await cena(t), c = caso(a);
+  pub(a, { processo: c.processo });
+  a.db.ins('colaboradores', { bitrix_id: '911', nome: 'Coordenadora bloqueada', perfil: 'coord_tecnico', ativo: 0, criado_em: AGORA, criado_por: 'Diretoria' });
+  const QUEM_ENTRA = { [DIRETOR]: true, [COORD]: true, [COORD_ADM]: false, [FINANCEIRO]: false, [BEATRIZ]: false, [COMERCIAL]: false, [SEM_PERFIL]: false, 911: false };
+  for (const [usuario, entra] of Object.entries(QUEM_ENTRA)) {
+    const o = { usuario: Number(usuario) };
+    for (const g of GETS) {
+      const r = await a.get(g, o);
+      if (entra) assert.ok(![401, 403].includes(r.status), `${usuario} GET ${g} → ${r.status}`); else assert.equal(r.status, 403, `${usuario} GET ${g}`);
+    }
+    for (const [p, corpo] of POSTS) {
+      const r = await a.post(p, corpo, o);
+      if (entra) assert.ok(![401, 403].includes(r.status), `${usuario} POST ${p} → ${r.status} ${JSON.stringify(r.corpo)}`); else assert.equal(r.status, 403, `${usuario} POST ${p}`);
+    }
+  }
+  const antes = foto(a);
+  for (const g of GETS) assert.equal((await a.get(g, { usuario: null })).status, 401, `sem identidade GET ${g}`);
+  for (const [p, corpo] of POSTS) assert.equal((await a.post(p, corpo, { usuario: null })).status, 401, `sem identidade POST ${p}`);
+  assert.equal(foto(a), antes, 'sem identidade nada é gravado');
+});
+
+test('GET não altera nada: painel nos três períodos, a peça, o chamado e o selo', async (t) => {
+  const a = await cena(t), c = caso(a, { mov: dia(-90) });
+  pub(a, { processo: c.processo });
+  caso(a, { etapa: LIVRE, advogado: null, processo: '' });
+  const pasta = a.f.pasta(a.f.pasta(require('../../bitrix/ids.json').drive.Clientes, 'Cliente com peça'), 'SOL-2026-7001');
+  a.f.negocios.get(c.id).UF_CRM_DX_PASTA = String(pasta);
+  const arquivo = a.f.arquivo(pasta, 'replica.pdf', '%PDF-1.4 peça');
+  const p = prazo(a, { casoId: c.id, status: 'com_supervisor', revisao: 'enviada', revisaoNome: 'replica.pdf' });
+  a.db.run('UPDATE prazos SET revisao_arquivo = ? WHERE id = ?', arquivo, p);
+  const chamado = a.f.novo('Chamados', 'Aberto', { TITLE: 'Dúvida', COMPANY_ID: a.empresas['Revisa Mais Consultoria'], NUMERO: 'CH-0101' });
+  ligar(a, 'auto_distribuir', true);
+  await painel(a);                                                       // a primeira leitura enche os caches
+  const antes = foto(a);
+  for (const periodo of ['', 'semana', 'mes']) await painel(a, { periodo });
+  assert.equal((await a.get(`/api/publicacoes/peca?id=${p}`, { usuario: COORD })).status, 200);
+  assert.equal((await a.get(`/api/publicacoes/chamado?id=${chamado}`, { usuario: DIRETOR })).status, 200);
+  assert.equal((await a.get('/api/selos', { usuario: COORD })).status, 200);
+  assert.equal(foto(a), antes, 'nenhum GET grava no banco nem no Bitrix24');
+  assert.equal(etapaDe(a, 'Chamados', chamado), 'Aberto');
+});
+
+test('a peça para validar só sai da pasta do caso do prazo: arquivo de outro caso, sumido ou sem peça → 404', async (t) => {
+  const a = await cena(t), CLIENTES = require('../../bitrix/ids.json').drive.Clientes;
+  const meu = caso(a), outro = caso(a);
+  const pastaMeu = a.f.pasta(a.f.pasta(CLIENTES, 'Cliente A'), 'SOL-2026-7002'), pastaOutro = a.f.pasta(a.f.pasta(CLIENTES, 'Cliente B'), 'SOL-2026-7003');
+  a.f.negocios.get(meu.id).UF_CRM_DX_PASTA = String(pastaMeu);
+  a.f.negocios.get(outro.id).UF_CRM_DX_PASTA = String(pastaOutro);
+  const pecas = a.f.pasta(pastaMeu, 'Peças do escritório');
+  const certo = a.f.arquivo(pecas, 'apelacao.docx', 'PK peça do caso'), alheio = a.f.arquivo(pastaOutro, 'sigilo.pdf', '%PDF-1.4 de outro cliente');
+  const revisao = (arquivo, nome) => { const id = prazo(a, { casoId: meu.id, status: 'com_supervisor', revisao: 'enviada', revisaoNome: nome }); a.db.run('UPDATE prazos SET revisao_arquivo = ? WHERE id = ?', arquivo, id); return id; };
+  const ok = await a.get(`/api/publicacoes/peca?id=${revisao(certo, 'apelacao.docx')}`, { usuario: COORD });
+  assert.deepEqual([ok.status, ok.bytes.toString(), /attachment/.test(ok.cabecalhos['content-disposition'] || ''), /wordprocessingml/.test(ok.cabecalhos['content-type'] || '')], [200, 'PK peça do caso', true, true]);
+  assert.equal((await a.get(`/api/publicacoes/peca?id=${revisao(alheio, 'sigilo.pdf')}`, { usuario: COORD })).status, 404, 'arquivo de outro caso');
+  assert.equal((await a.get(`/api/publicacoes/peca?id=${revisao(987654, 'sumiu.pdf')}`, { usuario: COORD })).status, 404, 'arquivo que não existe');
+  assert.equal((await a.get(`/api/publicacoes/peca?id=${prazo(a, { casoId: meu.id })}`, { usuario: COORD })).status, 404, 'prazo sem peça enviada');
+  for (const q of ['-1', '0', '1.5', 'abc', '%5B1%5D', '']) assert.equal((await a.get(`/api/publicacoes/peca?id=${q}`, { usuario: COORD })).status, 400, `id ${q}`);
+});
+
+test('Bitrix24 fora do ar: o painel avisa sem gravar; a distribuição que parou diz que o prazo ficou criado, e o retorno o aproveita', async (t) => {
+  const a = await cena(t), c = caso(a, { advogado: BEATRIZ }), p = pub(a, { processo: c.processo });
+  a.f.falhar('crm.deal.list', 1);
+  const antes = foto(a), r = await calado(() => a.get('/api/publicacoes/painel', { usuario: COORD }));
+  assert.equal(r.status, 502, JSON.stringify(r.corpo));
+  assert.match(r.corpo.erro, /Bitrix24/);
+  assert.equal(foto(a), antes);
+  // a publicação não sai da caixa: o prazo já existe, e a mensagem diz isso e o que fazer
+  a.f.falhar('crm.deal.update', 1);
+  const parou = await calado(() => a.post('/api/publicacoes/distribuir', { id: p }, { usuario: COORD }));
+  assert.equal(parou.status, 502, JSON.stringify(parou.corpo));
+  assert.match(parou.corpo.erro, /O prazo foi criado \(Réplica para Dra\. Beatriz Lopes\).*Clique em "Distribuir" de novo/);
+  assert.deepEqual([etapaDe(a, PUB, p), a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', p).n], ['Pendente', 1]);
+  // "ciente · sem prazo" seria falso: recusado, sem gravar
+  await recusa(a, '/api/publicacoes/ciente', { id: p }, 409, /já tem um prazo \(Réplica para Dra\. Beatriz Lopes\)/);
+  // de novo, com outra escolha: o prazo que existe vale, e quem distribui fica sabendo
+  const denovo = await a.post('/api/publicacoes/distribuir', { id: p, tipo: 'Apelação', advogadoId: String(RENATA), dataInterna: dia(4), dataFatal: dia(6), prioridade: 'P1' }, { usuario: COORD });
+  assert.equal(denovo.status, 200, JSON.stringify(denovo.corpo));
+  assert.deepEqual([denovo.corpo.reaproveitado, denovo.corpo.tipo, denovo.corpo.advogadoId, denovo.corpo.advogado], [true, 'Réplica', '905', 'Dra. Beatriz Lopes']);
+  assert.match(denovo.corpo.avisos.join(' '), /tentativa anterior já tinha criado o prazo desta publicação \(Réplica para Dra\. Beatriz Lopes/);
+  assert.deepEqual([etapaDe(a, PUB, p), a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', p).n, String(bruto(a, p)[dx('ADVOGADO')])], ['Distribuída · prazo criado', 1, '905']);
+  assert.deepEqual(JSON.parse(auditoriaDe(a, 'publicacoes.distribuir')[0].detalhe).tipo, 'Réplica', 'a auditoria registra o prazo que valeu');
+});
+
+test('aceitar todas com o Bitrix24 caindo no meio: para, diz o que ficou de fora e por quê, e a segunda rodada termina sem duplicar', async (t) => {
+  const a = await cena(t), c = caso(a, { advogado: BEATRIZ });
+  const ps = [pub(a, { processo: c.processo }), pub(a, { processo: c.processo, texto: 'Intimem-se as partes para especificarem provas, em 5 dias.' }), pub(a, { processo: c.processo, texto: 'Julgo improcedentes os pedidos. Intimem-se.' })];
+  a.f.falhar('crm.deal.update', 1);
+  const r = await calado(() => a.post('/api/publicacoes/aceitar-todas', {}, { usuario: COORD }));
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.deepEqual([r.corpo.distribuidas, r.corpo.fora.map((x) => x.id)], [0, ps]);
+  assert.match(r.corpo.fora[0].motivo, /O prazo foi criado/);
+  assert.match(r.corpo.fora[1].motivo, /Não processada/);
+  assert.deepEqual(ps.map((id) => etapaDe(a, PUB, id)), ['Pendente', 'Pendente', 'Pendente']);
+  const segunda = await a.post('/api/publicacoes/aceitar-todas', {}, { usuario: COORD });
+  assert.deepEqual([segunda.status, segunda.corpo.distribuidas, segunda.corpo.fora], [200, 3, []]);
+  assert.deepEqual(ps.map((id) => a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', id).n), [1, 1, 1], 'um prazo por publicação, o primeiro aproveitado');
+});
+
+test('registrar: o mesmo envio duas vezes ao mesmo tempo cria uma publicação só', async (t) => {
+  const a = await cena(t), c = caso(a), corpo = { fonte: 'DJEN', data: HOJE, processo: c.processo, texto: REPLICA };
+  // Como no Bitrix24 de verdade, criar o negócio leva um instante: o segundo envio confere a caixa antes de o primeiro aparecer nela.
+  const criar = a.f.bx.criarNegocio;
+  a.f.bx.criarNegocio = async (...args) => { await new Promise((ok) => setTimeout(ok, 20)); return criar.apply(a.f.bx, args); };
+  const [r1, r2] = await Promise.all([a.post('/api/publicacoes/registrar', corpo, { usuario: COORD }), a.post('/api/publicacoes/registrar', corpo, { usuario: DIRETOR })]);
+  assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
+  assert.equal([...a.f.negocios.values()].filter((d) => String(d[dx('TEXTO')] || '') === REPLICA).length, 1);
+  assert.equal(auditoriaDe(a, 'publicacoes.registrar').length, 1);
+});
+
+test('sugestão por regra: "citação" só como palavra inteira — "explicitar" e "solicitação" não viram contestação nem citação', () => {
+  const defesa = { caso: { ...CASO, defesa: true } };
+  assert.equal(regra('Intime-se a parte ré para explicitar os cálculos apresentados, em 5 dias.', defesa).tipo, 'Manifestação');
+  assert.equal(regra('Intime-se a ré da solicitação de vista dos autos, em 5 dias.', defesa).tipo, 'Manifestação');
+  assert.equal(regra('Cite-se a ré para contestar no prazo legal.', defesa).tipo, 'Contestação');
+  assert.equal(regra('Citem-se os réus.', defesa).tipo, 'Contestação');
+  const semOrdem = regra('Ato ordinatório: os autos aguardam a solicitação de pauta.');
+  assert.deepEqual([semOrdem.semPrazo, semOrdem.titulo], [true, 'Ato sem prazo para o escritório']);
+  assert.equal(regra('Cite-se a parte ré.').titulo, 'Citação da parte contrária');
+});
+
+test('distribuir: a publicação apagada no Bitrix24 no meio da distribuição — 404 que diz que o prazo ficou criado, sem mandar clicar de novo', async (t) => {
+  const a = await cena(t), c = caso(a, { advogado: BEATRIZ }), p = pub(a, { processo: c.processo });
+  // Apaga a publicação logo depois de o prazo ser criado, antes de ela sair da caixa.
+  const campos = a.f.bx.campos;
+  a.f.bx.campos = async (o) => { if (o && o.PRZCRIADO) a.f.negocios.delete(p); return campos.call(a.f.bx, o); };
+  const r = await calado(() => a.post('/api/publicacoes/distribuir', { id: p }, { usuario: COORD }));
+  assert.equal(r.status, 404, JSON.stringify(r.corpo));
+  assert.match(r.corpo.erro, /^O prazo foi criado \(Réplica para Dra\. Beatriz Lopes\), mas a publicação não foi encontrada no Bitrix24/);
+  assert.doesNotMatch(r.corpo.erro, /Clique em "Distribuir" de novo/);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', p).n, 1);
+});
+
+test('mensagem à parceira: só o orçamento (precificar) e a resposta do chamado; as outras ações da tela não escrevem no Portal', async (t) => {
+  const a = await cena(t), MARCAS = ['[Para a parceira]', '[Portal do Parceiro]'];
+  const c = caso(a), pedido = caso(a, { etapa: 'Aguardando precificação', tese: 'Defesa da empresa', processo: '', advogado: null });
+  const livre = caso(a, { etapa: LIVRE, advogado: null, processo: '' }), parado = caso(a, { mov: dia(-90) });
+  const replica = pub(a, { processo: c.processo }), juntada = pub(a, { processo: c.processo, texto: JUNTADA });
+  const atrasado = prazo(a, { casoId: c.id, interna: dia(-2), fatal: dia(1) }), q = consulta(a, { prazoId: atrasado, casoId: c.id });
+  const chamado = a.f.novo('Chamados', 'Aberto', { TITLE: 'Dúvida sobre a fatura', COMPANY_ID: a.empresas['Revisa Mais Consultoria'], NUMERO: 'CH-0310' });
+  const ok = async (caminho, corpo) => { const r = await a.post(caminho, corpo, { usuario: COORD }); assert.equal(r.status, 200, `${caminho}: ${JSON.stringify(r.corpo)}`); return r.corpo; };
+  await ok('/api/publicacoes/registrar', { fonte: 'DJEN', data: HOJE, processo: c.processo, texto: 'Intime-se a parte autora para se manifestar sobre o laudo, no prazo de 15 dias.' });
+  await ok('/api/publicacoes/distribuir', { id: replica });
+  await ok('/api/publicacoes/ciente', { id: juntada });
+  await ok('/api/publicacoes/aceitar-todas', {});
+  await ok('/api/publicacoes/andamento', { id: parado.id, data: dia(7) });
+  await ok('/api/publicacoes/distribuir-pasta', { id: livre.id, advogadoId: String(RENATA) });
+  await ok('/api/publicacoes/prazo-transferir', { id: atrasado, advogadoId: String(RENATA) });
+  await ok('/api/publicacoes/prazo-urgente', { id: atrasado });
+  await ok('/api/publicacoes/consulta-responder', { id: q, texto: 'Recorra dos dois pontos.' });
+  await ok('/api/publicacoes/consulta-validar', { id: q });
+  const aviso = await ok('/api/publicacoes/aviso', { texto: 'Priorizar as réplicas.', alvo: 'equipe' });
+  await ok('/api/publicacoes/aviso-encerrar', { id: aviso.id });
+  const doPortal = () => [...a.f.comentarios.values()].filter((x) => MARCAS.some((m) => String(x.COMMENT).startsWith(m)));
+  assert.deepEqual(doPortal(), [], 'nenhuma dessas ações escreve no Portal');
+  await ok('/api/publicacoes/precificar', { id: pedido.id, valor: '1.500,00' });
+  await ok('/api/publicacoes/chamado-responder', { id: chamado, texto: 'A segunda via segue hoje.' });
+  assert.deepEqual(doPortal().map((x) => [Number(x.ENTITY_ID), x.COMMENT]), [
+    [pedido.id, '[Para a parceira] O orçamento deste caso está disponível: R$ 1.500,00. Aprove ou recuse o orçamento no Portal para o caso seguir.'],
+    [chamado, '[Para a parceira] A segunda via segue hoje.'],
+  ]);
+});
+
+test('virada do dia em Brasília: às 23h30 de terça (02h30 UTC de quarta) ainda é terça; à meia-noite de Brasília o prazo de terça passa a atrasado', async (t) => {
+  const relogio = { agora: '2026-12-16T02:30:00.000Z' };                                      // terça, 23:30 em Brasília
+  const a = await cena(t, { relogio: () => new Date(relogio.agora) });
+  const c = caso(a);
+  pub(a, { processo: c.processo, data: HOJE });
+  const pr = prazo(a, { casoId: c.id, interna: HOJE, fatal: dia(2) });
+  let d = await painel(a);
+  assert.deepEqual([d.hoje, d.indicadores.publicacoes.total, d.indicadores.publicacoes.deAntes, d.indicadores.prazosDoPeriodo, d.indicadores.emAtraso, d.caixa.itens[0].sugestao.inicio],
+    [HOJE, 1, 0, 1, 0, HOJE]);
+  await recusa(a, '/api/publicacoes/registrar', { fonte: 'DJEN', data: dia(1), processo: c.processo, texto: REPLICA }, 400, /não pode ser futura/);
+  relogio.agora = '2026-12-16T03:00:00.000Z';                                                 // quarta, 00:00 em Brasília
+  d = await painel(a);
+  assert.deepEqual([d.hoje, d.indicadores.publicacoes.total, d.indicadores.publicacoes.deAntes, d.indicadores.prazosDoPeriodo, d.indicadores.emAtraso, d.atrasados.map((x) => x.id), d.caixa.itens[0].sugestao.inicio],
+    [dia(1), 0, 1, 0, 1, [pr], dia(1)]);
+});
+
+test('clique dobrado em "Aceitar todas" e "Distribuir" junto com "Marcar ciente": cada publicação termina com um prazo ou nenhum, nunca dois', async (t) => {
+  const a = await cena(t), c = caso(a), conta = (p) => a.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', p).n;
+  const pubs = [pub(a, { processo: c.processo }), pub(a, { processo: c.processo, texto: 'Intime-se a parte autora para se manifestar sobre o laudo, no prazo de 15 dias.' })];
+  const [r1, r2] = await Promise.all([a.post('/api/publicacoes/aceitar-todas', {}, { usuario: COORD }), a.post('/api/publicacoes/aceitar-todas', {}, { usuario: DIRETOR })]);
+  assert.deepEqual([r1.status, r2.status, r1.corpo.distribuidas + r2.corpo.distribuidas], [200, 200, 2], JSON.stringify([r1.corpo, r2.corpo]));
+  for (const p of pubs) assert.deepEqual([etapaDe(a, PUB, p), conta(p)], ['Distribuída · prazo criado', 1]);
+  const outra = pub(a, { processo: c.processo, texto: 'Intime-se a parte ré para apresentar contrarrazões, no prazo de 15 dias.' });
+  const [d, ci] = await Promise.all([a.post('/api/publicacoes/distribuir', { id: outra }, { usuario: COORD }), a.post('/api/publicacoes/ciente', { id: outra }, { usuario: DIRETOR })]);
+  assert.deepEqual([d.status, ci.status].sort(), [200, 409]);
+  assert.ok([['Distribuída · prazo criado', 1], ['Ciente · sem prazo', 0]].some((x) => x[0] === etapaDe(a, PUB, outra) && x[1] === conta(outra)), `${etapaDe(a, PUB, outra)} com ${conta(outra)} prazo(s)`);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM prazos').n, 2 + conta(outra));
+});
+
+test('identificador estranho em cada rota: negativo, zero, fração, texto, lista, objeto, booleano, grande demais e "__proto__" — 400 sem gravar', async (t) => {
+  const a = await cena(t), c = caso(a);
+  pub(a, { processo: c.processo });
+  const ESTRANHOS = [-1, 0, 1.5, '1.5', '-3', 'abc', '1e3', '0x10', ' ', [1], { id: 1 }, null, true, '__proto__', 'constructor', '9'.repeat(16)];
+  const comId = POSTS.filter(([, corpo]) => 'id' in corpo);
+  assert.equal(comId.length, 13, 'as rotas que recebem o id de um registro');
+  for (const [caminho, corpo] of comId) {
+    for (const id of ESTRANHOS) await recusa(a, caminho, { ...corpo, id }, 400, /inválido/);
+    const { id, ...resto } = corpo;
+    const restoJson = JSON.stringify(resto).slice(1, -1);
+    // "__proto__" e "constructor" chegam como chaves do JSON: o id não pode vir do protótipo
+    await recusa(a, caminho, JSON.parse(`{"__proto__":{"id":${id}},"constructor":{"prototype":{"id":${id}}}${restoJson ? `,${restoJson}` : ''}}`), 400);
+  }
+  assert.equal(({}).id, undefined, 'nenhum pedido mexeu no protótipo dos objetos');
+  for (const g of ['/api/publicacoes/peca', '/api/publicacoes/chamado']) {
+    for (const q of ['-1', '0', '1.5', 'abc', '%5B1%5D', '__proto__', '', '9'.repeat(16)]) assert.equal((await a.get(`${g}?id=${q}`, { usuario: COORD })).status, 400, `${g}?id=${q}`);
+  }
+});
+
+test('tela: HTML só por DX.H, link só por DX.rota e pedido só para /api/publicacoes/', () => {
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/telas/publicacoes.js'), 'utf8');
+  assert.doesNotMatch(fonte, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|javascript:/);
+  const links = [...fonte.matchAll(/href:\s*([^,})]+)/g)].map((m) => m[1].trim());
+  assert.ok(links.length >= 6, links.join(' | '));
+  for (const l of links) assert.match(l, /^(DX\.rota\(|rotaDoCaso\()/, l);
+  assert.match(fonte, /const rotaDoCaso = \(funil, id\) => DX\.rota\(/);
+  const pedidos = [...fonte.matchAll(/DX\.(?:api|url)\(\s*(['`])([^'`]*)\1/g)].map((m) => m[2]);
+  assert.ok(pedidos.length >= 19, pedidos.join(' | '));
+  for (const p of pedidos) assert.match(p, /^\/api\/publicacoes\/[a-z-]+$/, p);
+});

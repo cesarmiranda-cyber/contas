@@ -30,8 +30,10 @@ const ACORDO = 'Parcela de acordo';
 // O mesmo título de #ia: é por ele que as duas telas sabem que a parceira já foi avisada.
 const TITULO_AVISO = 'Aviso à parceira: cliente sem anuência';
 const TITULO_DOCS = 'Cobrança à parceira: documentos pendentes';
-// "Hoje" é a agenda do dia (o que venceu, hoje e os dois dias seguintes); "Mês", os próximos 30 dias.
-const HORIZONTE = { hoje: 2, mes: 30 };
+// "Hoje" é a agenda do dia: o que venceu, hoje e os dois dias ÚTEIS seguintes. A página 15 mostra "Vence hoje", "Amanhã" e
+// "Em 2 dias"; contado em dias corridos, na sexta-feira (ou na véspera de feriado) a agenda pararia no fim de semana e o que
+// vence na segunda sumiria da agenda de quem fecha a semana. "Mês": os próximos 30 dias corridos.
+const HORIZONTE = { hoje: (hoje) => R.somaUteis(hoje, 2), mes: (hoje) => R.somaDias(hoje, 30) };
 const TIPOS = ['anuencia', 'documentos', 'diligencia', 'followup', 'parcela', 'fatura', 'chamado', 'repasse', 'termos'];
 const CHAVE = new RegExp(`^(${TIPOS.join('|')}):([1-9]\\d{0,14}):(\\d{4}-\\d{2}-\\d{2})$`);
 const dx = D.dx;
@@ -152,7 +154,7 @@ const tratamento = (nome) => (/^dra\.?\s/i.test(nome || '') ? 'advogada' : /^dr\
 // ---------- o painel: listas, indicadores e a agenda montados dos dados ----------
 function montar(ctx, dados, periodo) {
   const { c } = dados, db = ctx.db, hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora()), p = parametros(ctx);
-  const ate = R.somaDias(hoje, HORIZONTE[periodo]);
+  const ate = HORIZONTE[periodo](hoje);
   const casos = new Map();
   for (const d of [...dados.ind, ...dados.trab, ...dados.extras]) casos.set(Number(d.ID), { d, caso: D.caso(c, d) });
   const entrouEm = (x) => x.caso.movidoEm || x.caso.enviadoEm || x.caso.criadoEm;       // movidoEm: a mudança de etapa do Bitrix24
@@ -274,8 +276,11 @@ function montar(ctx, dados, periodo) {
   }
   for (const [vence, lista] of repasses) {
     const clientes = new Set(lista.map((f) => f.cliente || `fatura ${f.id}`)).size;
+    // "Repasse … a 9 clientes trabalhistas", como na página 15, quando todos os casos do dia são do funil trabalhista.
+    const trabalhistas = lista.every((f) => { const x = casos.get(f.casoId); return !!x && x.caso.funil === TRAB; });
     incluir('repasse', Number(vence.replace(/-/g, '')), vence, {
-      titulo: `Repasse de acordo a ${clientes} ${clientes === 1 ? 'cliente' : 'clientes'}`, cliente: '', origem: 'Financeiro', casoIds: [...new Set(lista.map((f) => f.casoId).filter(Boolean))],
+      titulo: `Repasse a ${clientes} ${clientes === 1 ? 'cliente' : 'clientes'}${trabalhistas ? (clientes === 1 ? ' trabalhista' : ' trabalhistas') : ''}`,
+      cliente: '', origem: 'Financeiro', casoIds: [...new Set(lista.map((f) => f.casoId).filter(Boolean))],
       acao: { tipo: 'link', rotulo: 'Conferir lista', href: '#acordos' },
     });
   }
@@ -356,7 +361,8 @@ module.exports = (app) => {
   app.post('/api/anuencias/providencia', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
     const chave = typeof ctx.corpo.chave === 'string' ? ctx.corpo.chave.trim() : '';
-    if (!CHAVE.test(chave)) throw new Erro(400, 'Providência: chave inválida.');
+    const partes = CHAVE.exec(chave);
+    if (!partes || D.dia(partes[3]) !== partes[3]) throw new Erro(400, 'Providência: chave inválida.');
     if (ctx.corpo.feito !== true && ctx.corpo.feito !== false) throw new Erro(400, 'Feito: valor inválido.');
     const feito = ctx.corpo.feito, nota = textoDe(ctx.corpo.nota, 'Nota', { max: 500 });
     const item = montar(ctx, await carregar(ctx), 'mes').agenda.itens.find((i) => i.chave === chave);
