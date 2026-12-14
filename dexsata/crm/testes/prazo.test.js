@@ -738,10 +738,13 @@ test('entrada estranha do navegador: objeto, lista, __proto__, texto gigante, da
   await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', itens: Array.from({ length: 21 }, (_, i) => `Item ${i}`), vence: '2026-12-07' }), 400);
   await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', vence: '2026-02-30' }), 400);
   await c.recusa(() => c.post('devolver', { id: p, titulo: 'Documentos', pedido: 'Enviar o contrato original.', vence: '2026-12-01' }), 400, /já passou/);
-  for (const q of [`id=${p}&busca=${'b'.repeat(81)}`, `id=${p}&busca=${encodeURIComponent('\u0000')}x`, `id[]=${p}`, 'id=']) {
-    const r = await c.a.get(`/api/prazo/abrir?${q}`, { usuario: 905 });
-    assert.ok(r.status === 400 || (r.status === 200 && q.includes('%00')), `${q}: ${r.status}`);
+  for (const q of [`id=${p}&busca=${'b'.repeat(81)}`, `id[]=${p}`, 'id=', `id=${p}&id=${p + 1}x`]) {
+    assert.equal((await c.a.get(`/api/prazo/abrir?${q}`, { usuario: 905 })).status, 400, q);
   }
+  // caractere de controle na busca é limpo (como no domínio), não quebra a tela
+  const limpa = await c.a.get(`/api/prazo/abrir?id=${p}&busca=${encodeURIComponent('\u0000juros‮')}`, { usuario: 905 });
+  assert.equal(limpa.status, 200);
+  assert.equal(limpa.corpo.jurisprudencias.busca, 'juros');
   assert.equal((await c.a.get(`/api/prazo/arquivo?id=${p}&arquivo=-3`, { usuario: 905 })).status, 400);
   assert.equal((await c.a.get(`/api/prazo/modelo?arquivo=${encodeURIComponent('1 OR 1=1')}`, { usuario: 905 })).status, 400);
 });
