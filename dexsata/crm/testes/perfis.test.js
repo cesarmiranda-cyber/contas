@@ -191,8 +191,12 @@ test('colaboradores: entrada inválida é 400, pessoa fora do Bitrix24 é 404, e
   for (const [corpo, status] of ruins) assert.equal((await a.post('/api/perfis/colaborador', corpo)).status, status, JSON.stringify(corpo));
   for (const rota of ['bloquear', 'desbloquear']) {
     for (const id of [undefined, '', 'abc', '0', 12.5, { id: 1 }]) assert.equal((await a.post(`/api/perfis/${rota}`, { id })).status, 400, `${rota} ${JSON.stringify(id)}`);
-    assert.equal((await a.post(`/api/perfis/${rota}`, { id: '999' })).status, 404, `${rota}: quem não tem perfil`);
   }
+  // Desbloquear quem não tem linha no CRM: não há o que desbloquear. Bloquear quem não está entre os usuários ativos do Bitrix24:
+  // essa pessoa não chega ao CRM. (Bloquear quem está no Bitrix24 sem perfil grava: teste abaixo.)
+  assert.equal((await a.post('/api/perfis/desbloquear', { id: '999' })).status, 404, 'desbloquear: quem não tem perfil');
+  const fora = await a.post('/api/perfis/bloquear', { id: '12345' });
+  assert.deepEqual([fora.status, fora.corpo.erro], [404, 'Esta pessoa não está entre os usuários ativos do Bitrix24.'], 'bloquear: quem não está no Bitrix24');
   assert.equal(foto(a), antes);
 });
 
@@ -231,7 +235,10 @@ test('ninguém bloqueia a si mesmo nem tira o próprio perfil de diretoria, nem 
 });
 
 test('sempre resta um diretor ativo: o único não é bloqueado nem rebaixado por outra pessoa da gestão; havendo outro, pode', async (t) => {
-  const a = await cena(t), adm = { usuario: BEATRIZ, papel: 'ADMIN' }, antes = foto(a);
+  // A outra pessoa da gestão que pode mexer na diretoria: o administrador do Bitrix24 sem perfil no CRM, que entra como diretoria.
+  // (O administrador com outro perfil não mexe na diretoria: teste abaixo.)
+  const a = await cena(t), adm = { usuario: SEM_PERFIL, papel: 'ADMIN' }, antes = foto(a);
+  assert.equal((await a.get('/api/eu', adm)).corpo.perfilReal, 'diretor');
   for (const [rota, corpo] of [['bloquear', { id: '901' }], ['colaborador', { id: '901', perfil: 'coord_adm' }]]) {
     const r = await a.post(`/api/perfis/${rota}`, corpo, adm);
     assert.equal(r.status, 400, rota);
