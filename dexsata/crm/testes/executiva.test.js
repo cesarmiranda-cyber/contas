@@ -271,8 +271,8 @@ test('parceiras: indicações sem o SIM + com anuência + defesas = total do mê
   const rm = daParceira(p, RM);
   assert.deepEqual([rm.indicacoes, rm.comAnuencia, rm.defesas, rm.total, rm.anterior, rm.variacao, rm.nova], [2, 1, 1, 4, 2, 100, false]);
   assert.deepEqual(rm.serie, [0, 0, 0, 1, 2, 4]);
-  assert.deepEqual([rm.totalGeral, rm.ativos, rm.taxaAprovacao], [7, 5, 67]);
-  assert.deepEqual([daParceira(p, CJ).total, daParceira(p, CJ).variacao, daParceira(p, CJ).totalGeral], [0, null, 0]);
+  assert.deepEqual([rm.seisMeses, rm.ativos, rm.taxaAprovacao], [7, 5, 67]);
+  assert.deepEqual([daParceira(p, CJ).total, daParceira(p, CJ).variacao, daParceira(p, CJ).seisMeses, daParceira(p, CJ).ativos], [0, null, 0, 0]);
   assert.equal(p.semParceira, 1);
   assert.equal(p.funil[0].valor, 5);
   // em novembro o mês anterior é outubro
@@ -376,22 +376,34 @@ test('concentração no limite exato não alerta; com uma parceira só não há 
 
 // ───────────── funil das indicações e tese trabalhista ─────────────
 
-test('funil das indicações: o que aconteceu no mês em cada passo, com a conversão sobre as recebidas', async (t) => {
+test('funil das indicações: as recebidas no mês e quantas delas já passaram de cada passo — nunca mais de 100%', async (t) => {
   const a = await cena(t);
   indicacao(a, { anuencia: 'SIM', simEm: '2026-12-03', aceiteEm: '2026-12-05', protocoloEm: '2026-12-10', etapa: 'Protocolada · processo ativo' });
   indicacao(a, { em: '2026-12-03', anuencia: 'SIM', simEm: '2026-12-04' });
   indicacao(a, { em: '2026-12-04', anuencia: 'NÃO', simEm: '2026-12-05', etapa: 'Cliente respondeu NÃO' });      // respondeu, mas não é anuência
   indicacao(a, { em: '2026-12-06' });
+  // defesa da empresa não passa pelo SIM do cliente: aceita pelo advogado, conta como quem já passou da anuência
+  indicacao(a, { em: '2026-12-07', tese: 'Defesa da empresa', anuencia: '', aceiteEm: '2026-12-09', etapa: 'Aprovada · em elaboração' });
+  // recebidas em novembro: o aceite e o protocolo de dezembro são do funil de novembro, não deste
   indicacao(a, { em: '2026-11-20', anuencia: 'SIM', simEm: '2026-11-22', aceiteEm: '2026-12-01', etapa: 'Aprovada · em elaboração' });
-  indicacao(a, { em: '2026-11-10', anuencia: 'SIM', simEm: '2026-11-12', aceiteEm: '2026-11-15', protocoloEm: '2026-11-28', etapa: 'Protocolada · processo ativo' });
+  indicacao(a, { em: '2026-11-10', anuencia: 'SIM', simEm: '2026-11-12', aceiteEm: '2026-11-15', protocoloEm: '2026-12-02', etapa: 'Protocolada · processo ativo' });
   const p = await painel(a);
   assert.deepEqual(p.funil, [
-    { id: 'recebidas', rotulo: 'Indicações recebidas', valor: 4, pct: null }, { id: 'anuencia', rotulo: 'Com anuência e contrato', valor: 2, pct: 50 },
-    { id: 'aceitas', rotulo: 'Aceitos pelos advogados', valor: 2, pct: 50 }, { id: 'protocoladas', rotulo: 'Ações protocoladas', valor: 1, pct: 25 },
+    { id: 'recebidas', rotulo: 'Indicações recebidas', valor: 5, pct: null }, { id: 'anuencia', rotulo: 'Com anuência e contrato', valor: 3, pct: 60 },
+    { id: 'aceitas', rotulo: 'Aceitos pelos advogados', valor: 2, pct: 40 }, { id: 'protocoladas', rotulo: 'Ações protocoladas', valor: 1, pct: 20 },
   ]);
-  assert.deepEqual((await painel(a, '?mes=2026-11')).funil.map((e) => [e.valor, e.pct]), [[2, null], [2, 100], [1, 50], [1, 50]]);
-  // passo com movimento num mês sem nenhuma indicação recebida: a conversão fica sem valor, não vira divisão por zero
+  assert.deepEqual((await painel(a, '?mes=2026-11')).funil.map((e) => [e.valor, e.pct]), [[2, null], [2, 100], [2, 100], [1, 50]]);
+  // mês sem nenhuma indicação recebida: a conversão fica sem valor, não vira divisão por zero
   assert.deepEqual((await painel(a, '?mes=2026-10')).funil.map((e) => [e.valor, e.pct]), [[0, null], [0, null], [0, null], [0, null]]);
+});
+
+test('funil das indicações no começo do mês: o movimento dos casos de meses anteriores não faz um passo passar do anterior', async (t) => {
+  const a = await cena(t, { relogio: () => new Date('2026-12-02T15:00:00.000Z') });
+  indicacao(a, { em: '2026-12-01' });
+  for (let i = 0; i < 6; i++) indicacao(a, { em: '2026-11-18', anuencia: 'SIM', simEm: '2026-12-01', aceiteEm: '2026-12-01', protocoloEm: '2026-12-02', etapa: 'Protocolada · processo ativo' });
+  const f = (await painel(a)).funil;
+  assert.deepEqual(f.map((e) => [e.valor, e.pct]), [[1, null], [0, 0], [0, 0], [0, 0]]);
+  for (let k = 1; k < f.length; k++) assert.ok(f[k].valor <= f[k - 1].valor && (f[k].pct === null || f[k].pct <= 100), f[k].id);
 });
 
 test('tese trabalhista: leads, contratos, custo por contrato, processos e acordos a receber em 90 dias', async (t) => {
