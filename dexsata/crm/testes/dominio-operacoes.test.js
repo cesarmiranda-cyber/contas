@@ -1713,6 +1713,37 @@ test('IA e follow-up com o caso conferido pelo módulo ({ caso: d }): a dona do 
   assert.deepEqual(await ids(BEATRIZ, { casoId: chamado }, { $negocio: chamado, funil: 'Chamados' }), []);
 });
 
+// O comercial tem o módulo de leads e não o de Indicações. Mesmo dono de um caso de Indicações no Bitrix24 (UF_CRM_DX_COMERCIAL),
+// nenhuma operação do domínio o leva até ele: nem a conversa da IA com o cliente pelo caso conferido ({ caso: d }), nem o
+// comprovante da parcela de acordo pela conferência dos acordos. Quem tem os dois módulos, e o financeiro, continuam iguais.
+test('o comercial dono de um caso de Indicações no Bitrix24 não chega a ele pelo domínio: nem a conversa da IA ({ caso: d }), nem o comprovante da parcela', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const c = await cena(t);
+  const ind = c.novoCaso({ comercial: COMERCIAL, cliente: 'Ana Paula Ribeiro' });
+  const trab = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', empresa: null, comercial: COMERCIAL, cliente: 'Marcos A. Silva' });
+  const daInd = conversaDeIa(c, { caso_id: ind.id, cliente: 'Ana Paula Ribeiro', estado: 'aguarda_humano' });
+  const daTrab = conversaDeIa(c, { caso_id: trab.id, ia: 'fernanda', cliente: 'Marcos A. Silva', estado: 'aguarda_humano' });
+  const lido = (caso) => ({ $negocio: caso.id });                           // lido sem conferir nada: a operação confere
+  const ids = async (usuario, f, op) => (await c.ok(usuario, 'ia.listar', f, op)).map((x) => x.id);
+
+  assert.deepEqual(await ids(COMERCIAL, { casoId: trab.id }, lido(trab)), [daTrab], 'o lead trabalhista continua dele');
+  assert.deepEqual(await ids(COMERCIAL, { casoId: ind.id }, lido(ind)), []);
+  assert.deepEqual(await ids(COMERCIAL, {}, lido(ind)), []);
+  for (const op of ['conversa', 'assumir', 'devolver']) await c.recusa(404, COMERCIAL, `ia.${op}`, daInd, lido(ind));
+  await c.recusa(404, COMERCIAL, 'ia.responder', daInd, 'Bom dia, aqui é a Lúcia, do comercial.', lido(ind));
+  assert.deepEqual(await ids(BEATRIZ, { casoId: ind.id }, lido(ind)), [daInd], 'a advogada dona do caso continua vendo');
+  assert.deepEqual(await ids(COORD_ADM, { casoId: ind.id }), [daInd]);
+
+  // parcela de acordo de caso de Indicações: pela conferência dos acordos, o comprovante não sai para o comercial
+  const parcela = await c.ok(FINANCEIRO, 'faturas.criar', { casoId: ind.id, tipo: 'Parcela de acordo', titulo: 'Acordo · parcela 1/2', valor: 2000, vence: '2026-12-05', parcela: '1/2', honorarios: 600 });
+  await c.ok(FINANCEIRO, 'faturas.receber', parcela, { pagoEm: '2026-12-08' });
+  await c.ok(FINANCEIRO, 'faturas.repassar', parcela, { repasseEm: '2026-12-09', comprovante: { nome: 'pix repasse.pdf', base64: PDF } });
+  assert.equal(await c.recusa(404, COMERCIAL, 'anexos.baixar', 'comprovante_repasse', parcela, { modulo: 'acordos' }), 'Registro não encontrado.');
+  for (const perfil of [DIRETOR, COORD_TEC, COORD_ADM, FINANCEIRO, BEATRIZ]) {
+    assert.equal((await c.ok(perfil, 'anexos.baixar', 'comprovante_repasse', parcela, { modulo: 'acordos' })).base64, PDF, `perfil ${perfil}`);
+  }
+});
+
 // ================= Dois pedidos para o mesmo registro =================
 test('dois pedidos quase juntos para o mesmo registro: o segundo espera, relê e é recusado (409) — nada sai em dobro', async (t) => {
   const c = await cena(t), caso = c.novoCaso(), prazo = c.novoPrazo(caso), comprovante = { nome: 'comprovante.pdf', base64: PDF };

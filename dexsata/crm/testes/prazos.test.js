@@ -170,6 +170,86 @@ test('nenhuma leitura (GET) grava: ciência, histórico e auditoria só saem das
   assert.deepEqual(c.mudou(antes), []);
 });
 
+// Cada rota com cada perfil, e sem identidade (pedido que não passou pelo Gateway). Leitura com ids que existem (casos da
+// Dra. Beatriz); ação com o corpo vazio: quem passa da regra de acesso cai na validação (400), quem não passa é recusado antes
+// (403; 401 sem identidade). O comercial não tem Indicações: diligência é 403 (o domínio exige o módulo) e o caso de Indicações
+// não existe para ele (404); a outra advogada não alcança nada da Dra. Beatriz (404).
+const QUEM = [DIRETOR, COORD_TEC, COORD_ADM, FINANCEIRO, BEATRIZ, COMERCIAL, RENATA, SEM_PERFIL, null];
+test('tabela de acesso: cada rota com os seis perfis, a outra advogada, quem não tem perfil e quem não tem identidade', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso(), trab = c.novoCaso({ funil: 'Trabalhista', cliente: 'Rui T. Campos' });
+  c.novoPrazo(k);
+  c.novoPrazo(trab);
+  const dil = await diligenciaEntregue(c, k);
+  //                                                                  901  902  903  904  905  906  907  999  sem
+  const leituras = [
+    ['/api/prazos/painel',                                         [200, 200, 200, 403, 200, 200, 200, 403, 401]],
+    [`/api/prazos/diligencia?id=${dil}`,                          [200, 200, 200, 403, 200, 403, 404, 403, 401]],
+    [`/api/prazos/diligencia-arquivo?id=${dil}&n=1`,              [200, 200, 200, 403, 200, 403, 404, 403, 401]],
+    [`/api/prazos/calcular?inicio=${HOJE}&dias=5&tipo=uteis`,     [200, 200, 200, 403, 200, 200, 200, 403, 401]],
+    ['/api/prazos/casos',                                          [200, 200, 200, 403, 200, 200, 200, 403, 401]],
+    [`/api/prazos/anotacoes?caso=${k.id}`,                        [200, 200, 200, 403, 200, 404, 404, 403, 401]],
+    [`/api/prazos/anotacoes?caso=${trab.id}`,                     [200, 200, 200, 403, 200, 200, 404, 403, 401]],
+    ['/api/prazos/agenda-ics',                                     [200, 200, 200, 403, 200, 200, 200, 403, 401]],
+  ];
+  const ACAO = [400, 400, 403, 403, 400, 403, 400, 403, 401];
+  const antes = c.foto(), obtido = {}, esperado = {};
+  for (const [caminho, status] of leituras) {
+    esperado[`GET ${caminho}`] = status;
+    obtido[`GET ${caminho}`] = [];
+    for (const usuario of QUEM) obtido[`GET ${caminho}`].push((await c.a.get(caminho, { usuario })).status);
+  }
+  for (const [caminho] of POSTS) {
+    esperado[`POST ${caminho}`] = ACAO;
+    obtido[`POST ${caminho}`] = [];
+    for (const usuario of QUEM) obtido[`POST ${caminho}`].push((await c.a.post(caminho, {}, { usuario })).status);
+  }
+  assert.deepEqual(obtido, esperado);
+  assert.deepEqual(c.mudou(antes), [], 'nenhum pedido da tabela gravou');
+  const cobertas = new Set(Object.keys(obtido).map((x) => x.split('?')[0]));
+  assert.deepEqual([...cobertas].sort(), c.a.app.rotas.filter((r) => r.caminho.startsWith('/api/prazos/')).map((r) => `${r.metodo} ${r.caminho}`).sort(), 'a tabela cobre toda rota do módulo');
+});
+
+// "proprios" pelo id direto: com o id certo na mão, a outra advogada (404) e o comercial (403 na ação; 403 ou 404 na leitura)
+// não leem nem mudam nada da Dra. Beatriz — e o filtro ?advogado= não abre a porta para o advogado.
+test('"proprios" por id direto: a outra advogada e o comercial não leem nem mudam o que é da Dra. Beatriz, e nada grava', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso({ cliente: 'Ana C. Prado' }), conf = c.novoCaso({ cliente: 'Carla M. Ribeiro', etapa: 'Com o advogado · conferência' });
+  const prazo = c.novoPrazo(k, { tipo: 'Réplica' });
+  const entregue = await diligenciaEntregue(c, k);
+  const { id: comParceira } = await c.ok(BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA, titulo: 'Extrato do financiamento' });
+  const { id: compromisso } = await c.ok(BEATRIZ, '/api/prazos/compromisso', { titulo: 'Reunião com a cliente', data: AMANHA, hora: '10:00' });
+  const { id: consulta } = await c.ok(BEATRIZ, '/api/prazos/consulta-abrir', { prazoId: prazo, texto: 'Posso pedir a perícia contábil já na réplica?' });
+  const acoes = [
+    ['/api/prazos/ciencia', { id: prazo }], ['/api/prazos/pasta-ciencia', { id: conf.id }], ['/api/prazos/diligencia-ciencia', { id: entregue }],
+    ['/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA }], ['/api/prazos/diligencia-decidir', { id: entregue, decisao: 'validar' }],
+    ['/api/prazos/diligencia-prorrogar', { id: comParceira, vence: QUARTA }], ['/api/prazos/diligencia-comentar', { id: entregue, texto: 'Mensagem de quem não é do caso.' }],
+    ['/api/prazos/compromisso-apagar', { id: compromisso }], ['/api/prazos/consulta-abrir', { prazoId: prazo, texto: 'Consulta sobre o prazo da colega.' }],
+    ['/api/prazos/consulta-responder', { id: consulta, texto: 'Resposta de quem não é do caso.' }],
+    ['/api/prazos/delegar', { responsavelId: ANDRE, titulo: 'Juntar a procuração', prazo: AMANHA, casoId: k.id }],
+    ['/api/prazos/anotacao', { casoId: k.id, texto: 'Anotação no caso da colega.' }],
+  ];
+  for (const [caminho, corpo] of acoes) {
+    await c.recusa(404, RENATA, caminho, corpo);
+    await c.recusa(403, COMERCIAL, caminho, corpo);
+  }
+  for (const [caminho, comercial] of [[`/api/prazos/diligencia?id=${entregue}`, 403], [`/api/prazos/diligencia?id=${comParceira}`, 403],
+    [`/api/prazos/diligencia-arquivo?id=${entregue}&n=1`, 403], [`/api/prazos/anotacoes?caso=${k.id}`, 404], [`/api/prazos/anotacoes?caso=${conf.id}`, 404]]) {
+    assert.equal((await c.a.get(caminho, { usuario: RENATA })).status, 404, `${caminho} como a outra advogada`);
+    assert.equal((await c.a.get(caminho, { usuario: COMERCIAL })).status, comercial, `${caminho} como o comercial`);
+  }
+  const antes = c.foto();
+  const daRenata = await c.painel(RENATA, `?advogado=${BEATRIZ}`);
+  assert.deepEqual([daRenata.prazos, daRenata.pastas, daRenata.retornos, daRenata.comParceira, daRenata.consultas.itens], [[], [], [], [], []]);
+  assert.ok(!JSON.stringify(daRenata).includes('Ana C. Prado') && !JSON.stringify(daRenata).includes('Carla M. Ribeiro'), 'nada dos casos da Dra. Beatriz no painel da Renata');
+  assert.deepEqual((await c.a.get(`/api/prazos/casos?advogado=${BEATRIZ}`, { usuario: RENATA })).corpo.casos, []);
+  const ics = (await c.a.get(`/api/prazos/agenda-ics?advogado=${BEATRIZ}`, { usuario: RENATA })).bytes.toString('utf8');
+  assert.ok(!ics.includes('BEGIN:VEVENT'), 'o .ics da Renata não traz nada da Dra. Beatriz');
+  const doComercial = await c.painel(COMERCIAL);
+  assert.deepEqual([doComercial.prazos, doComercial.pastas, doComercial.retornos, doComercial.comParceira], [[], [], [], []], 'o comercial não vê o que é de Indicações');
+  assert.deepEqual(c.mudou(antes), []);
+});
+
 // ---------- o que cada um vê ----------
 
 test('advogado vê só o dele: o filtro por advogado é ignorado e o que é de outro advogado não existe para ele', async (t) => {
@@ -216,6 +296,30 @@ test('coordenação técnica vê todos os advogados e filtra por um; advogado fo
 
   for (const ruim of [COORD_ADM, 'abc', 123456]) assert.equal((await c.a.get(`/api/prazos/painel?advogado=${ruim}`, { usuario: COORD_TEC })).status, 400, String(ruim));
   assert.equal((await c.a.get(`/api/prazos/painel?advogado=${RENATA}`, { usuario: DIRETOR })).status, 200);
+});
+
+// O indicador conta pela regra de quem vê os prazos (D.prazos): o comercial só tem o funil Trabalhista, e prazo sem funil
+// gravado é de Indicações. O mês é o de Brasília: 1º/12 às 00h em Brasília conta; 30/11 às 23h59 não.
+test('"Cumpridos no mês": o comercial conta só os do trabalhista, o advogado só os dele, e o mês é o de Brasília', async (t) => {
+  const c = await cena(t);
+  const ind = c.novoCaso(), trab = c.novoCaso({ funil: 'Trabalhista', cliente: 'Rui T. Campos' }), trabRenata = c.novoCaso({ funil: 'Trabalhista', cliente: 'Sara P. Nunes', advogado: RENATA });
+  const cumprido = (caso, em, extra = {}) => c.novoPrazo(caso, { status: 'cumprido', cumprido_em: em, ...extra });
+  cumprido(ind, '2026-12-09T18:00:00.000Z');
+  cumprido(trab, '2026-12-01T03:00:00.000Z');
+  cumprido(trab, '2026-12-01T02:59:59.000Z');
+  cumprido(ind, '2026-12-05T12:00:00.000Z', { funil: null });
+  cumprido(trabRenata, '2026-12-03T12:00:00.000Z', { advogado_id: String(RENATA) });
+  cumprido(ind, '2026-11-20T18:00:00.000Z');
+  c.novoPrazo(trab, { status: 'cancelado' });
+  const mes = async (usuario, q = '') => (await c.painel(usuario, q)).indicadores.cumpridosMes;
+
+  assert.equal(await mes(COMERCIAL), 2, 'comercial: os dois do trabalhista de dezembro');
+  assert.equal(await mes(COORD_ADM), 4);
+  assert.equal(await mes(COORD_TEC), 4);
+  assert.equal(await mes(COORD_TEC, `?advogado=${RENATA}`), 1);
+  assert.equal(await mes(BEATRIZ), 3);
+  assert.equal(await mes(BEATRIZ, `?advogado=${RENATA}`), 3, 'o filtro de outro advogado não vale para o advogado');
+  assert.equal(await mes(RENATA), 1);
 });
 
 test('a tabela vem por prioridade (P1, P2, automático, P3) e os períodos Hoje, Semana, Mês e o dia escolhido mudam a lista', async (t) => {
@@ -365,6 +469,58 @@ test('"Abrir" dá ciência do prazo uma vez só, quando quem abre é o advogado;
 
   await c.recusa(200, BEATRIZ, '/api/prazos/ciencia', { id: prazo });          // de novo: nada a gravar
   for (const id of [0, -1, 'x', '1; DROP', 99999]) await c.recusa(id === 99999 ? 404 : 400, BEATRIZ, '/api/prazos/ciencia', { id });
+});
+
+// "“Conferir pasta” dá ciência automática (registrada no histórico)" (página 11).
+test('"Conferir pasta" dá ciência da pasta distribuída: só a advogada do caso, uma vez por distribuição, no histórico e na auditoria', async (t) => {
+  let agora = AGORA;
+  const c = await cena(t, { relogio: () => new Date(agora) });
+  const ind = c.novoCaso({ cliente: 'Carla M. Ribeiro', etapa: 'Com o advogado · conferência', DISTEM: '2026-12-09T13:00:00-03:00' });
+  const trab = c.novoCaso({ cliente: 'Diego S. Rocha', funil: 'Trabalhista', etapa: 'Pasta com a advogada' });
+  const protocolado = c.novoCaso({ cliente: 'Já protocolado' }), daRenata = c.novoCaso({ cliente: 'Caso de outra', etapa: 'Com o advogado · conferência', advogado: RENATA });
+  const pastas = async (usuario) => (await c.painel(usuario)).pastas.map((x) => [x.id, x.ciencia, x.daCiencia]).sort((a, b) => a[0] - b[0]);
+  const ciencias = (casoId) => c.eventos(casoId).filter((e) => e.titulo === 'Ciência da pasta distribuída');
+
+  // A coordenação e a diretoria abrem a pasta sem dar ciência pela advogada.
+  assert.deepEqual(await pastas(COORD_TEC), [[ind.id, '', false], [trab.id, '', false], [daRenata.id, '', false]]);
+  for (const usuario of [COORD_TEC, DIRETOR]) assert.deepEqual(await c.ok(usuario, '/api/prazos/pasta-ciencia', { id: ind.id }), { ok: true, ciencia: '' });
+  assert.deepEqual(c.eventos(ind.id), []);
+
+  assert.deepEqual(await pastas(BEATRIZ), [[ind.id, '', true], [trab.id, '', true]]);
+  assert.deepEqual(await c.ok(BEATRIZ, '/api/prazos/pasta-ciencia', { id: ind.id }), { ok: true, ciencia: AGORA });
+  assert.deepEqual(ciencias(ind.id).map((e) => [e.tipo, e.quem_id, e.quando, e.texto]),
+    [['prazo', String(BEATRIZ), AGORA, `Pasta ${ind.numero} aberta para a conferência dos documentos (distribuída em 09/12/2026 13:00).`]]);
+  assert.deepEqual(c.auditoria('prazos.pasta-ciencia').map((l) => [l.alvo, l.detalhe]), [[`caso:${ind.id}`, { distribuidoEm: '2026-12-09T16:00:00.000Z' }]]);
+  assert.ok(c.comentariosDe(ind.id).every((x) => !x.startsWith(Portal.MARCA_DEXSATA) && !x.startsWith(Portal.MARCA_PARCEIRA)), 'a ciência não vai para a parceira');
+  await c.recusa(200, BEATRIZ, '/api/prazos/pasta-ciencia', { id: ind.id });            // de novo: nada a gravar
+  assert.deepEqual(await pastas(BEATRIZ), [[ind.id, AGORA, false], [trab.id, '', true]]);
+
+  // Pasta trabalhista com a advogada: a mesma ciência, sem a data de distribuição que o caso não tem.
+  assert.deepEqual(await c.ok(BEATRIZ, '/api/prazos/pasta-ciencia', { id: trab.id }), { ok: true, ciencia: AGORA });
+  assert.deepEqual(ciencias(trab.id).map((e) => e.texto), [`Pasta ${trab.numero} aberta para a conferência dos documentos.`]);
+
+  // Fora da conferência não há ciência a dar; quem não alcança o caso é recusado; id estranho é 400.
+  await c.recusa(200, BEATRIZ, '/api/prazos/pasta-ciencia', { id: protocolado.id });
+  await c.recusa(404, BEATRIZ, '/api/prazos/pasta-ciencia', { id: daRenata.id });
+  await c.recusa(404, RENATA, '/api/prazos/pasta-ciencia', { id: ind.id });
+  await c.recusa(403, COORD_ADM, '/api/prazos/pasta-ciencia', { id: ind.id });
+  await c.recusa(403, COMERCIAL, '/api/prazos/pasta-ciencia', { id: trab.id });
+  await c.recusa(404, BEATRIZ, '/api/prazos/pasta-ciencia', { id: 987654 });
+  for (const id of [0, -1, 1.5, 'x', [ind.id], { id: ind.id }, true, '9'.repeat(16)]) await c.recusa(400, BEATRIZ, '/api/prazos/pasta-ciencia', { id });
+
+  // Redistribuída depois da ciência (nova data de distribuição): a pasta pede ciência de novo, e a nova fica valendo.
+  c.f.negocios.get(ind.id)[dx('DISTEM')] = '2026-12-10T19:00:00+03:00';               // 13h de Brasília, depois da ciência das 12h
+  agora = '2026-12-10T16:30:00.000Z';
+  assert.deepEqual((await pastas(BEATRIZ))[0], [ind.id, '', true]);
+  assert.deepEqual(await c.ok(BEATRIZ, '/api/prazos/pasta-ciencia', { id: ind.id }), { ok: true, ciencia: agora });
+  assert.equal(ciencias(ind.id).length, 2);
+
+  // Dois cliques ao mesmo tempo gravam uma ciência só.
+  const nova = c.novoCaso({ cliente: 'Otávio B. Ramos', etapa: 'Com o advogado · conferência' });
+  const ambos = await Promise.all([1, 2].map(() => c.a.post('/api/prazos/pasta-ciencia', { id: nova.id }, { usuario: BEATRIZ })));
+  assert.deepEqual(ambos.map((r) => [r.status, r.corpo.ciencia]), [[200, agora], [200, agora]]);
+  assert.equal(ciencias(nova.id).length, 1);
+  assert.equal(c.auditoria('prazos.pasta-ciencia').length, 4);
 });
 
 test('"Criar prazo para parceira": a diligência nasce no funil dela, ligada ao caso; entrada ruim e caso sem parceira não gravam', async (t) => {
@@ -657,9 +813,174 @@ test('"Baixar agenda (.ics)": iCalendar válido (CRLF, linhas dobradas, texto es
   assert.deepEqual(deNovo.split('\r\n').filter((l) => l.startsWith('UID:')).sort(), uids, 'o mesmo UID a cada download: importar de novo atualiza');
 });
 
+// ---------- entrada estranha ----------
+// O que chega do navegador pode ser qualquer coisa: id negativo, com fração, em texto, lista, objeto, "__proto__"; data que não
+// existe; texto de outro tipo ou enorme; valor fora da lista. Tudo é 400 (413 acima do limite do envio) e nada grava.
+test('entrada estranha: ids, "__proto__", datas impossíveis, textos de outro tipo ou enormes e valores fora da lista não gravam nada', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso();
+  const prazo = c.novoPrazo(k);
+  const { id: dil } = await c.ok(BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA });
+  const COM_ID = [
+    ['/api/prazos/ciencia', 'id', {}], ['/api/prazos/pasta-ciencia', 'id', {}], ['/api/prazos/diligencia-ciencia', 'id', {}],
+    ['/api/prazos/diligencia-decidir', 'id', { decisao: 'validar' }], ['/api/prazos/diligencia-prorrogar', 'id', { vence: QUARTA }],
+    ['/api/prazos/diligencia-comentar', 'id', { texto: 'Mensagem para a parceira.' }], ['/api/prazos/compromisso-apagar', 'id', {}],
+    ['/api/prazos/consulta-abrir', 'prazoId', { texto: 'Consulta sobre o prazo em curso.' }], ['/api/prazos/consulta-responder', 'id', { texto: 'Resposta à consulta.' }],
+    ['/api/prazos/anotacao', 'casoId', { texto: 'Anotação válida no caso.' }], ['/api/prazos/diligencia-criar', 'casoId', DILIGENCIA],
+    ['/api/prazos/delegar', 'responsavelId', { titulo: 'Juntar a procuração', prazo: AMANHA }],
+    ['/api/prazos/delegar', 'casoId', { responsavelId: ANDRE, titulo: 'Juntar a procuração', prazo: AMANHA }],
+  ];
+  const IDS_RUINS = [-1, -905, 0, 1.5, '1.5', '1e3', ' 1 2', '0x1F', '١٢', 'NaN', [prazo], [], { id: prazo }, true, '9'.repeat(16), 2 ** 53, `${prazo}; DROP TABLE prazos`];
+  const antes = c.foto();
+  for (const [caminho, campo, resto] of COM_ID) {
+    for (const id of IDS_RUINS) await c.recusa(400, BEATRIZ, caminho, { ...resto, [campo]: id });
+    // "__proto__" no corpo não entra (o servidor tira a chave): não vira o id nem muda o protótipo de nada.
+    await c.recusa(400, BEATRIZ, caminho, `{"__proto__":{"id":${prazo},"casoId":${k.id},"prazoId":${prazo},"responsavelId":${ANDRE}},"${campo}":{"__proto__":${prazo}},${JSON.stringify(resto).slice(1, -1) || '"x":1'}}`);
+  }
+  for (const data of ['2026-02-29', '2026-04-31', '2026-12-32', '2026-13-01', '2026-1-05', '2026-12-11T10:00', '11/12/2026', 20261211, ['2026-12-11'], { dia: '2026-12-11' }]) {
+    await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: 'Reunião', data });
+    await c.recusa(400, BEATRIZ, '/api/prazos/delegar', { responsavelId: ANDRE, titulo: 'Juntar a procuração', prazo: data });
+    await c.recusa(400, BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA, vence: data });
+    await c.recusa(400, BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA, prazoFatal: data });
+    await c.recusa(400, BEATRIZ, '/api/prazos/diligencia-prorrogar', { id: dil, vence: data });
+  }
+  for (const v of [123, ['Reunião com o cliente'], { t: 'Reunião com o cliente' }, true, 'x'.repeat(100000)]) {
+    await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: v, data: AMANHA });
+    await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: 'Reunião', detalhe: v, data: AMANHA });
+    await c.recusa(400, BEATRIZ, '/api/prazos/anotacao', { casoId: k.id, texto: v });
+    await c.recusa(400, BEATRIZ, '/api/prazos/delegar', { responsavelId: ANDRE, titulo: v, prazo: AMANHA });
+    await c.recusa(400, BEATRIZ, '/api/prazos/delegar', { responsavelId: ANDRE, titulo: 'Juntar a procuração', descricao: v, prazo: AMANHA });
+    await c.recusa(400, BEATRIZ, '/api/prazos/consulta-abrir', { prazoId: prazo, texto: v });
+    await c.recusa(400, BEATRIZ, '/api/prazos/diligencia-comentar', { id: dil, texto: v });
+    await c.recusa(400, BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA, pedido: v });
+  }
+  await c.recusa(413, BEATRIZ, '/api/prazos/anotacao', { casoId: k.id, texto: 'x'.repeat(300000) });
+  for (const tipo of ['festa', 'Reuniao', ['reuniao'], { tipo: 'reuniao' }, 1]) await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: 'Reunião', data: AMANHA, tipo });
+  for (const hora of ['24:00', '9:00', '09:60', '0900', 900, ['09:00']]) await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: 'Reunião', data: AMANHA, hora });
+  for (const decisao of ['aprovar', 'VALIDAR', ['validar'], { decisao: 'validar' }, 1, '']) await c.recusa(400, BEATRIZ, '/api/prazos/diligencia-decidir', { id: dil, decisao });
+  assert.deepEqual(c.mudou(antes), []);
+
+  const lido = async (caminho, usuario = BEATRIZ) => (await c.a.get(caminho, { usuario })).status;
+  for (const q of ['periodo=ano', 'periodo=hoje%00', 'periodo=', 'semana=1.5', 'semana=%2D1', 'semana=01x', 'dia=2026-02-29', 'dia=2026-12-10%20']) assert.equal(await lido(`/api/prazos/painel?${q}`), q === 'periodo=' ? 200 : 400, q);
+  for (const q of ['advogado=-905', 'advogado=905abc', 'advogado=%5B905%5D', 'advogado=0905']) assert.equal(await lido(`/api/prazos/painel?${q}`, COORD_TEC), 400, q);
+  for (const q of ['inicio=2026-02-29&dias=5&tipo=uteis', `inicio=${HOJE}&dias=-5&tipo=uteis`, `inicio=${HOJE}&dias=1e3&tipo=uteis`, `inicio=${HOJE}&dias=5&tipo=UTEIS`]) assert.equal(await lido(`/api/prazos/calcular?${q}`), 400, q);
+  for (const q of ['id=-1', 'id=1.5', 'id=abc', `id=${dil}&n=1.5`, `id=${dil}&n=-1`]) assert.equal(await lido(`/api/prazos/diligencia-arquivo?${q}`), 400, q);
+  for (const q of ['id=-1', 'id=%5B1%5D', 'id=']) assert.equal(await lido(`/api/prazos/diligencia?${q}`), 400, q);
+  for (const q of ['caso=x', 'caso=-1', 'caso=']) assert.equal(await lido(`/api/prazos/anotacoes?${q}`), 400, q);
+  assert.deepEqual(c.mudou(antes), []);
+});
+
+// Marcas de direção (U+202E e afins) e caracteres de controle trocariam a ordem do que aparece na agenda, na tarefa do Bitrix24
+// e no histórico: saem antes de gravar.
+test('texto digitado sem marcas de direção nem caracteres de controle: na agenda, na tarefa do Bitrix24 e no histórico', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso();
+  const { id: ag } = await c.ok(BEATRIZ, '/api/prazos/compromisso', { titulo: 'Reunião ‮etnailc‬ com ⁦o⁩ cliente\u0007', detalhe: 'Levar‮ a minuta\u0000', data: AMANHA });
+  assert.deepEqual({ ...c.db.get('SELECT titulo, detalhe FROM agenda WHERE id = ?', ag) }, { titulo: 'Reunião etnailc com o cliente', detalhe: 'Levar a minuta' });
+  await c.ok(BEATRIZ, '/api/prazos/delegar', { responsavelId: ANDRE, titulo: 'Juntar ‮oãçarucorp‬ a procuração', descricao: 'Via ⁧assinada⁩ na pasta.', prazo: AMANHA, casoId: k.id });
+  const [tarefa] = [...c.f.tarefas.values()];
+  assert.equal(tarefa.title, 'Juntar oãçarucorp a procuração');
+  assert.ok(!/[‪-‮⁦-⁩]/.test(tarefa.description) && tarefa.description.startsWith('Via assinada na pasta.'));
+  const { id: nota } = await c.ok(BEATRIZ, '/api/prazos/anotacao', { casoId: k.id, titulo: 'Contato‮', texto: 'Cliente ‮ligou‬ à tarde.' });
+  assert.deepEqual(c.eventos(k.id).filter((e) => e.id === nota).map((e) => [e.titulo, e.texto]), [['Contato', 'Cliente ligou à tarde.']]);
+  await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: '‮‬⁦ \u0007', data: AMANHA });
+});
+
+// ---------- arquivos ----------
+// A rota só baixa o que a parceira entregou: item sem arquivo, número fora da lista, arquivo que o registro aponta fora da
+// pasta do caso (de outro caso) e diligência de outro advogado são 404; quem não tem Indicações é 403.
+test('documento da parceira: só o entregue, debaixo da pasta do caso; arquivo de outro caso ou item não entregue é 404', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso({ cliente: 'José P. Lima' }), outro = c.novoCaso({ cliente: 'Outro cliente' });
+  const { id } = await c.ok(BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA });
+  await c.portal.ciencia(c.RM, id, 'Ana da Revisa', AGORA);
+  await c.portal.anexarPrazo(c.RM, id, 1, 'crlv.pdf', PDF);
+  const baixa = async (n, usuario = BEATRIZ) => (await c.a.get(`/api/prazos/diligencia-arquivo?id=${id}&n=${n}`, { usuario })).status;
+  assert.equal(await baixa(1), 200);
+  assert.equal(await baixa(2), 404, 'item pedido e ainda não entregue');
+  assert.equal(await baixa(3), 404, 'item que não foi pedido');
+  // O registro da diligência (escrito pelo Portal) apontando para um arquivo da pasta de outro caso.
+  const alheio = c.f.arquivo(c.f.negocios.get(outro.id)[dx('PASTA')], 'contrato-de-outro.pdf', PDF_BYTES);
+  const d = c.f.negocios.get(id), registro = JSON.parse(d[dx('TENTATIVAS')]);
+  registro.itens[1] = { ...registro.itens[1], id: alheio };
+  d[dx('TENTATIVAS')] = JSON.stringify(registro);
+  assert.equal(await baixa(1), 404, 'arquivo de outro caso não sai por esta diligência');
+  assert.equal(await baixa(1, RENATA), 404);
+  assert.equal(await baixa(1, COMERCIAL), 403);
+  assert.equal((await c.a.get(`/api/prazos/diligencia-arquivo?id=${k.id}&n=1`, { usuario: BEATRIZ })).status, 404, 'o id de um caso não é diligência');
+});
+
+// ---------- Bitrix24 fora do ar ----------
+test('Bitrix24 falhando no meio: mensagem clara (502), nada gravado pela metade e, quando a mudança já valeu, o aviso do que faltou', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso({ cliente: 'Carla M. Ribeiro', etapa: 'Com o advogado · conferência' });
+  c.novoPrazo(k);
+  const id = await diligenciaEntregue(c, k);
+  const FORA = 'O Bitrix24 não respondeu. Tente de novo em instantes.';
+
+  for (const caminho of ['/api/prazos/painel', '/api/prazos/agenda-ics', '/api/prazos/casos', `/api/prazos/diligencia?id=${id}`]) {
+    const antes = c.foto();
+    c.f.falhar(/^crm\.deal\.(list|get)$/, 1);
+    const r = await c.a.get(caminho, { usuario: BEATRIZ });
+    assert.deepEqual([r.status, r.corpo.erro], [502, FORA], caminho);
+    assert.deepEqual(c.mudou(antes), [], caminho);
+  }
+  c.f.falhar(/^crm\.deal\.(list|get)$/, 1);
+  assert.equal(await c.recusa(502, BEATRIZ, '/api/prazos/pasta-ciencia', { id: k.id }), FORA);
+  c.f.falhar(/^crm\.deal\.(list|get)$/, 1);
+  assert.equal(await c.recusa(502, BEATRIZ, '/api/prazos/diligencia-ciencia', { id }), FORA);
+  c.f.falhar('crm.deal.add', 1);
+  assert.equal(await c.recusa(502, BEATRIZ, '/api/prazos/diligencia-criar', { casoId: k.id, ...DILIGENCIA }), FORA);
+  c.f.falhar('crm.deal.update', 1);
+  assert.equal(await c.recusa(502, BEATRIZ, '/api/prazos/diligencia-decidir', { id, decisao: 'recusar', orientacao: 'O CRLV está ilegível: envie de novo.' }), FORA);
+  c.f.falhar('crm.timeline.comment.add', 1);
+  assert.equal(await c.recusa(502, BEATRIZ, '/api/prazos/diligencia-comentar', { id, texto: 'Mensagem que não chegou.' }), FORA);
+
+  // A cópia do histórico na linha do tempo falha: a ciência vale (o registro é o do banco).
+  c.f.falhar('crm.timeline.comment.add', 1);
+  assert.deepEqual(await c.ok(BEATRIZ, '/api/prazos/pasta-ciencia', { id: k.id }), { ok: true, ciencia: AGORA });
+  // A recusa foi gravada e a mensagem para a parceira não: a tela recebe o aviso, e a auditoria guarda a falta.
+  c.f.falhar('crm.timeline.comment.add', 1);
+  const orientacao = 'O CRLV está ilegível: envie nova digitalização.';
+  const r = await c.ok(BEATRIZ, '/api/prazos/diligencia-decidir', { id, decisao: 'recusar', orientacao });
+  assert.equal(r.etapa, 'Em andamento');
+  assert.equal(r.avisos.length, 1);
+  assert.match(r.avisos[0], /mensagem não entrou na conversa da parceira/);
+  c.naEtapa(id, DILIG, 'Em andamento');
+  assert.equal(c.f.negocios.get(id)[dx('ORIENT')], orientacao, 'a orientação fica no prazo da parceira');
+  assert.ok(!c.comentariosDe(id).some((x) => x.startsWith(Portal.MARCA_DEXSATA)));
+  assert.equal(c.auditoria('diligencias.decidir').pop().detalhe.semMensagem, true);
+  c.f.falhar('crm.timeline.comment.add', 1);
+  const p = await c.ok(BEATRIZ, '/api/prazos/diligencia-prorrogar', { id, vence: QUARTA, resposta: 'Pode ser até quarta.' });
+  assert.deepEqual([p.vence, p.avisos.length], [QUARTA, 1]);
+  assert.deepEqual(await c.ok(BEATRIZ, '/api/prazos/diligencia-prorrogar', { id, vence: '2026-12-17', resposta: 'Até quinta, então.' }), { ok: true, vence: '2026-12-17' }, 'sem falha, sem aviso');
+});
+
+// ---------- virada do dia em Brasília ----------
+test('virada do dia em Brasília: às 23h30 de 10/12 ainda é dia 10 (prazo de hoje, compromisso aceito); à 0h30 o prazo de 10/12 está atrasado', async (t) => {
+  let agora = '2026-12-11T02:30:00.000Z';
+  const c = await cena(t, { relogio: () => new Date(agora) });
+  const k = c.novoCaso();
+  const prazo = c.novoPrazo(k, { data_interna: HOJE });
+  let p = await c.painel(BEATRIZ);
+  assert.equal(p.hoje, HOJE);
+  assert.deepEqual([p.indicadores.hoje, p.indicadores.atraso], [1, 0]);
+  assert.deepEqual(p.prazos.map((x) => [x.id, x.atrasado]), [[prazo, false]]);
+  await c.ok(BEATRIZ, '/api/prazos/compromisso', { titulo: 'Ligar para a cliente', data: HOJE, hora: '23:45' });
+  assert.match((await c.a.get('/api/prazos/agenda-ics', { usuario: BEATRIZ })).cabecalhos['content-disposition'], /agenda-dexsata-2026-12-10\.ics/);
+  assert.equal((await c.a.get('/api/selos', { usuario: BEATRIZ })).corpo.prazos, 1);
+
+  agora = '2026-12-11T03:30:00.000Z';
+  p = await c.painel(BEATRIZ);
+  assert.equal(p.hoje, AMANHA);
+  assert.deepEqual([p.indicadores.hoje, p.indicadores.atraso], [0, 1]);
+  assert.deepEqual(p.prazos.map((x) => [x.id, x.atrasado]), [[prazo, true]]);
+  assert.match(await c.recusa(400, BEATRIZ, '/api/prazos/compromisso', { titulo: 'Ligar para a cliente', data: HOJE }), /já passou/);
+});
+
 // ---------- desempenho e modo de exemplo ----------
 
-test('o painel e o .ics fazem o mesmo número de chamadas ao Bitrix24 com o dobro de casos (nenhuma por item)', async (t) => {
+test('o painel, o .ics e a lista de casos fazem o mesmo número de chamadas ao Bitrix24 com o dobro de casos (nenhuma por item)', async (t) => {
   const c = await cena(t);
   let n = 0;
   const lote = (quantos) => {
@@ -678,9 +999,9 @@ test('o painel e o .ics fazem o mesmo número de chamadas ao Bitrix24 com o dobr
   };
   lote(6);
   for (const u of [BEATRIZ, COORD_TEC]) await chamadas('/api/prazos/painel', u);          // aquece o dicionário e as etapas
-  const antes = { beatriz: await chamadas('/api/prazos/painel', BEATRIZ), coord: await chamadas('/api/prazos/painel?periodo=mes', COORD_TEC), ics: await chamadas('/api/prazos/agenda-ics', BEATRIZ) };
+  const antes = { beatriz: await chamadas('/api/prazos/painel', BEATRIZ), coord: await chamadas('/api/prazos/painel?periodo=mes', COORD_TEC), ics: await chamadas('/api/prazos/agenda-ics', BEATRIZ), casos: await chamadas('/api/prazos/casos', BEATRIZ) };
   lote(6);
-  const depois = { beatriz: await chamadas('/api/prazos/painel', BEATRIZ), coord: await chamadas('/api/prazos/painel?periodo=mes', COORD_TEC), ics: await chamadas('/api/prazos/agenda-ics', BEATRIZ) };
+  const depois = { beatriz: await chamadas('/api/prazos/painel', BEATRIZ), coord: await chamadas('/api/prazos/painel?periodo=mes', COORD_TEC), ics: await chamadas('/api/prazos/agenda-ics', BEATRIZ), casos: await chamadas('/api/prazos/casos', BEATRIZ) };
   assert.deepEqual(depois, antes);
   assert.ok(antes.beatriz.length <= 12, `painel com ${antes.beatriz.length} chamadas: ${antes.beatriz.join(', ')}`);
   assert.equal((await c.painel(BEATRIZ, '?periodo=mes')).prazos.length, 24);

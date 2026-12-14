@@ -172,12 +172,19 @@ const resumoDoCaso = (c, caso) => { if (!caso) return null; const m = D().caso(c
 // (Indicações ou Trabalhista) e quem pede é o dono dele no Bitrix24 (ehDono). Passou, devolve o id do caso, que a operação
 // compara com o caso de que trata; não passou (caso de outro dono, de outro funil, sem id), devolve 0 e vale a regra de sempre.
 // Opção com outro formato é engano de quem programa.
-const CATEGORIAS_DE_CASO = F.casos.map((funil) => Number(IDS.funis[funil]));
+// O funil do caso conta como em D.casoPorId: quem tem o módulo de um funil e não o do outro (o comercial: leads sim, indicacoes
+// não) não alcança o caso do outro funil, nem sendo o dono dele no Bitrix24.
+const FUNIL_DA_CATEGORIA = new Map(F.casos.map((funil) => [Number(IDS.funis[funil]), funil]));
+const MODULO_DO_FUNIL = { 'Indicações': 'indicacoes', Trabalhista: 'leads' };
+function alcancaFunil(ctx, funil) {
+  const deles = F.casos.filter((f) => ctx.nivel(MODULO_DO_FUNIL[f]));
+  return !deles.length || deles.includes(funil);
+}
 function casoConferido(ctx, op, quem) {
   if (op === undefined || op === null) return 0;
   if (!objeto(op) || Object.keys(op).some((k) => k !== 'caso')) throw new Error(`${quem}: a opção é { caso: d }, com o negócio lido por D.casoPorId.`);
-  const d = op.caso;
-  if (!objeto(d) || !CATEGORIAS_DE_CASO.includes(Number(d.CATEGORY_ID)) || !ehDono(ctx, d)) return 0;
+  const d = op.caso, funil = objeto(d) ? FUNIL_DA_CATEGORIA.get(Number(d.CATEGORY_ID)) : undefined;
+  if (!funil || !alcancaFunil(ctx, funil) || !ehDono(ctx, d)) return 0;
   return inteiro(d.ID);
 }
 

@@ -615,14 +615,17 @@ async function depoisDaDiligencia(texto) {
   await DX.recarregar();
 }
 DX.acao('prazos.dil.validar', async () => {
-  const etapa = (await DX.api('/api/prazos/diligencia-decidir', { id: diligencia.id, decisao: 'validar' })).etapa;
-  await depoisDaDiligencia(`Validado: ${etapa}.`);
+  const r = await DX.api('/api/prazos/diligencia-decidir', { id: diligencia.id, decisao: 'validar' });
+  await depoisDaDiligencia(`Validado: ${r.etapa}.`);
+  pendencias(r);
 });
 DX.acao('prazos.dil.recusar', async () => {
   const r = await DX.perguntar('Recusar com orientação', [
     { nome: 'orientacao', rotulo: 'Orientação para a parceira', tipo: 'area', obrigatorio: true, min: 10, max: 2000, linhas: 4, ajuda: 'Vai como mensagem para a parceira, no Portal. O prazo volta para ela.' },
   ], { botao: 'Recusar e devolver', perigo: true, enviar: (v) => DX.api('/api/prazos/diligencia-decidir', { id: diligencia.id, decisao: 'recusar', orientacao: v.orientacao }) });
-  if (r) await depoisDaDiligencia('Devolvido à parceira com a sua orientação.');
+  if (!r) return;
+  await depoisDaDiligencia(r.avisos ? 'Devolvido à parceira.' : 'Devolvido à parceira com a sua orientação.');
+  pendencias(r);
 });
 DX.acao('prazos.dil.prorrogar', async () => {
   const g = diligencia;
@@ -630,7 +633,9 @@ DX.acao('prazos.dil.prorrogar', async () => {
     { nome: 'vence', rotulo: 'Novo vencimento', tipo: 'data', obrigatorio: true, min: painel.hoje, max: g.fatal || undefined, valor: g.vence, ajuda: g.fatal ? `Até o prazo fatal (${fmt.data(g.fatal)}).` : null },
     { nome: 'resposta', rotulo: 'Mensagem para a parceira', tipo: 'area', max: 2000, linhas: 3, ajuda: g.maisPrazo ? 'Ela pediu mais prazo: se a data não mudar, explique o porquê.' : 'Opcional.' },
   ], { botao: 'Prorrogar', enviar: (v) => DX.api('/api/prazos/diligencia-prorrogar', { id: g.id, vence: v.vence, resposta: v.resposta }) });
-  if (r) await depoisDaDiligencia(`Novo vencimento: ${fmt.data(r.vence)}. A parceira foi avisada.`);
+  if (!r) return;
+  await depoisDaDiligencia(`Novo vencimento: ${fmt.data(r.vence)}.${r.avisos ? '' : ' A parceira foi avisada.'}`);
+  pendencias(r);
 });
 DX.acao('prazos.dil.responder', async () => {
   const r = await DX.perguntar('Responder à parceira', [

@@ -15,7 +15,9 @@ const MODULOS = ['prazos'];
 const IMAGENS = process.env.PRAZOS_IMAGENS || '';
 const c = conferidor();
 const V = Demo.VITRINE;
-const MARCA = require('../../portal/bitrix').MARCA_DEXSATA;
+const Portal = require('../../portal/bitrix');
+const Falso = require('../bitrix-falso');
+const MARCA = Portal.MARCA_DEXSATA;
 
 const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
 const avisou = (n, trecho) => esperar(n, (t) => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => a.textContent.includes(t)), trecho);
@@ -88,13 +90,27 @@ async function advogada() {
     c.ok(/^#prazo\/\d+$/.test(await atributo(n, '.dx-modal .dx-tempo a', 'href') || ''), 'modal da coordenação: cada prazo leva a #prazo/<id>');
     c.ok(await fechar(n), 'modal da coordenação fecha');
 
-    // ----- novas pastas -----
+    // ----- novas pastas: "Conferir pasta" dá ciência (no histórico) e abre a conferência -----
     c.igual(await quantos(n, '#prazos-pastas .dx-ficha'), 2, 'duas pastas novas (Otávio B. Ramos e Carla M. Ribeiro)');
     c.igual(await texto(n, '#prazos-pastas .dx-cartao-acoes'), '2 aguardando aceite', 'chip "2 aguardando aceite"');
-    const pastas = await p.locator('#prazos-pastas .dx-ficha a.dx-bt').evaluateAll((l) => l.map((a) => [a.textContent.trim(), a.getAttribute('href')]));
-    c.igual(pastas.map((x) => x[1]).sort(), [`#pasta/${V.casoConferenciaId}/conferir`, `#pasta/${V.casoUrgenteId}/conferir`].sort(), '"Conferir pasta" leva à conferência de cada pasta');
-    c.ok(pastas.every((x) => x[0] === 'Conferir pasta'), 'botões "Conferir pasta"');
+    const pastas = await p.locator('#prazos-pastas .dx-ficha [data-a="prazos.pasta"]').evaluateAll((l) => l.map((b) => [b.textContent.trim(), Number(b.dataset.id), b.dataset.ciencia || '']));
+    c.igual(pastas.map((x) => x[1]).sort((a, b) => a - b), [V.casoConferenciaId, V.casoUrgenteId].sort((a, b) => a - b), '"Conferir pasta" em cada pasta nova');
+    c.ok(pastas.every((x) => x[0] === 'Conferir pasta' && x[2] === '1'), 'botões "Conferir pasta", ainda sem a ciência da advogada');
     c.ok((await texto(n, '#prazos-pastas')).includes('Urgente'), 'pasta urgente marcada');
+    const cienciasDaPasta = (id) => conta(m, "SELECT COUNT(*) AS n FROM eventos WHERE caso_id = ? AND titulo = 'Ciência da pasta distribuída' AND quem_id = '905'", id);
+    c.igual(cienciasDaPasta(V.casoConferenciaId), 0, 'a pasta ainda não tem a ciência da advogada');
+    const conferir = () => p.locator(`#prazos-pastas [data-a="prazos.pasta"][data-id="${V.casoConferenciaId}"]`);
+    await conferir().click();
+    c.ok(await esperar(n, (id) => location.hash === `#pasta/${id}/conferir`, V.casoConferenciaId), '"Conferir pasta" leva à conferência da pasta (#pasta/<id>/conferir)');
+    c.igual(cienciasDaPasta(V.casoConferenciaId), 1, '"Conferir pasta" registra a ciência no histórico do caso');
+    c.igual(conta(m, "SELECT COUNT(*) AS n FROM auditoria WHERE acao = 'prazos.pasta-ciencia' AND alvo = ?", `caso:${V.casoConferenciaId}`), 1, 'a ciência da pasta fica na auditoria');
+    await n.ir('#prazos');
+    c.igual((await conferir().getAttribute('data-ciencia')) || '', '', 'depois da ciência o botão não pede outra');
+    c.ok((await texto(n, '#prazos-pastas')).includes('ciência hoje'), 'a ficha da pasta mostra "ciência hoje"');
+    await conferir().dblclick();
+    c.ok(await esperar(n, (id) => location.hash === `#pasta/${id}/conferir`, V.casoConferenciaId), 'de novo (clique duplo): abre a conferência');
+    c.igual(cienciasDaPasta(V.casoConferenciaId), 1, 'abrir de novo não grava outra ciência');
+    await n.ir('#prazos');
 
     // ----- tabela por prioridade e períodos -----
     c.igual(await texto(n, '#prazos-tabela h2'), 'Prazos de hoje · por prioridade', 'título da tabela');
@@ -410,6 +426,16 @@ async function coordenacaoTecnica() {
     c.ok((await texto(n, '#prazos-agenda h2')).includes('Dra. Beatriz Lopes'), 'coordenação filtrando: a agenda é a da advogada');
     c.igual(await quantos(n, '#prazos-agenda [data-a="prazos.compromisso.apagar"]'), 0, 'coordenação não apaga compromisso da advogada');
 
+    // "Conferir pasta" pela coordenação abre a conferência sem dar ciência pela advogada.
+    const pasta = daBeatriz.pastas[0];
+    c.ok(!!pasta, 'coordenação filtrando: há pasta nova da advogada');
+    if (pasta) {
+      await p.locator(`#prazos-pastas [data-a="prazos.pasta"][data-id="${pasta.id}"]`).click();
+      c.ok(await esperar(n, (id) => location.hash === `#pasta/${id}/conferir`, pasta.id), 'coordenação: "Conferir pasta" leva à conferência');
+      c.igual(conta(m, "SELECT COUNT(*) AS n FROM eventos WHERE titulo = 'Ciência da pasta distribuída'"), 0, 'coordenação: abrir a pasta não registra ciência pela advogada');
+      await n.ir('#prazos?advogado=905');
+    }
+
     // "Abrir" pela coordenação não dá ciência pela advogada.
     const linha = daBeatriz.prazos.find((x) => !m.db.get('SELECT ciencia_em FROM prazos WHERE id = ?', x.id).ciencia_em);
     if (linha) {
@@ -518,8 +544,92 @@ async function realComCaso() {
   } finally { await n.fechar(); }
 }
 
+// ---------------------------------------------------------------- real: HTML nos dados aparece como texto
+// Nome do cliente, título do caso e da diligência, mensagem e nome de arquivo da parceira, prazo, compromisso, aviso, conversa
+// da IA, consulta e anotação com HTML: a tela mostra o texto como foi escrito, nenhum elemento novo nasce e nenhum alerta abre
+// (o navegador conta diálogo nativo como problema).
+const IMG = '<img src=x onerror=alert(1)>', SCRIPT = '"><script>alert(1)</script>';
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF', 'latin1').toString('base64');
+async function realComHtml() {
+  const hoje = R.hojeBR(new Date());
+  let caso = 0, dil = 0;
+  const n = await abrir({
+    real: true, usuario: 905, rota: '#prazos', modulos: MODULOS,
+    antes: async (pagina, t) => {
+      await pagina.context().route(/^https:\/\/wa\.me\//, (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<title>WhatsApp</title>' }));
+      const RM = t.empresas['Revisa Mais Consultoria'], agora = new Date().toISOString();
+      const contato = t.f.contato({ nome: `Ana ${IMG}`, cpf: '10000000002', telefone: '51999990002' });
+      const pasta = t.f.pasta(t.f.pasta(IDS.drive.Clientes, '10000000002 - Ana'), 'SOL-2026-9002');
+      caso = t.f.novo('Indicações', 'Com o advogado · conferência', { TITLE: `Caso ${SCRIPT}`, CONTACT_ID: contato, NUMERO: 'SOL-2026-9002', PASTA: pasta, COMPANY_ID: RM, ADVOGADO: '905', ASSIGNED_BY_ID: 905, RESUMO: `Resumo ${IMG}` });
+      const prazo = t.db.ins('prazos', { caso_id: caso, funil: 'Indicações', cliente: `Ana ${IMG}`, tipo: `Réplica ${SCRIPT}`, nivel: 'N2', prioridade: 'P1', advogado_id: '905', advogado_nome: 'Dra. Beatriz Lopes', processo: `5001234 ${IMG}`, inicio: hoje, data_interna: hoje, data_fatal: R.somaUteis(hoje, 2), status: 'aberto', criado_em: agora });
+      const feito = async (r) => { if (r.status !== 200) throw new Error(`montagem: ${JSON.stringify(r.corpo)}`); return r.corpo; };
+      dil = (await feito(await t.post('/api/prazos/diligencia-criar', { casoId: caso, titulo: `Documentos ${SCRIPT}`, pedido: `Pedido com ${IMG} no meio`, itens: [`CRLV ${IMG}`], vence: R.somaUteis(hoje, 3) }, { usuario: 905 }))).id;
+      const portal = Portal.criar(Falso.BASE, t.f.buscar);
+      await portal.ciencia(RM, dil, `Ana da Revisa ${SCRIPT}`, agora);
+      await portal.movimentar(RM, dil, `Ana da Revisa ${SCRIPT}`, `Mensagem da parceira ${IMG}`);
+      await portal.anexarPrazo(RM, dil, 1, `crlv ${IMG}.pdf`, PDF);
+      await portal.entregar(RM, dil);
+      // O Portal limpa o nome do arquivo ao enviar; no registro da diligência (e no Drive) o nome pode chegar como for.
+      const d = t.f.negocios.get(dil), registro = JSON.parse(d[dx('TENTATIVAS')]);
+      registro.itens[1].nome = `${SCRIPT}.pdf`;
+      d[dx('TENTATIVAS')] = JSON.stringify(registro);
+      await feito(await t.post('/api/prazos/compromisso', { titulo: `Reunião ${IMG}`, detalhe: `Detalhe ${SCRIPT}`, data: hoje }, { usuario: 905 }));
+      await feito(await t.post('/api/prazos/consulta-abrir', { prazoId: prazo, texto: `Consulta ${IMG} e ${SCRIPT}` }, { usuario: 905 }));
+      await feito(await t.post('/api/prazos/anotacao', { casoId: caso, titulo: `Nota ${SCRIPT}`, texto: `Texto da nota ${IMG}` }, { usuario: 905 }));
+      t.db.ins('avisos', { autor_id: '902', autor_nome: `Carlos ${SCRIPT}`, alvo: '905', texto: `Aviso ${IMG}`, ativo: 1, criado_em: agora });
+      t.db.ins('ia_conversas', { caso_id: caso, ia: 'caroline', cliente: `Cliente da IA ${IMG}`, estado: 'aguarda_humano', aguarda_desde: agora, atualizado_em: agora });
+    },
+  });
+  try {
+    const p = n.pagina;
+    const limpo = () => p.evaluate(() => !document.querySelector('img[src="x"], [onerror]') && ![...document.scripts].some((s) => s.textContent.includes('alert(1)')));
+    const naTela = async (seletor, trecho) => (await texto(n, seletor)).includes(trecho);
+    c.ok(await limpo(), 'HTML nos dados: nenhum elemento novo nasce na tela');
+    c.ok(await naTela('.prazos-alertas', `Cliente da IA ${IMG}`), 'HTML nos dados: o nome do cliente aguardando aparece como texto');
+    c.ok(await naTela('#prazos-pastas', `Ana ${IMG}`), 'HTML nos dados: a pasta nova mostra o nome do cliente como texto');
+    c.ok(await naTela('#prazos-tabela tbody', `Réplica ${SCRIPT}`) && await naTela('#prazos-tabela tbody', `Ana ${IMG}`) && await naTela('#prazos-tabela tbody', `5001234 ${IMG}`), 'HTML nos dados: o prazo (tipo, cliente e processo) aparece como texto');
+    c.ok(await naTela('#prazos-retornos', `Documentos ${SCRIPT}`), 'HTML nos dados: o retorno da parceira mostra o título como texto');
+    c.ok(await naTela('#prazos-agenda', `Reunião ${IMG}`), 'HTML nos dados: o compromisso aparece como texto na agenda');
+    c.ok(await naTela('#prazos-consultas', `Consulta ${IMG} e ${SCRIPT}`), 'HTML nos dados: a consulta aparece como texto');
+    c.ok(await naTela('.prazos-alertas', `Aviso ${IMG}`), 'HTML nos dados: o aviso da coordenação aparece como texto');
+
+    await p.locator(`#prazos-retornos [data-a="prazos.retorno"][data-id="${dil}"]`).click();
+    c.ok(await comModal(n, `Documentos ${SCRIPT}`), 'HTML nos dados: o retorno abre com o título como texto');
+    const modal = await texto(n, '.dx-modal');
+    c.ok(modal.includes(`Mensagem da parceira ${IMG}`) && modal.includes(`Ana da Revisa ${SCRIPT}`), 'HTML nos dados: a mensagem e o nome de quem escreveu, da parceira, aparecem como texto');
+    c.ok(modal.includes(`CRLV ${IMG}`) && modal.includes(`Pedido com ${IMG} no meio`), 'HTML nos dados: o pedido e o item aparecem como texto');
+    c.ok(modal.includes(`${SCRIPT}.pdf`), 'HTML nos dados: o nome do arquivo entregue aparece como texto');
+    c.ok(await limpo(), 'HTML nos dados: o modal do retorno não cria elemento');
+    await fechar(n);
+
+    await p.click('[data-a="prazos.coordenacao"]');
+    c.ok(await comModal(n, 'Coordenador e automações'), 'HTML nos dados: o modal da coordenação abre');
+    c.ok(await naTela('.dx-modal', `Aviso ${IMG}`) && await naTela('.dx-modal', `Carlos ${SCRIPT}`), 'HTML nos dados: o aviso e o autor aparecem como texto no modal');
+    await fechar(n);
+
+    await p.click('#prazos-ferramentas [data-a="prazos.anotacoes"]');
+    await comModal(n, 'Anotações do caso');
+    c.ok((await p.locator('.dx-modal select[name="caso"] option', { hasText: 'Ana' }).first().innerText()).includes(`Ana ${IMG}`), 'HTML nos dados: a opção do caso mostra o nome como texto');
+    await p.selectOption('.dx-modal select[name="caso"]', String(caso));
+    c.ok(await comTexto(n, '.dx-modal .prazos-notas', `Texto da nota ${IMG}`) && await naTela('.dx-modal .prazos-notas', `Nota ${SCRIPT}`), 'HTML nos dados: a anotação aparece como texto');
+    await fechar(n);
+
+    await p.click('#prazos-ferramentas [data-a="prazos.falar"]');
+    await comModal(n, 'Falar com o cliente');
+    await p.selectOption('.dx-modal select[name="caso"]', String(caso));
+    c.ok(await esperar(n, () => !!document.querySelector('.dx-modal .prazos-wa a[href^="https://wa.me/"]')), 'HTML nos dados: o link do WhatsApp aparece');
+    c.igual(await atributo(n, '.dx-modal .prazos-wa a[href^="https://wa.me/"]', 'href'), 'https://wa.me/5551999990002', 'HTML nos dados: o endereço do WhatsApp só tem dígitos');
+    c.ok(await naTela('.dx-modal', `Ana ${IMG}`), 'HTML nos dados: "Falar com o cliente" mostra o nome como texto');
+    await fechar(n);
+
+    c.ok(await limpo(), 'HTML nos dados: depois de abrir os modais, nenhum elemento novo');
+    await imagem(n, 'prazos-real-html.png');
+    c.igual(await n.problemas(), [], 'HTML nos dados: nenhum alerta, erro de JavaScript ou violação de CSP');
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const roteiro of [advogada, coordenacaoTecnica, comercial, realVazio, realComCaso]) {
+  for (const roteiro of [advogada, coordenacaoTecnica, comercial, realVazio, realComCaso, realComHtml]) {
     try { await roteiro(); } catch (e) { c.ok(false, `${roteiro.name}: ${(e && e.stack) || e}`); }
   }
   c.fim();

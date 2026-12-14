@@ -751,6 +751,31 @@ test('casoPorId: procura nos dois funis, aplica módulo e dono, e fora disso é 
   assert.deepEqual(defeitos, [500, 500, 500]);
 });
 
+// O comercial tem o módulo de leads e não o de Indicações (seção 7: nem as pastas). Pelos módulos que ele tem e que alcançam casos
+// dos dois funis (prazos, acordos, desempenho), o caso de Indicações também não existe para ele — nem quando é o dono dele no
+// Bitrix24 (UF_CRM_DX_COMERCIAL). Quem tem os dois módulos continua igual, e o financeiro, que não tem módulo de funil nenhum e
+// chega aos casos pelas faturas e pelos acordos, também.
+test('casos e casoPorId: o caso de um funil cujo módulo o perfil não tem não existe para ele (o comercial e Indicações), por qualquer módulo', async (t) => {
+  const c = await cena(t);
+  const ind = c.novoCaso({ etapa: 'Protocolada · processo ativo', advogado: BEATRIZ, comercial: COMERCIAL });
+  const trab = c.novoCaso({ funil: 'Trabalhista', etapa: 'Protocolada · processo ativo', advogado: BEATRIZ, comercial: COMERCIAL });
+  const SUMIU = 'Registro não encontrado.';
+  const ids = (l) => l.map((x) => x.id).sort();
+  for (const modulo of ['leads', 'prazos', 'acordos', 'desempenho']) {
+    assert.equal(await c.recusa(404, COMERCIAL, 'casoPorId', ind, { modulo }), SUMIU, modulo);
+    c.f.chamadas.length = 0;
+    assert.equal(await c.recusa(404, COMERCIAL, 'casoPorId', ind, { modulo, funil: 'Indicações' }), SUMIU, modulo);
+    assert.deepEqual(await c.ok(COMERCIAL, 'casos', { funil: 'Indicações', modulo }), [], modulo);
+    assert.deepEqual(c.f.chamadas.filter((x) => x.metodo.startsWith('crm.deal.')), [], `${modulo}: pedido o funil que ele não tem, o Bitrix24 nem é consultado`);
+    assert.equal((await c.ok(COMERCIAL, 'casoPorId', trab, { modulo })).caso.id, trab, `${modulo}: o trabalhista continua`);
+    assert.deepEqual(ids(await c.ok(COMERCIAL, 'casos', { funil: 'Trabalhista', modulo })), [trab], modulo);
+  }
+  for (const [usuario, modulo] of [[DIRETOR, 'prazos'], [COORD_TEC, 'acordos'], [COORD_ADM, 'prazos'], [BEATRIZ, 'acordos'], [BEATRIZ, 'indicacoes'], [FINANCEIRO, 'acordos']]) {
+    assert.equal((await c.ok(usuario, 'casoPorId', ind, { modulo })).caso.id, ind, `${usuario} ${modulo}`);
+    assert.deepEqual(ids(await c.ok(usuario, 'casos', { funil: 'Indicações', modulo })), [ind], `${usuario} ${modulo}`);
+  }
+});
+
 // ================= ações possíveis =================
 test('acoesPossiveis: só o que ESTE usuário pode fazer NESTA etapa', async (t) => {
   const c = await cena(t);

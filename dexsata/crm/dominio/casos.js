@@ -317,6 +317,15 @@ function campoDoDono(ctx, modulo) {
   return (usuarioId(ctx.u.id) && Object.hasOwn(DONO, ctx.u.perfil) && DONO[ctx.u.perfil]) || '';
 }
 const ehDono = (ctx, d, campo) => usuarioId(d[campo]) === usuarioId(ctx.u.id);
+// Os funis que o perfil alcança, por qualquer módulo: quem tem o módulo de um funil e não o do outro (o comercial: leads sim,
+// indicacoes não) só alcança os casos do funil dele — também por prazos, acordos ou desempenho, e mesmo sendo o dono no Bitrix24.
+// Quem não tem módulo de funil nenhum (o financeiro) chega aos casos pelas faturas e pelos acordos: os dois funis.
+// É a mesma regra de D.prazos e D.historico (crm/dominio/servicos.js, moduloDoFunil).
+const MODULO_DO_FUNIL = Object.freeze({ 'Indicações': 'indicacoes', Trabalhista: 'leads' });
+function funisAlcancados(ctx) {
+  const deles = FUNIS_DE_CASO.filter((funil) => ctx.nivel(MODULO_DO_FUNIL[funil]));
+  return deles.length ? deles : FUNIS_DE_CASO;
+}
 
 // O filtro que o módulo monta (às vezes com o que a tela mandou) só pode ter condições simples sobre campos: nada de LOGIC,
 // de grupo aninhado nem de nome fora do padrão, que no Bitrix24 abririam caminho para somar "OU" ao filtro do dono.
@@ -339,7 +348,7 @@ async function casos(ctx, { funil, filtro, modulo, max, checklist: comChecklist 
   if (max !== undefined && (!Number.isInteger(max) || max < 1)) throw new Error('casos: max tem de ser um inteiro positivo.');
   if (comChecklist !== undefined && typeof comChecklist !== 'boolean') throw new Error('casos: checklist é true ou false.');
   const dono = campoDoDono(ctx, modulo);
-  if (dono === '') return [];
+  if (dono === '' || !funisAlcancados(ctx).includes(funil)) return [];
   // A condição do dono entra por último e no lugar de qualquer outra sobre o mesmo campo: a tela não consegue trocá-la nem negá-la.
   const seguro = filtroDaTela(filtro, dono);
   if (dono) seguro[dono] = usuarioId(ctx.u.id);
@@ -352,11 +361,12 @@ async function casos(ctx, { funil, filtro, modulo, max, checklist: comChecklist 
   });
 }
 
-// 404 também para quem não tem o módulo e para o caso que é de outro: quem não pode ver não fica sabendo nem que existe.
+// 404 também para quem não tem o módulo, para o caso que é de outro e para o de um funil que o perfil não alcança: quem não
+// pode ver não fica sabendo nem que existe.
 async function casoPorId(ctx, id, { modulo, funil } = {}) {
-  const nivel = ctx.nivel(modulo), funis = funil === undefined ? FUNIS_DE_CASO : [funilDeCaso(funil, 'casoPorId')];
-  const n = inteiro(id), dono = campoDoDono(ctx, modulo);
-  if (!n || !nivel || dono === '') throw new Erro(404, T.sumiu);
+  const nivel = ctx.nivel(modulo), pedidos = funil === undefined ? FUNIS_DE_CASO : [funilDeCaso(funil, 'casoPorId')];
+  const n = inteiro(id), dono = campoDoDono(ctx, modulo), alcancados = funisAlcancados(ctx), funis = pedidos.filter((f) => alcancados.includes(f));
+  if (!n || !nivel || dono === '' || !funis.length) throw new Erro(404, T.sumiu);
   const d = await ctx.bx.negocio(n, funis);
   if (dono && !ehDono(ctx, d, dono)) throw new Erro(404, T.sumiu);
   return { d, caso: caso(await contexto(ctx, [d]), d) };

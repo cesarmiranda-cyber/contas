@@ -116,14 +116,21 @@ function alvoDe(ctx, pedido) {
   if (!advogados.some((a) => a.id === id)) throw new Erro(400, 'Advogado: escolha um da lista.');
   return { alvo: id, advogados, escolhido: id };
 }
-// Pelo domínio, com a regra de quem vê os prazos (funis do perfil: o comercial conta só os do trabalhista; `proprios`: só os
-// dele). O mês é o de Brasília: cumprido_em é um instante ISO, comparado com o começo e o fim do mês em -03:00.
+// A regra de quem vê os prazos é a de D.prazos.listar: os funis do perfil (o que não é do trabalhista, NULL incluído, é de
+// Indicações; o comercial conta só os do trabalhista) e, com `proprios`, só os de quem pede. A contagem fica no banco porque
+// a lista do domínio calcula a situação e os dias úteis de cada linha, e os cumpridos só se acumulam (com 20 mil, o painel
+// levava 1,6 s). O mês é o de Brasília: cumprido_em é um instante ISO, comparado com o começo e o fim do mês em -03:00.
 function cumpridosNoMes(ctx, alvo, hoje) {
+  const funis = Object.keys(MODULO_DO_FUNIL).filter((f) => ctx.nivel(MODULO_DO_FUNIL[f]));
+  if (!funis.length) return 0;
   const [ano, mes] = hoje.split('-').map(Number);
   const de = new Date(`${hoje.slice(0, 7)}-01T00:00:00-03:00`).toISOString();
   const ate = new Date(`${mes === 12 ? ano + 1 : ano}-${String(mes === 12 ? 1 : mes + 1).padStart(2, '0')}-01T00:00:00-03:00`).toISOString();
-  return D.prazos.listar(ctx, { status: 'cumprido', ...(alvo ? { advogadoId: alvo } : {}) })
-    .filter((p) => typeof p.cumprido_em === 'string' && p.cumprido_em >= de && p.cumprido_em < ate).length;
+  const onde = ["status = 'cumprido'", 'cumprido_em >= ?', 'cumprido_em < ?'], valores = [de, ate];
+  if (funis.length === 1) { onde.push("(CASE WHEN funil = 'Trabalhista' THEN 'Trabalhista' ELSE 'Indicações' END) = ?"); valores.push(funis[0]); }
+  const quem = ctx.proprios('prazos') ? String(ctx.u.id) : alvo;
+  if (quem) { onde.push('advogado_id = ?'); valores.push(quem); }
+  return ctx.db.get(`SELECT COUNT(*) AS n FROM prazos WHERE ${onde.join(' AND ')}`, ...valores).n;
 }
 
 // ---------- casos lidos em lote ----------
@@ -199,6 +206,17 @@ function aberta(ctx, r, ciencia) {
     ciencia,
     pode: { decidir: edita && d.coluna === 'validando', prorrogar: edita && (d.coluna === 'novo' || d.coluna === 'andamento'), responder: edita && d.etapaTipo === 'A' },
   };
+}
+
+// O domínio devolve só a etapa ou o vencimento: quando a mensagem para a parceira falha depois da mudança já gravada no
+// Bitrix24, a falta fica só no detalhe da auditoria da operação (semMensagem). A tela avisa a partir dele.
+const AVISO_SEM_MENSAGEM = 'A mudança foi gravada, mas a mensagem não entrou na conversa da parceira no Portal: envie de novo por "Responder".';
+const ultimaAuditoria = (ctx) => ctx.db.get('SELECT COALESCE(MAX(id), 0) AS n FROM auditoria').n;
+function avisosDa(ctx, desde, acao, id) {
+  const l = ctx.db.get('SELECT detalhe FROM auditoria WHERE id > ? AND acao = ? AND alvo = ? ORDER BY id LIMIT 1', desde, acao, `diligencia:${id}`);
+  let d = null;
+  try { d = l ? JSON.parse(l.detalhe || 'null') : null; } catch { d = null; }
+  return d && d.semMensagem ? { avisos: [AVISO_SEM_MENSAGEM] } : {};
 }
 
 // ---------- ciência da pasta distribuída ----------
@@ -514,12 +532,14 @@ module.exports = (app) => {
     return { ok: true, id };
   });
   app.post('/api/prazos/diligencia-decidir', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
-    const etapa = await D.diligencias.decidir(ctx, idDe(ctx.corpo.id), { decisao: umDe(ctx.corpo.decisao, ['validar', 'recusar'], 'Decisão'), orientacao: ctx.corpo.orientacao });
-    return { ok: true, etapa };
+    const id = idDe(ctx.corpo.id), desde = ultimaAuditoria(ctx);
+    const etapa = await D.diligencias.decidir(ctx, id, { decisao: umDe(ctx.corpo.decisao, ['validar', 'recusar'], 'Decisão'), orientacao: ctx.corpo.orientacao });
+    return { ok: true, etapa, ...avisosDa(ctx, desde, 'diligencias.decidir', id) };
   });
   app.post('/api/prazos/diligencia-prorrogar', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
-    const vence = await D.diligencias.prorrogar(ctx, idDe(ctx.corpo.id), { vence: diaDe(ctx.corpo.vence, 'Novo vencimento'), resposta: ctx.corpo.resposta });
-    return { ok: true, vence };
+    const id = idDe(ctx.corpo.id), desde = ultimaAuditoria(ctx);
+    const vence = await D.diligencias.prorrogar(ctx, id, { vence: diaDe(ctx.corpo.vence, 'Novo vencimento'), resposta: ctx.corpo.resposta });
+    return { ok: true, vence, ...avisosDa(ctx, desde, 'diligencias.prorrogar', id) };
   });
   app.post('/api/prazos/diligencia-comentar', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
     await D.diligencias.comentar(ctx, idDe(ctx.corpo.id), ctx.corpo.texto);
