@@ -456,6 +456,9 @@ function secaoDocumentos() {
   return ui.pilha([cartaoDoChecklist('Checklist de documentos', 'Item a item, como a parceira entregou no Portal.'), drive]);
 }
 
+// Os dias até o protocolo são parâmetro do escritório ([DIAS] no PDF): enquanto a diretoria não grava o número em Parâmetros,
+// vale o padrão do sistema, mostrado entre colchetes.
+const diasDoAceite = (a) => (a.diasProtocolo == null ? '[DIAS]' : a.diasDefinido === false ? `[${a.diasProtocolo}]` : String(a.diasProtocolo));
 function secaoConferir() {
   const c = caso(), a = p.apoio || {};
   const conferencia = cartaoDoChecklist('Conferência da pasta', 'Abra cada documento e confira se está legível, completo e dentro da validade antes de decidir.');
@@ -463,12 +466,13 @@ function secaoConferir() {
     const feito = c.aceiteEm ? ` A pasta foi aceita em ${fmt.dataHora(c.aceiteEm)}${c.limiteProtocolo ? `, com limite de protocolo em ${fmt.data(c.limiteProtocolo)}` : ''}.` : '';
     return ui.pilha([ui.nota(`A conferência vale na etapa "Com o advogado · conferência", pelo advogado do caso ou pela coordenação técnica. Esta pasta está em "${c.etapa}".${feito}`, 'cinza'), conferencia]);
   }
-  const dias = a.diasProtocolo == null ? '[DIAS]' : a.diasProtocolo;
+  const dias = diasDoAceite(a);
   const limite = a.limitePrevisto ? fmt.data(a.limitePrevisto) : `hoje + ${dias} dias úteis`;
+  const padrao = a.diasDefinido === false ? ' O número entre colchetes é o padrão do sistema: a diretoria ainda não o definiu em Parâmetros.' : '';
   const decisao = ui.cartao({
     titulo: 'Decisão da conferência',
     corpo: H`<div class="pastas-acoes">
-      ${pode('aceitar-pasta') ? H`<div class="pastas-acao"><p><b>Aceitar a pasta</b>Limite de protocolo: ${limite} (${dias} dias úteis a partir de hoje). Nasce o prazo "${a.prazoDoAceite || 'Petição inicial'}" para ${c.advogado || 'o advogado do caso'}.</p>${ui.botao({ rotulo: 'Aceitar', icone: 'check', tipo: 'verde', acao: 'pastas.acao', dados: { acao: 'aceitar-pasta' } })}</div>` : ''}
+      ${pode('aceitar-pasta') ? H`<div class="pastas-acao"><p><b>Aceitar a pasta</b>Limite de protocolo: ${limite} (${dias} dias úteis a partir de hoje). Nasce o prazo "${a.prazoDoAceite || 'Petição inicial'}" para ${c.advogado || 'o advogado do caso'}.${padrao}</p>${ui.botao({ rotulo: 'Aceitar', icone: 'check', tipo: 'verde', acao: 'pastas.acao', dados: { acao: 'aceitar-pasta' } })}</div>` : ''}
       ${pode('devolver-pasta') ? H`<div class="pastas-acao"><p><b>Devolver à parceira</b>${c.parceira ? `A orientação vai para ${c.parceira} complementar os documentos pelo Portal.` : 'Caso sem parceira: a orientação não chega a ninguém pelo Portal.'}</p>${ui.botao({ rotulo: 'Devolver', icone: 'seta', acao: 'pastas.acao', dados: { acao: 'devolver-pasta' } })}</div>` : ''}
       ${pode('reprovar') ? H`<div class="pastas-acao"><p><b>Reprovar</b>O caso não segue. O motivo fica no histórico${c.parceira ? ' e vai para a parceira' : ''}.</p>${ui.botao({ rotulo: 'Reprovar', icone: 'fechar', tipo: 'perigo', acao: 'pastas.acao', dados: { acao: 'reprovar' } })}</div>` : ''}
     </div>`,
@@ -722,7 +726,7 @@ const FORMULARIOS = {
 DX.acao('pastas.acao', async ({ acao }) => {
   if (!p) return;
   if (acao === 'aceitar-pasta') {
-    const a = p.apoio || {}, dias = a.diasProtocolo == null ? '[DIAS]' : a.diasProtocolo;
+    const a = p.apoio || {}, dias = diasDoAceite(a);
     const limite = a.limitePrevisto ? fmt.data(a.limitePrevisto) : `hoje + ${dias} dias úteis`;
     const ok = await DX.confirmar(`Aceitar a pasta de ${caso().cliente || caso().numero}? O limite de protocolo fica em ${limite} e nasce o prazo "${a.prazoDoAceite || 'Petição inicial'}" para ${caso().advogado || 'o advogado do caso'}.`, { titulo: 'Aceitar a pasta', botao: 'Aceitar a pasta' });
     if (!ok) return;

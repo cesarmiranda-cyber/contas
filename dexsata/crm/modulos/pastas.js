@@ -165,12 +165,13 @@ async function jurisprudenciasDaTese(ctx, tese, fresco) {
 }
 
 // O que o aceite vai criar, para a conferência mostrar antes do clique. Quem grava (e decide) é D.transicao, na hora.
+// diasDefinido: a diretoria gravou o número em Parâmetros; enquanto não grava vale o padrão, e a tela o mostra entre colchetes.
 function previsaoDoAceite(ctx, caso) {
-  const v = D.param(ctx, 'dias_protocolo'), dias = Number.isInteger(v) && v >= 0 ? v : null;
+  const v = D.param(ctx, 'dias_protocolo'), dias = Number.isInteger(v) && v >= 0 ? v : null, diasDefinido = D.paramDefinido(ctx, 'dias_protocolo');
   const prazo = caso.defesa ? 'Contestação' : 'Petição inicial';
-  if (dias === null) return { diasProtocolo: null, limitePrevisto: '', prazoDoAceite: prazo };
+  if (dias === null) return { diasProtocolo: null, diasDefinido, limitePrevisto: '', prazoDoAceite: prazo };
   const limite = R.somaUteis(ctx.hoje(), dias), fatal = caso.defesa ? caso.defesaDados.prazoDefesa : '';
-  return { diasProtocolo: dias, limitePrevisto: fatal && fatal < limite ? fatal : limite, prazoDoAceite: prazo };
+  return { diasProtocolo: dias, diasDefinido, limitePrevisto: fatal && fatal < limite ? fatal : limite, prazoDoAceite: prazo };
 }
 // O que os formulários das ações precisam, só para as ações que este usuário pode fazer agora.
 async function apoioDasAcoes(ctx, caso, acoes, pode) {
