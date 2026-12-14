@@ -20,6 +20,8 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
 const somaMes = (n) => { const d = new Date(Date.UTC(Number(HOJE.slice(0, 4)), Number(HOJE.slice(5, 7)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 const nomeMes = (aaaamm) => MESES[Number(aaaamm.slice(5, 7)) - 1];
 const br = (iso) => iso.split('-').reverse().join('/');
+// Como DX.fmt.data mostra a data: dd/mm no ano corrente, dd/mm/aaaa em outro ano.
+const naTela = (iso) => (iso.slice(0, 4) === HOJE.slice(0, 4) ? br(iso).slice(0, 5) : br(iso));
 const MES = nomeMes(HOJE), ANTERIOR = somaMes(-1), SEGUINTE = somaMes(1);
 
 const esperar = (n, fn, arg) => n.pagina.waitForFunction(fn, arg, { timeout: 10000 }).then(() => true, () => false);
@@ -224,7 +226,7 @@ async function financeiro() {
     c.ok(caso[dx('ACVALOR')] === '9000|BRL' && Number(caso[dx('ACPARC')]) === 3 && Number(caso[dx('ACPERC')]) === 30, '904: o acordo foi gravado no caso (valor, parcelas e percentual)');
     c.igual([...m.f.negocios.values()].filter((d) => Number(d[dx('CASO')]) === Number(casoId)).length - antes, 3, '904: três faturas "Parcela de acordo" criadas no Bitrix24');
     const foco = await texto(n, 'main#tela');
-    c.ok(foco.includes(`${br(`${SEGUINTE}-15`)} · 1/3`) && foco.includes(`${br(`${somaMes(3)}-15`)} · 3/3`) && foco.includes('R$ 3.000,00'), '904: as parcelas vencem todo mês no dia do primeiro vencimento');
+    c.ok(foco.includes(`${naTela(`${SEGUINTE}-15`)} · 1/3`) && foco.includes(`${naTela(`${somaMes(3)}-15`)} · 3/3`) && foco.includes('R$ 3.000,00'), '904: as parcelas vencem todo mês no dia do primeiro vencimento');
     const csvAcordo = await baixou(n, () => p.click('main#tela [data-a="acordos.exportar"]'), '904: exportar o acordo');
     if (csvAcordo) c.igual(csvAcordo.nome, `acordo-${casoId}.csv`, '904: no acordo aberto, exportar baixa as parcelas dele');
     await p.click('main#tela a[href="#acordos"]');

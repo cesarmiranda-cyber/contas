@@ -640,7 +640,10 @@ async function fidelidade() {
     c.ok(['Lembrete 1 ao cliente', 'Lembrete 2 ao cliente', 'Aviso à parceira para contatar o cliente', 'Parceira avisada; pedido segue pendente até ser esclarecido ou cancelado por ela'].every((t) => regua.includes(t)), '#simulacao B (página 24): os textos da régua');
     c.igual((await textos(n, `${B} .ia-sim-pedido button`)).join(' | '), 'Reenviar mensagem 1 | Avisar parceira agora', '#simulacao B (página 24): os dois botões do cartão, na ordem do documento');
     const ficha = await texto(n, `${B} .ia-sim-pedido .dx-ficha`);
-    c.ok(/^SOL-\d{4}-0986 · João P\. Lima/.test(ficha.trim()) && /Mensagem 1 enviada \d{2}\/\d{2} 10:02 · lembrete \d{2}\/\d{2} 10:02 · cliente pediu esclarecimento/.test(ficha), `#simulacao B (página 24): a ficha do pedido (veio: ${ficha.replace(/\n/g, ' / ')})`);
+    // Como DX.fmt.dataHora escreve: dd/mm no ano corrente e dd/mm/aaaa em outro ano (nos primeiros dias de janeiro a conversa
+    // do exemplo começou em dezembro).
+    const dia = `\\d{2}\\/\\d{2}(?:\\/(?!${await p.evaluate(() => window.DX.hoje().slice(0, 4))})\\d{4})?`;
+    c.ok(/^SOL-\d{4}-0986 · João P\. Lima/.test(ficha.trim()) && new RegExp(`Mensagem 1 enviada ${dia} 10:02 · lembrete ${dia} 10:02 · cliente pediu esclarecimento`).test(ficha), `#simulacao B (página 24): a ficha do pedido (veio: ${ficha.replace(/\n/g, ' / ')})`);
     const linhas = [...await cores(n, `${B} .ia-sim-pedido .dx-ficha p`), ...await cores(n, `${B} .ia-sim-pedido .dx-ficha small`)];
     c.ok(linhas.length === 2 && linhas[0] === linhas[1] && linhas[0] === 'rgb(71, 84, 103)', `#simulacao B (página 24): as duas linhas da ficha são texto cinza; o tom fica na moldura e na etiqueta (veio ${linhas.join(' / ')})`);
     const foneB = await texto(n, `${B} .ia-fone`);
