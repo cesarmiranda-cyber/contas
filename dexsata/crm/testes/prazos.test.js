@@ -735,6 +735,19 @@ test('casos para as ferramentas: os ativos de quem pede, com o número para o Wh
   assert.equal((await c.a.get(`/api/prazos/casos?advogado=${RENATA}`, { usuario: COORD_TEC })).corpo.casos.map((k) => k.cliente).join(), 'Da Renata');
 });
 
+test('casos para as ferramentas: com a leitura de um funil no teto (300 casos ativos), `cortado` e `corte` avisam a tela, e o que fica de fora é o caso mais antigo', async (t) => {
+  const c = await cena(t);
+  const antigo = c.novoCaso({ cliente: 'Caso Mais Antigo' });
+  for (let i = 0; i < 300; i++) c.novoCaso({ cliente: `Cliente ${i}` });
+  t.mock.method(console, 'error', () => {});   // o cliente do Bitrix24 registra o corte da lista: calado aqui
+  const r = await c.a.get('/api/prazos/casos', { usuario: BEATRIZ });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.corpo.casos.length, r.corpo.cortado, r.corpo.corte], [300, true, 300]);
+  assert.ok(!r.corpo.casos.some((k) => k.id === antigo.id), 'o caso mais antigo é o que fica de fora');
+  const inteira = await c.a.get(`/api/prazos/casos?advogado=${RENATA}`, { usuario: COORD_TEC });
+  assert.deepEqual([inteira.corpo.casos.length, inteira.corpo.cortado, inteira.corpo.corte], [0, false, 300], 'lista abaixo do teto: cortado false, e o teto em corte');
+});
+
 test('"Delegar ao assistente": tarefa no Bitrix24 para colaborador ativo, com prazo e caso, auditada e no histórico', async (t) => {
   const c = await cena(t);
   const k = c.novoCaso({ cliente: 'Ana C. Prado' }), r = c.novoCaso({ advogado: RENATA });

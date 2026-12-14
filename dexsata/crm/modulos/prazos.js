@@ -609,7 +609,8 @@ module.exports = (app) => {
         id: k.id, funil: k.funil, numero: k.numero, cliente: k.cliente || k.titulo, tese: k.trabalhista ? R.TESES.trabalhista.nome : teseCurta(k.tese), etapa: k.etapa, empresa: k.empresa,
         comParceira: k.funil === 'Indicações' && !!k.empresaId, advogado: k.advogado, telefone: k.telefone, whats: whats(k.telefone),
       })).sort((a, b) => a.cliente.localeCompare(b.cliente, 'pt-BR') || a.id - b.id),
-      cortado: listas.some((l) => l.length >= MAX_CASOS),
+      // Lista cheia conta como cortada (seção 11 do contrato): a tela avisa que só os MAX_CASOS mais recentes de cada funil entram.
+      cortado: listas.some((l) => l.length >= MAX_CASOS), corte: MAX_CASOS,
       colaboradores: usuarios.filter((u) => u.ativo && u.id !== eu).map((u) => ({ id: u.id, nome: u.nome, cargo: u.cargo || '' })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
     };
   });

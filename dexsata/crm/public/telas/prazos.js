@@ -652,12 +652,15 @@ async function casos() {
 }
 const opcaoDoCaso = (k) => ({ valor: k.id, rotulo: DX.juntar([k.cliente, k.numero, k.tese], ' · ') });
 const casoDe = (lista, id) => lista.find((k) => String(k.id) === String(id)) || null;
+// Lista de um funil no teto do servidor (`corte`; seção 11 do contrato): só os casos mais recentes de cada funil entram na
+// escolha, e a ferramenta avisa junto do campo do caso.
+const parcial = (k) => (k.cortado ? `Leitura parcial: com ${fmt.numero(k.corte)} casos ativos ou mais num funil, só os ${fmt.numero(k.corte)} mais recentes de cada funil entram nesta lista.` : '');
 
 DX.acao('prazos.diligencia.nova', async () => {
-  const lista = (await casos()).casos.filter((k) => k.comParceira);
+  const todos = await casos(), lista = todos.casos.filter((k) => k.comParceira);
   if (!lista.length) { DX.aviso('Nenhum caso ativo com empresa parceira: o prazo para a parceira é pedido num caso que veio de uma parceira.', true); return; }
   const r = await DX.perguntar('Novo prazo para parceira', [
-    { nome: 'casoId', rotulo: 'Caso', tipo: 'selecao', obrigatorio: true, opcoes: lista.map(opcaoDoCaso), vazio: 'Escolha o caso…' },
+    { nome: 'casoId', rotulo: 'Caso', tipo: 'selecao', obrigatorio: true, opcoes: lista.map(opcaoDoCaso), vazio: 'Escolha o caso…', ajuda: parcial(todos) },
     { nome: 'titulo', rotulo: 'Título', obrigatorio: true, min: 5, max: 160, dica: 'Ex.: Emenda à inicial — documentos' },
     { nome: 'pedido', rotulo: 'O que a parceira precisa fazer', tipo: 'area', obrigatorio: true, min: 10, max: 4000, linhas: 4 },
     { nome: 'itens', rotulo: 'Documentos pedidos', tipo: 'area', linhas: 3, max: 4200, ajuda: 'Um por linha (até 20). A parceira anexa cada um no Portal.' },
@@ -772,7 +775,7 @@ DX.acao('prazos.delegar', async () => {
     { nome: 'titulo', rotulo: 'Tarefa', obrigatorio: true, min: 5, max: 160, dica: 'Ex.: Juntar o comprovante de custas' },
     { nome: 'descricao', rotulo: 'Orientações', tipo: 'area', max: 2000, linhas: 3 },
     { nome: 'prazo', rotulo: 'Prazo', tipo: 'data', obrigatorio: true, min: painel.hoje },
-    { nome: 'casoId', rotulo: 'Caso (opcional)', tipo: 'selecao', opcoes: k.casos.map(opcaoDoCaso), vazio: 'Sem caso' },
+    { nome: 'casoId', rotulo: 'Caso (opcional)', tipo: 'selecao', opcoes: k.casos.map(opcaoDoCaso), vazio: 'Sem caso', ajuda: parcial(k) },
   ], { botao: 'Criar tarefa no Bitrix24', largura: 'grande', enviar: async (v) => { delegada = await DX.api('/api/prazos/delegar', { ...v, casoId: v.casoId ? Number(v.casoId) : '' }); } });
   if (r) { DX.aviso(`Tarefa criada no Bitrix24 para ${delegada.responsavel}.`); pendencias(delegada); }
 });
@@ -783,7 +786,7 @@ DX.acao('prazos.anotacoes', async () => {
   if (!k.casos.length) { DX.aviso('Nenhum caso ativo para anotar.', true); return; }
   DX.modal('Anotações do caso', ui.pilha([
     H`<p class="dx-mt dx-pq">Notas internas: ficam no histórico do caso e a parceira não vê.</p>`,
-    ui.campo({ rotulo: 'Caso', nome: 'caso', tipo: 'selecao', opcoes: k.casos.map(opcaoDoCaso), vazio: 'Escolha o caso…', atributos: { 'data-a': 'prazos.anotacoes.caso' } }),
+    ui.campo({ rotulo: 'Caso', nome: 'caso', tipo: 'selecao', opcoes: k.casos.map(opcaoDoCaso), vazio: 'Escolha o caso…', ajuda: parcial(k), atributos: { 'data-a': 'prazos.anotacoes.caso' } }),
     H`<div class="prazos-notas"></div>`,
   ]), { largura: 'grande' });
 });
@@ -813,7 +816,7 @@ DX.acao('prazos.falar', async () => {
   if (!k.casos.length) { DX.aviso('Nenhum caso ativo para falar com o cliente.', true); return; }
   DX.modal('Falar com o cliente', ui.pilha([
     ui.naoConectado('whatsapp', 'O WhatsApp oficial do escritório não está ligado ao CRM: a conversa abre no WhatsApp Web, em outra aba, e não fica registrada aqui. Depois de falar, registre o combinado em “Anotações do caso”.'),
-    ui.campo({ rotulo: 'Caso', nome: 'caso', tipo: 'selecao', opcoes: k.casos.map(opcaoDoCaso), vazio: 'Escolha o caso…', atributos: { 'data-a': 'prazos.falar.caso' } }),
+    ui.campo({ rotulo: 'Caso', nome: 'caso', tipo: 'selecao', opcoes: k.casos.map(opcaoDoCaso), vazio: 'Escolha o caso…', ajuda: parcial(k), atributos: { 'data-a': 'prazos.falar.caso' } }),
     H`<div class="prazos-wa"></div>`,
   ]), { largura: 'media' });
 });

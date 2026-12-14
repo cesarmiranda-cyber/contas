@@ -1,8 +1,9 @@
 'use strict';
 // Roteiro de navegador do módulo "prazos": #prazos (Meus prazos, página 11 do layout).
 // Modo de exemplo como a advogada (905), a coordenação técnica (902) e o comercial (906); e o CRM sem dados de exemplo
-// (Bitrix24 de mentira), vazio e com um caso montado na hora. Cada botão, filtro, formulário, download e link da página é
-// exercitado; o que a tela grava é conferido no banco e no Bitrix24 de mentira.
+// (Bitrix24 de mentira), vazio, com um caso montado na hora e com mais casos ativos que o teto da lista das ferramentas.
+// Cada botão, filtro, formulário, download e link da página é exercitado; o que a tela grava é conferido no banco e no
+// Bitrix24 de mentira.
 //   node crm/testes/prazos.navegador.js            PRAZOS_IMAGENS=/pasta guarda imagens das telas pelo caminho
 const path = require('node:path');
 const { abrir, conferidor } = require('./navegador');
@@ -536,12 +537,47 @@ async function realComCaso() {
     await p.selectOption('.dx-modal select[name="caso"]', String(caso));
     c.ok(await esperar(n, () => !!document.querySelector('.dx-modal .prazos-wa a[href^="https://wa.me/"]')), 'real com caso: link do WhatsApp');
     c.igual(await atributo(n, '.dx-modal .prazos-wa a[href^="https://wa.me/"]', 'href'), 'https://wa.me/5551999990001', 'real com caso: o link leva ao número do cliente com o 55');
+    c.ok(!(await texto(n, '.dx-modal')).includes('Leitura parcial'), 'real com caso: lista inteira, sem aviso de leitura parcial');
     await fechar(n);
     await p.locator(`${LINHAS} [data-a="prazos.abrir"]`).click();
     c.ok(await esperar(n, (id) => location.hash === `#prazo/${id}`, prazo), 'real com caso: "Abrir" leva ao prazo');
     c.ok(!!n.db.get('SELECT ciencia_em FROM prazos WHERE id = ?', prazo).ciencia_em, 'real com caso: "Abrir" registra a ciência no banco');
     c.igual(await n.problemas(), [], 'real com caso: sem erro de JavaScript nem violação de CSP');
   } finally { await n.fechar(); }
+}
+
+// ---------------------------------------------------------------- real: casos ativos no teto da leitura (seção 11)
+// 301 casos ativos da advogada num funil: só os 300 mais recentes entram na lista das ferramentas, cada ferramenta avisa
+// junto da escolha do caso e o mais antigo fica de fora. O cliente do Bitrix24 registra o corte: calado aqui.
+const PARCIAL = 'Leitura parcial: com 300 casos ativos ou mais num funil, só os 300 mais recentes de cada funil entram nesta lista.';
+async function realComMuitosCasos() {
+  let antigo = 0;
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const n = await abrir({
+      real: true, usuario: 905, rota: '#prazos', modulos: MODULOS,
+      antes: async (_pagina, t) => {
+        const caso = (cliente) => t.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: `${cliente} — revisão`, COMPANY_ID: t.empresas['Revisa Mais Consultoria'], ADVOGADO: '905', ASSIGNED_BY_ID: 905 });
+        antigo = caso('Caso Mais Antigo');
+        for (let i = 0; i < 300; i++) caso(`Cliente ${String(i).padStart(3, '0')}`);
+      },
+    });
+    try {
+      const p = n.pagina;
+      for (const [acao, titulo, campo] of [['prazos.diligencia.nova', 'Novo prazo para parceira', 'casoId'], ['prazos.delegar', 'Delegar ao assistente', 'casoId'], ['prazos.anotacoes', 'Anotações do caso', 'caso'], ['prazos.falar', 'Falar com o cliente', 'caso']]) {
+        await p.click(`main#tela [data-a="${acao}"]`);
+        c.ok(await comModal(n, titulo), `teto de casos: "${titulo}" abre`);
+        c.ok((await texto(n, '.dx-modal')).includes(PARCIAL), `teto de casos: "${titulo}" avisa que a lista é parcial`);
+        const descrito = await atributo(n, `.dx-modal select[name="${campo}"]`, 'aria-describedby');
+        c.ok(!!descrito && (await p.evaluate((ids) => ids.split(' ').map((id) => (document.getElementById(id) || {}).textContent || '').join(' '), descrito)).includes(PARCIAL), `teto de casos: em "${titulo}", o aviso descreve a escolha do caso`);
+        c.igual(await quantos(n, `.dx-modal select[name="${campo}"] option:not([value=""])`), 300, `teto de casos: "${titulo}" lista os 300 mais recentes`);
+        c.igual(await quantos(n, `.dx-modal select[name="${campo}"] option[value="${antigo}"]`), 0, `teto de casos: em "${titulo}", o caso mais antigo fica de fora`);
+        c.ok(await fechar(n), `teto de casos: "${titulo}" fecha`);
+      }
+      c.igual(await n.problemas(), [], 'teto de casos: sem erro de JavaScript nem violação de CSP');
+    } finally { await n.fechar(); }
+  } finally { console.error = original; }
 }
 
 // ---------------------------------------------------------------- real: HTML nos dados aparece como texto
@@ -629,7 +665,7 @@ async function realComHtml() {
 }
 
 (async () => {
-  for (const roteiro of [advogada, coordenacaoTecnica, comercial, realVazio, realComCaso, realComHtml]) {
+  for (const roteiro of [advogada, coordenacaoTecnica, comercial, realVazio, realComCaso, realComMuitosCasos, realComHtml]) {
     try { await roteiro(); } catch (e) { c.ok(false, `${roteiro.name}: ${(e && e.stack) || e}`); }
   }
   c.fim();
