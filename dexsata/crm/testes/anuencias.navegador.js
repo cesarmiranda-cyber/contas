@@ -159,10 +159,13 @@ async function coordenacao() {
     await linha(n, 'Indicação sem anuência').locator('[data-a="anuencias.agir"]').click();
     c.ok(await comModal(n, 'Avisar parceira'), '"Avisar parceira" abre a mensagem');
     c.ok((await p.locator(`${MODAL} textarea`).inputValue()).includes('João P. Lima'), 'a mensagem já vem com o nome do cliente');
-    await enviarModal(n);
+    const avisoAoPortal = () => comentarios(m, joao.id).filter((x) => x.startsWith(B.MARCA_DEXSATA) && x.includes('João P. Lima')).length;
+    const noPortalAntes = avisoAoPortal();
+    await limparAvisos(n);
+    await p.dblclick(`${MODAL} button[type=submit]`);
     c.ok(await avisou(n, 'Mensagem enviada à parceira pelo Portal.'), 'aviso à parceira enviado');
     await n.pronto();
-    c.ok(comentarios(m, joao.id).some((x) => x.startsWith(B.MARCA_DEXSATA) && x.includes('João P. Lima')), 'o aviso chega à conversa do pedido no Portal (comentário com a marca)');
+    c.igual(avisoAoPortal(), noPortalAntes + 1, 'clique duplo em "Enviar à parceira": o aviso chega uma vez só à conversa do pedido no Portal (comentário com a marca)');
     c.igual(eventos(m, joao.id, TITULO_AVISO).length, 1, 'o aviso fica no histórico com o título que #ia também lê');
 
     // ----- "Cobrar parceira" (documentos e diligência) -----

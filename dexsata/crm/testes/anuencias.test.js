@@ -696,6 +696,55 @@ test('"Marquei como enviada": o primeiro envio grava MSG1EM, o reenvio soma 1 em
   assert.equal(foto(a), antes);
 });
 
+test('clique duplo (dois pedidos ao mesmo tempo): "Marquei como enviada", marcar a providência e registrar a resposta gravam uma vez só', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 75 }), outro = pedido(a, { msg1Ha: 75, cliente: 'Bruno C. Viana', numero: 'SOL-2026-0987' });
+  const status = (rs) => rs.map((r) => r.status).sort().join(',');
+  // Os dois viram 1 envio na tela: um registra o lembrete 1, o outro é recusado depois de ver o envio do primeiro.
+  let rs = await Promise.all([1, 1].map((envios) => a.post('/api/anuencias/mensagem-enviada', { id, envios }, { usuario: COORD_ADM })));
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.equal(Number(bruto(a, id)['UF_CRM_DX_LEMBRETES']), 1);
+  assert.equal(eventosDe(a, id).filter((e) => e.titulo.startsWith('Mensagem 1 reenviada')).length, 1);
+  assert.equal(auditoriaDe(a, 'anuencias.mensagem').length, 1);
+  const chave = `anuencia:${outro}:${HOJE}`;
+  assert.ok(item(await painel(a), chave), 'o pedido do Bruno está na agenda de hoje');
+  rs = await Promise.all([0, 1].map(() => a.post('/api/anuencias/providencia', { chave, feito: true }, { usuario: COORD_ADM })));
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.equal(conta(a, 'providencias'), 1);
+  assert.equal(eventosDe(a, outro).filter((e) => e.titulo.startsWith('Providência feita')).length, 1);
+  rs = await Promise.all([0, 1].map(() => a.post('/api/anuencias/anuencia', { id: outro, resposta: 'nao', como: 'Respondeu "2" no WhatsApp.' }, { usuario: COORD_ADM })));
+  assert.equal(status(rs), '200,409', JSON.stringify(rs.map((r) => r.corpo)));
+  assert.equal(bruto(a, outro).STAGE_ID, a.f.etapa('Indicações', 'Cliente respondeu NÃO'));
+  assert.equal(eventosDe(a, outro).filter((e) => e.titulo.startsWith('Anuência do cliente')).length, 1, JSON.stringify(eventosDe(a, outro)));
+  assert.equal(comentariosDe(a, outro).filter((c) => c.startsWith(B.MARCA_DEXSATA)).length, 1, 'a parceira recebe um aviso só');
+});
+
+test('o que é interno não vai à parceira: providência com nota, envio manual, cobrança ao comercial, aviso ao advogado e o "como" do NÃO ficam fora do Portal', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 75 });
+  const trab = trabalhista(a, { etapa: 'Protocolada · processo ativo', cliente: 'Marcos A. Silva', advogado: RENATA });
+  const parcela = fatura(a, { tipo: 'Parcela de acordo', empresa: null, caso: trab, parcela: '3/10', vence: dia(-2) });
+  const fup = followup(a, { casoId: id });
+  const doPortal = (casoId) => comentariosDe(a, casoId).filter((c) => c.startsWith(B.MARCA_DEXSATA));
+  const ok = (r) => assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  ok(await a.post('/api/anuencias/providencia', { chave: `anuencia:${id}:${HOJE}`, feito: true, nota: 'Nota interna: liguei para a gerente.' }, { usuario: COORD_ADM }));
+  ok(await a.post('/api/anuencias/mensagem-enviada', { id, envios: 1 }, { usuario: COORD_ADM }));
+  ok(await a.post('/api/anuencias/cobrar-comercial', { id: fup, texto: 'Interno: retome o contato hoje.' }, { usuario: COORD_ADM }));
+  ok(await a.post('/api/anuencias/avisar-advogado', { id: parcela, texto: 'Interno: a reclamada não pagou.' }, { usuario: COORD_ADM }));
+  assert.equal(eventosDe(a, id).length, 3, JSON.stringify(eventosDe(a, id)));
+  assert.equal(eventosDe(a, trab).length, 1);
+  assert.deepEqual([doPortal(id), doPortal(trab)], [[], []]);
+  // O aviso à parceira leva só a mensagem escrita, com a marca do Portal.
+  const texto = 'Olá! O cliente ainda não respondeu à mensagem do escritório. Por favor, fale com ele.';
+  ok(await a.post('/api/anuencias/avisar-parceira', { id, assunto: 'anuencia', texto }, { usuario: COORD_ADM }));
+  assert.deepEqual(doPortal(id), [`${B.MARCA_DEXSATA} ${texto}`]);
+  // No NÃO a parceira recebe o texto da transição; como o cliente respondeu é registro interno.
+  ok(await a.post('/api/anuencias/anuencia', { id, resposta: 'nao', como: 'Respondeu 2 no WhatsApp; anotação interna.' }, { usuario: COORD_ADM }));
+  const portal = doPortal(id);
+  assert.equal(portal.length, 2, JSON.stringify(portal));
+  assert.ok(!portal.some((c) => c.includes('anotação interna') || c.includes('Nota interna') || c.includes('Interno:')), JSON.stringify(portal));
+});
+
 // ---------- avisos à parceira, ao comercial e ao advogado ----------
 
 test('avisar a parceira da anuência: comentário com a marca do Portal no caso e o evento que #ia também lê', async (t) => {
