@@ -19,6 +19,12 @@ for (const run of fs.readdirSync(W)) {
     const r = e.result;
     const m = /(?:construir|revisar|retomar)[^:]*:\s*([a-z]+)/.exec(label);
     if (m) (porModulo[m[1]] = porModulo[m[1]] || []).push({ run, quando, etapa: label, relato: r });
+    // etapa "módulos: a, b, c" da integração: um relato para vários módulos; cada um fica só com as linhas dele
+    const g = /^m[óo]dulos:\s*(.+)$/.exec(label);
+    if (g) for (const mod of g[1].split(',').map((x) => x.trim()).filter(Boolean)) {
+      const doMod = (lista) => (Array.isArray(lista) ? lista : []).filter((x) => new RegExp('^\\W*' + mod + '\\b', 'i').test(String(x)));
+      (porModulo[mod] = porModulo[mod] || []).push({ run, quando, etapa: 'integração (adoção da fundação) — ' + label, relato: { resumo: r.resumo, feitos: doMod(r.feitos), naoFeitos: doMod(r.naoFeitos), adotar: doMod(r.adotar), testes: r.testes } });
+    }
     if ((r.pedidos && r.pedidos.length) || (r.pendencias && r.pendencias.length))
       pedidos.push({ run, quando, etapa: label, resumo: String(r.resumo || '').slice(0, 300), pedidos: r.pedidos || [], pendencias: r.pendencias || [] });
   }

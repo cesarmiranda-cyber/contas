@@ -84,9 +84,22 @@ const areaDe = (a) => {
   if (s.startsWith('modul')) return 'modulos'
   return 'nucleo'
 }
+// a decisão vai para quem cuida do arquivo: ele só aplica ajuste seguro de menor privilégio e devolve a pergunta
+const areaDoArquivo = (onde) => {
+  const s = String(onde || '')
+  if (/crm\/modulos\/|crm\/public\/telas\//.test(s)) return 'modulos'
+  if (/crm\/dominio|lib\/regras/.test(s)) return 'dominio'
+  if (/crm\/public\/(base|index)|testes\/navegador\.js/.test(s)) return 'navegador'
+  return 'nucleo'
+}
 const porArea = {}
-for (const a of todos) (porArea[areaDe(a)] = porArea[areaDe(a)] || []).push(a)
-log(`achados: ${todos.length} (${Object.entries(porArea).map(([k, v]) => k + ' ' + v.length).join(' · ') || 'nenhum'})`)
+const decisoesAchadas = []
+for (const a of todos) {
+  let area = areaDe(a)
+  if (area === 'decisao') { decisoesAchadas.push(a); area = areaDoArquivo(a.onde); a.decisao = true }
+  ;(porArea[area] = porArea[area] || []).push(a)
+}
+log(`achados: ${todos.length} (${Object.entries(porArea).map(([k, v]) => k + ' ' + v.length).join(' · ') || 'nenhum'}; ${decisoesAchadas.length} dependem do escritório)`)
 
 const DONOS = {
   navegador: 'crm/public/base.js, crm/public/base.css, crm/public/index.html e crm/testes/navegador.js (com base.test.js e base.navegador.js)',
@@ -97,6 +110,8 @@ const DONOS = {
 const corrigir = (area) => agent([
   REGRAS, '',
   `Tarefa: tratar os achados de segurança da área "${area}". Você só escreve em: ${DONOS[area]}. Outro agente pode estar mexendo em outra área ao mesmo tempo: não toque nos arquivos dele; se a correção pedir mudança fora da sua área, deixe compatível e diga em pendentes o que falta lá.`,
+  'Achado com "decisao": true depende de regra do escritório: só aplique ajuste seguro de menor privilégio que não tire do perfil nada que o PDF lhe dá, e devolva a pergunta em decisoes.',
+  'Se a suíte falhar num arquivo fora da sua área, pode ser a edição em andamento do outro agente: espere um minuto e rode de novo antes de concluir; não conserte o que é dele.',
   'Quem achou pode ter errado. Para CADA achado: (1) confira no código e tente refutar; (2) se for real, escreva primeiro o teste que falha hoje, depois corrija com a menor mudança que resolve de verdade, e veja o teste passar; (3) se depender de regra do escritório, não decida: escreva a pergunta em decisoes (e, se houver um ajuste seguro de menor privilégio que não muda o que o PDF dá ao perfil, faça). Não afrouxe nem apague teste existente para passar. Mudança de contrato vai também para o ARQUITETURA.md (se a área for a sua ou se não houver outro agente nele; senão, diga em pendentes).',
   'No fim, rode os testes da área e a suíte inteira, e os roteiros de navegador que a mudança pode afetar.',
   '', 'Achados:', JSON.stringify(porArea[area], null, 1).slice(0, 24000),
@@ -114,8 +129,8 @@ const conferencia = areas.length ? await agent([
 ].join('\n'), { label: 'conferir o conjunto', phase: 'Conferir', schema: FEITO }) : null
 
 return {
-  achados: todos.map((a) => ({ id: a.id, dim: a.dim, gravidade: a.gravidade, area: areaDe(a), titulo: String(a.titulo).slice(0, 200), onde: String(a.onde).slice(0, 160) })),
-  decisoes: (porArea.decisao || []).map((a) => ({ id: a.id, titulo: a.titulo, cenario: String(a.cenario).slice(0, 500), correcao: String(a.correcao).slice(0, 400) })),
+  achados: todos.map((a) => ({ id: a.id, dim: a.dim, gravidade: a.gravidade, area: a.decisao ? 'decisao/' + areaDoArquivo(a.onde) : areaDe(a), titulo: String(a.titulo).slice(0, 200), onde: String(a.onde).slice(0, 160) })),
+  decisoes: decisoesAchadas.map((a) => ({ id: a.id, titulo: a.titulo, cenario: String(a.cenario).slice(0, 500), correcao: String(a.correcao).slice(0, 400) })),
   correcoes: correcoes.map((c) => ({ area: c.area, resumo: String(c.resumo || '').slice(0, 800), corrigidos: c.corrigidos, refutados: c.refutados, decisoes: c.decisoes, pendentes: c.pendentes, testes: c.testes })),
   conferencia: conferencia ? { resumo: String(conferencia.resumo || '').slice(0, 1500), corrigidos: conferencia.corrigidos, pendentes: conferencia.pendentes, testes: conferencia.testes } : null,
 }

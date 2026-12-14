@@ -9,6 +9,7 @@ Ficam aqui para não se perderem se o contêiner da sessão for reciclado. **Nen
 | `wf-integracao.js` | Tria os pedidos deixados pelos agentes e aplica na base comum e nos módulos. |
 | `wf-seguranca.js` | Revisão de segurança da base comum (procura por dimensão, corrige só com teste que prova o defeito). |
 | `relatos.js` | Junta os relatos dos agentes em `relatos/<módulo>.json` e `pedidos-agentes.json`. |
+| `contar-tudo.sh` | Roda a suíte e todos os roteiros de navegador (3 por vez) e grava as contagens em `numeros.json` no rascunho. |
 | `pacote-crm.sh` | Monta o pacote de publicação (sem testes, sem `.env`, sem banco) e procura segredos dentro dele. |
 | `ver-pacote.js` | Sobe o pacote numa porta local e abre cada tela no navegador (modo real e modo de exemplo, `--persona`). |
 | `publicar-crm.sh` | Publica o pacote no servidor do CRM no Vibe com o ambiente completo. |

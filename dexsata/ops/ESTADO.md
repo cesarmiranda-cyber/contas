@@ -72,3 +72,9 @@ Retomada agendada: trigger trig_01S27VLig2CHUTNeCjwndfe5 para 08:42 UTC.
 08:55 UTC: executiva (acabamento) PRONTO no run wf_e395db3b-591; perfis ainda em curso. Publicar executiva+perfis juntos (do HEAD, sem o truque de 1eeadc9) quando perfis terminar.
 
 [13/12 09:13 UTC] Integração lançada: wywnvqhzh (run wf_de56f2e9-88e, wf-integracao.js com lotes de 3 módulos). Retomar: Workflow({scriptPath: wf-integracao.js, resumeFromRunId: 'wf_de56f2e9-88e'}). Depois: commit+publicar; wf-telas modo revisar (15 módulos); wf-seguranca; publicação final; relatório + DOCX.
+
+[14/12 02:02 UTC] Usuário: "pode continuar" (autoriza seguir agora, inclusive uso extra se o limite semanal acabar). Integração retomada: wntetp4q9 (run wf_de56f2e9-88e, etapa Módulos + Conferir). Depois: wf-seguranca.js; wf-telas.js modo revisar (14); publicar; atualizar relatório DOCX.
+
+Publicado (v16, 14/12 ~04:00 UTC): etapa Módulos da integração + rotina publicacoes.andamento + Perfis; HEAD f998814; suíte 851/851; 15 roteiros 3.520 verificações 0 falhas.
+
+- 14/12 03:50 UTC — v16 publicada (f998814). Revisão de segurança da fundação lançada: Workflow wosew2j22, run wf_8df86583-9c6 (wf-seguranca.js com decisões roteadas ao dono do arquivo).
