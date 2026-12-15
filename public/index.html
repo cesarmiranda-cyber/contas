@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
+<script>try{if(localStorage.getItem('tema')==='dark')document.documentElement.dataset.tema='dark'}catch(e){}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Contas a Receber</title>
@@ -13,7 +14,7 @@
   --shadow:0 1px 2px rgba(18,24,43,.04),0 8px 24px -12px rgba(18,24,43,.12);
   --r:16px;
 }
-@media(prefers-color-scheme:dark){:root{
+@media all{:root[data-tema=dark]{
   --bg:#0c0f1a;--surface:#151a2a;--surface2:#1a2033;--ink:#eef1fa;--ink2:#b4bcd6;--mut:#7a84a3;--line:#252c42;
   --brand:#8b83ff;--brand2:#a99fff;--brandbg:#232048;
   --blue:#6ea0ff;--bluebg:#16264d;--amber:#f5b94a;--amberbg:#352a10;--red:#ff7b7b;--redbg:#3b1717;--green:#4cd694;--greenbg:#0f3023;--gray:#a3acc4;--graybg:#222a40;
@@ -117,7 +118,7 @@ details.adv{margin-top:14px;border:1px solid var(--line);border-radius:12px;padd
 .opts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.opts .btn{flex:1;min-width:150px;justify-content:center}
 .wtbl{width:100%;min-width:0;border-collapse:collapse;margin-top:8px}.wtbl td{padding:8px 4px;border-top:1px solid var(--line);font-size:13px}
 :root{--v1:#2a78d6;--v2:#eb6834;--v3:#1baf7a;--vw:#fab219;--vc:#d03b3b;--o1:#86b6ef;--o2:#3987e5;--o3:#1c5cab;--o4:#104281}
-@media(prefers-color-scheme:dark){:root{--v1:#3987e5;--v2:#d95926;--v3:#199e70;--o1:#184f95;--o2:#2a78d6;--o3:#5598e7;--o4:#9ec5f4}}
+@media all{:root[data-tema=dark]{--v1:#3987e5;--v2:#d95926;--v3:#199e70;--o1:#184f95;--o2:#2a78d6;--o3:#5598e7;--o4:#9ec5f4}}
 .dwrap{display:grid;gap:16px}.dfilter{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.dfilter .mini{margin-left:auto}
 .dgrid{display:grid;gap:16px}.dg-top{grid-template-columns:minmax(250px,.9fr) 2fr}.dg-tiles{grid-template-columns:repeat(4,1fr)}.dg-two{grid-template-columns:1fr 1fr}
 .vcard{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px}
@@ -148,7 +149,7 @@ body.scoped #bDash{display:none}
 @media(max-width:980px){.dg-top,.dg-two{grid-template-columns:1fr}.dg-tiles{grid-template-columns:1fr 1fr}.hero-n{font-size:48px}}
 @media(max-width:640px){.mt{grid-template-columns:1fr}.mt .d{grid-column:1}.dg-tiles{grid-template-columns:1fr}}
 .dwrap.compact .dg-top,.dwrap.compact .dg-two{grid-template-columns:1fr}.dwrap.compact .dg-tiles{grid-template-columns:1fr 1fr}
-:root{--v4:#eda100}@media(prefers-color-scheme:dark){:root{--v4:#c98500}}
+:root{--v4:#eda100}@media all{:root[data-tema=dark]{--v4:#c98500}}
 .c-slate{background:color-mix(in srgb,var(--mut) 16%,transparent);color:var(--ink2)}
 .chip3{font-size:11.5px;background:var(--graybg);color:var(--ink2);padding:2px 8px;border-radius:7px;font-weight:600;display:inline-block;margin:4px 4px 0 0}
 .chip3.auto{background:var(--greenbg);color:var(--green)}.chip3.est{background:var(--amberbg);color:var(--amber)}
@@ -230,6 +231,11 @@ body.scoped .shell{display:block}body.scoped .side{display:none}
   tr.grp{display:block}tr.grp td{display:block}
   .kv{grid-template-columns:1fr 1fr}.srow{grid-template-columns:1fr 1fr}
 }
+
+/* Lançamentos: a coluna de ações fica sempre visível (sticky) para nunca ficar cortada à direita */
+
+.tw table:has(#rows) th:last-child,#rows td:last-child{position:sticky;right:0;z-index:2;background:var(--surface);box-shadow:-10px 0 12px -10px rgba(0,0,0,.18)}
+#rows tr:hover td:last-child{background:var(--surface2)}
 </style>
 </head>
 <body data-view="main">
@@ -932,11 +938,12 @@ const NAVT={cfg:'Configurações'};VTABS.forEach(([k,l])=>NAVT[k]=l);
   <div class="grp">Receber</div>${it('main','Contas a receber')}${it('subs','Assinaturas')}${it('links','Links de pagamento')}
   <div class="grp">Pagar</div>${it('pagar','Contas a pagar')}${it('fol','Folha de pagamento')}${it('par','Parceiros e fornecedores')}
   <div class="grp">Sistema</div>${it('acc','Acessos')}${it('cfg','Configurações')}<div class="sp"></div>
+  <button class="fold" id="sideTema" title="Alternar tema claro/escuro"><span class="lbl2">Tema: claro/escuro</span></button>
   <button class="fold" id="sideFold" title="Recolher menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span class="lbl2">Recolher menu</span></button>`;
   try{const v=localStorage.getItem('sideFold');if(v==='1'||(v===null&&window.innerWidth<1500))document.body.classList.add('fold')}catch{}
   const toggleFold=()=>{const f=document.body.classList.toggle('fold');try{localStorage.setItem('sideFold',f?'1':'0')}catch{}};
   $('#bMenu').onclick=toggleFold;
-  $('#side').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='sideFold'){toggleFold();return}if(b.dataset.v)showView(b.dataset.v)}})();
+  $('#side').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='sideTema'){const d=document.documentElement.dataset.tema==='dark';if(d)delete document.documentElement.dataset.tema;else document.documentElement.dataset.tema='dark';try{localStorage.setItem('tema',d?'light':'dark')}catch{}return}if(b.id==='sideFold'){toggleFold();return}if(b.dataset.v)showView(b.dataset.v)}})();
 document.querySelector('#side button[data-v=main]').classList.add('on');
 document.querySelectorAll('.vtabs').forEach(v=>{v.innerHTML=VTABS.map(([k,l])=>`<button data-v="${k}" class="${v.dataset.active===k?'on':''}">${l}</button>`).join('')});
 document.addEventListener('click',e=>{const b=e.target.closest('.vtabs button[data-v]');if(b)showView(b.dataset.v)});
