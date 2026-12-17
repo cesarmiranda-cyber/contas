@@ -49,8 +49,16 @@ function estatico(f) {
   estaticos.set(f, n); return n;
 }
 const voz = require('./lib/voz');
+const VOZ_FILE = path.join(DATA_DIR, 'voz.secret');          // chave da transcrição guardada no volume de dados: sobrevive a novos deploys
+const chaveVoz = () => { try { return fs.readFileSync(VOZ_FILE, 'utf8').trim(); } catch { return ''; } } ;
+const vozDia = { dia: '', n: 0 };                              // teto diário geral (controle de custo)
+const VOZ_TETO_DIA = Number(process.env.VOZ_LIMITE_DIA) || 300;
 const vozUso = new Map();     // transcrições por usuário (cada chamada gasta crédito da conta)
 function limiteVoz(user) {
+  const hoje = new Date().toISOString().slice(0, 10);
+  if (vozDia.dia !== hoje) { vozDia.dia = hoje; vozDia.n = 0; }
+  if (vozDia.n >= VOZ_TETO_DIA) throw bad(429, 'Limite diário de transcrições por voz atingido. Digite o texto ou tente amanhã.');
+  vozDia.n++;
   const agora = Date.now(), l = (vozUso.get(user.id) || []).filter(t => agora - t < 600000);
   if (l.length >= 40) throw bad(429, 'Muitas transcrições em pouco tempo. Aguarde alguns minutos ou digite.');
   l.push(agora); vozUso.set(user.id, l);
@@ -188,7 +196,7 @@ const server = http.createServer(async (req, res) => {
       if (key === 'POST /api/fv/transcrever') {        // ditado por voz: o áudio vai para a transcrição da Vibe (chave do app em VOZ_API_KEY / VIBE_APP_KEY)
         limiteVoz(user);
         const b = await readBody(req, 18e6);
-        try { return send(res, 200, await voz.transcrever(b.audio, b.mime, { apiKey: process.env.VOZ_API_KEY || process.env.VIBE_APP_KEY, log: m => store.log('erro', `voz: ${m}`.slice(0, 300)) })); }
+        try { return send(res, 200, await voz.transcrever(b.audio, b.mime, { apiKey: chaveVoz() || process.env.VOZ_API_KEY || process.env.VIBE_APP_KEY, log: m => store.log('erro', `voz: ${m}`.slice(0, 300)) })); }
         catch (e) { throw bad(e.status && e.status < 600 ? e.status : 500, e.message); }
       }
       if (routes[key]) return send(res, 200, await routes[key](u, w ? await readBody(req) : {}, user));
