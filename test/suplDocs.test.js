@@ -1,0 +1,56 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert');
+const fs = require('fs'), os = require('os'), path = require('path');
+const { lerZip } = require('../lib/zip');
+const S = require('../lib/suplDocs');
+const { createDemandasApi } = require('../lib/demandasApi');
+const { createBxEmpresas } = require('../lib/bxEmpresas');
+const { createBxFunil } = require('../lib/bxFunil');
+const { createFinStore } = require('../lib/finStore');
+
+const form = { forma: 'capsula', grupo: '19a', capsulasPorDose: 2, dosesPorDia: 1, capsulaPesoMg: 97, capacidadeCapsulaMg: 1100, itens: [{ materiaPrima: 'Cloreto de magnésio hexaidratado', ativo: 'Magnésio', un: 'mg', qtd: '65', teor: '11,86', cas: '7791-18-6', comp: 'sódio=2' }, { materiaPrima: 'Celulose microcristalina', massaMg: 100, cas: '9004-34-6', comp: 'fibras=95,2 g' }] };
+const arq = (buf, nome) => lerZip(buf).find(e => e.nome === nome).dados.toString('utf8');
+
+test('cálculo: nutrientes por ingrediente, totais, %VD e limites da legislação (por grupo)', () => {
+  const r = S.calcular(form, { magnesio: { min: 60, max: 120, un: 'mg', ref: 'IN 28/2018' }, 'magnesio 19a': { min: 60, max: 350, un: 'mg', ref: 'IN 28/2018 (adultos)' } });
+  const mg = r.totais.find(t => t.nome === 'Magnésio'); assert.equal(Math.round(mg.porDose), 130); assert.equal(mg.status, 'OK'); assert.match(mg.limite.ref, /adultos/);   // o limite do grupo vale mais que o geral
+  assert.equal(Math.round(mg.vd * 10) / 10, 31); assert.ok(r.totais.find(t => t.nome === 'Fibras alimentares').porDose > 0.19);
+  assert.equal(S.calcular(form, { magnesio: { min: 200, un: 'mg' } }).totais.find(t => t.nome === 'Magnésio').status, 'ABAIXO');
+  assert.equal(S.calcular(form, {}).totais.find(t => t.nome === 'Magnésio').status, 'NE');
+});
+
+test('ordem de produção: preenche o modelo xlsx e mantém fórmulas, logotipo e estilos', () => {
+  const buf = S.gerarOrdemProducao({ produto: 'Vitamina C', lote: 'PA17122026', entrada: '2026-12-17', fabricacao: '2026-12-17', validade: '2028-12-17', frascos: 20, capsPorFrasco: 60, perdaPo: 0.03, itens: [{ nome: 'Ácido ascórbico', pesoG: 0.5, fabricante: 'DSM', cas: '50-81-7', loteFab: 'L1', fab: '2026-01-10', val: '2028-01-10' }], capsula: { nome: 'Cápsula', pesoG: 0.097 } });
+  const x = arq(buf, 'xl/worksheets/sheet1.xml'); assert.match(x, /Produto: VITAMINA C/); assert.match(x, /Lote: PA17122026/); assert.match(x, /CAS: 50-81-7/); assert.match(x, /<f>E8\*D12\*\(C8\)<\/f>/); assert.match(x, /SUM\(F12:F16\)/);
+  assert.ok(lerZip(buf).some(e => /xl\/media\/image1/.test(e.nome))); assert.doesNotMatch(x, /CLORETO/); assert.doesNotMatch(x, /A10029/); assert.match(arq(buf, 'xl/workbook.xml'), /fullCalcOnLoad/);
+  assert.throws(() => S.gerarOrdemProducao({ itens: Array.from({ length: 6 }, (_, i) => ({ nome: 'x' + i })) }), /5 linhas/);
+});
+
+test('relatório de cálculo: capa e cabeçalho do modelo, tabelas por ingrediente, total e limites', () => {
+  const { buf, calculo } = S.gerarMemorial({ produto: 'Magnésio Teste', form, limites: { magnesio: { min: 60, max: 350, un: 'mg', ref: 'IN 28/2018, Anexos III e IV' } }, producao: { capsPorFrasco: 60 } });
+  const x = arq(buf, 'word/document.xml'); assert.match(x, /RELATÓRIO DE CÁLCULO/); assert.match(x, /Magnésio Teste/); assert.match(x, /CÁLCULOS – CELULOSE MICROCRISTALINA/); assert.match(x, /VERIFICAÇÃO DOS LIMITES/); assert.match(x, /IN 28\/2018, Anexos III e IV/); assert.match(x, /INFORMAÇÃO NUTRICIONAL/); assert.match(x, /Porções por embalagem: 30/);
+  assert.match(arq(buf, 'word/header1.xml'), /Magnésio Teste/); assert.doesNotMatch(x, /Cloreto de Magnésio/); assert.equal(calculo.totais.length >= 3, true);
+});
+
+test('adequação de rotulagem: slides do modelo com produto, designação, peso, alegações e remoção de slides', () => {
+  const buf = S.gerarAdequacao({ produto: 'Vitamina Teste', empresa: 'Empresa X', form, limites: {}, producao: { capsPorFrasco: 60 }, corante: false, ignorar: [10], alegacoes: {} });
+  const nomes = lerZip(buf).map(e => e.nome), slides = nomes.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n)); assert.equal(slides.length, 16);
+  const todo = slides.map(n => arq(buf, n)).join(''); assert.match(todo, /RÓTULO ALVO DA ADEQUAÇÃO – VITAMINA TESTE/); assert.doesNotMatch(todo, /CLORETO DE MAGN/); assert.match(todo, /SUPLEMENTO ALIMENTAR EM CÁPSULAS/); assert.match(todo, /EMPRESA X - DATA/); assert.match(todo, /Peso Líquido: \d+,\d+g/); assert.match(todo, /CONTÉM 60 CÁPSULAS/);
+  assert.match(todo, /O magnésio auxilia no funcionamento muscular/); assert.match(arq(buf, 'ppt/presentation.xml'), /sldIdLst/);
+  const sem = S.gerarAdequacao({ produto: 'X', form: { ...form, itens: [{ materiaPrima: 'Vit C', ativo: 'Vitamina C', un: 'mg', qtd: '100' }] }, limites: {}, producao: {}, corante: true }), t2 = lerZip(sem).filter(e => /^ppt\/slides\/slide7?\.xml$/.test(e.nome)).map(e => e.dados.toString('utf8')).join(''); assert.doesNotMatch(t2, /O magnésio auxilia/);
+});
+
+test('API: limites importados da legislação, dados do lote e geração dos três documentos', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-')), bitrix = { enabled: false, async call() { return { result: [] }; } }, fin = createFinStore(dir);
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, fin, store: { log() {} }, dir });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u', nome: 'Ana', admin: true })).json; };
+  const n = await call('POST', '/suplementos/negocios', { titulo: 'Magnésio Teste', empresaId: '5' }), P = `/suplementos/negocios/${n.id}`;
+  await assert.rejects(call('GET', `${P}/doc/ordem`), /formulação/);
+  await call('PUT', `${P}/formulacao`, { forma: 'capsula', grupo: '19a', capsulasPorDose: '2', dosesPorDia: '1', itens: form.itens.map(x => ({ materiaPrima: x.materiaPrima, ativo: x.ativo || '', un: 'mg', qtd: x.qtd || '', teor: x.teor || '', massaMg: x.massaMg || '' })) });
+  const imp = await call('POST', '/suplementos/limites/importar', { texto: 'nutriente;grupo;mín;máx;un;ref\nMagnésio ; 19a ; 60 ; 350 ; mg ; IN 28/2018, Anexo III e IV\nZinco ; xx ; 1 ; 2 ; mg ; teste' }); assert.equal(imp.importados, 1); assert.equal(imp.erros.length, 1);
+  await call('PUT', `${P}/producao`, { lote: 'PA1', frascos: 10, capsPorFrasco: 60, capsula: { pesoMg: 97 }, extras: { 'Cloreto de magnésio hexaidratado': { cas: '7791-18-6', fabricante: 'INLAB' } } });
+  const xl = await call('GET', `${P}/doc/ordem`); assert.match(xl.nome, /\.xlsx$/); assert.match(arq(Buffer.from(xl.dados, 'base64'), 'xl/worksheets/sheet1.xml'), /INLAB/);
+  const me = await call('GET', `${P}/doc/memorial`); assert.match(arq(Buffer.from(me.dados, 'base64'), 'word/document.xml'), /IN 28\/2018, Anexo III e IV/); assert.ok(me.semLimite.length >= 0);
+  const ad = await call('GET', `${P}/doc/adequacao`); assert.match(ad.nome, /\.pptx$/);
+  assert.match((await call('GET', P)).producao.lote, /PA1/);
+});
