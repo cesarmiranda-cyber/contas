@@ -5,7 +5,7 @@
 set -euo pipefail
 : "${VIBE_APP_KEY:?}" "${SERVER_ID:?}" "${BITRIX_WEBHOOK:?}"
 cd "$(dirname "$0")"
-tar czf /tmp/contas-app.tgz server.js package.json lib public
+tar czf /tmp/contas-app.tgz server.js package.json lib public modelos
 python3 - <<PY > /tmp/contas-deploy.json
 import base64, json, os
 env = {"BITRIX_WEBHOOK": os.environ["BITRIX_WEBHOOK"], "DATA_DIR": "/opt/data/state", "ASAAS_ENV": os.environ.get("ASAAS_ENV", "sandbox")}
