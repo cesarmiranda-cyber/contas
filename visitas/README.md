@@ -29,7 +29,7 @@ A interface é a do app de referência "fila de visitas", portada para o nosso b
 - **Dashboard** com abas internas (Fila de visitas, Encerradas, Registro de visitas, Visitas alteradas, Supervisores, Não realizadas): KPIs, rosca, barras, matriz segmento x cargo, filtros por clique e detalhamento com CSV.
 - **Configurações**: painel legado (`legado.html`) embutido em iframe.
 - **Participantes** ficam em `state.json`; quem é participante enxerga o card e pode registrar.
-- Diferenças em relação à referência: sem ditado por voz, sem seletor "Quem é você?" (a identidade vem do gateway), filtros de ramo/tipo de empresa e coluna de segmento da empresa ocultos (não temos esses dados), supervisor do card vem do registro da visita e, em "Este mês", atrasadas de meses anteriores continuam aparecendo.
+- Diferenças em relação à referência: ditado por voz via transcrição no servidor, sem seletor "Quem é você?" (a identidade vem do gateway), filtros de ramo/tipo de empresa e coluna de segmento da empresa ocultos (não temos esses dados), supervisor do card vem do registro da visita e, em "Este mês", atrasadas de meses anteriores continuam aparecendo.
 
 ### API da tela (`/api/fv/*`)
 `GET eu | usuarios | visitas | historico | dashboard` e `POST cards/:id/(reprogramar | participantes | excluir | nao-realizada | motivo | registro)`. As rotas `/api/*` existentes continuam como estavam.
@@ -45,7 +45,7 @@ A interface é a do app de referência "fila de visitas", portada para o nosso b
 
 ## Operação (Configurações)
 - **Fila automática** liga/desliga o que roda sozinho: cria cards que faltam, muda a etapa pela data, reconcilia registros preenchidos. Use a **Prévia** antes de ligar.
-- **Ditado por voz**: botão de microfone (🎤) nos campos de texto dos formulários; usa o reconhecimento de fala do navegador (pt-BR). Exige microfone liberado.
+- **Ditado por voz**: botão de microfone (🎤) nos campos de texto dos formulários. O áudio é enviado ao servidor (`POST /api/fv/transcrever`), que transcreve pela IA da Vibe (`bitrix/bitrixgpt-6.0-transcribe`, escopo `vibe:ai`, cobrado por duração do áudio na conta do app). Se o microfone estiver bloqueado (comum no app móvel do Bitrix24), abre o gravador nativo do celular. Usa a chave do app (`VIBE_APP_KEY`) ou `VOZ_API_KEY`; limite de 40 transcrições/10 min por usuário.
 - **Nova visita** (botão no topo): busca a empresa entre as suas, escolhe segmento e cargo e abre o formulário de registro; reaproveita o card aberto da chave ou cria um para hoje (`GET /api/fv/empresas`, `POST /api/fv/nova-visita`).
 - **Auditoria do processo** confere o ciclo (registro preenchido x card aberto, duplicados, ciclo quebrado, cards sem responsável, card criado por fora do app...) e oferece correções seguras.
 - **Desfazer remoções feitas pelo app** restaura, com prévia, cards que o próprio app moveu para Removido (nunca os removidos de propósito).

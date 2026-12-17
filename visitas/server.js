@@ -48,6 +48,13 @@ function estatico(f) {
   const raw = fs.readFileSync(f), n = { mtime: st.mtimeMs, raw, gz: zlib.gzipSync(raw, { level: 9 }), etag: `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 20)}"` };
   estaticos.set(f, n); return n;
 }
+const voz = require('./lib/voz');
+const vozUso = new Map();     // transcrições por usuário (cada chamada gasta crédito da conta)
+function limiteVoz(user) {
+  const agora = Date.now(), l = (vozUso.get(user.id) || []).filter(t => agora - t < 600000);
+  if (l.length >= 40) throw bad(429, 'Muitas transcrições em pouco tempo. Aguarde alguns minutos ou digite.');
+  l.push(agora); vozUso.set(user.id, l);
+}
 const readBody = (req, max = 1e6) => new Promise((ok, no) => {
   if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return no(bad(415, 'Content-Type deve ser application/json.'));
   const chunks = []; let n = 0, dead = false;
@@ -178,6 +185,12 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname !== '/api/eu' && u.pathname !== '/api/fv/eu' && !(await svc.temAcesso(user))) throw bad(403, 'Seu departamento não tem acesso a este app. Peça a um administrador.');
       const w = ['POST', 'PUT', 'DELETE'].includes(req.method);
       limite(user, w);
+      if (key === 'POST /api/fv/transcrever') {        // ditado por voz: o áudio vai para a transcrição da Vibe (chave do app em VOZ_API_KEY / VIBE_APP_KEY)
+        limiteVoz(user);
+        const b = await readBody(req, 18e6);
+        try { return send(res, 200, await voz.transcrever(b.audio, b.mime, { apiKey: process.env.VOZ_API_KEY || process.env.VIBE_APP_KEY, log: m => store.log('erro', `voz: ${m}`.slice(0, 300)) })); }
+        catch (e) { throw bad(e.status && e.status < 600 ? e.status : 500, e.message); }
+      }
       if (routes[key]) return send(res, 200, await routes[key](u, w ? await readBody(req) : {}, user));
       const mj = u.pathname.match(/^\/api\/jobs\/(diagnostico|sincronizar|preparar|reconciliar|auditoria|corrigir|restaurar)$/);
       if (mj) { exigeConfig(user); exigeBitrix(); return send(res, 200, req.method === 'POST' ? jobs.iniciar(mj[1], await readBody(req)) : jobs.estado(mj[1])); }

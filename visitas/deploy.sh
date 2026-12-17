@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy no servidor Vibe+. Obrigatórias: VIBE_APP_KEY, SERVER_ID. Opcionais: BITRIX_WEBHOOK (pode ser definido depois em
 # Configurações), PREPARAR=1 (cria etapas/campos faltantes no 1º deploy), ATIVAR=1|0, CHANGELOG, BASE_VERSION, RUNTIME.
-# Nada de segredo fica no repositório.
+# VOZ_API_KEY (opcional): chave Vibe com escopo vibe:ai usada na transcrição do ditado por voz. Nada de segredo fica no repositório.
 set -euo pipefail
 : "${VIBE_APP_KEY:?}" "${SERVER_ID:?}"
 cd "$(dirname "$0")"
@@ -11,7 +11,7 @@ tar czf "$T/app.tgz" server.js package.json lib public
 T="$T" python3 - <<'PY' > "$T/deploy.json"
 import base64, json, os
 env = {"DATA_DIR": "/opt/data/state"}
-for k in ("BITRIX_WEBHOOK", "PREPARAR", "ATIVAR", "SPA_FILA", "SPA_VISITA", "MANUTENCAO"):
+for k in ("BITRIX_WEBHOOK", "PREPARAR", "ATIVAR", "SPA_FILA", "SPA_VISITA", "MANUTENCAO", "VOZ_API_KEY"):
     if os.environ.get(k): env[k] = os.environ[k]
 print(json.dumps({
   "source": {"content": base64.b64encode(open(os.environ["T"]+"/app.tgz","rb").read()).decode()},
