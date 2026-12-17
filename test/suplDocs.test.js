@@ -58,6 +58,7 @@ test('API: limites importados da legislação, dados do lote e geração dos tr�
   await call('PUT', `${P}/producao`, { lote: 'PA1', frascos: 10, capsPorFrasco: 60, capsula: { pesoMg: 97 }, extras: { 'Cloreto de magnésio hexaidratado': { cas: '7791-18-6', fabricante: 'INLAB' } } });
   const xl = await call('GET', `${P}/doc/ordem`); assert.match(xl.nome, /\.xlsx$/); assert.match(arq(Buffer.from(xl.dados, 'base64'), 'xl/worksheets/sheet1.xml'), /INLAB/);
   const me = await call('GET', `${P}/doc/memorial`); assert.match(arq(Buffer.from(me.dados, 'base64'), 'word/document.xml'), /IN 28\/2018, Anexo III e IV/); assert.ok(me.semLimite.length >= 0);
+  const docs = (await call('GET', P)).documentos; assert.match(docs.find(x => x.nome === 'Ordem de produção').auto, /gerada no app/); assert.match(docs.find(x => x.nome === 'Memorial de cálculo').auto, /gerado no app/); assert.equal(docs.find(x => x.nome === 'Rótulo').auto, '');
   const ad = await call('GET', `${P}/doc/adequacao`); assert.match(ad.nome, /\.pptx$/);
   assert.match((await call('GET', P)).producao.lote, /PA1/);
 });
