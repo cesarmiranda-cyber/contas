@@ -16,7 +16,14 @@ test('cálculo: nutrientes por ingrediente, totais, %VD e limites da legislaçã
   const mg = r.totais.find(t => t.nome === 'Magnésio'); assert.equal(Math.round(mg.porDose), 130); assert.equal(mg.status, 'OK'); assert.match(mg.limite.ref, /adultos/);   // o limite do grupo vale mais que o geral
   assert.equal(Math.round(mg.vd * 10) / 10, 31); assert.ok(r.totais.find(t => t.nome === 'Fibras alimentares').porDose > 0.19);
   assert.equal(S.calcular(form, { magnesio: { min: 200, un: 'mg' } }).totais.find(t => t.nome === 'Magnésio').status, 'ABAIXO');
-  assert.equal(S.calcular(form, {}).totais.find(t => t.nome === 'Magnésio').status, 'NE');
+  });
+
+test('legislação embutida: limites da IN 28/2018 por grupo (Anexos III e IV) e alegações do Anexo V', () => {
+  const N = require('../lib/normaIN28'), L = N.limitesNorma();
+  assert.deepEqual([L['Magnésio 19a'].min, L['Magnésio 19a'].max, L['Magnésio 19a'].un], [63, 350, 'mg']); assert.deepEqual([L['Vitamina C 19a'].min, L['Vitamina C 19a'].max], [13.5, 1916.02]); assert.equal(L['Magnésio 0-6m'].na, true);
+  assert.equal(N.alegacoesDe('Magnésio').filter(c => c.tipo === 'min').length, 8); assert.equal(N.comNorma({ 'Magnésio 19a': { min: 1, max: 2, un: 'mg' } })['Magnésio 19a'].max, 2);   // o cadastro da equipe prevalece
+  assert.equal(S.calcular(form, {}).totais.find(t => t.nome === 'Magnésio').status, 'OK'); assert.equal(S.calcular({ ...form, grupo: '0-6m' }, {}).totais.find(t => t.nome === 'Magnésio').status, 'NA');
+  assert.equal(S.calcular({ ...form, itens: [{ materiaPrima: 'Mg', ativo: 'Magnésio', un: 'mg', qtd: '200' }] }, {}).totais[0].status, 'ACIMA');   // 400 mg/dia > 350
 });
 
 test('ordem de produção: preenche o modelo xlsx e mantém fórmulas, logotipo e estilos', () => {
