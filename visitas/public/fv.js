@@ -461,10 +461,10 @@ function linha(c) {
 }
 // Janela: clicar FORA dela não fecha (o que o usuário digitou não se perde). Fechar pelos botões pergunta antes se houver algo digitado.
 let sujo = false;
-const modal = html => { $('#sheet').innerHTML = html; delete $('#sheet').dataset.rasc; $('#m').classList.add('on'); sujo = false; };
+const modal = html => { if (typeof paraVoz === 'function') paraVoz(); $('#sheet').innerHTML = html; delete $('#sheet').dataset.rasc; $('#m').classList.add('on'); sujo = false; if (typeof ligaVoz === 'function') ligaVoz(); };
 const fecha = (forcar = false) => {
   if (!forcar && sujo && !confirm('Fechar sem salvar? O que você digitou será perdido.')) return false;
-  $('#m').classList.remove('on'); sujo = false; return true;
+  paraVoz(); $('#m').classList.remove('on'); sujo = false; return true;
 };
 $('#sheet').addEventListener('input', () => { sujo = true; });
 $('#sheet').addEventListener('change', () => { sujo = true; });
@@ -504,6 +504,37 @@ function ligaAnexos() {
     e.target.value = ''; desenhaAnexos();
   };
 }
+// ---- Ditado por voz: botão de microfone nos campos de texto (reconhecimento de fala do navegador, em português) ----
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let VOZ = null;                                         // { rec, ta, btn } do ditado em andamento
+function paraVoz(msg) {
+  if (!VOZ) return; const v = VOZ; VOZ = null;
+  try { v.rec.onend = null; v.rec.stop(); } catch { /* já parado */ }
+  v.btn.classList.remove('on'); v.btn.title = 'Ditar por voz'; if (msg) { const er = $('#er'); if (er) { er.textContent = msg; er.classList.add('on'); } }
+}
+function ligaVoz() {
+  if (!SR) return;                                      // navegador sem reconhecimento de fala: os botões nem aparecem
+  document.querySelectorAll('#sheet textarea').forEach(ta => {
+    const lab = (ta.id && document.querySelector(`#sheet label[for="${ta.id}"]`)) || (ta.closest('.fld') && ta.closest('.fld').querySelector('label')); if (!lab || lab.querySelector('.mic')) return;
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mic'; btn.title = 'Ditar por voz'; btn.textContent = '🎤'; lab.appendChild(btn);
+    btn.onclick = () => {
+      if (VOZ && VOZ.btn === btn) return paraVoz();
+      paraVoz();
+      const rec = new SR(); rec.lang = 'pt-BR'; rec.continuous = true; rec.interimResults = false;
+      const base = () => ta.value && !/\s$/.test(ta.value) ? ta.value + ' ' : ta.value;
+      rec.onresult = e => {
+        let novo = ''; for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) novo += e.results[i][0].transcript;
+        novo = novo.trim(); if (!novo) return;
+        ta.value = base() + (ta.value ? '' : novo.charAt(0).toUpperCase() + novo.slice(1)) + (ta.value ? novo : '');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      rec.onerror = e => paraVoz(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'O microfone está bloqueado. Libere o microfone para este site nas permissões do navegador (e, dentro do Bitrix24, permita o uso do microfone).' : e.error === 'no-speech' || e.error === 'aborted' ? '' : 'Não consegui ouvir: ' + e.error);
+      rec.onend = () => paraVoz();
+      try { rec.start(); VOZ = { rec, ta, btn }; btn.classList.add('on'); btn.title = 'Parar o ditado'; ta.focus(); }
+      catch { paraVoz('Não consegui iniciar o microfone.'); }
+    };
+  });
+}
 // Campo extra do SPA de registros (tipos simples), conforme o tipo.
 function campoExtra(d, v) {
   const id = 'f_x_' + esc(d.key), rot = `<label for="${id}">${esc(d.label)}</label>`;
@@ -541,7 +572,7 @@ async function registrar(id, edit = null) {
       ${secoes.map(([n, h]) => `<div class="sec opc"><h4>${esc(n)}</h4><div class="grid2">${h}</div></div>`).join('')}
       <div class="err" id="er"></div></div>
     <div class="sh-f"><button class="btn" data-fecha="1">Cancelar</button><button class="btn pri" id="ok">${edit ? 'Salvar alterações' : 'Salvar visita'}</button></div>`);
-  ligaAnexos();
+  ligaAnexos(); ligaVoz();
   // Registro rápido: esconde os blocos opcionais (os que não têm campo obrigatório) para registrar em poucos toques; um botão mostra tudo.
   if (!edit) {
     const opc = [...document.querySelectorAll('#sheet .sec.opc')].filter(el => !el.querySelector('i'));

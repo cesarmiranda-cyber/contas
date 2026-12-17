@@ -327,3 +327,5 @@ body.wide main{padding-top:12px}
 .cfgf{display:block;width:100%;height:calc(100vh - 110px);min-height:560px;border:0;border-radius:var(--r);background:var(--sf)}
 /* Sem "Segmento da empresa" no cadastro: a coluna some da tabela */
 .sem-ramo th:nth-child(2),.sem-ramo td:nth-child(2){display:none}
+
+.mic{border:1px solid var(--line);background:var(--sf2);border-radius:99px;padding:1px 8px;margin-left:8px;cursor:pointer;font-size:13px;line-height:20px;vertical-align:middle}.mic:hover{border-color:var(--brand)}.mic.on{background:#fee2e2;border-color:#ef4444;animation:micp 1.2s infinite}@keyframes micp{50%{box-shadow:0 0 0 4px rgba(239,68,68,.25)}}
