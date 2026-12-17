@@ -64,3 +64,4 @@ Identidade vinda do gateway; CSP sem script inline; limite de requisições por 
 
 ## Testes
 `npm test` (Bitrix simulado, incluindo o modelo real do portal: 4 etapas, data em texto, Alçada como cargo, vários cards por cliente).
+- **Responsável do registro**: o registro de visita (SPA 1032) fica com a pessoa que o registrou; o card da fila e o próximo card seguem com o responsável original.

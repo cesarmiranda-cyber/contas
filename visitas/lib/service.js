@@ -438,7 +438,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       if (!txt(b.fatos).trim()) throw fail(400, 'Preencha "Fatos e dados".');
       const f = camposVisita(m, b, card.vendedorId);
       const contatos = A(b.contatos).slice(0, 50).map(Number).filter(n => Number.isInteger(n) && n > 0);
-      Object.assign(f, { title: `Visita · ${card.titulo}`.slice(0, 250), companyId: card.empresaId, assignedById: card.vendedorId, [m.visita.data]: dataHora.length > 10 ? dataHora : `${dataHora}T09:00:00`,
+      Object.assign(f, { title: `Visita · ${card.titulo}`.slice(0, 250), companyId: card.empresaId, assignedById: /^[1-9]\d*$/.test(String(user.id || "")) ? String(user.id) : card.vendedorId, [m.visita.data]: dataHora.length > 10 ? dataHora : `${dataHora}T09:00:00`,
         [m.visita.idFila]: String(id), [m.visita.segmento]: escreverLista(itensDe(m.visitaFields, m.visita.segmento), card.segmento) });
       if (contatos.length) f.contactIds = contatos;
       if (m.visita.alcada && !txt(b.alcada).trim()) f[m.visita.alcada] = escreverLista(itensDe(m.visitaFields, m.visita.alcada), card.cargo);   // Alçada do registro = cargo do card

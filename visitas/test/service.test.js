@@ -40,6 +40,7 @@ test('empresa que perde a classe NÃO tem o card removido: o app nunca remove ca
   assert.equal(f.s.itens[1036].find(c => c.companyId == 101).stageId, 'DT1036_19:NEW');         // continua aberto
   assert.ok(!f.s.itens[1036].some(c => c.stageId === 'DT1036_19:FAIL'));
 });
+const novo0 = (f, r) => f.s.itens[1036].find(c => c.id === r.proximoCard);
 test('registrar encerra o card, atualiza o cadastro e gera o próximo', async () => {
   const { f, svc } = mundo(); await svc.sync();
   const card = fila(f).find(c => c.companyId == 100);
@@ -48,6 +49,8 @@ test('registrar encerra o card, atualiza o cadastro e gera o próximo', async ()
   const r = await svc.registrar(card.id, { dataHora: '2026-11-18T10:00', fatos: 'Visita ok', contatos: [5] }, vendedor);
   assert.equal(card.stageId, 'DT1036_19:UC_EFR0YE');
   const reg = f.s.itens[1032][0]; assert.equal(reg.ufIdFila, String(card.id)); assert.deepEqual(reg.contactIds, [5]);
+  assert.equal(String(reg.assignedById), String(vendedor.id));                                          // o registro fica com quem o fez
+  assert.equal(String(novo0(f, r).assignedById), String(card.assignedById));                         // o próximo card mantém o responsável do card
   assert.equal(f.s.empresas[0].UF_U, '2026-11-18'); assert.equal(f.s.empresas[0].UF_P, '2026-12-18');   // classe A = 30 dias
   const novo = fila(f).find(c => c.id === r.proximoCard); assert.equal(novo.ufData, '2026-12-18'); assert.equal(novo.stageId, 'DT1036_19:NEW');
   await assert.rejects(svc.registrar(card.id, { dataHora: '2026-11-18T10:00', fatos: 'x' }, vendedor), /não está aberto/);
@@ -755,4 +758,11 @@ test('nova visita avulsa: busca a empresa, abre/cria o card da chave e o registr
   const r = await svc.registrar(a.cardId, { dataHora: `${svc.hoje()}T09:00`, fatos: 'Visita avulsa' }, vendedor);
   assert.deepEqual(r.avisos, []);
   assert.equal(f.s.itens[1032].filter(x => String(x.ufIdFila) === String(a.cardId)).length, 1);
+});
+test('registro de visita fica com quem registrou, mesmo que o responsável do card seja outro', async () => {
+  const { f, svc } = mundo(); await svc.sync();
+  const card = fila(f).find(c => c.companyId == 100);
+  await svc.registrar(card.id, { dataHora: '2026-11-18T10:00', fatos: 'Feito pelo admin' }, admin);
+  assert.equal(String(f.s.itens[1032][0].assignedById), '1');
+  assert.equal(String(card.assignedById), String(vendedor.id));      // o card segue com o responsável original
 });
