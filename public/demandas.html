@@ -101,11 +101,11 @@ const guarda = f => async (...a) => { try { aviso(''); return await f(...a); } c
 function gav(html) { $('#gav').classList.toggle('larga', K === 'fichas' || K === 'suplementos'); $('#gav').innerHTML = html; if (K === 'suplementos' && html.includes('id="pdoc"')) abasSupl(); $('#gav').hidden = false; $('#gbk').hidden = false; $('#gav').scrollTop = 0; $('#gav').querySelectorAll('[data-x]').forEach(b => b.onclick = gavFecha); }
 
 // Card do suplemento: tantas caixas numa página só ficam confusas; agrupa em abas, na ordem do trabalho
-let abaSupl = 'formul';   // o memorial de cálculo vem na frente, antes de “Dados do processo”
+let abaSupl = 'resumo';
 function abasSupl() {
   const g = $('#gav'), caixas = [...g.children].filter(e => e.matches('.box, details.box, form.box')); if (caixas.length < 5) return;
-  const GRUPOS = [['formul', 'Formulação e memorial', /Formulação e memorial/], ['resumo', 'Resumo e etapas', /./], ['docs', 'Gerar documentos', /Documentos do modelo/], ['conf', 'Conferência e dossiê', /Respostas do question|Conferência por IA|Artigos científicos|Respostas do formulário/], ['fin', 'Cobrança', /Cobrança do serviço/], ['reg', 'Registro e histórico', /Registro de aprovação|Links e pastas|Histórico e notas/], ['adm', 'Administração', /Limites e alegações/]];
-  const onde = e => { const t = ((e.querySelector('h2, summary') || {}).textContent || '').trim(); for (const [id, , re] of GRUPOS) if (id !== 'resumo' && re.test(t)) return id; return 'resumo'; };
+  const GRUPOS = [['resumo', 'Resumo e etapas', /./], ['formul', 'Formulação e memorial', /Formulação e memorial/], ['docs', 'Gerar documentos', /Documentos do modelo/], ['conf', 'Conferência e dossiê', /Respostas do question|Conferência por IA|Artigos científicos|Respostas do formulário/], ['fin', 'Cobrança', /Cobrança do serviço/], ['reg', 'Registro e histórico', /Registro de aprovação|Links e pastas|Histórico e notas/], ['adm', 'Administração', /Limites e alegações/]];
+  const onde = e => { const t = ((e.querySelector('h2, summary') || {}).textContent || '').trim(); for (const [id, , re] of GRUPOS.slice(1)) if (re.test(t)) return id; return 'resumo'; };
   const paineis = {}; for (const [id] of GRUPOS) { const d = document.createElement('div'); d.dataset.painel = id; d.hidden = true; paineis[id] = d; }
   for (const c of caixas) paineis[onde(c)].appendChild(c);
   const barra = document.createElement('div'); barra.className = 'abas'; barra.setAttribute('role', 'tablist'); let n = 0;
