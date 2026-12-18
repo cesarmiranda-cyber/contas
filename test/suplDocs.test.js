@@ -52,6 +52,7 @@ test('API: limites importados da legislação, dados do lote e geração dos tr�
   const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, fin, store: { log() {} }, dir });
   const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u', nome: 'Ana', admin: true })).json; };
   const n = await call('POST', '/suplementos/negocios', { titulo: 'Magnésio Teste', empresaId: '5' }), P = `/suplementos/negocios/${n.id}`;
+  const det = await call('GET', P); assert.ok(Array.isArray(det.nutrientes) && det.nutrientes.includes('Tirosina') && det.nutrientes.includes('Vitamina C'), 'lista de nutrientes no negócio do suplemento');
   await assert.rejects(call('GET', `${P}/doc/ordem`), /formulação/);
   await call('PUT', `${P}/formulacao`, { forma: 'capsula', grupo: '19a', capsulasPorDose: '2', dosesPorDia: '1', itens: form.itens.map(x => ({ materiaPrima: x.materiaPrima, ativo: x.ativo || '', un: 'mg', qtd: x.qtd || '', teor: x.teor || '', massaMg: x.massaMg || '' })) });
   const imp = await call('POST', '/suplementos/limites/importar', { texto: 'nutriente;grupo;mín;máx;un;ref\nMagnésio ; 19a ; 60 ; 350 ; mg ; IN 28/2018, Anexo III e IV\nZinco ; xx ; 1 ; 2 ; mg ; teste' }); assert.equal(imp.importados, 1); assert.equal(imp.erros.length, 1);
@@ -73,4 +74,13 @@ test('suplementos: reconhece nomes digitados pela equipe na IN 28 e sugere nomes
   assert.ok(m.alertas.some(a => /L-tirosina: 3 mg\/dia fora do limite/.test(a)), 'tirosina abaixo do mínimo da norma');
   assert.ok(!m.alertas.some(a => /creatina/i.test(a)), 'creatina dentro do limite, sem alerta');
   assert.ok(m.alertas.some(a => /Ashwagandha: não encontrei/.test(a)) && m.alertas.some(a => /BCAA: informe leucina, isoleucina e valina/.test(a)));
+});
+
+test('suplementos: linha marcada como aditivo/excipiente não gera VDR nem limite de nutriente, mas entra na massa', () => {
+  const N = require('../lib/normaIN28'), SUP = require('../lib/suplementosCalc');
+  const base = { forma: 'sache', grupo: '19a', capsulasPorDose: 1, dosesPorDia: 1, lote: 10 };
+  const f = tipo => SUP.memorial({ ...base, itens: [{ materiaPrima: 'Sucralose', ativo: 'Edulcorante', tipo, un: 'mg', qtd: 80 }, { materiaPrima: 'Isomaltulose', massaMg: 1575 }] }, N.comNorma({}));
+  assert.ok(f('nutriente').alertas.some(a => /Edulcorante/.test(a)), 'como nutriente desconhecido, avisa');
+  const m = f('aditivo'); assert.ok(!m.alertas.some(a => /Edulcorante/.test(a)), 'como aditivo, sem aviso de VDR/limite');
+  assert.match(m.texto, /Edulcorante \[aditivo\]/); assert.equal(Math.round(m.massaTotalMgPorCapsula), 1655);
 });
