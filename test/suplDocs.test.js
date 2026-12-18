@@ -71,7 +71,7 @@ test('suplementos: reconhece nomes digitados pela equipe na IN 28 e sugere nomes
   assert.equal(N.resolver('Ashwagandha'), null);
   const it = (a, q, u = 'mg') => ({ materiaPrima: a, ativo: a, un: u, qtd: q });
   const m = SUP.memorial({ forma: 'capsula', grupo: '19a', capsulasPorDose: 1, dosesPorDia: 1, capacidadeCapsulaMg: 5000, lote: 10, itens: [it('Aminoácido L-tirosina', 3), it('Monohidrato de creatina', 3000), it('Ashwagandha', 300), it('BCAA', 500)] }, N.comNorma({}));
-  assert.ok(m.alertas.some(a => /L-tirosina: 3 mg\/dia fora do limite/.test(a)), 'tirosina abaixo do mínimo da norma');
+  assert.ok(m.alertas.some(a => /L-tirosina: soma de fenilalanina e tirosina = 3 mg\/dia, abaixo do mínimo de 262,5 mg/.test(a)), 'tirosina abaixo do mínimo da norma');
   assert.ok(!m.alertas.some(a => /creatina/i.test(a)), 'creatina dentro do limite, sem alerta');
   assert.ok(m.alertas.some(a => /Ashwagandha: não encontrei/.test(a)) && m.alertas.some(a => /BCAA: informe leucina, isoleucina e valina/.test(a)));
 });
@@ -83,4 +83,16 @@ test('suplementos: linha marcada como aditivo/excipiente não gera VDR nem limit
   assert.ok(f('nutriente').alertas.some(a => /Edulcorante/.test(a)), 'como nutriente desconhecido, avisa');
   const m = f('aditivo'); assert.ok(!m.alertas.some(a => /Edulcorante/.test(a)), 'como aditivo, sem aviso de VDR/limite');
   assert.match(m.texto, /Edulcorante \[aditivo\]/); assert.equal(Math.round(m.massaTotalMgPorCapsula), 1655);
+});
+
+test('suplementos: nota viii/ix da IN 28 — o mínimo de fenilalanina+tirosina (e metionina+cisteína) vale para a soma', () => {
+  const N = require('../lib/normaIN28'), SUP = require('../lib/suplementosCalc');
+  const it = (a, q) => ({ materiaPrima: a, ativo: a, un: 'mg', qtd: q });
+  const f = itens => ({ forma: 'capsula', grupo: '19a', capsulasPorDose: 1, dosesPorDia: 1, capacidadeCapsulaMg: 900, lote: 10, itens });
+  const so = SUP.memorial(f([it('L-tirosina', 3)]), N.comNorma({}));
+  assert.ok(so.alertas.some(a => /soma de fenilalanina e tirosina = 3 mg\/dia, abaixo do mínimo de 262,5 mg/.test(a)));
+  assert.equal(SUP.memorial(f([it('L-tirosina', 100), it('L-fenilalanina', 200)]), N.comNorma({})).alertas.length, 0, '100 + 200 = 300 ≥ 262,5');
+  assert.equal(SUP.memorial(f([it('L-tirosina', 300)]), N.comNorma({})).alertas.length, 0);
+  const D = require('../lib/suplDocs'); assert.equal(D.calcular(f([it('L-tirosina', 100), it('L-fenilalanina', 200)]), {}).totais.every(t => t.status === 'OK'), true);
+  assert.equal(D.calcular(f([it('L-tirosina', 3)]), {}).totais[0].status, 'ABAIXO');
 });
