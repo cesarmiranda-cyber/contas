@@ -62,3 +62,15 @@ test('API: limites importados da legislação, dados do lote e geração dos tr�
   const ad = await call('GET', `${P}/doc/adequacao`); assert.match(ad.nome, /\.pptx$/);
   assert.match((await call('GET', P)).producao.lote, /PA1/);
 });
+
+test('suplementos: reconhece nomes digitados pela equipe na IN 28 e sugere nomes parecidos', () => {
+  const N = require('../lib/normaIN28'), SUP = require('../lib/suplementosCalc');
+  const casos = { 'Aminoácido L-tirosina': 'Tirosina', 'L-arginina': 'Arginina', 'Cafeína anidra': 'Cafeína', 'Beta alanina': 'Beta-alanina', 'Monohidrato de creatina': 'Creatina', 'Carnitina': 'L-Carnitina', 'DHA': 'EPA e DHA', 'GABA': 'Ácido gama aminobutírico (GABA)', 'Ácido ascórbico': 'Vitamina C', 'Cianocobalamina': 'Vitamina B12', 'Vitamina D3': 'Vitamina D', 'Vitamina B1': 'Tiamina', 'Whey protein': 'Proteínas', 'Magnésio quelato': 'Magnésio' };
+  for (const [txt, nome] of Object.entries(casos)) assert.equal(N.resolver(txt), nome, txt);
+  assert.equal(N.resolver('Ashwagandha'), null);
+  const it = (a, q, u = 'mg') => ({ materiaPrima: a, ativo: a, un: u, qtd: q });
+  const m = SUP.memorial({ forma: 'capsula', grupo: '19a', capsulasPorDose: 1, dosesPorDia: 1, capacidadeCapsulaMg: 5000, lote: 10, itens: [it('Aminoácido L-tirosina', 3), it('Monohidrato de creatina', 3000), it('Ashwagandha', 300), it('BCAA', 500)] }, N.comNorma({}));
+  assert.ok(m.alertas.some(a => /L-tirosina: 3 mg\/dia fora do limite/.test(a)), 'tirosina abaixo do mínimo da norma');
+  assert.ok(!m.alertas.some(a => /creatina/i.test(a)), 'creatina dentro do limite, sem alerta');
+  assert.ok(m.alertas.some(a => /Ashwagandha: não encontrei/.test(a)) && m.alertas.some(a => /BCAA: informe leucina, isoleucina e valina/.test(a)));
+});
