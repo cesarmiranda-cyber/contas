@@ -156,3 +156,15 @@ test('logotipo do cliente: guardado por empresa e aplicado na ordem de produçã
   assert.equal(await tem(b.id, 'memorial', 'word/media/logo_cliente.png'), false);
   await assert.rejects(call('PUT', `/suplementos/negocios/${b.id}/producao`, { logo: 'data:image/png;base64,' + Buffer.from('nao e imagem').toString('base64') }), /PNG ou JPG/);
 });
+
+test('Links e pastas: anexar, baixar e remover PDF em qualquer processo', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-')), bitrix = { enabled: false, async call() { return { result: [] }; } }, fin = createFinStore(dir);
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, fin, store: { log() {} }, dir });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); const r = await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u', nome: 'Ana', admin: true }); return r.json; };
+  const n = await call('POST', '/suplementos/negocios', { titulo: 'Produto Teste', empresaId: '5' }), B = `/suplementos/negocios/${n.id}`;
+  const pdf = Buffer.from('%PDF-1.4\n%teste\n'), r = await call('POST', B + '/arquivo', { nome: 'Alvará', dados: pdf.toString('base64') });
+  const l = r.links.find(x => x.aid); assert.ok(l); assert.equal(l.nome, 'Alvará');
+  const g = await call('GET', `${B}/arquivo/${l.aid}`); assert.equal(Buffer.from(g.__file ? g.__file.dados : g.dados, 'base64').toString(), pdf.toString());
+  await assert.rejects(() => call('POST', B + '/arquivo', { dados: Buffer.from('não é pdf').toString('base64') }), /PDF/);
+  const r2 = await call('DELETE', `${B}/link/${r.links.indexOf(l)}`); assert.equal(r2.links.length, 0);
+});
