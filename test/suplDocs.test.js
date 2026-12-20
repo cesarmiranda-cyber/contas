@@ -124,3 +124,21 @@ test('gerar documentos: sugestões (datas, lote, validade, CAS) e reaproveitamen
   assert.equal(ef.extras[ch('Creatina monohidratada')].fabricante, 'Creapure'); assert.equal(ef.extras[ch('Creatina monohidratada')].cas, '6020-87-7'); assert.equal(ef.corante, true);
   assert.equal((await call('GET', `/suplementos/negocios/${b.id}`)).producao, null);   // nada é gravado até a equipe salvar
 });
+
+test('logotipo do cliente: guardado por empresa e aplicado na ordem de produção e no relatório de cálculo', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-')), bitrix = { enabled: false, async call() { return { result: [] }; } }, fin = createFinStore(dir);
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, fin, store: { log() {} }, dir });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u', nome: 'Ana', admin: true })).json; };
+  const logo = fs.readFileSync(path.join(__dirname, '..', 'modelos', 'lupa', 'acucAdic-horizontal.png')).toString('base64');
+  const a = await call('POST', '/suplementos/negocios', { titulo: 'Produto A', empresaId: '9' }), b = await call('POST', '/suplementos/negocios', { titulo: 'Produto B', empresaId: '9' });
+  const frm = { forma: 'capsula', grupo: '19a', capsulasPorDose: '1', dosesPorDia: '1', lote: '100', itens: [{ materiaPrima: 'Taurina', ativo: 'Taurina', un: 'mg', qtd: '500' }] };
+  for (const x of [a, b]) await call('PUT', `/suplementos/negocios/${x.id}/formulacao`, frm);
+  assert.equal((await call('GET', `/suplementos/negocios/${a.id}`)).temLogo, false);
+  await call('PUT', `/suplementos/negocios/${a.id}/producao`, { logo: 'data:image/png;base64,' + logo });
+  assert.equal((await call('GET', `/suplementos/negocios/${b.id}`)).temLogo, true);   // outro produto do mesmo cliente já vem com o logotipo
+  const tem = async (id, tipo, parte) => { const g = await call('GET', `/suplementos/negocios/${id}/doc/${tipo}`); return lerZip(Buffer.from(g.dados, 'base64')).some(e => e.nome === parte); };
+  assert.ok(await tem(b.id, 'memorial', 'word/media/logo_cliente.png')); assert.ok(await tem(b.id, 'ordem', 'xl/media/logo_cliente.png'));
+  await call('PUT', `/suplementos/negocios/${b.id}/producao`, { logoRemover: true });
+  assert.equal(await tem(b.id, 'memorial', 'word/media/logo_cliente.png'), false);
+  await assert.rejects(call('PUT', `/suplementos/negocios/${b.id}/producao`, { logo: 'data:image/png;base64,' + Buffer.from('nao e imagem').toString('base64') }), /PNG ou JPG/);
+});
