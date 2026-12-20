@@ -107,3 +107,20 @@ test('memorial: sem nº de cápsulas na formulação, a ordem usa frascos × cá
   const r = await call('POST', `${P}/memorial`, {});
   assert.equal(r.memorial.ordem.length, 1); assert.equal(r.memorial.ordem[0].g, 900);   // 1500 mg × 600 cápsulas
 });
+
+test('gerar documentos: sugestões (datas, lote, validade, CAS) e reaproveitamento do último lote da mesma empresa', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-')), bitrix = { enabled: false, async call() { return { result: [] }; } }, fin = createFinStore(dir);
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, fin, store: { log() {} }, dir });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u', nome: 'Ana', admin: true })).json; };
+  const frm = { forma: 'capsula', grupo: '19a', capsulasPorDose: '2', dosesPorDia: '1', lote: '1200', itens: [{ materiaPrima: 'Creatina monohidratada', ativo: 'Creatina', un: 'mg', qtd: '1500' }, { materiaPrima: 'Dióxido de titânio', tipo: 'aditivo', un: 'mg', qtd: '' , massaMg: '5' }] };
+  const a = await call('POST', '/suplementos/negocios', { titulo: 'Primeiro lote', empresaId: '7' }), b = await call('POST', '/suplementos/negocios', { titulo: 'Segundo lote', empresaId: '7' });
+  await call('PUT', `/suplementos/negocios/${a.id}/formulacao`, frm);
+  await call('PUT', `/suplementos/negocios/${a.id}/producao`, { lote: 'PA1', capsPorFrasco: 60, fornecedor: 'cliente', perdaPo: '0,02', capsula: { nome: 'Cápsula vegetal', pesoMg: '96', fabricante: 'Capsugel' }, embalagens: 'POTE\nTAMPA', extras: { 'Creatina monohidratada': { fabricante: 'Creapure', comp: 'kcal=0' } } });
+  await call('PUT', `/suplementos/negocios/${b.id}/formulacao`, frm);
+  const ef = (await call('GET', `/suplementos/negocios/${b.id}`)).producaoEf, ch = k => require('../lib/suplDocs').chave(k);
+  assert.match(ef.fabricacao, /^\d{4}-\d\d-\d\d$/); assert.equal(ef.entrada, ef.fabricacao); assert.equal(ef.lote, 'PA' + ef.fabricacao.split('-').reverse().join(''));
+  assert.ok(ef.validade > ef.fabricacao && ef.validade.slice(0, 4) >= ef.fabricacao.slice(0, 4));
+  assert.equal(ef.fornecedor, 'cliente'); assert.equal(ef.capsula.nome, 'Cápsula vegetal'); assert.equal(ef.capsula.fabricante, 'Capsugel'); assert.deepEqual(ef.embalagens, ['POTE', 'TAMPA']); assert.equal(ef.perdaPo, '0,02');
+  assert.equal(ef.extras[ch('Creatina monohidratada')].fabricante, 'Creapure'); assert.equal(ef.extras[ch('Creatina monohidratada')].cas, '6020-87-7'); assert.equal(ef.corante, true);
+  assert.equal((await call('GET', `/suplementos/negocios/${b.id}`)).producao, null);   // nada é gravado até a equipe salvar
+});
