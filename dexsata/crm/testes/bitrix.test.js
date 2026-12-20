@@ -39,9 +39,13 @@ async function recusa(fazer, status, mensagem) {
   if (mensagem instanceof RegExp) assert.match(erro.message, mensagem); else if (mensagem) assert.equal(erro.message, mensagem);
   return { erro, linhas };
 }
-// Outro cliente sobre o mesmo Bitrix24 de mentira, com esperas curtas entre as tentativas.
-const cliente = (f, opcoes = {}, buscar = f.buscar) => Bitrix.criar(Falso.BASE, buscar, { esperas: [1, 2, 3], ...opcoes });
+// Outro cliente sobre o mesmo Bitrix24 de mentira, com esperas curtas entre as tentativas e sem o limitador de taxa (que tem
+// os testes dele, em "fila, ritmo e prazo do pedido").
+const cliente = (f, opcoes = {}, buscar = f.buscar) => Bitrix.criar(Falso.BASE, buscar, { esperas: [1, 2, 3], ritmo: 0, ...opcoes });
 const pedidos = (f, metodo) => f.chamadas.filter((c) => c.metodo === metodo);
+// As páginas de uma lista que foram pedidas, na ordem: as avulsas (start de cada pedido) e as que foram dentro de um batch.
+const paginas = (f, metodo) => f.chamadas.flatMap((c) => (c.metodo === metodo ? [Number(c.params.start)]
+  : c.metodo === 'batch' ? Object.values(c.params.cmd).filter((x) => x.startsWith(`${metodo}?`)).map((x) => Number(/(?:^|&)start=(\d+)/.exec(x.split('?')[1])[1])) : []));
 function relogio(inicio = '2026-12-12T15:00:00Z') { let t = Date.parse(inicio); const r = () => new Date(t); r.avanca = (ms) => { t += ms; }; return r; }
 // Um fetch de mentira com respostas prontas, para o que o Bitrix24 de mentira não faz (respostas adulteradas, quedas de rede).
 const resposta = (status, corpo) => ({ ok: status >= 200 && status < 300, status, json: async () => { if (typeof corpo === 'string') throw new SyntaxError('não é JSON'); return corpo; }, arrayBuffer: async () => new ArrayBuffer(0) });
@@ -54,7 +58,7 @@ describe('sem webhook', () => {
       assert.equal(bx.conectado, false);
       assert.equal(bx.dx('NUMERO'), 'UF_CRM_DX_NUMERO');
       bx.limparCache();
-      const funcoes = Object.keys(bx).filter((k) => typeof bx[k] === 'function' && k !== 'dx' && k !== 'limparCache');
+      const funcoes = Object.keys(bx).filter((k) => typeof bx[k] === 'function' && k !== 'dx' && k !== 'limparCache' && k !== 'gravacoes');
       assert.ok(funcoes.length >= 35, 'a interface inteira está no cliente desligado');
       for (const nome of funcoes) await recusa(() => bx[nome](1, 2, 3), 503, 'Bitrix24 não conectado.');
     }
@@ -63,7 +67,8 @@ describe('sem webhook', () => {
   test('a interface do contrato está toda lá, com ou sem conexão', () => {
     const contrato = ['chamar', 'todos', 'dic', 'dx', 'campos', 'limparCache', 'etapa', 'nomeEtapa', 'lista', 'nomeLista', 'negocios', 'negocio', 'criarNegocio', 'mudarNegocio', 'moverNegocio', 'apagarNegocio',
       'usuarios', 'nomeUsuario', 'contatos', 'contatoPorDoc', 'criarContato', 'mudarContato', 'empresas', 'empresa', 'criarEmpresa', 'mudarEmpresa', 'comentarios', 'comentar',
-      'filhos', 'subpasta', 'enviar', 'baixar', 'dentroDe', 'apagarArquivo', 'pasta', 'criarTarefa', 'mudarTarefa', 'concluirTarefa', 'apagarTarefa'];
+      'filhos', 'subpasta', 'enviar', 'baixar', 'dentroDe', 'arquivoDentro', 'apagarArquivo', 'pasta', 'criarTarefa', 'mudarTarefa', 'concluirTarefa', 'apagarTarefa',
+      'contar', 'gravacoes'];
     for (const bx of [Bitrix.criar(''), Falso.criar().bx]) for (const nome of contrato) assert.equal(typeof bx[nome], 'function', nome);
     assert.equal(Falso.criar().bx.conectado, true);
   });
@@ -103,21 +108,58 @@ describe('chamar e todos', () => {
     const l = await f.bx.todos('crm.deal.list', { select: ['ID', 'TITLE'], order: { ID: 'ASC' } });
     assert.equal(l.length, 120);
     assert.deepEqual(l.map((d) => d.TITLE), Array.from({ length: 120 }, (_, i) => `Chamado ${i + 1}`));
-    assert.deepEqual(pedidos(f, 'crm.deal.list').map((c) => c.params.start), [0, 50, 100]);
+    assert.deepEqual(paginas(f, 'crm.deal.list'), [0, 50, 100]);
+    // A 1ª página sozinha (traz o total); as outras duas num batch só: 2 pedidos em vez de 3.
+    assert.deepEqual(f.chamadas.map((c) => c.metodo), ['crm.deal.list', 'batch']);
     // exatamente 50 e exatamente 100: sem pedido a mais
     f.chamadas.length = 0;
     assert.equal((await f.bx.todos('crm.deal.list', { filter: { '<=ID': 1050 }, select: ['ID'] })).length, 50);
-    assert.equal(pedidos(f, 'crm.deal.list').length, 1);
+    assert.deepEqual(paginas(f, 'crm.deal.list'), [0]);
     f.chamadas.length = 0;
     assert.equal((await f.bx.todos('crm.deal.list', { filter: { '<=ID': 1100 }, select: ['ID'] })).length, 100);
-    assert.equal(pedidos(f, 'crm.deal.list').length, 2);
+    assert.deepEqual(paginas(f, 'crm.deal.list'), [0, 50]);
+  });
+  test('todos lê as páginas que faltam em batch, até 50 por chamada, na ordem; lote 0 lê uma a uma', async () => {
+    const f = Falso.criar();
+    for (let i = 1; i <= 2600; i++) f.novo('Chamados', 'Aberto', { TITLE: `Chamado ${i}` });
+    f.chamadas.length = 0;
+    const l = await f.bx.todos('crm.deal.list', { filter: { '>=ID': 1001, CATEGORY_ID: IDS.funis.Chamados }, select: ['ID', 'TITLE'], order: { ID: 'ASC' } });
+    assert.equal(l.length, 2600);
+    assert.deepEqual(l.map((d) => d.TITLE), Array.from({ length: 2600 }, (_, i) => `Chamado ${i + 1}`), 'na ordem, sem repetir nem pular');
+    const lotes = pedidos(f, 'batch');
+    assert.equal(pedidos(f, 'crm.deal.list').length, 1);
+    assert.deepEqual(lotes.map((c) => Object.keys(c.params.cmd).length), [50, 1], '51 páginas que faltam: um batch de 50 e um de 1');
+    // o filtro, a ordem e a seleção vão iguais em cada página
+    assert.match(lotes[0].params.cmd.p0, /^crm\.deal\.list\?filter\[%3E%3DID\]=1001&filter\[CATEGORY_ID\]=\d+&select\[0\]=ID&select\[1\]=TITLE&order\[ID\]=ASC&start=50$/);
+    f.chamadas.length = 0;
+    const umaAUma = cliente(f, { lote: 0 });
+    assert.equal((await umaAUma.todos('crm.deal.list', { select: ['ID'] }, 300)).length, 300);
+    assert.deepEqual(f.chamadas.map((c) => c.metodo), Array(6).fill('crm.deal.list'));
+  });
+  test('todos com true/false/null no filtro lê página a página: no batch o "campo vazio" (false) viraria "" e a condição sumiria', async () => {
+    const f = Falso.criar();
+    for (let i = 1; i <= 120; i++) f.novo('Chamados', 'Aberto', { TITLE: `Chamado ${i}` });
+    f.chamadas.length = 0;
+    const l = await f.bx.negocios('Chamados', { [dx('RESP1EM')]: false }, { select: ['ID'] });
+    assert.equal(l.length, 120);
+    assert.deepEqual(f.chamadas.map((c) => c.metodo), ['crm.deal.list', 'crm.deal.list', 'crm.deal.list']);
+  });
+  test('bx.contar: o total do Bitrix24 numa chamada só, com o ID; lista vazia no filtro é zero sem chamar', async () => {
+    const f = Falso.criar();
+    for (let i = 1; i <= 130; i++) f.novo('Chamados', 'Aberto', { TITLE: `Chamado ${i}` });
+    f.novo('Indicações', 'Rascunho', { TITLE: 'outro funil' });
+    f.chamadas.length = 0;
+    assert.equal(await f.bx.contar('Chamados'), 130);
+    assert.equal(await f.bx.contar('Chamados', { STAGE_ID: [await f.bx.etapa('Chamados', 'Aberto')] }), 130);
+    assert.equal(await f.bx.contar('Chamados', { STAGE_ID: [] }), 0);
+    assert.deepEqual(pedidos(f, 'crm.deal.list').map((c) => c.params.select), [['ID'], ['ID']]);
   });
   test('todos corta no máximo pedido e avisa no log; máximo inválido é erro de quem chamou', async () => {
     const f = Falso.criar();
     for (let i = 1; i <= 120; i++) f.novo('Chamados', 'Aberto', { TITLE: `Chamado ${i}` });
     const { valor, linhas } = await comLog(() => f.bx.todos('crm.deal.list', { select: ['ID'] }, 60));
     assert.equal(valor.length, 60);
-    assert.equal(pedidos(f, 'crm.deal.list').length, 2, 'não busca a terceira página');
+    assert.deepEqual(paginas(f, 'crm.deal.list'), [0, 50], 'não busca a terceira página');
     assert.match(linhas.join('\n'), /passou de 60 itens/);
     const semCorte = await comLog(() => f.bx.todos('crm.deal.list', { select: ['ID'] }, 120));
     assert.equal(semCorte.valor.length, 120);
@@ -136,8 +178,15 @@ describe('chamar e todos', () => {
     const f = Falso.criar();
     for (let i = 1; i <= 120; i++) f.novo('Chamados', 'Aberto', { TITLE: `Chamado ${i}` });
     let n = 0;
-    const bx = cliente(f, {}, async (url, o) => (String(url).endsWith('crm.deal.list') && ++n === 2 ? resposta(500, { error: 'INTERNAL_SERVER_ERROR', error_description: 'x' }) : f.buscar(url, o)));
+    const bx = cliente(f, {}, async (url, o) => (String(url).endsWith('batch') && ++n === 1 ? resposta(500, { error: 'INTERNAL_SERVER_ERROR', error_description: 'x' }) : f.buscar(url, o)));
     await recusa(() => bx.todos('crm.deal.list', { select: ['ID'] }), 502, FORA);
+    // a página que falha dentro do batch também derruba a lista inteira
+    const noLote = cliente(f, {}, async (url, o) => { if (String(url).endsWith('batch')) f.falhar('crm.deal.list', 1); return f.buscar(url, o); });
+    const { linhas } = await recusa(() => noLote.todos('crm.deal.list', { select: ['ID'] }, 3000), 502, FORA);
+    assert.match(linhas.join('\n'), /no batch/);
+    // e a página avulsa (lendo uma a uma)
+    const umaAUma = cliente(f, { lote: 0 }, async (url, o) => (String(url).endsWith('crm.deal.list') && ++n === 3 ? resposta(500, { error: 'INTERNAL_SERVER_ERROR', error_description: 'x' }) : f.buscar(url, o)));
+    await recusa(() => umaAUma.todos('crm.deal.list', { select: ['ID'] }), 502, FORA);
   });
 });
 
@@ -369,7 +418,7 @@ describe('negócios', () => {
     f.chamadas.length = 0;
     const todos = await f.bx.negocios('Indicações');
     assert.equal(todos.length, 130, 'acima de 100: três páginas');
-    assert.equal(pedidos(f, 'crm.deal.list').length, 3);
+    assert.deepEqual(paginas(f, 'crm.deal.list'), [0, 50, 100]);
     assert.deepEqual(pedidos(f, 'crm.deal.list')[0].params.select, ['*', 'UF_*']);
     assert.ok(todos.every((d) => d.CATEGORY_ID === String(IDS.funis['Indicações'])));
     assert.ok(Number(todos[0].ID) > Number(todos[129].ID), 'sem ordem pedida: do mais novo para o mais antigo');
@@ -900,7 +949,7 @@ describe('Drive', () => {
     assert.equal(await f.bx.dentroDe(999999, cliente1), false);
     assert.equal(await f.bx.dentroDe(naRaiz, 999999), false);
   });
-  test('dentroDe: lixeira, ciclo, profundidade e Bitrix24 fora do ar são "não"', async () => {
+  test('dentroDe: lixeira, ciclo e profundidade são "não"; Bitrix24 fora do ar ou no limite é 502/503 (não vira "arquivo não encontrado")', async () => {
     const f = Falso.criar();
     const raiz = await f.bx.subpasta(CLIENTES, 'Cliente'), sub = await f.bx.subpasta(raiz, 'Sub');
     const a = f.arquivo(sub, 'a.pdf', 'x'), b = f.arquivo(sub, 'b.pdf', 'x');
@@ -924,16 +973,34 @@ describe('Drive', () => {
     assert.equal(await f.bx.dentroDe(fundo, cadeia[3]), true, '12 níveis acima: o limite');
     assert.equal(await f.bx.dentroDe(fundo, cadeia[2]), false, '13 níveis acima: desiste');
     assert.equal(await f.bx.dentroDe(fundo, CLIENTES), false);
-    // Bitrix24 fora do ar: na dúvida, não — e fica no log
+    // Bitrix24 fora do ar: não é "não" (a rota responderia 404 a um arquivo que existe) — recusa com 502, e fica no log
     const c = f.arquivo(raiz, 'c.pdf', 'x');
     assert.equal(await f.bx.dentroDe(c, CLIENTES), true);
     f.falhar('disk.folder.get', 1);
-    const { valor, linhas } = await comLog(() => f.bx.dentroDe(c, CLIENTES));
-    assert.equal(valor, false);
+    const { linhas } = await recusa(() => f.bx.dentroDe(c, CLIENTES), 502, FORA);
     assert.match(linhas.join('\n'), /disk\.folder\.get/);
     f.falhar('disk.file.get', 1, 'rede');
-    assert.equal(await calado(() => cliente(f, { esperas: [] }).dentroDe(c, CLIENTES)), false);
+    await recusa(() => cliente(f, { esperas: [] }).dentroDe(c, CLIENTES), 502, FORA);
+    // no limite de pedidos (depois das novas tentativas): 503, "tente de novo"
+    f.falhar('disk.file.get', 1, 'limite');
+    await recusa(() => cliente(f, { esperas: [] }).dentroDe(c, CLIENTES), 503, FORA);
     assert.equal(b > 0, true);
+  });
+  test('arquivoDentro devolve o registro do arquivo e, com memo, lê cada pasta do caminho uma vez só; baixar com o registro não lê de novo', async () => {
+    const f = Falso.criar();
+    const raiz = await f.bx.subpasta(CLIENTES, 'Cliente'), sub = await f.bx.subpasta(raiz, 'Sub'), sub2 = await f.bx.subpasta(sub, 'Sub2');
+    const ids = [1, 2, 3].map((i) => f.arquivo(sub2, `${i}.pdf`, `conteudo ${i}`));
+    f.chamadas.length = 0;
+    const memo = new Map();
+    const lidos = [];
+    for (const id of ids) lidos.push(await f.bx.arquivoDentro(id, raiz, memo));
+    assert.deepEqual(lidos.map((x) => x && x.NAME), ['1.pdf', '2.pdf', '3.pdf']);
+    assert.equal(pedidos(f, 'disk.folder.get').length, 2, 'Sub2 e Sub lidas uma vez para os três arquivos');
+    f.chamadas.length = 0;
+    const b = await f.bx.baixar(ids[0], { arquivo: lidos[0] });
+    assert.equal(b.bytes.toString(), 'conteudo 1');
+    assert.deepEqual(f.chamadas.map((c) => c.metodo), ['download'], 'um pedido só: o download');
+    assert.equal(await f.bx.arquivoDentro(ids[0], CLIENTES + 999999, new Map()), null);
   });
 });
 
@@ -1239,7 +1306,7 @@ describe('o endereço do webhook nunca aparece', () => {
       assert.ok(linhas.length >= 1 && !linhas.join('\n').includes('tokenSECRETOdoArquivo'), 'o endereço de download vazou');
     }
     for (const [caso, rede] of Object.entries(redes)) {
-      const bx = Bitrix.criar(WEBHOOK, rede, { esperas: [1], tempoLimite: 200 });
+      const bx = Bitrix.criar(WEBHOOK, rede, { esperas: [1], tempoLimite: 200, ritmo: 0 });
       assert.equal(bx.conectado, true);
       limpo(JSON.stringify(bx) + Object.keys(bx).join(), `${caso}: objeto do cliente`);
       for (const fazer of [() => bx.chamar('crm.deal.get', { id: 1 }), () => bx.todos('crm.deal.list'), () => bx.dic(), () => bx.negocio(1), () => bx.negocios('Indicações'), () => bx.usuarios(), () => bx.empresa(1), () => bx.contatos([1]),
@@ -1249,9 +1316,8 @@ describe('o endereço do webhook nunca aparece', () => {
         assert.ok(linhas.length >= 1, `${caso}: a falha fica registrada`);
         limpo(linhas.join('\n'), `${caso}: log`);
       }
-      const { valor, linhas } = await comLog(() => bx.dentroDe(9, 1));
-      assert.equal(valor, false);
-      limpo(linhas.join('\n'), `${caso}: log do dentroDe`);
+      const { erro, linhas } = await recusa(() => bx.dentroDe(9, 1), 502, FORA);
+      limpo(`${erro.message} ${erro.stack} ${linhas.join('\n')}`, `${caso}: log do dentroDe`);
     }
   });
   test('o cliente fala só com o endereço do webhook, por POST com JSON', async () => {
@@ -1581,5 +1647,116 @@ describe('a guarda do roteiro de conferência (crm/testes/real.js) só deixa mex
     assert.deepEqual([f.negocios.has(negocio), f.contatos.has(contato), f.pastas.has(pasta), f.arquivos.has(arquivo), f.tarefas.has(tarefa)], [false, false, false, false, false]);
     assert.deepEqual([f.negocios.has(citado), f.contatos.has(outroContato), f.pastas.has(pastaDeCliente), f.pastas.has(pastaDeFora), f.tarefas.has(tarefaDeOutro)], [true, true, true, true, true]);
     assert.equal(g.violacoes.length, 0);
+  });
+});
+
+// A4 e B8 da auditoria: a espera entre tentativas não segura a vaga da fila, o limitador de taxa (balde de fichas) e o prazo do
+// pedido (Bitrix.noPedido(sinal, fn, { ate })) na chamada.
+describe('fila, ritmo e prazo do pedido', () => {
+  const pendurada = (o) => new Promise((_, recusar) => { o.signal.addEventListener('abort', () => recusar(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })), { once: true }); });
+
+  test('enquanto dois pedidos dormem entre tentativas (limite do Bitrix24), a chamada de um terceiro não espera por eles', async () => {
+    const f = Falso.criar(), bx = cliente(f, { esperas: [300, 300, 300] });
+    await bx.dic();
+    f.falhar('crm.deal.list', 6, 'limite');                  // as duas listas recusadas 3 vezes cada: 900 ms de espera para cada uma
+    const t0 = Date.now();
+    const a = Bitrix.noPedido(null, () => bx.negocios('Faturas', {})).then(() => Date.now() - t0);
+    const b = Bitrix.noPedido(null, () => bx.negocios('Despesas', {})).then(() => Date.now() - t0);
+    await new Promise((ok) => setTimeout(ok, 50));
+    const t1 = Date.now();
+    await Bitrix.noPedido(null, () => bx.chamar('crm.company.get', { id: 1 }).catch(() => null));
+    const c = Date.now() - t1;
+    assert.ok(c < 200, `a chamada do outro pedido esperou ${c} ms (as vagas estavam presas na espera entre tentativas)`);
+    const [ta, tb] = await Promise.all([a, b]);
+    assert.ok(ta >= 850 && tb >= 850, 'as duas listas esperaram as três tentativas');
+    assert.equal(pedidos(f, 'crm.deal.list').length, 8);
+  });
+
+  test('limitador de taxa: a rajada sai na hora e o resto, no ritmo; ritmo 0 desliga; quem desiste na espera da ficha sai dela', async () => {
+    const f = Falso.criar(), horas = [];
+    const marcando = (url, o) => { horas.push(Date.now()); return f.buscar(url, o); };
+    const bx = cliente(f, { ritmo: 10, rajada: 3 }, marcando);
+    const t0 = Date.now();
+    await Promise.all(Array.from({ length: 8 }, (_, i) => bx.chamar('server.time', { i })));
+    const depois = horas.map((h) => h - t0);
+    assert.ok(depois.slice(0, 3).every((ms) => ms < 60), `a rajada de 3 sai na hora (${depois})`);
+    assert.ok(depois[7] >= 400, `as 5 seguintes, a 10 por segundo, levam uns 500 ms (${depois})`);
+    for (let i = 4; i < 8; i++) assert.ok(depois[i] - depois[i - 1] >= 60, `uma a cada ~100 ms (${depois})`);
+    // ritmo 0: sem espera nenhuma
+    horas.length = 0;
+    const livre = cliente(f, { ritmo: 0 }, marcando), t1 = Date.now();
+    await Promise.all(Array.from({ length: 30 }, () => livre.chamar('server.time', {})));
+    assert.ok(Date.now() - t1 < 300);
+    // desistência na espera da ficha
+    const lento = cliente(f, { ritmo: 1, rajada: 1 }, marcando);
+    await lento.chamar('server.time', {});
+    const controle = new AbortController(), motivo = new Erro(499, 'foi embora');
+    const p = Bitrix.noPedido(controle.signal, () => lento.chamar('server.time', {}));
+    setTimeout(() => controle.abort(motivo), 30);
+    const t2 = Date.now();
+    await assert.rejects(p, (e) => e === motivo);
+    assert.ok(Date.now() - t2 < 300, 'saiu da espera da ficha logo que desistiu');
+  });
+
+  test('prazo do pedido: a chamada não espera além dele e a leitura que esgotou o tempo é repetida enquanto há prazo', async () => {
+    const f = Falso.criar(), id = f.novo('Chamados', 'Aberto', { TITLE: 'x' });
+    // 1) tempoLimite 5 s, prazo do pedido em 300 ms: a chamada pendurada desiste em ~800 ms (o prazo + a folga), não em 5 s
+    const pendura = cliente(f, { tempoLimite: 5000, esperas: [] }, (url, o) => pendurada(o));
+    const t0 = Date.now();
+    await calado(() => Bitrix.noPedido(null, () => pendura.negocio(id), { ate: Date.now() + 300 }).catch(() => null));
+    assert.ok(Date.now() - t0 < 2000, `esperou ${Date.now() - t0} ms`);
+    // 2) a leitura que esgotou o tempo de 100 ms é repetida (o prazo do pedido ainda tem uns 5 s) e dá certo na segunda
+    let n = 0;
+    const umaVez = (url, o) => (++n === 1 ? pendurada(o) : f.buscar(url, o));
+    const lerDeNovo = cliente(f, { tempoLimite: 100, esperas: [1, 1, 1] }, umaVez);
+    const d = await Bitrix.noPedido(null, () => lerDeNovo.negocio(id), { ate: Date.now() + 5000 });
+    assert.equal(d.TITLE, 'x');
+    assert.equal(n, 2);
+    // 3) sem prazo (POST, rotina): tempo esgotado não se repete, como antes
+    n = 0;
+    await recusa(() => Bitrix.noPedido(null, () => lerDeNovo.negocio(id)), 502, FORA);
+    assert.equal(n, 1);
+    // 4) gravação nunca se repete por tempo esgotado, mesmo com prazo (o Bitrix24 pode ter gravado)
+    n = 0;
+    const grava = cliente(f, { tempoLimite: 100, esperas: [1, 1, 1] }, (url, o) => (String(url).endsWith('crm.deal.add') ? (n++, pendurada(o)) : f.buscar(url, o)));
+    await recusa(() => Bitrix.noPedido(null, () => grava.criarNegocio('Chamados', 'Aberto', { TITLE: 'y' }), { ate: Date.now() + 5000 }), 502, FORA);
+    assert.equal(n, 1);
+    // 5) com prazo que já está no fim (menos de 1 s), não repete
+    n = 0;
+    await recusa(() => Bitrix.noPedido(null, () => lerDeNovo.negocio(id), { ate: Date.now() + 700 }), 502, FORA);
+    assert.equal(n, 1);
+  });
+
+  test('bx.gravacoes muda a cada gravação (e nas mudanças do Bitrix24 de mentira feitas por fora); leitura não muda', async () => {
+    const f = Falso.criar(), bx = f.bx;
+    const g0 = bx.gravacoes();
+    await bx.negocios('Chamados');
+    assert.equal(bx.gravacoes(), g0, 'leitura não conta');
+    const id = await bx.criarNegocio('Chamados', 'Aberto', { TITLE: 'x' });
+    const g1 = bx.gravacoes();
+    assert.ok(g1 > g0);
+    f.novo('Chamados', 'Aberto', { TITLE: 'por fora' });
+    assert.ok(bx.gravacoes() > g1);
+    const g2 = bx.gravacoes();
+    await bx.mudarNegocio(id, { TITLE: 'y' });
+    assert.ok(bx.gravacoes() > g2);
+  });
+
+  test('moverNegocio com o negócio já lido não lê de novo, e a conferência do funil continua valendo', async () => {
+    const f = Falso.criar(), bx = cliente(f), id = f.novo('Chamados', 'Aberto', { TITLE: 'x' });
+    const d = await bx.negocio(id, 'Chamados');
+    await bx.dic();
+    f.chamadas.length = 0;
+    await bx.moverNegocio(id, 'Chamados', 'Resolvido', { TITLE: 'y' }, { negocio: d });
+    assert.deepEqual(f.chamadas.map((c) => c.metodo), ['crm.deal.update'], 'só a gravação');
+    assert.equal(f.negocios.get(id).TITLE, 'y');
+    f.chamadas.length = 0;
+    await recusa(() => bx.moverNegocio(id, 'Indicações', 'Rascunho', {}, { negocio: d }), 404, SUMIU);
+    assert.equal(f.chamadas.length, 0, 'de outro funil: nada é gravado');
+    // o negócio de outro id não vale como "já lido": lê o de verdade
+    const outro = f.novo('Chamados', 'Aberto', { TITLE: 'z' });
+    f.chamadas.length = 0;
+    await bx.moverNegocio(outro, 'Chamados', 'Resolvido', {}, { negocio: d });
+    assert.deepEqual(f.chamadas.map((c) => c.metodo), ['crm.deal.get', 'crm.deal.update']);
   });
 });

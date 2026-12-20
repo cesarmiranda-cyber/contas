@@ -139,9 +139,11 @@ function escutarErros(t) {
   return linhas;
 }
 
-function conferirSeguranca(r, onde) {
-  for (const [nome, valor] of Object.entries(SEGURANCA)) assert.equal(r.cabecalhos[nome], valor, `${onde}: ${nome}`);
+// Estático com versão no endereço (?v=…) é guardado pelo navegador; sem ela, confere a cada vez (no-cache). O resto, no-store.
+function conferirSeguranca(r, onde, cache = 'no-store') {
+  for (const [nome, valor] of Object.entries({ ...SEGURANCA, 'cache-control': cache })) assert.equal(r.cabecalhos[nome], valor, `${onde}: ${nome}`);
 }
+const versaoDe = (bytes) => require('node:crypto').createHash('sha256').update(bytes).digest('hex').slice(0, 12);
 
 // Pedido escrito à mão no soquete, para o que o cliente HTTP do Node se recusa a enviar (byte nulo, linha malformada, corpo pela metade).
 function bruto(porta, pedido, { esperaMs = 4000 } = {}) {
@@ -1426,7 +1428,9 @@ test('estáticos: a casca com as telas em ordem alfabética, e só os arquivos d
   assert.equal(casca.cabecalhos['content-type'], 'text/html; charset=utf-8');
   conferirSeguranca(casca, '/');
   const scripts = [...casca.corpo.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
-  assert.deepEqual(scripts, ['/base.js', '/telas/9.js', '/telas/a_b.js', '/telas/acervo.js', '/telas/prazo.js', '/telas/prazos.js', '/telas/zeta-2.js']);
+  const comVersao = (caminho) => `${caminho}?v=${versaoDe(fs.readFileSync(path.join(pub, caminho)))}`;
+  assert.deepEqual(scripts, ['/base.js', '/telas/9.js', '/telas/a_b.js', '/telas/acervo.js', '/telas/prazo.js', '/telas/prazos.js', '/telas/zeta-2.js'].map(comVersao));
+  assert.ok(casca.corpo.includes(`<link rel="stylesheet" href="${comVersao('/base.css')}">`), 'o estilo também vai com a versão');
   assert.ok(!casca.corpo.includes('<!--TELAS-->'));
   assert.ok(!/<script(?![^>]*\ssrc=)/.test(casca.corpo), 'nenhum script embutido na página');
   assert.equal((await a.get('/?v=2', sem)).status, 200);
@@ -1442,7 +1446,7 @@ test('estáticos: a casca com as telas em ordem alfabética, e só os arquivos d
     assert.equal(r.cabecalhos['content-type'], tipo, caminho);
     assert.ok(r.bytes.equals(fs.readFileSync(path.join(pub, caminho))), `${caminho}: conteúdo igual ao do disco`);
     assert.equal(Number(r.cabecalhos['content-length']), r.bytes.length);
-    conferirSeguranca(r, caminho);
+    conferirSeguranca(r, caminho, 'no-cache');
   }
   assert.equal((await a.get('/telas/prazos.js?v=3', sem)).status, 200, 'a consulta não muda o arquivo');
   // POST em estático não existe.
@@ -1516,11 +1520,55 @@ test('estáticos: fora do modo de desenvolvimento ficam na memória; com dev, s�
   assert.equal((await d.get('/telas/nova.js', sem)).status, 200);
   assert.equal((await d.get('/telas/acervo.js', sem)).status, 404);
   const casca = (await d.get('/', sem)).corpo;
-  assert.ok(casca.includes('<script src="/telas/nova.js"></script>') && !casca.includes('/telas/acervo.js'));
+  assert.ok(casca.includes(`<script src="/telas/nova.js?v=${versaoDe(Buffer.from("DX.tela('nova');\n"))}"></script>`) && !casca.includes('/telas/acervo.js'));
   // E continua sendo lista branca: arquivo novo fora do padrão não passa a ser servido.
   fs.writeFileSync(path.join(vivo.pub, 'novo.txt'), MARCA_DE_FORA);
   assert.equal((await d.get('/novo.txt', sem)).status, 404);
   assert.equal((await d.get('/telas/../server.js', sem)).status, 404);
+});
+
+// M8 da auditoria: os estáticos saíam com no-store e sem compressão — cada abertura do CRM baixava uns 600 KB de novo.
+test('estáticos: endereço com versão é guardado por um ano (immutable); sem versão, no-cache com ETag/304; a casca é no-store; gzip e brotli pelo Accept-Encoding', async (t) => {
+  const { pub } = arvorePublica();
+  fs.writeFileSync(path.join(pub, 'base.js'), `window.DX = { nome: 'ação' };\n${'// comentário que comprime bem\n'.repeat(200)}`);
+  const a = await subir(t, { pastas: { publico: pub } });
+  const sem = { usuario: null };
+  const disco = fs.readFileSync(path.join(pub, 'base.js')), v = versaoDe(disco);
+  const casca = await a.get('/', sem);
+  assert.ok(casca.corpo.includes(`<script src="/base.js?v=${v}"></script>`));
+  conferirSeguranca(casca, 'casca', 'no-store');
+  // com a versão certa: um ano, immutable
+  const certo = await a.get(`/base.js?v=${v}`, sem);
+  assert.equal(certo.status, 200);
+  conferirSeguranca(certo, 'base.js com versão', 'public, max-age=31536000, immutable');
+  assert.equal(certo.cabecalhos.etag, `"${v}"`);
+  assert.equal(certo.cabecalhos.vary, 'Accept-Encoding');
+  // sem versão, ou com uma velha: no-cache (o navegador confere), e o ETag igual responde 304 sem corpo
+  for (const caminho of ['/base.js', '/base.js?v=velha']) conferirSeguranca(await a.get(caminho, sem), caminho, 'no-cache');
+  const mesmo = await a.get('/base.js', { ...sem, cabecalhos: { 'if-none-match': `"${v}"` } });
+  assert.deepEqual([mesmo.status, mesmo.bytes.length], [304, 0]);
+  conferirSeguranca(mesmo, '304', 'no-cache');
+  assert.equal((await a.get('/base.js', { ...sem, cabecalhos: { 'if-none-match': '"outra"' } })).status, 200);
+  // compressão: brotli quando aceita, senão gzip, senão nada; q=0 recusa
+  const zlib = require('node:zlib');
+  const br = await a.get(`/base.js?v=${v}`, { ...sem, cabecalhos: { 'accept-encoding': 'gzip, deflate, br' } });
+  assert.equal(br.cabecalhos['content-encoding'], 'br');
+  assert.ok(br.bytes.length < disco.length / 3, `brotli: ${br.bytes.length} de ${disco.length} bytes`);
+  assert.ok(zlib.brotliDecompressSync(br.bytes).equals(disco));
+  const gz = await a.get(`/base.js?v=${v}`, { ...sem, cabecalhos: { 'accept-encoding': 'gzip' } });
+  assert.equal(gz.cabecalhos['content-encoding'], 'gzip');
+  assert.ok(zlib.gunzipSync(gz.bytes).equals(disco));
+  const semBr = await a.get(`/base.js?v=${v}`, { ...sem, cabecalhos: { 'accept-encoding': 'br;q=0, gzip;q=0.5' } });
+  assert.equal(semBr.cabecalhos['content-encoding'], 'gzip');
+  const nada = await a.get(`/base.js?v=${v}`, { ...sem, cabecalhos: { 'accept-encoding': 'identity' } });
+  assert.deepEqual([nada.cabecalhos['content-encoding'], nada.bytes.equals(disco)], [undefined, true]);
+  const cascaGz = await a.get('/', { ...sem, cabecalhos: { 'accept-encoding': 'gzip' } });
+  conferirSeguranca(cascaGz, 'casca comprimida', 'no-store');
+  assert.equal(zlib.gunzipSync(cascaGz.bytes).toString(), casca.corpo);
+  // a API continua no-store e sem ETag
+  const eu = await a.get('/api/eu', { cabecalhos: { 'accept-encoding': 'gzip, br' } });
+  conferirSeguranca(eu, '/api/eu', 'no-store');
+  assert.equal(eu.cabecalhos.etag, undefined);
 });
 
 test('estáticos: pasta pública vazia ou ausente não derruba o servidor; página sem a marca das telas sai como está', async (t) => {
@@ -1577,7 +1625,7 @@ test('cabeçalhos de segurança da seção 2 em toda resposta — sucesso, erro,
   };
   for (const [oQue, r] of Object.entries(respostas)) {
     assert.equal(r.status, Number(oQue.slice(0, 3)), oQue);
-    conferirSeguranca(r, oQue);
+    conferirSeguranca(r, oQue, oQue === '200 estático' ? 'no-cache' : 'no-store');
     assert.equal(r.cabecalhos['x-powered-by'], undefined);
   }
   // Recusas que o Node faz antes de o pedido chegar ao servidor do CRM.
@@ -1647,7 +1695,7 @@ function redeLenta(ms) {
       falha(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
     }, { once: true });
   });
-  r.bx = Bitrix.criar('https://portal.exemplo.invalid/rest/1/chavedeteste/', r.buscar, { esperas: [] });
+  r.bx = Bitrix.criar('https://portal.exemplo.invalid/rest/1/chavedeteste/', r.buscar, { esperas: [], ritmo: 0 });
   return r;
 }
 // A rota "uma" anota quantas chamadas já tinham chegado ao Bitrix24 quando ela entrou na fila: o que se confere é quantas
@@ -2579,7 +2627,7 @@ module.exports = (app) => {
   assert.deepEqual([eu.conexoes.bitrix, eu.vazio, eu.podeDemo], [true, true, true]);
   // Telas e casca saem de crm/public; dados de exemplo, de crm/demo.js.
   const casca = await pedirEm(porta, 'GET', '/');
-  assert.deepEqual([casca.status, casca.corpo], [200, '<!doctype html><title>cópia</title>\n<script src="/telas/eco.js"></script>\n']);
+  assert.deepEqual([casca.status, casca.corpo], [200, `<!doctype html><title>cópia</title>\n<script src="/telas/eco.js?v=${versaoDe(Buffer.from('// tela eco\n'))}"></script>\n`]);
   assert.equal((await pedirEm(porta, 'GET', '/telas/eco.js')).status, 200);
   const exemplo = await pedirEm(porta, 'GET', '/api/eco/ola', { 'x-dx-demo': '1', 'x-dx-persona': '905' });
   assert.deepEqual([exemplo.status, exemplo.corpo.nome, exemplo.corpo.bx], [200, 'Dra. Beatriz Lopes', 'exemplo']);

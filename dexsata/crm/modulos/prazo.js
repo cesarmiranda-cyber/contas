@@ -325,15 +325,13 @@ function casoDe(caso) {
   };
 }
 
-// O acervo é o mesmo para todos os prazos e ler as subpastas dele custa um pedido ao Bitrix24 por tese: a lista fica guardada
-// por cinco minutos, por cliente do Bitrix24 (o de exemplo e o de verdade nunca se misturam). A busca lê de novo.
-const acervoGuardado = new WeakMap(), CINCO_MIN = 300000;
-async function acervoDe(ctx, classe, fresco) {
-  let porClasse = acervoGuardado.get(ctx.bx);
-  if (!porClasse) { porClasse = new Map(); acervoGuardado.set(ctx.bx, porClasse); }
-  let g = porClasse.get(classe);
+// O acervo é o mesmo para todos os prazos e ler as subpastas dele custa um pedido ao Bitrix24 por tese: quem guarda a lista é
+// o domínio (D.acervo.listar, por alguns minutos, descartada quando o CRM envia ou apaga). soGuardado: só o que já está
+// guardado, sem pedir nada ao Bitrix24 (null quando não há nada guardado).
+async function acervoDe(ctx, classe, soGuardado = false) {
   try {
-    if (fresco || !g || g.ate <= Date.now()) { g = { itens: await D.acervo.listar(ctx, classe), ate: Date.now() + CINCO_MIN }; porClasse.set(classe, g); }
+    const itens = await D.acervo.listar(ctx, classe, { soGuardado });
+    return itens === null ? { carregar: true } : itens;
   } catch (e) {
     if (e && e.status === 403) return null;
     // o pedido desistiu no meio da leitura — quem pediu foi embora (499) ou o prazo do GET passou (503), o motivo do sinal do
@@ -343,19 +341,21 @@ async function acervoDe(ctx, classe, fresco) {
     console.error(`${new Date().toISOString()} prazo: o acervo "${classe}" não pôde ser lido — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
     return { indisponivel: true };
   }
-  return g.itens;
 }
 
 async function abrir(ctx) {
   const p = D.prazos.obter(ctx, idDe(ctx.q.get('id'), 'Prazo'));
   const termo = buscaDe(ctx.q.get('busca'));
+  // as jurisprudências só são lidas na aba delas (aba=jurisprudencias) ou numa busca; nas outras abas vai o que já está
+  // guardado e, sem nada guardado, { carregar: true } — a tela mostra o atalho para a aba, sem número
+  const naAba = ctx.q.get('aba') === 'jurisprudencias' || !!termo;
   const x = await casoDoPrazo(ctx, p);
   const hoje = ctx.hoje(), nivel = ctx.nivel('prazos'), acervo = R.pode(ctx.u.perfil, 'acervo', 'ver');
   const [arquivos, historico, modelos, juris] = await Promise.all([
     x ? D.arquivos.listar(ctx, x.d) : [],
     x ? D.historico.doCaso(ctx, x.caso.id, { negocio: x.d }) : [],
-    acervo ? acervoDe(ctx, MODELOS, false) : null,
-    acervo ? acervoDe(ctx, JURIS, !!termo) : null,
+    acervo ? acervoDe(ctx, MODELOS) : null,
+    acervo ? acervoDe(ctx, JURIS, !naAba) : null,
   ]);
   const caso = x && x.caso, checklist = x ? D.checklist(x.c, x.d) : [];
   const alvo = alvoDe(p, caso);
@@ -374,7 +374,7 @@ async function abrir(ctx) {
     modelos: !modelos ? { acesso: false } : { acesso: true, indisponivel: !!modelos.indisponivel, regra: REGRA_MODELOS,
       total: Array.isArray(modelos) ? modelos.length : 0, itens: Array.isArray(modelos) ? modelos.map((m) => aderencia(m, alvo)).sort(ordenarModelos) : [] },
     jurisprudencias: !juris ? { acesso: false } : {
-      acesso: true, indisponivel: !!juris.indisponivel, regra: REGRA_JURIS, total: listaJuris.length,
+      acesso: true, carregar: !!juris.carregar, indisponivel: !!juris.indisponivel, regra: REGRA_JURIS, total: listaJuris.length,
       filtro: caso ? [caso.tese, alvo.sigla.toUpperCase(), parteCurta(caso.parteContraria), p.tipo].filter(Boolean) : [],
       doCaso, busca: termo, resultados: termo ? busca(listaJuris, termo) : null,
     },
@@ -498,7 +498,9 @@ module.exports = (app) => {
     const listados = new Set(categorias.flatMap((g) => g.arquivos.map((a) => a.id)));
     // Documento que saiu da pasta (ou que só o checklist cita, fora dela) recusa o pacote dizendo qual: um .zip sem ele faria
     // a advogada achar que tem tudo.
-    const baixar = (a) => (listados.has(a.id) ? ctx.bx.baixar(a.id) : D.arquivos.baixar(ctx, x.d, a.id)).catch((e) => {
+    // memo: a subida pelas pastas (o que só o checklist cita) é lida uma vez para o pacote inteiro
+    const memo = new Map();
+    const baixar = (a) => (listados.has(a.id) ? ctx.bx.baixar(a.id) : D.arquivos.baixar(ctx, x.d, a.id, { memo })).catch((e) => {
       if (e && e.status === 404) throw new Erro(404, `O documento "${String(a.nome || a.id).slice(0, 120)}" não está mais na pasta do caso. Atualize a tela e baixe os outros um a um.`);
       throw e;
     });
@@ -514,8 +516,9 @@ module.exports = (app) => {
     }
     // o nome que a limpeza esvazia (só barras, por exemplo) sai "documento <n>.pdf"
     const nomeDe = (b, i) => { const nome = b.nome || paraPeca[i].nome; return D.nomeArquivo(nome) ? nome : `documento ${i + 1}.pdf`; };
-    const zip = D.zip(baixados.map((b, i) => ({ nome: nomeDe(b, i), bytes: b.bytes })), ctx.agora());
-    return { arquivo: { nome: `Documentos para ${p.tipo} - ${(x.caso.cliente || x.caso.numero || `caso ${x.caso.id}`)}.zip`, tipo: 'application/zip', bytes: zip } };
+    // em partes (D.zipPartes): os bytes baixados vão direto para a resposta, sem uma cópia juntada do tamanho do pacote
+    const { partes } = D.zipPartes(baixados.map((b, i) => ({ nome: nomeDe(b, i), bytes: b.bytes })), ctx.agora());
+    return { arquivo: { nome: `Documentos para ${p.tipo} - ${(x.caso.cliente || x.caso.numero || `caso ${x.caso.id}`)}.zip`, tipo: 'application/zip', partes } };
   });
   app.get('/api/prazo/modelo', { modulo: 'acervo' }, async (ctx) => ({ arquivo: await D.acervo.baixar(ctx, MODELOS, idDe(ctx.q.get('arquivo'), 'Modelo')) }));
   app.get('/api/prazo/jurisprudencia', { modulo: 'acervo' }, async (ctx) => ({ arquivo: await D.acervo.baixar(ctx, JURIS, idDe(ctx.q.get('arquivo'), 'Jurisprudência')) }));

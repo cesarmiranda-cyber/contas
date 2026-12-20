@@ -108,13 +108,8 @@ function comprovanteDe(v) {
 }
 
 // Um pedido de cada vez por chave, neste processo: dois cliques em "Gerar" não criam as recorrentes em dobro.
-const naVez = new Map();
-function umPorVez(chave, fazer) {
-  const vez = (naVez.get(chave) || Promise.resolve()).then(fazer);
-  const fim = vez.then(() => {}, () => {}).then(() => { if (naVez.get(chave) === fim) naVez.delete(chave); });
-  naVez.set(chave, fim);
-  return vez;
-}
+// A trava é a única do CRM (D.umPorVez): outro módulo que mexe no mesmo registro espera pela mesma chave.
+const { umPorVez } = D;
 
 // ---------- períodos ----------
 function periodoDe(tipo, ref, desloca = 0) {

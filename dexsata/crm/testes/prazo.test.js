@@ -52,7 +52,7 @@ async function cena(t, opcoes = {}) {
     assert.deepEqual(foto(), antes, 'a recusa gravou alguma coisa');
     return r;
   }
-  const abrir = (id, o = {}) => a.get(`/api/prazo/abrir?id=${id}${o.busca ? `&busca=${encodeURIComponent(o.busca)}` : ''}`, { usuario: o.usuario || 905 });
+  const abrir = (id, o = {}) => a.get(`/api/prazo/abrir?id=${id}${o.busca ? `&busca=${encodeURIComponent(o.busca)}` : ''}${o.aba ? `&aba=${o.aba}` : ''}`, { usuario: o.usuario || 905 });
   const post = (rota, corpo, usuario = 905, op = {}) => a.post(`/api/prazo/${rota}`, corpo, { usuario, ...op });
   const naEtapa = (casoId, nome, funil = 'Indicações') => f.negocios.get(casoId).STAGE_ID === f.etapa(funil, nome);
   const doDrive = (nome) => [...f.arquivos.values()].find((x) => x.NAME === nome);
@@ -477,7 +477,11 @@ test('modelos e jurisprudências: aderência por regra explicada, pasta da tese,
   const x = acervo(c);
   const casoId = c.caso({ campos: { TRIBUNAL: 'TJRS · 3ª Vara Cível de Porto Alegre', PARTECONT: 'Banco X S.A.', PROCESSO: CNJ, RESUMO: 'Capitalização mensal de juros não pactuada no financiamento do veículo.' } });
   const p = c.prazo(casoId);
-  const v = (await c.abrir(p)).corpo;
+  // M3: fora da aba Jurisprudências o acervo de decisões não é lido (e ainda não há nada guardado): a tela mostra o atalho
+  const leve = (await c.abrir(p)).corpo.jurisprudencias;
+  assert.deepEqual([leve.acesso, leve.carregar, leve.doCaso], [true, true, []]);
+  const v = (await c.abrir(p, { aba: 'jurisprudencias' })).corpo;
+  assert.equal(v.jurisprudencias.carregar, false);
   assert.match(v.modelos.regra, /não por IA/);
   assert.equal(v.modelos.total, 3);
   assert.equal(v.modelos.itens[0].id, x.melhor);
@@ -496,7 +500,11 @@ test('modelos e jurisprudências: aderência por regra explicada, pasta da tese,
   assert.equal((await c.a.get(`/api/prazo/jurisprudencia?arquivo=${x.juros}`, { usuario: 905 })).status, 200);
   assert.equal((await c.a.get(`/api/prazo/modelo?arquivo=${x.juros}`, { usuario: 905 })).status, 404, 'jurisprudência pedida como modelo');
   // coordenação administrativa vê o prazo, mas não o acervo
-  const adm = (await c.abrir(p, { usuario: 903 })).corpo;
+  // lido uma vez, o resumo das outras abas usa a lista guardada, sem pedir nada ao Bitrix24
+  const n = c.f.chamadas.filter((x) => x.metodo === 'disk.folder.getchildren').length;
+  assert.deepEqual((await c.abrir(p)).corpo.jurisprudencias.doCaso.map((j) => j.id).sort(), [x.juros, x.stj].sort());
+  assert.equal(c.f.chamadas.filter((x) => x.metodo === 'disk.folder.getchildren').length, n);
+  const adm = (await c.abrir(p, { usuario: 903, aba: 'jurisprudencias' })).corpo;
   assert.deepEqual([adm.modelos.acesso, adm.jurisprudencias.acesso], [false, false]);
   assert.equal((await c.a.get(`/api/prazo/modelo?arquivo=${x.melhor}`, { usuario: 903 })).status, 403);
 });
@@ -540,12 +548,12 @@ test('modelos e jurisprudências: quem abandona o prazo no meio da leitura do ac
   const original = console.error, linhas = [];
   console.error = (...x) => { linhas.push(x.map(String).join(' ')); };
   try {
-    const pedido = abandonavel(c.a, `/api/prazo/abrir?id=${p}`, 905);
+    const pedido = abandonavel(c.a, `/api/prazo/abrir?id=${p}&aba=jurisprudencias`, 905);
     await ate(() => c.f.chamadas.filter((x) => x.falha === 'lento').length === 2, 'as leituras do acervo');
     await pedido.largar();
   } finally { console.error = original; }
   assert.deepEqual(linhas, [], 'quem foi embora não é falha: nada no registro');
-  const v = (await c.abrir(p)).corpo;
+  const v = (await c.abrir(p, { aba: 'jurisprudencias' })).corpo;
   assert.deepEqual([v.modelos.indisponivel, v.modelos.total, v.jurisprudencias.indisponivel], [false, 3, false], 'quem abre depois lê o acervo');
 });
 
@@ -560,14 +568,14 @@ test('modelos e jurisprudências: o prazo do pedido que passa no meio da leitura
   console.error = (...x) => { linhas.push(x.map(String).join(' ')); };
   let r;
   try {
-    r = await c.abrir(p);
+    r = await c.abrir(p, { aba: 'jurisprudencias' });
     await ate(() => c.f.chamadas.filter((x) => x.falha === 'lento').length === 2, 'as leituras do acervo');
     await esperar(60);                                       // o que o módulo ainda fizesse depois do 503 já teria escrito
   } finally { console.error = original; }
   assert.deepEqual([r.status, r.corpo], [503, { erro: 'O Bitrix24 está demorando. Tente de novo em instantes.' }]);
   assert.equal(linhas.length, 1, linhas.join('\n'));
   assert.match(linhas[0], /GET \/api\/prazo\/abrir 503 O Bitrix24 está demorando\./);
-  const v = (await c.abrir(p)).corpo;
+  const v = (await c.abrir(p, { aba: 'jurisprudencias' })).corpo;
   assert.deepEqual([v.modelos.indisponivel, v.modelos.total, v.jurisprudencias.indisponivel], [false, 3, false], 'quem abre depois lê o acervo');
 });
 
@@ -582,7 +590,7 @@ test('abrir o prazo: uma leitura do caso, sem chamada por item, e o dobro de neg
   for (let i = 0; i < 12; i += 1) { const outro = c.caso({ cliente: `Cliente ${i} Silva` }); c.prazo(outro); }
   const depois = await medir();
   assert.equal(depois, antes, `abrir fez ${antes} chamadas com poucos negócios e ${depois} com o dobro`);
-  // caso, contato e empresa, a pasta e as categorias com arquivo, a linha do tempo; o acervo fica guardado por 5 min
+  // caso, contato e empresa, a pasta e as categorias com arquivo, a linha do tempo; o acervo fica guardado (D.acervo.listar)
   assert.ok(antes <= 10, `chamadas demais ao abrir o prazo: ${c.f.chamadas.slice(-antes).map((x) => x.metodo).join(', ')}`);
 });
 
@@ -873,7 +881,7 @@ test('abrir a frio: o dobro de documentos, decisões, modelos, eventos e mensage
       await c.post('consultar', { id: p, assunto: `Consulta ${i}`, texto: 'Pergunta longa o bastante.' });
     }
     const antes = c.f.chamadas.length;
-    const r = await c.abrir(p);
+    const r = await c.abrir(p, { aba: 'jurisprudencias' });
     assert.equal(r.status, 200, JSON.stringify(r.corpo).slice(0, 300));
     assert.equal(r.corpo.documentos.total, n);
     assert.equal(r.corpo.jurisprudencias.total, n);
@@ -895,12 +903,12 @@ test('acervo fora do ar: o prazo abre, a tela diz que não deu para ler e a falh
   const original = console.error, linhas = [];
   console.error = (...x) => { linhas.push(x.map(String).join(' ')); };
   let v;
-  try { v = await c.abrir(p); } finally { console.error = original; }
+  try { v = await c.abrir(p, { aba: 'jurisprudencias' }); } finally { console.error = original; }
   assert.equal(v.status, 200, JSON.stringify(v.corpo).slice(0, 300));
   assert.deepEqual([v.corpo.modelos.indisponivel, v.corpo.jurisprudencias.indisponivel, v.corpo.modelos.total, v.corpo.jurisprudencias.doCaso.length], [true, true, 0, 0]);
   assert.equal(linhas.filter((l) => /prazo: o acervo/.test(l)).length, 2, linhas.join('\n'));
   assert.ok(v.corpo.resumo.fatos.length === 3 && v.corpo.caso, 'o resto da tela veio');
-  const depois = (await c.abrir(p)).corpo;
+  const depois = (await c.abrir(p, { aba: 'jurisprudencias' })).corpo;
   assert.deepEqual([depois.modelos.indisponivel, depois.modelos.total, depois.jurisprudencias.total], [false, 3, 3]);
 });
 

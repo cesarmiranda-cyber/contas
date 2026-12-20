@@ -18,6 +18,8 @@ const PRIORIDADES = ['P1', 'P2', 'P3'], PERIODOS = ['dia', 'semana', 'mes'];
 const EM_CURSO = ['aberto', 'com_supervisor'];
 const HORA_DA_AUTOMACAO = 7;                    // página 24: no dia útil seguinte, a partir das 7h de Brasília
 const MAX_CAIXA = 100, MAX_LISTA = 60;
+const SELO_MS = 60000;                          // quanto a contagem do selo fica guardada (D.guardado)
+const LOTE_ACEITAR = 10, RODADA_MS = 15000;     // aceitar todas: publicações e tempo por POST (a tela chama de novo)
 const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 // ---------- entrada do navegador ----------
@@ -348,13 +350,8 @@ async function painel(ctx, periodo) {
 
 // ---------- ações sobre uma publicação ----------
 // Uma de cada vez por publicação (neste processo): o clique dobrado não cria dois prazos para a mesma intimação.
-const naVez = new Map();
-function umPorVez(chave, fazer) {
-  const vez = (naVez.get(chave) || Promise.resolve()).then(fazer);
-  const fim = vez.then(() => {}, () => {}).then(() => { if (naVez.get(chave) === fim) naVez.delete(chave); });
-  naVez.set(chave, fim);
-  return vez;
-}
+// A trava é a única do CRM (D.umPorVez): outro módulo que mexe no mesmo registro espera pela mesma chave.
+const { umPorVez } = D;
 // A publicação é lida agora, não como a tela a mostrava: se já saiu da caixa, nada é gravado.
 async function publicacaoPendente(ctx, id) {
   const d = await ctx.bx.negocio(id, PUB);
@@ -419,7 +416,7 @@ function distribuir(ctx, id, ajuste) {
       await bx.moverNegocio(id, PUB, DISTRIBUIDA, {
         ...(inteiro(final.dono) ? { ASSIGNED_BY_ID: Number(final.dono) } : {}),
         ...(await bx.campos({ PRZCRIADO: prazoId, ADVOGADO: final.dono, DISTEM: ctx.agora(), PRZFATAL: final.fatal, CASO: caso.id })),
-      });
+      }, { negocio: d });                                  // d: lida agora há pouco (publicacaoPendente) — o funil é conferido nela
     } catch (e) {
       // O prazo já vale (está na agenda do advogado); só a publicação não saiu da caixa. Quem clicou precisa saber disso.
       console.error(`${new Date().toISOString()} publicações: prazo ${prazoId} criado e a publicação ${id} não saiu da caixa — ${String((e && e.message) || e).slice(0, 200)}`);
@@ -441,7 +438,7 @@ function marcarCiente(ctx, id) {
     const ja = prazoDaPublicacao(ctx, id);
     if (ja) throw new Erro(409, `Esta publicação já tem um prazo (${ja.tipo} para ${ja.advogado_nome || 'o advogado'}), criado numa distribuição que não terminou. Clique em "Distribuir" para concluir, ou cancele o prazo na tela dele antes de marcar como ciente.`);
     const bruto = await casoDaPublicacao(ctx, d), avisos = [];
-    await bx.moverNegocio(id, PUB, CIENTE, await bx.campos({ DISTEM: ctx.agora(), ...(bruto ? { CASO: Number(bruto.ID) } : {}) }));
+    await bx.moverNegocio(id, PUB, CIENTE, await bx.campos({ DISTEM: ctx.agora(), ...(bruto ? { CASO: Number(bruto.ID) } : {}) }), { negocio: d });
     if (bruto) {
       const pub = D.publicacao(await D.contexto(ctx, [d]), d);
       await noHistorico(ctx, { casoId: Number(bruto.ID), tipo: 'processo', titulo: 'Publicação sem prazo: ciente', texto: `${cabecalhoDaPub(pub)}\n${trecho(pub.texto)}` }, avisos);
@@ -539,13 +536,21 @@ module.exports = (app) => {
 
   // Aplica as sugestões completas, na ordem de chegada. O que a regra não resolve fica na caixa, com o motivo.
   // Publicação sem prazo NÃO é arquivada em lote: dispensar uma intimação é decisão de quem leu o texto.
+  // Em rodadas: cada POST distribui no máximo LOTE_ACEITAR publicações ou o que couber em RODADA_MS, e devolve quantas ainda
+  // restam (`restantes`) — a tela chama de novo, com os ids já vistos (`vistos`, os que ficaram de fora nesta rodada e seguem
+  // na caixa), e mostra "x de y". Nenhum POST fica minutos no ar esperando o Bitrix24 distribuir a caixa inteira.
   app.post('/api/publicacoes/aceitar-todas', QUEM, async (ctx) => {
-    const d = await painel(ctx, 'dia'), fora = [], feitas = [];
-    let parou = false;
+    const v = ctx.corpo.vistos === undefined ? [] : ctx.corpo.vistos;
+    if (!Array.isArray(v) || v.length > 1000 || v.some((x) => !inteiro(x))) throw new Erro(400, 'Publicações já vistas: lista de ids inválida.');
+    const vistos = new Set(v.map(inteiro)), d = await painel(ctx, 'dia'), fora = [], feitas = [], ateMs = Date.now() + RODADA_MS;
+    let parou = false, tentadas = 0, restantes = 0;
     for (const item of d.caixa.itens) {
+      if (vistos.has(item.id)) continue;
       const s = item.sugestao, rotulo = [item.fonte, item.processo].filter(Boolean).join(' · ');
       if (parou) { fora.push({ id: item.id, rotulo, motivo: 'Não processada: o Bitrix24 falhou no meio da distribuição. Tente de novo.' }); continue; }
       if (!s.completa) { fora.push({ id: item.id, rotulo, motivo: s.semPrazo ? 'Sem prazo no texto: leia e marque como ciente.' : s.falta }); continue; }
+      if (tentadas >= LOTE_ACEITAR || Date.now() >= ateMs) { restantes += 1; continue; }
+      tentadas += 1;
       try {
         const r = await distribuir(ctx, item.id, { tipo: s.tipo, advogadoId: s.advogadoId, inicio: s.inicio, dataInterna: s.dataInterna, dataFatal: s.dataFatal, prioridade: s.prioridade });
         feitas.push({ id: item.id, prazoId: r.prazoId });
@@ -559,9 +564,10 @@ module.exports = (app) => {
         }
       }
     }
-    if (d.caixa.total > d.caixa.itens.length) fora.push({ id: 0, rotulo: `${d.caixa.total - d.caixa.itens.length} publicações mais novas`, motivo: 'Ficaram para a próxima rodada: clique de novo em "Aceitar todas".' });
-    ctx.auditar('publicacoes.aceitar-todas', 'publicacoes', { distribuidas: feitas.map((x) => x.id), fora: fora.map((x) => x.id) });
-    return { ok: true, distribuidas: feitas.length, fora };
+    if (parou) restantes = 0;
+    if (!restantes && d.caixa.total > d.caixa.itens.length) fora.push({ id: 0, rotulo: `${d.caixa.total - d.caixa.itens.length} publicações mais novas`, motivo: 'Ficaram para a próxima rodada: clique de novo em "Aceitar todas".' });
+    ctx.auditar('publicacoes.aceitar-todas', 'publicacoes', { distribuidas: feitas.map((x) => x.id), fora: fora.map((x) => x.id), restantes });
+    return { ok: true, distribuidas: feitas.length, fora, restantes, vistos: fora.map((x) => x.id).filter(Boolean) };
   });
 
   // ----- cartões do topo -----
@@ -654,12 +660,14 @@ module.exports = (app) => {
     return { ok: true };
   });
 
-  // Selo do menu: o que espera a coordenação nesta tela — publicações na caixa e pastas livres.
-  app.selo('publicacoes', QUEM, async (ctx) => {
+  // Selo do menu: o que espera a coordenação nesta tela — publicações na caixa e pastas livres. Toda tela aberta pede os selos de
+  // tempos em tempos: só a contagem (bx.contar: o total da 1ª página, só com o ID), guardada SELO_MS para todos (D.guardado; o
+  // número não depende de quem pede) e descartada quando o CRM grava no Bitrix24.
+  app.selo('publicacoes', QUEM, async (ctx) => D.guardado(ctx, 'selo:publicacoes', SELO_MS, async () => {
     const bx = ctx.bx;
-    const [pubs, pastas] = await Promise.all([bx.negocios(PUB, { STAGE_ID: await bx.etapa(PUB, PENDENTE) }), bx.negocios(IND, { STAGE_ID: await bx.etapa(IND, DISTRIBUIR) })]);
-    return pubs.length + pastas.length;
-  });
+    const [pubs, pastas] = await Promise.all([bx.contar(PUB, { STAGE_ID: await bx.etapa(PUB, PENDENTE) }), bx.contar(IND, { STAGE_ID: await bx.etapa(IND, DISTRIBUIR) })]);
+    return pubs + pastas;
+  }));
 
   // Distribuição automática das pastas (página 24): só com o parâmetro ligado, em dia útil, das 7h de Brasília em diante, e só
   // as pastas que estão livres desde antes de hoje — cada uma para o advogado ativo de menor carga. Rodar de novo não repete

@@ -659,15 +659,10 @@ function acoesPossiveis(ctx, caso) {
 
 const anotar = (oQue, e) => console.error(`${new Date().toISOString()} casos: ${oQue} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
 
-// Uma transição de cada vez por caso (neste processo). Dois pedidos quase juntos — clique dobrado, duas pessoas na mesma
-// pasta — não passam os dois pela conferência da etapa: o segundo espera o primeiro acabar, relê o caso e é recusado.
-const filas = new Map();
-async function umPorVez(chave, fazer) {
-  const minha = (filas.get(chave) || Promise.resolve()).then(() => fazer());
-  const fim = minha.catch(() => {});            // quem vem atrás espera o fim, tenha dado certo ou não
-  filas.set(chave, fim);
-  try { return await minha; } finally { if (filas.get(chave) === fim) filas.delete(chave); }
-}
+// Uma transição de cada vez por caso (neste processo, a trava única do domínio: D.umPorVez). Dois pedidos quase juntos —
+// clique dobrado, duas pessoas na mesma pasta — não passam os dois pela conferência da etapa: o segundo espera o primeiro
+// acabar, relê o caso e é recusado.
+const { umPorVez } = require('./vez');
 
 async function transicao(ctx, id, acao, dados) {
   if (typeof acao !== 'string' || !ACOES.has(acao)) throw new Erro(400, 'Ação desconhecida.');
@@ -678,7 +673,7 @@ async function transicao(ctx, id, acao, dados) {
   if (!funis.length) throw new Erro(403, T.semAcesso);
   const n = inteiro(id);
   if (!n) throw new Erro(404, T.sumiu);
-  return umPorVez(n, () => transitar(ctx, n, acao, dados, funis));
+  return umPorVez(`caso:${n}`, () => transitar(ctx, n, acao, dados, funis));
 }
 
 async function transitar(ctx, n, acao, dados, funis) {
@@ -696,13 +691,25 @@ async function transitar(ctx, n, acao, dados, funis) {
 
   // Etapa e campos numa atualização só. Se ela falhar, a exceção sobe daqui e nada do que vem abaixo é gravado.
   // Sem mudança de etapa, a etapa não vai no pedido: reescrevê-la poderia desfazer uma mudança feita por outra pessoa neste instante.
-  if (para !== atual.etapa) await bx.moverNegocio(n, atual.funil, para, campos); else await bx.mudarNegocio(n, campos);
+  // O negócio acabou de ser lido: o cliente confere o funil nele, sem ler de novo.
+  if (para !== atual.etapa) await bx.moverNegocio(n, atual.funil, para, campos, { negocio: d }); else await bx.mudarNegocio(n, campos, { negocio: d });
 
   // Daqui em diante o caso já mudou. O que falhar não desfaz a mudança: fica no log, na auditoria e volta em `avisos`.
   const detalhe = { ...(plano.detalhe || {}), de: atual.etapa, para }, avisos = [];      // `de` e `para` são sempre as etapas
   const depois = async (marca, aviso, fazer) => {
     try { return await fazer(); } catch (e) { detalhe[marca] = true; avisos.push(aviso); anotar(`${acao} no caso ${n}: ${aviso}`, e); return undefined; }
   };
+  // Entre a conferência e a gravação o Portal do Parceiro (outro processo, sem trava em comum) pode ter mudado a etapa: relê
+  // logo depois de gravar e, se o caso não está onde esta ação o pôs, registra (auditoria e log) e avisa quem fez a ação.
+  const relida = await depois('etapaNaoConferida', 'Não deu para conferir a etapa do caso depois da gravação: atualize a tela e confira.', async () => {
+    const agoraNoBitrix = await bx.negocio(n, atual.funil);
+    return (c.etapas.get(agoraNoBitrix.STAGE_ID) || { nome: String(agoraNoBitrix.STAGE_ID || '') }).nome;
+  });
+  if (relida !== undefined && relida !== para) {
+    detalhe.etapaDivergente = relida;
+    avisos.push(`O caso foi gravado, mas logo em seguida estava na etapa "${relida}" e não em "${para}": alguém mudou o caso ao mesmo tempo (pelo Portal do Parceiro ou pelo Bitrix24). Confira o caso antes de seguir.`);
+    anotar(`${acao} no caso ${n}`, `depois de gravar "${para}", o caso estava em "${relida}" (mudança ao mesmo tempo, por fora do CRM)`);
+  }
   await depois('semHistorico', 'O registro no histórico do caso não foi gravado.',
     () => S().historico.registrar(ctx, { casoId: n, tipo: plano.historico.tipo, titulo: plano.historico.titulo, texto: plano.historico.texto || '' }));
   if (plano.parceira && atual.empresaId) {

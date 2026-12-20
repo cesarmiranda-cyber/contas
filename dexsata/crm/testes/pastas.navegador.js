@@ -117,7 +117,9 @@ async function advogada() {
     c.igual(rotulos, ['Resumo', 'Prazos', 'Documentos', 'Histórico', 'IA Caroline', 'Jurisprudências', 'Processo e movimentações', 'Chamados da parceira', 'Anotações internas'], '#pasta: as nove seções do menu, na ordem da página 13');
     c.igual(await atributo(n, menu(id, 'historico'), 'aria-current'), 'page', '#pasta: sem seção no endereço, abre o Histórico (como na página 13)');
     const selo = (s) => texto(n, `${menu(id, s)} .dx-nselo`);
-    c.igual([await selo('prazos'), await selo('documentos'), await selo('ia'), await selo('jurisprudencias')], ['1', String(base.documentos.total), 'aguarda', String(base.jurisprudencias.total)], '#pasta: selos do menu (prazo em curso, documentos, IA aguardando, jurisprudências)');
+    // M3: o acervo de jurisprudências só é lido na seção dela — antes disso, o menu vai sem o número
+    c.igual(JSON.stringify(base.jurisprudencias), '{"carregar":true}', '#pasta: abrir a pasta não lê o acervo de jurisprudências');
+    c.igual([await selo('prazos'), await selo('documentos'), await selo('ia'), await selo('jurisprudencias')], ['1', String(base.documentos.total), 'aguarda', ''], '#pasta: selos do menu (prazo em curso, documentos, IA aguardando; jurisprudências sem número antes de ler o acervo)');
     c.ok((await atributo(n, `${menu(id, 'ia')} .dx-nselo`, 'class') || '').includes('t-vermelho'), '#pasta: o selo "aguarda" da IA é vermelho');
     const cats = await p.locator('main#tela .pastas-cats a').allInnerTexts();
     c.igual(cats, base.documentos.categorias.map((x) => `${x.categoria} (${x.total})`), '#pasta: as categorias do Drive com a contagem, sob o menu');
@@ -272,7 +274,9 @@ async function advogada() {
 
     // ----- Jurisprudências -----
     c.ok(await navegar(n, () => p.click(menu(id, 'jurisprudencias')), `#pasta/${id}/jurisprudencias`), 'menu: "Jurisprudências" abre a seção');
-    c.igual(await quantos(n, 'main#tela .pastas-corpo tbody tr'), base.jurisprudencias.total, 'Jurisprudências: as do acervo para a tese da pasta');
+    const juris = (await api(n, `/api/pastas/abrir?id=${id}&secao=jurisprudencias&base=0`)).jurisprudencias;
+    c.igual(await quantos(n, 'main#tela .pastas-corpo tbody tr'), juris.total, 'Jurisprudências: as do acervo para a tese da pasta');
+    c.igual(await selo('jurisprudencias'), String(juris.total), 'Jurisprudências: lido o acervo, o menu mostra o número');
     const noAcervo = await atributo(n, 'main#tela a.dx-bt[href^="#acervo/"]', 'href');
     c.ok(!!noAcervo && noAcervo.startsWith('#acervo/jurisprudencias?') && new URLSearchParams(noAcervo.split('?')[1]).get('busca') === k.tese, `Jurisprudências: "Abrir no acervo" com a tese na busca (veio ${noAcervo})`);
     c.ok(await navegar(n, () => p.click('main#tela a.dx-bt[href^="#acervo/"]'), '#acervo/jurisprudencias?busca='), 'Jurisprudências: "Abrir no acervo" leva ao acervo');

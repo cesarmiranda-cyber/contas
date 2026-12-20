@@ -46,6 +46,7 @@ const QUEDA_PCT = 30, TERMOS_AVISO = 30;
 // O layout não traz o limite e não há parâmetro do escritório para ele: fica fixo aqui e a tela mostra o número.
 const LIMITE_CONCENTRACAO = 40;
 const CORTE = 3000;                             // teto de cada leitura do Bitrix24 (o mesmo do cliente)
+const GUARDA_MS = 3 * 60000;                    // quanto a leitura do painel fica guardada (D.guardado)
 const ACORDO = 'Parcela de acordo';
 const LINHAS = [['pacote', 'Pacote mensal'], ['honorarios', 'Honorários trabalhistas'], ['orcamento', 'Orçamentos e defesas'], ['outras', 'Outras receitas']];
 const LINHA_DO_TIPO = { 'Pacote mensal': 'pacote', 'Orçamento': 'orcamento', [ACORDO]: 'honorarios' };
@@ -305,28 +306,34 @@ async function ler(ctx, { mes, inicio, mesInicio, fim, diaDe }) {
   const faixa = (campo, de, ate) => ({ [`>=${campo}`]: de, [`<${campo}`]: ate });
   const cortes = [];
   const lista = async (rotulo, funil, filtro, select) => {
-    const l = await bx.negocios(funil, filtro, { max: CORTE, ...(select ? { select } : {}) });
+    const l = await bx.negocios(funil, filtro, { max: CORTE, select });
     if (l.length >= CORTE && !cortes.includes(rotulo)) cortes.push(rotulo);
     return l;
   };
+  // Só os campos que as contas usam (os mapeadores deixam vazio o que não veio): no Bitrix24 de verdade o negócio inteiro
+  // ('*' e 'UF_*') é dez vezes maior, e cada lista pode ter milhares deles.
+  const uf = (...codigos) => codigos.map(dx);
+  const CASO = ['DATE_CREATE', 'COMPANY_ID', ...uf('ENVEM', 'ACEITEEM', 'PROTEM', 'ANURESP', 'DISTEM', 'TESE')], LEAD = ['DATE_CREATE', ...uf('ORIGEM')];
+  const FATURA = ['DATE_CREATE', 'COMPANY_ID', 'OPPORTUNITY', ...uf('FATTIPO', 'COMPET', 'VENCE', 'PAGOEM', 'VLPAGO', 'RECEBEM', 'HONOR')];
+  const DESPESA = ['DATE_CREATE', 'OPPORTUNITY', ...uf('DESPCAT', 'COMPET', 'VENCE', 'PAGOEM', 'VLPAGO')];
   const janela = 'indicações recebidas nos 6 meses', pagas = 'faturas pagas desde o começo dos 6 meses';
   const [c, empresas, recebidas, semEnvio, ativas, leads, contratos, protocolos, processos, fatAbertas, fatPagas, fatSoRecebidas, fatSemData, despAbertas, despPagas, despSemData] = await Promise.all([
     D.contexto(ctx, []), bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }),
-    lista(janela, 'Indicações', faixa(dx('ENVEM'), inicio, fim)),
-    lista(janela, 'Indicações', { [dx('ENVEM')]: false, ...faixa('DATE_CREATE', inicio, fim) }),
+    lista(janela, 'Indicações', faixa(dx('ENVEM'), inicio, fim), CASO),
+    lista(janela, 'Indicações', { [dx('ENVEM')]: false, ...faixa('DATE_CREATE', inicio, fim) }, CASO),
     lista('casos ativos das parceiras', 'Indicações', { STAGE_ID: emAndamento('Indicações', NAO_RECEBIDA) }, ['COMPANY_ID']),
-    lista('leads do mês', 'Trabalhista', faixa('DATE_CREATE', mesInicio, fim)),
+    lista('leads do mês', 'Trabalhista', faixa('DATE_CREATE', mesInicio, fim), LEAD),
     lista('contratos trabalhistas do mês', 'Trabalhista', faixa(dx('CONTASSEM'), mesInicio, fim), ['ID']),
     lista('ações trabalhistas protocoladas no mês', 'Trabalhista', faixa(dx('PROTEM'), mesInicio, fim), ['ID']),
     lista('processos trabalhistas ativos', 'Trabalhista', { STAGE_ID: na('Trabalhista', PROCESSO_ATIVO) }, ['ID']),
-    lista('faturas em aberto', 'Faturas', { STAGE_ID: emAndamento('Faturas') }),
-    lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }),
-    lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [`>=${dx('RECEBEM')}`]: inicio }),
+    lista('faturas em aberto', 'Faturas', { STAGE_ID: emAndamento('Faturas') }, FATURA),
+    lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }, FATURA),
+    lista(pagas, 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [`>=${dx('RECEBEM')}`]: inicio }, FATURA),
     // arrastada para "Paga" no quadro do Bitrix24, sem data nenhuma: o dia em que mudou de etapa diz se é da janela
-    lista('faturas pagas sem data de pagamento', 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [dx('RECEBEM')]: false, '>=MOVED_TIME': inicio }),
-    lista('despesas em aberto', 'Despesas', { STAGE_ID: emAndamento('Despesas') }),
-    lista('despesas pagas desde o começo dos 6 meses', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }),
-    lista('despesas pagas sem data de pagamento', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [dx('PAGOEM')]: false, '>=MOVED_TIME': inicio }),
+    lista('faturas pagas sem data de pagamento', 'Faturas', { STAGE_ID: na('Faturas', PAGA), [dx('PAGOEM')]: false, [dx('RECEBEM')]: false, '>=MOVED_TIME': inicio }, FATURA),
+    lista('despesas em aberto', 'Despesas', { STAGE_ID: emAndamento('Despesas') }, DESPESA),
+    lista('despesas pagas desde o começo dos 6 meses', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [`>=${dx('PAGOEM')}`]: inicio }, DESPESA),
+    lista('despesas pagas sem data de pagamento', 'Despesas', { STAGE_ID: na('Despesas', PAGA), [dx('PAGOEM')]: false, '>=MOVED_TIME': inicio }, DESPESA),
   ]);
   const casos = porId(recebidas, semEnvio).map((d) => D.caso(c, d));
 
@@ -361,7 +368,10 @@ async function ler(ctx, { mes, inicio, mesInicio, fim, diaDe }) {
 module.exports = (app) => {
   app.get('/api/executiva/painel', { perfis: ['diretor'] }, async (ctx) => {
     const hoje = ctx.hoje(), mes = mesPedido(ctx.q.get('mes'), hoje.slice(0, 7)), diaDe = leitorDeDias();
-    const lido = await ler(ctx, { mes, inicio: `${somaMes(mes, 1 - MESES)}-01`, mesInicio: `${mes}-01`, fim: `${somaMes(mes, 1)}-01`, diaDe });
+    // A leitura do Bitrix24 fica guardada GUARDA_MS por mês e dia (D.guardado): trocar de período e voltar, ou recarregar, não
+    // lê os funis de novo; qualquer gravação do CRM no Bitrix24 a descarta. A produtividade (banco local) é sempre a de agora.
+    const lido = await D.guardado(ctx, `executiva:${mes}:${hoje}`, GUARDA_MS,
+      () => ler(ctx, { mes, inicio: `${somaMes(mes, 1 - MESES)}-01`, mesInicio: `${mes}-01`, fim: `${somaMes(mes, 1)}-01`, diaDe }));
     const aviso = Number(D.param(ctx, 'fatura_aviso_dias'));
     return {
       ...calcular({ hoje, mes, aviso: Number.isFinite(aviso) && aviso >= 0 ? aviso : 0, diaDe, ...lido }),

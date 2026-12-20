@@ -130,7 +130,16 @@ function comExemplo(opcoes) {
 // ---------- 905 · o prazo aberto: cabeçalho, abas, downloads, busca ----------
 async function telaDoPrazo(n) {
   const P = `#prazo/${V.prazoId}`, f = n.exemplo.f;
+  // M3: abrir o prazo não lê o acervo de jurisprudências — o resumo leva à aba, e a aba vai sem número até ser aberta
+  const frio = cartao(n, 'Jurisprudências do caso');
+  c.ok((await frio.innerText()).includes('ficam na aba Jurisprudências'), '905 · sem ler o acervo, o resumo leva à aba Jurisprudências');
+  c.ok(!/\(\d+\)/.test(await n.pagina.locator('main#tela .prazo-abas a').nth(5).innerText()), '905 · a aba Jurisprudências vai sem número antes de ser aberta');
+  await navegarPor(n, () => frio.locator('a', { hasText: 'Ver as jurisprudências' }).click());
+  c.igual(await n.pagina.evaluate(() => location.hash), `${P}/jurisprudencias`, '905 · o atalho abre a aba Jurisprudências');
+  await navegarPor(n, () => n.pagina.click(`main#tela .prazo-abas a[href="${P}"]`));
+  // lido na aba, o acervo fica guardado: o resumo passa a mostrar as do caso e a aba, o número
   const d = await api(n, `/api/prazo/abrir?id=${V.prazoId}`);
+  c.ok(!d.jurisprudencias.carregar && d.jurisprudencias.doCaso.length > 0, '905 · depois da aba, as jurisprudências vêm do que ficou guardado');
   c.igual(await texto(n, 'main#tela h1'), d.prazo.titulo, '905 · título: a peça e o cliente');
   const chips = umaLinha(await texto(n, 'main#tela .dx-cab-chips'));
   c.ok(chips.includes('P1') && /Prazo fatal \d\d\/\d\d/.test(chips) && chips.includes('Ciência registrada') && chips.includes(d.caso.empresa), `905 · etiquetas do cabeçalho (${chips})`);
@@ -564,7 +573,7 @@ async function realAdvogada() {
     c.ok((await texto(n, 'main#tela .dx-cab-chips')).includes('Ciência registrada'), 'real · a etiqueta mostra a ciência');
     const tela = await texto(n, 'main#tela');
     c.ok(!lixo(tela), 'real · nenhum "undefined", "NaN" ou "null" na tela');
-    c.ok(tela.includes('O acervo de jurisprudências está vazio') && tela.includes('Acervo/Jurisprudências'), 'real · jurisprudências: acervo vazio, com o jeito de alimentar');
+    c.ok(tela.includes('ficam na aba Jurisprudências'), 'real · jurisprudências: o resumo leva à aba (o acervo só é lido nela)');
     c.ok(tela.includes('O acervo de modelos está vazio') && tela.includes('Acervo/Modelos de peça'), 'real · modelos: acervo vazio, com o jeito de alimentar');
     c.igual(await quantos(n, 'main#tela a[href^="#acervo/"]'), 0, 'real · a advogada não recebe o atalho para editar o acervo');
     c.ok(tela.includes('As decisões do juízo e os documentos-chave da pasta'), 'real · documentos da peça: vazio que explica o que aparece ali');
@@ -623,6 +632,7 @@ async function realCoordenador() {
     await n.ir('#prazo/1');
     const sugeridos = await cartao(n, 'Modelos sugeridos').innerText().catch(() => '');
     c.ok(sugeridos.includes('Réplica · TJRS · modelo do escritório'), 'real · 902: o modelo enviado já aparece nas sugestões do prazo');
+    await n.ir('#prazo/1/jurisprudencias');
     c.igual(await quantos(n, 'main#tela a[href="#acervo/jurisprudencias"]'), 1, 'real · 902: com o acervo de jurisprudências vazio, o atalho leva à tela do acervo');
     c.ok(!(await quantos(n, '#dx-avisos .dx-aviso[data-msg="Ciência do prazo registrada."]')) && !n.db.get('SELECT ciencia_em FROM prazos WHERE id = 1').ciencia_em, 'real · 902: o coordenador abrir o prazo não dá ciência pela advogada');
     await imagem(n, 'real-902-prazo.png');
@@ -677,7 +687,8 @@ async function realInjecao() {
     const P = `#prazo/${x.prazo}`;
     c.ok(await avisou(n, 'Ciência do prazo registrada.'), 'injeção · o prazo abre (com a ciência)');
     // modelos e decisões do acervo aparecem sem a extensão; o título abrevia o nome do cliente (como "Ana C. Prado")
-    await semInjecao(n, 'resumo', [`${INJ_SCRIPT}.pdf`, `Decisão ${INJ_IMG}.pdf`, `TJRS · ${INJ_IMG}`, `Réplica · ${INJ_SCRIPT}`, `${INJ_SCRIPT} mensagem da parceira`]);
+    // as jurisprudências só são lidas na aba delas (conferida mais abaixo)
+    await semInjecao(n, 'resumo', [`${INJ_SCRIPT}.pdf`, `Decisão ${INJ_IMG}.pdf`, `Réplica · ${INJ_SCRIPT}`, `${INJ_SCRIPT} mensagem da parceira`]);
     c.ok((await texto(n, 'main#tela h1')).includes('onerror=alert(1)>'), 'injeção · o nome do cliente aparece como texto no título');
     await imagem(n, 'injecao-905-resumo.png');
     // digitado na tela: a consulta e o motivo do reagendamento
@@ -733,24 +744,34 @@ async function realInjecao() {
 }
 
 // ---------- o acervo fora do ar ----------
-// As duas leituras do acervo falham na abertura do prazo: os cartões dizem que não deu e "Tentar de novo" lê de novo. Depois a
-// tela do acervo com a leitura falhando: o cartão de erro, e "Tentar de novo" mostra o acervo.
+// As duas leituras do acervo falham na aba Jurisprudências: ela diz que não deu. A tela do acervo com a leitura falhando: o
+// cartão de erro, e "Tentar de novo" mostra o acervo. No resumo (só os modelos são lidos nele), o cartão diz que não deu e
+// "Tentar de novo" lê de novo.
 async function realAcervoFora() {
-  const n = await abrir({ real: true, usuario: 905, rota: '#prazo/1', modulos: MODULOS, antes: async (pagina, t) => { prepararReal(t); t.f.falhar('disk.folder.getchildren', 2); } });
+  const n = await abrir({ real: true, usuario: 905, rota: '#prazo/1/jurisprudencias', modulos: MODULOS, antes: async (pagina, t) => { prepararReal(t); t.f.falhar('disk.folder.getchildren', 2); } });
   try {
-    const modelos = await cartao(n, 'Modelos sugeridos').innerText().catch(() => ''), juris = await cartao(n, 'Jurisprudências do caso').innerText().catch(() => '');
-    c.ok(modelos.includes('Acervo indisponível agora') && juris.includes('Acervo indisponível agora'), 'acervo fora · os dois cartões dizem que o acervo não respondeu');
-    c.ok(!(await texto(n, 'main#tela')).includes('está vazio'), 'acervo fora · a falha não aparece como acervo vazio');
+    // na aba Jurisprudências as duas leituras (modelos e decisões) falham: a aba diz que o acervo não respondeu
+    const naAba = await texto(n, 'main#tela');
+    c.ok(naAba.includes('Acervo indisponível agora') && !naAba.includes('está vazio'), 'acervo fora · a aba Jurisprudências diz que o acervo não respondeu (não que está vazio)');
+    // no resumo, só os modelos são lidos: falhando, o cartão diz o mesmo
+    n.f.falhar('disk.folder.getchildren', 1);
+    await n.ir('#prazo/1');
+    const modelos = await cartao(n, 'Modelos sugeridos').innerText().catch(() => '');
+    c.ok(modelos.includes('Acervo indisponível agora') && !(await texto(n, 'main#tela')).includes('está vazio'), 'acervo fora · o cartão dos modelos diz que o acervo não respondeu');
     await imagem(n, 'acervo-fora-905.png');
     await navegarPor(n, () => cartao(n, 'Modelos sugeridos').locator('[data-a="dx.recarregar"]').click());
     const depois = await texto(n, 'main#tela');
-    c.ok(depois.includes('O acervo de modelos está vazio') && depois.includes('O acervo de jurisprudências está vazio') && !depois.includes('Acervo indisponível'), 'acervo fora · "Tentar de novo" lê o acervo de novo');
+    c.ok(depois.includes('O acervo de modelos está vazio') && !depois.includes('Acervo indisponível'), 'acervo fora · "Tentar de novo" lê o acervo de novo');
+    // a tela do acervo com a leitura falhando (nada guardado ainda: a leitura que falhou não fica guardada)
     n.f.falhar('disk.folder.getchildren', 1);
     await n.ir('#acervo/jurisprudencias');
     const erro = await texto(n, 'main#tela');
     c.ok(/Bitrix24/.test(erro) && (await quantos(n, 'main#tela [data-a="dx.recarregar"]')) === 1, `acervo fora · a tela do acervo mostra o erro com "Tentar de novo" (${umaLinha(erro).slice(0, 120)})`);
     await navegarPor(n, () => n.pagina.click('main#tela [data-a="dx.recarregar"]'));
     c.ok((await texto(n, 'main#tela')).includes('O acervo de jurisprudências está vazio'), 'acervo fora · "Tentar de novo" mostra o acervo');
+    await n.ir('#prazo/1/jurisprudencias');
+    const juris = await texto(n, 'main#tela');
+    c.ok(juris.includes('O acervo de jurisprudências está vazio') && !juris.includes('Acervo indisponível'), 'acervo fora · depois, a aba Jurisprudências mostra o acervo');
     const problemas = await n.problemas(), provocados = problemas.filter((p) => /status of 50\d/.test(p));
     c.igual(provocados.length, 1, `acervo fora · só a falha provocada na tela do acervo (${provocados.join(' | ')})`);
     c.ok(problemas.length === provocados.length, `acervo fora · sem outro problema — ${problemas.filter((p) => !provocados.includes(p)).join(' | ')}`);

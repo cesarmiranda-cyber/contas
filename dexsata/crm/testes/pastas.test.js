@@ -514,20 +514,25 @@ test('IA Caroline na pasta: a conversa mais recente do caso, com o que esta pess
   assert.equal((await aberta(a, pasta(a), DIRETOR, 'ia')).ia, null);
 });
 
-test('jurisprudências: as do acervo para a tese da pasta, guardadas por cinco minutos; quem não tem o acervo não recebe nada', async (t) => {
+test('jurisprudências: só a seção lê o acervo; a contagem das outras usa o que ficou guardado; quem não tem o acervo não recebe nada', async (t) => {
   const a = await cena(t);
   const raiz = IDS.drive['Jurisprudências'];
   a.f.arquivo(a.f.pasta(raiz, 'Revisão de veículos'), 'STJ · capitalização mensal.pdf', PDF_BYTES, { em: ha(400) });
   a.f.arquivo(a.f.pasta(raiz, 'Revisão de veículos'), 'TJRS · taxa média.pdf', PDF_BYTES, { em: ha(300) });
   a.f.arquivo(a.f.pasta(raiz, 'Agronegócio'), 'STJ · cédula rural.pdf', PDF_BYTES, { em: ha(300) });
   const id = pasta(a), agro = pasta(a, { tese: 'Agronegócio' });
-  assert.deepEqual((await aberta(a, id, BEATRIZ)).jurisprudencias, { total: 2 });
   a.f.chamadas.length = 0;
-  assert.deepEqual((await aberta(a, agro, BEATRIZ)).jurisprudencias, { total: 1 });
-  assert.equal(a.f.chamadas.filter((c) => c.metodo.startsWith('disk.')).length, 0, 'a segunda pasta aproveita o acervo já lido (a pasta dela não tem Drive)');
+  // M3: abrir a pasta não lê o acervo — a contagem vai sem número até alguém abrir a seção
+  assert.deepEqual((await aberta(a, id, BEATRIZ)).jurisprudencias, { carregar: true });
+  assert.equal(a.f.chamadas.filter((c) => c.metodo.startsWith('disk.')).length, 0, 'abrir a pasta não lê o acervo');
   const secao = await aberta(a, id, BEATRIZ, 'jurisprudencias', '&base=0');
   assert.deepEqual([secao.jurisprudencias.total, secao.jurisprudencias.itens.map((j) => j.nome).sort()], [2, ['STJ · capitalização mensal.pdf', 'TJRS · taxa média.pdf']]);
-  assert.ok(a.f.chamadas.some((c) => c.metodo.startsWith('disk.')), 'a seção lê o acervo de novo');
+  assert.ok(a.f.chamadas.some((c) => c.metodo.startsWith('disk.')), 'a seção lê o acervo');
+  a.f.chamadas.length = 0;
+  assert.deepEqual((await aberta(a, id, BEATRIZ)).jurisprudencias, { total: 2 });
+  assert.deepEqual((await aberta(a, agro, BEATRIZ)).jurisprudencias, { total: 1 });
+  assert.equal((await aberta(a, agro, BEATRIZ, 'jurisprudencias', '&base=0')).jurisprudencias.total, 1);
+  assert.equal(a.f.chamadas.filter((c) => c.metodo.startsWith('disk.folder.getchildren')).length, 0, 'as outras pastas e a seção de novo aproveitam o acervo já lido');
   // coordenação administrativa não tem o módulo "acervo"
   assert.equal((await aberta(a, id, COORD_ADM)).jurisprudencias, null);
   assert.equal((await aberta(a, id, COORD_ADM, 'jurisprudencias')).jurisprudencias, null);
@@ -537,7 +542,7 @@ test('jurisprudências: acervo fora do ar não derruba a pasta — ela abre e di
   const a = await cena(t);
   const id = pasta(a);
   a.f.falhar('disk.folder.getchildren', 50);
-  const { r, linhas } = await calado(() => abrir(a, id, DIRETOR));
+  const { r, linhas } = await calado(() => abrir(a, id, DIRETOR, 'jurisprudencias'));
   assert.equal(r.status, 200);
   assert.deepEqual(r.corpo.jurisprudencias, { indisponivel: true });
   assert.equal(r.corpo.caso.id, id);
@@ -968,7 +973,8 @@ test('modo de exemplo: a pasta da vitrine abre para a advogada com o que a pági
   assert.equal(p.caso.fase, 'Contestação e réplica');
   assert.equal(p.prazoEmCurso.tipo, 'Réplica');
   assert.equal(p.ia.estado, 'aguarda_humano');
-  assert.deepEqual(p.jurisprudencias, { total: 6 });
+  assert.deepEqual(p.jurisprudencias, { carregar: true }, 'o acervo só é lido na seção Jurisprudências');
+  assert.equal((await a.get(`/api/pastas/abrir?id=${id}&secao=jurisprudencias`, { usuario: DIRETOR, demo: true, persona: BEATRIZ })).corpo.jurisprudencias.total, 6);
   assert.deepEqual(Object.fromEntries(p.documentos.categorias.map((c) => [c.categoria, c.total])), { 'Pedido da parceira': 21, 'Retornos da parceira': 2, 'Juízo e decisões': 4, Protocolos: 3, 'Peças do escritório': 5, 'Indicação e termos aceitos': 4 });
   for (const titulo of ['Indicação recebida', 'Reagendamento', 'Movimentação do processo']) assert.ok(p.historico.some((e) => e.titulo === titulo), titulo);
   assert.equal((await a.get('/api/pastas/lista', { usuario: DIRETOR, demo: true, persona: COMERCIAL })).status, 403);

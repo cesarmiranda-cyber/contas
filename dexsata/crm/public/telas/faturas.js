@@ -447,6 +447,7 @@ function telaDaGeracao(p) {
         ${ui.campo({ tipo: 'oculto', nome: 'competencia', valor: p.competencia })}
         ${ui.campo({ rotulo: `Parceiras com o pacote de ${fmt.mes(p.competencia)} a faturar`, nome: 'empresas', tipo: 'varios', opcoes, valor: gerar.map((i) => String(i.empresaId)), obrigatorio: true, colunas: 1 })}
         <p class="faturas-total">Com todas marcadas: ${fmt.plural(gerar.length, 'fatura')} · ${fmt.dinheiro(total)}. Desmarque a parceira que não deve ser faturada agora.</p>
+        <div id="faturas-gerar-andamento"></div>
         <div class="dx-modal-pe">${ui.botao({ rotulo: 'Cancelar', acao: 'faturas.gerar.fechar' })}${ui.botao({ rotulo: 'Gerar as faturas marcadas', tipo: 'primario', enviar: true })}</div>
       </form>`
     : ui.vazio(`Nenhuma parceira com o pacote de ${fmt.mes(p.competencia)} a faturar.`, { titulo: 'Nada a gerar', icone: 'cartao' });
@@ -466,7 +467,19 @@ DX.acao('faturas.gerar', ({ competencia }) => abrirGeracao(competencia));
 DX.acao('faturas.gerar.mes', ({ id }) => abrirGeracao(id));
 DX.acao('faturas.gerar.fechar', () => DX.fecharModal());
 DX.form('faturas.gerar.enviar', async (c) => {
-  const r = await DX.api('/api/faturas/gerar', { competencia: c.competencia, empresas: [].concat(c.empresas || []) });
+  // O servidor cria em rodadas (no máximo 10 por POST) e devolve as parceiras que não couberam: a tela manda de novo e mostra "x de y".
+  const todas = [].concat(c.empresas || []), r = { criadas: [], puladas: [], falhas: [] };
+  const passo = (feitas) => H`<p class="dx-confirma" role="status">Gerando: ${feitas} de ${todas.length}…</p>${ui.progresso(feitas, todas.length, 'azul')}`;
+  DX.montar('#faturas-gerar-andamento', passo(0));
+  let empresas = todas;
+  while (empresas.length) {
+    const v = await DX.api('/api/faturas/gerar', { competencia: c.competencia, empresas });
+    r.criadas.push(...v.criadas); r.puladas.push(...v.puladas); r.falhas.push(...v.falhas);
+    const restantes = v.restantes || [];
+    if (restantes.length >= empresas.length) break;               // nada andou: não insiste
+    empresas = restantes;
+    DX.montar('#faturas-gerar-andamento', passo(todas.length - empresas.length));
+  }
   DX.fecharModal();
   const partes = [r.criadas.length ? `${fmt.plural(r.criadas.length, 'fatura gerada', 'faturas geradas')} no CRM` : 'Nenhuma fatura nova',
     r.puladas.length ? `${fmt.plural(r.puladas.length, 'parceira')} já ${r.puladas.length === 1 ? 'estava' : 'estavam'} em dia` : ''].filter(Boolean);

@@ -518,7 +518,8 @@ test('desempenho: uma lista filtrada por conta (período ou etapa), nunca uma po
       fatura(a, { empresa: i % 2 ? RM : CJ, pagoEm: i % 3 ? '2026-12-05' : undefined }); despesa(a, { pagoEm: i % 2 ? '2026-12-05' : undefined });
     }
   };
-  const chamadas = async () => { const de = a.f.chamadas.length; await painel(a); return a.f.chamadas.slice(de).map((c) => c.metodo).sort(); };
+  // a frio: a leitura do painel fica guardada até a próxima gravação (a.f.mexeu() faz as vezes dela)
+  const chamadas = async () => { a.f.mexeu(); const de = a.f.chamadas.length; await painel(a); return a.f.chamadas.slice(de).map((c) => c.metodo).sort(); };
   encher(12);
   await painel(a);                                   // a primeira leitura também busca etapas, listas e usuários, que ficam guardados
   const com12 = await chamadas();
@@ -572,6 +573,7 @@ test('paga direto no quadro do Bitrix24, sem data de pagamento: conta no faturad
   // sem a data do pagamento, o caixa não sabe em que mês o dinheiro entrou: o gráfico não inventa
   assert.deepEqual(p.faturamento.totais, ZEROS);
   // pagas sem data que mudaram de etapa antes da janela: fora da leitura, sem página a mais e sem mudar as contas
+  a.f.mexeu();                                       // a frio: sem isso o painel guardado não lê nada
   const de = a.f.chamadas.length;
   await painel(a);
   const chamadas = a.f.chamadas.length - de;
@@ -637,4 +639,46 @@ test('modo de exemplo: a Diretoria (901) vê o painel cheio; as personas 902 e 9
   for (const persona of [902, 904]) assert.equal((await a.get(C, { usuario: 901, demo: true, persona })).status, 403, `persona ${persona}`);
   // o modo de exemplo não toca o Bitrix24 de quem está logado
   assert.equal(a.f.chamadas.length, 0);
+});
+
+// A3: cada lista pede só os campos que as contas usam, e a leitura do painel fica guardada por mês até a próxima gravação.
+test('rápida: só os campos que as contas usam, o mesmo painel que com o negócio inteiro; a segunda abertura não pede nada; gravar descarta', async (t) => {
+  const a = await cena(t);
+  indicacoes(a, 3, { empresa: RM, anuencia: 'SIM', simEm: '2026-12-03', aceiteEm: '2026-12-05', protocoloEm: '2026-12-08' });
+  indicacao(a, { empresa: CJ, tese: 'Defesa da empresa' }); indicacao(a, { empresa: CJ, em: '2026-10-02' });
+  lead(a, { contratoEm: '2026-12-09' }); lead(a, { origem: 'Indicação' });
+  fatura(a, { valor: 1500, pagoEm: '2026-12-05' }); fatura(a, { valor: 900, vence: '2026-12-01' }); fatura(a, { tipo: ACORDO, valor: 3000, honorarios: 900, vence: '2027-01-10', empresa: null });
+  despesa(a, { categoria: 'Tráfego pago', valor: 400, pagoEm: '2026-12-02' }); despesa(a, { agendadaPara: '2026-12-20', valor: 250 });
+  const leituras = (de) => a.f.chamadas.slice(de).filter((c) => c.metodo === 'crm.deal.list');
+  let de = a.f.chamadas.length;
+  const enxuto = await painel(a);
+  const selects = leituras(de).map((c) => c.params.select);
+  assert.equal(selects.length, 15);
+  assert.ok(selects.every((s) => Array.isArray(s) && !s.includes('*') && !s.includes('UF_*') && s.length <= 13), JSON.stringify(selects));
+  // o mesmo painel com o negócio inteiro (sem select)
+  const original = a.f.bx.negocios;
+  a.f.bx.negocios = (funil, filtro, o = {}) => original(funil, filtro, { ...o, select: undefined });
+  a.f.mexeu();
+  const inteiro = await painel(a);
+  a.f.bx.negocios = original;
+  assert.deepEqual(enxuto, inteiro);
+  // guardado: a segunda abertura do mesmo mês não pede nada ao Bitrix24 (só a produtividade, do banco)
+  a.f.mexeu(); await painel(a);
+  de = a.f.chamadas.length;
+  assert.deepEqual(await painel(a), enxuto);
+  assert.equal(a.f.chamadas.length - de, 0, a.f.chamadas.slice(de).map((c) => c.metodo).join(', '));
+  // outro mês é outra leitura
+  await painel(a, '?mes=2026-11');
+  assert.ok(leituras(de).length > 0);
+  // uma gravação do CRM no Bitrix24 descarta o guardado: a fatura nova aparece na hora
+  const id = Number(a.f.novo('Faturas', 'A vencer', { TITLE: 'x', OPPORTUNITY: 1, CURRENCY_ID: 'BRL', COMPANY_ID: a.empresas[RM], FATTIPO: 'Pacote mensal', COMPET: '2026-12', VENCE: '2026-12-22' }));
+  a.f.mexeu();
+  await painel(a);
+  de = a.f.chamadas.length;
+  await a.f.bx.mudarNegocio(id, { OPPORTUNITY: 700 });          // como o CRM grava: pelo cliente do Bitrix24
+  assert.equal(a.f.chamadas.length - de, 1);
+  de = a.f.chamadas.length;
+  const depois = await painel(a);
+  assert.ok(leituras(de).length >= 15, 'gravou: lê de novo');
+  assert.notDeepEqual(depois, enxuto);
 });

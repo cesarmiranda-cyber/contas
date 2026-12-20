@@ -23,7 +23,7 @@ const PRIORIDADES = ['P1', 'P2', 'P3'];
 // O que o escritório anexa pela pasta. Os termos aceitos são a prova do aceite da parceira (só o Portal grava) e
 // "Documentos do cliente" é a categoria das pastas trabalhistas.
 const ENVIO = D.CATEGORIAS_DRIVE.filter((c) => c !== 'Indicação e termos aceitos' && c !== 'Documentos do cliente');
-const MAX_LISTA = 200, MAX_OUTROS = 50, MAX_ANOTACOES = 500, CINCO_MIN = 300000;
+const MAX_LISTA = 200, MAX_OUTROS = 50, MAX_ANOTACOES = 500;
 
 // ---------- entrada do navegador ----------
 function idDe(v, rotulo = 'Identificador') {
@@ -141,18 +141,15 @@ async function chamadoDestaPasta(ctx, casoId, chamadoId) {
   if (Number(d[D.dx('CASO')]) !== casoId) throw new Erro(404, 'Chamado não encontrado nesta pasta.');
 }
 
-// O acervo é o mesmo para todas as pastas e ler as subpastas dele custa vários pedidos ao Bitrix24: a lista fica guardada
-// por cinco minutos, por cliente do Bitrix24 (o de exemplo e o de verdade nunca se misturam). A seção Jurisprudências lê de novo.
-const acervoGuardado = new WeakMap();
-async function jurisprudenciasDaTese(ctx, tese, fresco) {
+// O acervo é o mesmo para todas as pastas e ler as subpastas dele custa vários pedidos ao Bitrix24: quem guarda a lista é o
+// domínio (D.acervo.listar, por alguns minutos, descartada quando o CRM envia ou apaga). Só a seção Jurisprudências lê o
+// acervo; a contagem das outras seções usa o que já está guardado e, sem nada guardado, vai sem número ({ carregar: true }).
+async function jurisprudenciasDaTese(ctx, tese, ler) {
   if (!ctx.nivel('acervo')) return null;                    // null = o perfil não tem o acervo
   try {
-    let g = acervoGuardado.get(ctx.bx);
-    if (fresco || !g || g.ate <= Date.now()) {
-      g = { itens: await D.acervo.listar(ctx, 'Jurisprudências'), ate: Date.now() + CINCO_MIN };
-      acervoGuardado.set(ctx.bx, g);
-    }
-    const itens = tese ? g.itens.filter((j) => j.categoria === tese) : [];
+    const todas = await D.acervo.listar(ctx, 'Jurisprudências', { soGuardado: !ler });
+    if (!todas) return { carregar: true };
+    const itens = tese ? todas.filter((j) => j.categoria === tese) : [];
     return { total: itens.length, itens: itens.map((j) => ({ nome: j.nome, em: j.em || '' })) };
   } catch (e) {
     if (e && e.status === 403) return null;
@@ -330,7 +327,7 @@ module.exports = (app) => {
       ia: conversaDaPasta(ctx, id, d),
       // contagem para o menu da pasta; os arquivos em si só vão nas seções Documentos e Conferir
       documentos: lista ? { total: lista.reduce((n, c) => n + c.arquivos.length, 0), categorias: lista.map((c) => ({ categoria: c.categoria, total: c.arquivos.length })) } : undefined,
-      jurisprudencias: jurisprudencias === undefined || secao === 'jurisprudencias' || !jurisprudencias || jurisprudencias.indisponivel
+      jurisprudencias: jurisprudencias === undefined || secao === 'jurisprudencias' || !jurisprudencias || jurisprudencias.indisponivel || jurisprudencias.carregar
         ? jurisprudencias : { total: jurisprudencias.total },
       ...parte,
     };

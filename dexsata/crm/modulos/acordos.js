@@ -88,13 +88,8 @@ function papelDe(papel, nome) {
 
 // Uma gravação de cada vez por chave (caso, pessoa no mês): o clique dobrado e duas pessoas na mesma tela não registram o
 // acordo nem lançam a remuneração em dobro. Vale dentro deste processo; o Bitrix24 é relido na vez de cada um.
-const naVez = new Map();
-function umPorVez(chave, fazer) {
-  const vez = (naVez.get(chave) || Promise.resolve()).then(fazer);
-  const fim = vez.then(() => {}, () => {}).then(() => { if (naVez.get(chave) === fim) naVez.delete(chave); });
-  naVez.set(chave, fim);
-  return vez;
-}
+// A trava é a única do CRM (D.umPorVez): outro módulo que mexe no mesmo registro espera pela mesma chave.
+const { umPorVez } = D;
 
 // ---------- parâmetros do escritório ----------
 // "definido" = a diretoria gravou em Parâmetros um valor que vale (D.paramDefinido). Enquanto não grava vale o padrão, e a tela

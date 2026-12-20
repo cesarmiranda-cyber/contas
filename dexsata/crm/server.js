@@ -13,6 +13,8 @@ const Bitrix = require('./bitrix');
 // Cada pedido (e cada rotina) roda como um pedido do cliente do Bitrix24: raia própria na fila e desistência (crm/bitrix.js).
 // Cliente que não traz noPedido (uma cópia de teste, por exemplo): roda a função e pronto.
 const noPedido = typeof Bitrix.noPedido === 'function' ? Bitrix.noPedido : (sinal, fn) => Promise.resolve().then(fn);
+const zlib = require('node:zlib');
+const crypto = require('node:crypto');
 
 const VERSAO = '0.2.0';
 const CORPO_PADRAO = 262144, CORPO_TETO = 32 * 1024 * 1024;
@@ -98,13 +100,22 @@ function tipoDeAnexo(tipo, nome) {
   const porTipo = pedido && Object.values(TIPOS_ANEXO).find((t) => t.split(';')[0] === pedido);
   return porTipo || TIPOS_ANEXO[(/\.([a-z0-9]+)$/i.exec(nome) || ['', ''])[1].toLowerCase()] || 'application/octet-stream';
 }
-const ehAnexo = (r) => r !== null && typeof r === 'object' && r.arquivo !== null && typeof r.arquivo === 'object' && r.arquivo.bytes instanceof Uint8Array;
+// Anexo: bytes (Buffer ou Uint8Array) ou partes (lista deles, mandados um atrás do outro sem juntar — D.zipPartes).
+const ehBytes = (b) => b instanceof Uint8Array;
+const ehAnexo = (r) => r !== null && typeof r === 'object' && r.arquivo !== null && typeof r.arquivo === 'object'
+  && (ehBytes(r.arquivo.bytes) || (Array.isArray(r.arquivo.partes) && r.arquivo.partes.every(ehBytes)));
+const comoBuffer = (b) => (Buffer.isBuffer(b) ? b : Buffer.from(b.buffer, b.byteOffset, b.byteLength));
 function anexo(res, a) {
   const nome = nomeDeArquivo(a.nome);
   const ascii = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\%]/g, '_');
   const utf8 = encodeURIComponent(nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  const bytes = Buffer.isBuffer(a.bytes) ? a.bytes : Buffer.from(a.bytes.buffer, a.bytes.byteOffset, a.bytes.byteLength);
-  enviar(res, 200, { 'Content-Type': tipoDeAnexo(a.tipo, nome), 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${utf8}` }, bytes);
+  const cab = { 'Content-Type': tipoDeAnexo(a.tipo, nome), 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${utf8}` };
+  if (ehBytes(a.bytes)) return enviar(res, 200, cab, comoBuffer(a.bytes));
+  if (res.headersSent || res.destroyed) return undefined;
+  const partes = a.partes.map(comoBuffer);
+  res.writeHead(200, { ...SEGURANCA, ...cab, 'Content-Length': partes.reduce((n, b) => n + b.length, 0) });
+  for (const b of partes) if (b.length) res.write(b);
+  return res.end();
 }
 
 // ---------- corpo do POST ----------
@@ -532,25 +543,69 @@ function criarApp(opcoes = {}) {
 
   // ---------- estáticos ----------
   // O que pode ser servido sai da lista do disco; texto do pedido nunca vira caminho de arquivo.
+  // Cada arquivo leva a versão do conteúdo (os 12 primeiros dígitos do sha256): a casca (index.html) chama base.js, base.css,
+  // icone.svg e as telas por "/x.js?v=<versão>", e esse endereço é guardado pelo navegador por um ano (immutable) — mudou o
+  // arquivo, muda o endereço. Sem a versão (ou com outra) vale no-cache: o navegador confere a cada vez (ETag → 304).
+  // A casca é no-store, sempre. gzip e brotli são calculados aqui, na partida, e escolhidos pelo Accept-Encoding.
+  const versaoDe = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+  function comprimido(tipo, bytes) {
+    const e = { tipo, bytes, versao: versaoDe(bytes) };
+    const gz = zlib.gzipSync(bytes, { level: 9 });
+    const br = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
+    if (gz.length < bytes.length) e.gzip = gz;
+    if (br.length < bytes.length) e.br = br;
+    return e;
+  }
   function lerPublico() {
     const mapa = new Map(), telas = [];
     const listar = (pasta) => { try { return fs.readdirSync(pasta, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw e; } };
     const raiz = listar(PUBLICO);
-    for (const [nome, tipo] of Object.entries(ESTATICOS)) if (raiz.includes(nome)) mapa.set(`/${nome}`, { tipo, bytes: fs.readFileSync(path.join(PUBLICO, nome)) });
+    for (const [nome, tipo] of Object.entries(ESTATICOS)) if (raiz.includes(nome)) mapa.set(`/${nome}`, comprimido(tipo, fs.readFileSync(path.join(PUBLICO, nome))));
     for (const arquivo of listar(path.join(PUBLICO, 'telas'))) {
       const m = /^([a-z0-9_-]+)\.js$/.exec(arquivo);
       if (m) telas.push(m[1]);
     }
     telas.sort();
-    for (const nome of telas) mapa.set(`/telas/${nome}.js`, { tipo: ESTATICOS['base.js'], bytes: fs.readFileSync(path.join(PUBLICO, 'telas', `${nome}.js`)) });
+    for (const nome of telas) mapa.set(`/telas/${nome}.js`, comprimido(ESTATICOS['base.js'], fs.readFileSync(path.join(PUBLICO, 'telas', `${nome}.js`))));
     if (raiz.includes('index.html')) {
-      const marcas = telas.map((n) => `<script src="/telas/${n}.js"></script>`).join('\n');
-      const pagina = fs.readFileSync(path.join(PUBLICO, 'index.html'), 'utf8').replace('<!--TELAS-->', () => marcas);
-      const casca = { tipo: 'text/html; charset=utf-8', bytes: Buffer.from(pagina, 'utf8') };
+      const comVersao = (caminho) => `${caminho}?v=${mapa.get(caminho).versao}`;
+      const marcas = telas.map((n) => `<script src="${comVersao(`/telas/${n}.js`)}"></script>`).join('\n');
+      let pagina = fs.readFileSync(path.join(PUBLICO, 'index.html'), 'utf8').replace('<!--TELAS-->', () => marcas);
+      // as referências da casca aos estáticos da raiz ganham a versão (só o atributo exato: "/base.js", "/base.css", "/icone.svg")
+      for (const nome of Object.keys(ESTATICOS)) if (mapa.has(`/${nome}`)) pagina = pagina.split(`"/${nome}"`).join(`"${comVersao(`/${nome}`)}"`);
+      const casca = { ...comprimido('text/html; charset=utf-8', Buffer.from(pagina, 'utf8')), casca: true };
       mapa.set('/', casca);
       mapa.set('/index.html', casca);            // a v0.1.0 abria nos dois endereços; quem tem o antigo guardado continua entrando
     }
     return mapa;
+  }
+  // brotli, gzip ou nada, pelo Accept-Encoding (q=0 recusa a codificação).
+  function codificacao(aceita, arquivo) {
+    const pedidas = new Map(String(aceita || '').toLowerCase().split(',').map((p) => {
+      const [nome, ...params] = p.trim().split(';');
+      const q = params.map((x) => /^\s*q=([\d.]+)\s*$/.exec(x)).find(Boolean);
+      return [nome.trim(), q ? Number(q[1]) : 1];
+    }));
+    const quer = (nome) => (pedidas.has(nome) ? pedidas.get(nome) > 0 : pedidas.has('*') && pedidas.get('*') > 0);
+    if (arquivo.br && quer('br')) return 'br';
+    if (arquivo.gzip && quer('gzip')) return 'gzip';
+    return '';
+  }
+  function estatico(req, res, arquivo, consulta) {
+    const versao = new URLSearchParams(consulta).get('v');
+    const cache = arquivo.casca ? 'no-store' : versao === arquivo.versao ? 'public, max-age=31536000, immutable' : 'no-cache';
+    const etiqueta = `"${arquivo.versao}"`, cab = { 'Content-Type': arquivo.tipo, 'Cache-Control': cache, Vary: 'Accept-Encoding' };
+    if (!arquivo.casca) {
+      cab.ETag = etiqueta;
+      if (String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim().replace(/^W\//, '')).includes(etiqueta)) {
+        if (res.headersSent || res.destroyed) return undefined;
+        res.writeHead(304, { ...SEGURANCA, ...cab });
+        return res.end();
+      }
+    }
+    const cod = codificacao(req.headers['accept-encoding'], arquivo);
+    if (cod) cab['Content-Encoding'] = cod;
+    return enviar(res, 200, cab, cod ? arquivo[cod] : arquivo.bytes);
   }
   const publico = () => (DEV ? lerPublico() : guardado);
 
@@ -562,12 +617,12 @@ function criarApp(opcoes = {}) {
     const controle = new AbortController();
     const desistir = (motivo) => { if (!controle.signal.aborted) controle.abort(motivo); };
     const ms = /application\/json/i.test(String(req.headers.accept || '')) ? PRAZO.json : PRAZO.arquivo;
-    const relogio = setTimeout(() => desistir(new Erro(503, T.demorou)), ms);
+    const relogio = setTimeout(() => desistir(new Erro(503, T.demorou)), ms), ate = Date.now() + ms;
     const foiEmbora = () => { if (!res.writableEnded) desistir(new Erro(499, T.interrompido)); };
     res.once('close', foiEmbora);
     if (res.destroyed || req.socket.destroyed) foiEmbora();       // foi embora antes de a vigia começar: o close já passou
     return {
-      sinal: controle.signal,
+      sinal: controle.signal, ate,
       // O resultado do trabalho ou, se o sinal disparar antes, a recusa com o motivo (sem esperar o trabalho terminar).
       ate(trabalho) {
         if (controle.signal.aborted) return Promise.reject(controle.signal.reason);
@@ -604,7 +659,8 @@ function criarApp(opcoes = {}) {
       vigia = metodo === 'GET' ? vigiar(req, res) : null;
       const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip, sinal: vigia && vigia.sinal });
       bastidores.set(ctx, { real, inst, sinal: ctx.sinal });
-      trabalho = noPedido(vigia && vigia.sinal, () => rota.fn(ctx));
+      // O prazo do GET vai junto: a chamada ao Bitrix24 não espera além dele e a leitura que esgotou o tempo é repetida enquanto ele dura.
+      trabalho = noPedido(vigia && vigia.sinal, () => rota.fn(ctx), vigia ? { ate: vigia.ate } : {});
       trabalho.then(() => { terminou = true; }, () => { terminou = true; });
       const r = await (vigia ? vigia.ate(trabalho) : trabalho);
       // Função que termina sem devolver nada fez o que tinha de fazer: a resposta é um objeto vazio (a casca trata "null" como erro).
@@ -635,7 +691,7 @@ function criarApp(opcoes = {}) {
       if (caminho.startsWith('/api/')) return await api(req, res, metodo, caminho, corte < 0 ? '' : bruto.slice(corte + 1));
       const arquivo = metodo === 'GET' ? publico().get(caminho) : undefined;
       if (!arquivo) return json(res, 404, { erro: T.naoExiste });
-      return enviar(res, 200, { 'Content-Type': arquivo.tipo }, arquivo.bytes);
+      return estatico(req, res, arquivo, corte < 0 ? '' : bruto.slice(corte + 1));
     } catch (e) {
       return falhar(res, metodo, caminho, e);
     }

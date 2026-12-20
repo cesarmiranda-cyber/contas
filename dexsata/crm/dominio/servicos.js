@@ -153,6 +153,13 @@ function eventoDe(ctx, dados) {
   };
 }
 
+// repetido(ctx, casoId, titulo, texto) → true se o último evento do caso com este título tem o mesmo texto e é de menos de
+// D.REPETIDO_MS (o mesmo aviso à parceira de novo, por #anuencias ou por #ia: chame dentro de D.umPorVez(`parceira:<id>`)).
+function eventoRepetido(ctx, casoId, titulo, txt) {
+  const ultima = ctx.db.get('SELECT texto, quando FROM eventos WHERE caso_id = ? AND titulo = ? ORDER BY id DESC LIMIT 1', inteiro(casoId), titulo);
+  return !!ultima && ultima.texto === txt && require('./vez').recente(ctx, ultima.quando);
+}
+
 // registrar(ctx, { casoId, funil, prazoId, tipo, titulo, texto, paraParceira }) → id do evento
 async function registrarEvento(ctx, dados) {
   const e = eventoDe(ctx, dados);
@@ -356,12 +363,15 @@ async function enviarArquivo(ctx, d, categoria, nome, base64) {
   await copiar(ctx, evento);
   return guardado;
 }
-// baixar(ctx, d, arquivoId) → { nome, bytes } — 404 para o arquivo que não está debaixo da pasta deste caso
-async function baixarArquivo(ctx, d, arquivoId) {
+// baixar(ctx, d, arquivoId, { memo }) → { nome, bytes } — 404 para o arquivo que não está debaixo da pasta deste caso; 502/503
+// quando o Bitrix24 não responde à conferência. O registro lido na conferência serve ao download (um disk.file.get só) e, com
+// memo (um Map por pedido), as pastas do caminho são lidas uma vez para vários arquivos (o .zip).
+async function baixarArquivo(ctx, d, arquivoId, { memo } = {}) {
   casoBruto(d);
   const id = inteiro(arquivoId), raiz = pastaGuardada(d);
-  if (!id || !raiz || !(await ctx.bx.dentroDe(id, raiz))) throw new Erro(404, T.semArquivo);
-  return ctx.bx.baixar(id);
+  const f = id && raiz ? await ctx.bx.arquivoDentro(id, raiz, memo) : null;
+  if (!f) throw new Erro(404, T.semArquivo);
+  return ctx.bx.baixar(id, { arquivo: f });
 }
 
 // ================= Acervo (jurisprudências e modelos de peça) =================
@@ -373,10 +383,14 @@ function classeDe(classe) {
   if (typeof classe !== 'string' || !Object.hasOwn(CLASSES, classe)) throw new Erro(404, T.semAcervo);
   return CLASSES[classe];
 }
-// listar(ctx, classe) → [{ id, nome, categoria, tamanho, em }] — a raiz (categoria '') e um nível de subpastas (a categoria)
-async function listarAcervo(ctx, classe) {
-  ctx.exige('acervo', 'ver');
-  const c = classeDe(classe), raiz = await ctx.bx.filhos(c.pasta);
+// listar(ctx, classe, { soGuardado }) → [{ id, nome, categoria, tamanho, em }] — a raiz (categoria '') e um nível de subpastas
+// (a categoria). Ler o acervo custa um pedido por pasta ao Bitrix24 (uma por tese): a lista fica guardada ACERVO_MS por classe
+// (D.guardado), e enviar ou apagar pelo CRM a descarta na hora; o que alguém mudar direto no Drive aparece em até ACERVO_MS.
+// soGuardado: só o que já está guardado, sem pedir nada ao Bitrix24 (null quando não há) — a contagem do menu de uma tela.
+const ACERVO_MS = 10 * 60000;
+const chaveDoAcervo = (classe) => `acervo:${classe}`;
+async function lerAcervo(ctx, c) {
+  const raiz = await ctx.bx.filhos(c.pasta);
   const pastas = raiz.filter((f) => f.tipo === 'pasta').sort(porNome);
   const conteudos = await Promise.all(pastas.map((p) => ctx.bx.filhos(p.id)));
   const item = (categoria) => (f) => ({ id: f.id, nome: f.nome, categoria, tamanho: f.tamanho, em: f.em });
@@ -385,14 +399,37 @@ async function listarAcervo(ctx, classe) {
     ...pastas.flatMap((p, i) => conteudos[i].filter((f) => f.tipo === 'arquivo').sort(porNome).map(item(p.nome))),
   ];
 }
+const guardadosDoAcervo = new WeakMap();      // cliente do Bitrix24 → Map(classe → lista pronta), para o soGuardado
+async function listarAcervo(ctx, classe, { soGuardado = false } = {}) {
+  ctx.exige('acervo', 'ver');
+  const c = classeDe(classe);
+  let prontas = guardadosDoAcervo.get(ctx.bx);
+  if (!prontas) { prontas = new Map(); guardadosDoAcervo.set(ctx.bx, prontas); }
+  if (soGuardado) {
+    const g = prontas.get(classe), agora = Date.parse(ctx.agora());
+    return g && agora >= g.desde && agora < g.ate ? g.itens.map((x) => ({ ...x })) : null;
+  }
+  const desde = Date.parse(ctx.agora());
+  const itens = await require('./vez').guardado(ctx, chaveDoAcervo(classe), ACERVO_MS, () => lerAcervo(ctx, c), { gravacoes: false });
+  prontas.set(classe, { itens, desde, ate: desde + ACERVO_MS });
+  return itens.map((x) => ({ ...x }));             // cópia: quem chama pode mexer na lista sem mudar a guardada
+}
+function esquecerAcervo(ctx, classe) {
+  require('./vez').esquecer(ctx, chaveDoAcervo(classe));
+  const prontas = guardadosDoAcervo.get(ctx.bx);
+  if (prontas) prontas.delete(classe);
+}
+// O registro bruto do arquivo (para baixar sem ler de novo), se está debaixo da pasta da classe; 404 se não está.
 async function arquivoDoAcervo(ctx, classe, id) {
   const c = classeDe(classe), n = inteiro(id);
-  if (!n || !(await ctx.bx.dentroDe(n, c.pasta))) throw new Erro(404, T.semArquivo);
-  return n;
+  const f = n ? await ctx.bx.arquivoDentro(n, c.pasta) : null;
+  if (!f) throw new Erro(404, T.semArquivo);
+  return f;
 }
 async function baixarAcervo(ctx, classe, id) {
   ctx.exige('acervo', 'ver');
-  return ctx.bx.baixar(await arquivoDoAcervo(ctx, classe, id));
+  const f = await arquivoDoAcervo(ctx, classe, id);
+  return ctx.bx.baixar(Number(f.ID), { arquivo: f });
 }
 // enviar(ctx, classe, categoria, nome, base64) → { id, nome, categoria, tamanho, em } — jurisprudência em PDF, modelo em Word
 async function enviarAcervo(ctx, classe, categoria, nome, base64) {
@@ -401,17 +438,17 @@ async function enviarAcervo(ctx, classe, categoria, nome, base64) {
   // a categoria vira nome de pasta: passa pela mesma limpeza que o Bitrix24 receberia
   const cat = B.nomeArquivo(texto(categoria, 'Categoria', { max: 80, linha: true }));
   const a = c.validar(nome, base64);
-  const f = await ctx.bx.enviar(cat ? await ctx.bx.subpasta(c.pasta, cat) : c.pasta, a.nome, a.base64);
+  let f;
+  try { f = await ctx.bx.enviar(cat ? await ctx.bx.subpasta(c.pasta, cat) : c.pasta, a.nome, a.base64); } finally { esquecerAcervo(ctx, classe); }
   ctx.auditar('acervo.enviar', `acervo:${f.id}`, { classe, categoria: cat, nome: f.nome, tamanho: f.tamanho });
   return { id: f.id, nome: f.nome, categoria: cat, tamanho: f.tamanho, em: f.em };
 }
 // apagar(ctx, classe, id) → { id, nome } — vai para a lixeira do Drive
 async function apagarAcervo(ctx, classe, id) {
   ctx.exige('acervo', 'editar');
-  const n = await arquivoDoAcervo(ctx, classe, id);
-  const f = await ctx.bx.chamar('disk.file.get', { id: n });         // o nome, para a auditoria dizer o que saiu
-  const nome = objeto(f) ? String(f.NAME || '') : '';
-  await ctx.bx.apagarArquivo(n);
+  const f = await arquivoDoAcervo(ctx, classe, id), n = Number(f.ID);
+  const nome = String(f.NAME || '');                // o nome, para a auditoria dizer o que saiu
+  try { await ctx.bx.apagarArquivo(n); } finally { esquecerAcervo(ctx, classe); }
   ctx.auditar('acervo.apagar', `acervo:${n}`, { classe, nome });
   return { id: n, nome };
 }
@@ -922,7 +959,7 @@ function definirParam(ctx, chave, valor) {
 
 module.exports = {
   prazos: { criar: criarPrazo, listar: listarPrazos, obter: obterPrazo, ciencia, reagendar, cumprir, transferir, cancelar, priorizar, nivelDe },
-  historico: { registrar: registrarEvento, doCaso: historicoDoCaso, TIPOS: TIPOS_EVENTO, MARCA_INTERNA },
+  historico: { registrar: registrarEvento, doCaso: historicoDoCaso, repetido: eventoRepetido, TIPOS: TIPOS_EVENTO, MARCA_INTERNA },
   tempo: { registrar: registrarTempo, indice, CATEGORIAS: CATEGORIAS_TEMPO },
   arquivos: { pasta: pastaDoCaso, listar: listarArquivos, enviar: enviarArquivo, baixar: baixarArquivo },
   acervo: { listar: listarAcervo, baixar: baixarAcervo, enviar: enviarAcervo, apagar: apagarAcervo, CLASSES: Object.freeze(Object.keys(CLASSES)) },

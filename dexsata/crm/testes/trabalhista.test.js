@@ -1069,3 +1069,49 @@ function lerZip(buf) {
   }
   return lidas;
 }
+
+// B7: o .zip confere cada arquivo uma vez (o registro lido na conferência é o do download: um disk.file.get por arquivo) e
+// sobe pelas pastas do caso uma vez para o pacote inteiro (memo); e sai em partes, sem uma cópia juntada do tamanho do pacote.
+test('"Baixar todos": um disk.file.get por arquivo, as pastas do caso lidas uma vez para o pacote, e o .zip em partes igual ao juntado', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { faltam: ['holerites'] });
+  const enviar = (k) => a.post('/api/trabalhista/doc-enviar', { id, item: 'holerites', arquivo: { nome: `holerite ${k}.pdf`, base64: pdf(`holerite ${k}`).toString('base64') } }, { usuario: RENATA });
+  const medir = async () => {
+    const antes = a.f.chamadas.length, r = await a.get(`/api/trabalhista/docs-zip?id=${id}`, { usuario: RENATA });
+    assert.equal(r.status, 200);
+    const metodos = a.f.chamadas.slice(antes).map((c) => c.metodo);
+    return { r, arquivo: metodos.filter((m) => m === 'disk.file.get').length, pasta: metodos.filter((m) => m === 'disk.folder.get').length };
+  };
+  for (let k = 1; k <= 3; k++) assert.equal((await enviar(k)).status, 200);
+  const tres = await medir();
+  for (let k = 4; k <= 8; k++) assert.equal((await enviar(k)).status, 200);
+  const oito = await medir();
+  assert.deepEqual([tres.arquivo, oito.arquivo], [3, 8], 'um disk.file.get por arquivo, não dois');
+  assert.equal(oito.pasta, tres.pasta, `as pastas do caso: ${tres.pasta} leituras com 3 arquivos, ${oito.pasta} com 8`);
+  assert.equal(lerZip(oito.r.bytes).length, 8);
+  // D.zipPartes: os bytes de cada arquivo entram sem cópia, e juntar as partes dá o mesmo D.zip
+  const D = require('../dominio');
+  const arquivos = [{ nome: 'a.pdf', bytes: pdf('a') }, { nome: 'b.pdf', bytes: pdf('b') }];
+  const { partes, tamanho } = D.zipPartes(arquivos, '2026-12-14T15:00:00.000Z');
+  assert.ok(partes.includes(arquivos[0].bytes) && partes.includes(arquivos[1].bytes), 'os bytes baixados vão como estão');
+  assert.deepEqual(Buffer.concat(partes), D.zip(arquivos, '2026-12-14T15:00:00.000Z'));
+  assert.equal(tamanho, Buffer.concat(partes).length);
+});
+
+// B6: o Bitrix24 fora do ar (ou no limite de pedidos) na conferência do arquivo não é "arquivo não encontrado": 502/503 com
+// "tente de novo", e não 404.
+test('baixar um documento com o Bitrix24 falhando na conferência: 502 (falha) ou 503 (limite), nunca 404', async (t) => {
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  const status = [];
+  for (const [metodo, tipo] of [['disk.file.get', 'erro'], ['disk.folder.get', 'limite']]) {
+    const a = await cena(t);
+    const id = caso(a, { faltam: ['holerites'] });
+    assert.equal((await a.post('/api/trabalhista/doc-enviar', { id, item: 'holerites', arquivo: { nome: 'h.pdf', base64: pdf('h').toString('base64') } }, { usuario: RENATA })).status, 200);
+    a.f.falhar(metodo, 50, tipo);
+    const r = await a.get(`/api/trabalhista/doc?id=${id}&item=holerites&n=0`, { usuario: RENATA });
+    status.push([r.status, r.corpo.erro]);
+  }
+  assert.deepEqual(status.map((x) => x[0]), [502, 503], JSON.stringify(status));
+});

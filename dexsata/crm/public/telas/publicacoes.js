@@ -394,11 +394,27 @@ DX.acao('publicacoes.corrigir', async ({ id }) => {
   DX.aviso('Número do processo corrigido.');
   await DX.recarregar();
 });
+const andamento = (feitas, total) => H`<p class="dx-confirma" role="status">Distribuindo: ${feitas} de ${total}…</p>${ui.progresso(feitas, total, 'azul')}`;
 DX.acao('publicacoes.aceitar-todas', async () => {
   const cx = painel.caixa, ficam = cx.total - cx.completas;
   const texto = `${cx.completas === 1 ? 'Distribuir 1 publicação' : `Distribuir ${cx.completas} publicações`} com a sugestão por regra, criando um prazo para cada advogado sugerido?${ficam ? ` ${ficam === 1 ? '1 fica' : `${ficam} ficam`} na caixa (sem prazo no texto ou com pendência).` : ''}`;
   if (!(await DX.confirmar(texto, { titulo: 'Aceitar todas as sugestões', botao: 'Distribuir' }))) return;
-  const r = await DX.api('/api/publicacoes/aceitar-todas', {});
+  // O servidor distribui em rodadas (no máximo 10 por POST) e diz quantas restam: a tela chama de novo e mostra "x de y".
+  const total = cx.completas, r = { distribuidas: 0, fora: [] };
+  const janela = DX.modal('Aceitar todas as sugestões', H`<div id="publicacoes-rodadas">${andamento(0, total)}</div>`, { fixo: true, largura: 'pequena' });
+  let vistos = [];
+  try {
+    for (;;) {
+      const v = await DX.api('/api/publicacoes/aceitar-todas', { vistos });
+      r.distribuidas += v.distribuidas;
+      r.fora.push(...v.fora);
+      vistos = vistos.concat(v.vistos || []);
+      DX.montar('#publicacoes-rodadas', andamento(Math.min(total, r.distribuidas + r.fora.filter((x) => x.id).length), total));
+      if (!v.restantes) break;
+    }
+  } finally {
+    if (janela && janela.isConnected) DX.fecharModal();
+  }
   aberta = 0;
   await DX.recarregar();
   if (!r.fora.length) { DX.aviso(`${fmt.plural(r.distribuidas, 'publicação distribuída', 'publicações distribuídas')}. Caixa zerada.`); return; }

@@ -396,10 +396,12 @@ module.exports = (app) => {
     const itens = D.checklist(await D.contexto(ctx, [d]), d), lista = itens.flatMap((i) => i.arquivos.filter((a) => a.id));
     if (!lista.length) throw new Erro(404, 'Nenhum documento anexado ao checklist deste caso ainda.');
     if (lista.length > ZIP_MAX_ARQUIVOS) throw new Erro(413, 'São documentos demais para um arquivo só: baixe um por um na seção Documentos.');
-    const lidos = [];
+    // memo: a subida pelas pastas até a do caso é a mesma para todos os arquivos (D.arquivos.baixar lê cada pasta uma vez só);
+    // o registro do arquivo lido na conferência é o mesmo do download (sem um disk.file.get a mais por arquivo).
+    const lidos = [], memo = new Map();
     let total = 0;
     for (let k = 0; k < lista.length; k += 4) {
-      const lote = await Promise.all(lista.slice(k, k + 4).map((a) => D.arquivos.baixar(ctx, d, a.id)));
+      const lote = await Promise.all(lista.slice(k, k + 4).map((a) => D.arquivos.baixar(ctx, d, a.id, { memo })));
       for (const f of lote) {
         total += f.bytes.length;
         if (total > ZIP_MAX_BYTES) throw new Erro(413, 'Os documentos passam de 80 MB juntos: baixe um por um na seção Documentos.');
@@ -407,8 +409,9 @@ module.exports = (app) => {
       }
     }
     // o nome que a limpeza esvazia (só barras, por exemplo) sai "documento.pdf"
-    const bytes = D.zip(lidos.map((f) => ({ nome: D.nomeArquivo(f.nome) ? f.nome : 'documento.pdf', bytes: f.bytes })), ctx.agora());
-    return { arquivo: { nome: `${caso.numero} - documentos do cliente.zip`, tipo: 'application/zip', bytes } };
+    // em partes (D.zipPartes): os bytes baixados vão direto para a resposta, sem uma cópia juntada do tamanho do pacote
+    const { partes } = D.zipPartes(lidos.map((f) => ({ nome: D.nomeArquivo(f.nome) ? f.nome : 'documento.pdf', bytes: f.bytes })), ctx.agora());
+    return { arquivo: { nome: `${caso.numero} - documentos do cliente.zip`, tipo: 'application/zip', partes } };
   });
 
   // Outro arquivo da pasta do caso no Drive (protocolos, peças): o domínio confere que ele está debaixo da pasta deste caso.

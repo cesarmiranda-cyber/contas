@@ -70,14 +70,9 @@ const parametros = (ctx) => ({
 
 // ---------- mensagem 1 (página 24) ----------
 const enviosDe = (caso) => (caso.anuencia.msg1Em ? 1 + (caso.anuencia.lembretes || 0) : 0);
-// Um registro de envio por pedido de cada vez: entre conferir os envios e gravar no Bitrix24 não entra o clique de outra pessoa.
-const naVez = new Map();
-function umPorVez(chave, fazer) {
-  const vez = (naVez.get(chave) || Promise.resolve()).then(fazer);
-  const fim = vez.then(() => {}, () => {}).then(() => { if (naVez.get(chave) === fim) naVez.delete(chave); });
-  naVez.set(chave, fim);
-  return vez;
-}
+// Um registro de envio por pedido de cada vez: entre conferir os envios e gravar no Bitrix24 não entra o clique de outra pessoa
+// — nem o de #ia, que registra o mesmo envio pela mesma trava (D.umPorVez, chave msg1:<id>).
+const { umPorVez } = D;
 async function emAnuencia(ctx, id) {
   const { caso } = await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
   if (caso.etapa !== AGUARDANDO) throw new Erro(409, 'Este pedido não está mais aguardando a anuência do cliente. Atualize a tela.');
@@ -341,8 +336,8 @@ function avisar(ctx, alvo, texto, acao, alvoDaAuditoria, detalhe) {
 // de REPETIDO_MS da anterior, não sai outra vez (409). Um pedido de cada vez por item (umPorVez) e, dentro da vez, a
 // conferência do que já saiu: o evento do caso (mensagem à parceira) ou o aviso que a auditoria da rota aponta (cobrança e
 // aviso ao advogado). Texto diferente é outra mensagem; passado o intervalo, a mesma sai de novo (é um novo lembrete).
-const REPETIDO_MS = 10 * 60000;
-const recente = (ctx, quando) => { const t = Date.parse(quando || ''); return Number.isFinite(t) && Date.parse(ctx.agora()) - t < REPETIDO_MS; };
+// A janela (D.REPETIDO_MS) e a trava (D.umPorVez) são as do domínio: #ia avisa a parceira pela mesma chave e pela mesma regra.
+const { recente } = D;
 function jaSaiu(ctx, acao, alvoDaAuditoria, texto) {
   const a = ctx.db.get('SELECT detalhe FROM auditoria WHERE acao = ? AND alvo = ? ORDER BY id DESC LIMIT 1', acao, alvoDaAuditoria);
   const detalhe = a ? D.ler(a.detalhe, null) : null, avisoId = detalhe && Number(detalhe.aviso);
@@ -412,7 +407,7 @@ module.exports = (app) => {
   // (LEMBRETES + 1) — a mesma conta de #ia, para as duas telas mostrarem o mesmo número de envios.
   app.post('/api/anuencias/mensagem-enviada', { perfis: ANUENCIA }, async (ctx) => {
     const id = idDe(ctx.corpo.id), vistos = contagemDe(ctx.corpo.envios, 'Envios registrados');
-    return umPorVez(id, async () => {
+    return umPorVez(`msg1:${id}`, async () => {
       const caso = await emAnuencia(ctx, id);
       if (vistos !== enviosDe(caso)) throw new Erro(409, 'Outra pessoa registrou um envio deste pedido enquanto a mensagem estava aberta. Atualize a tela e confira antes de marcar de novo.');
       const agora = ctx.agora(), primeira = !caso.anuencia.msg1Em, lembretes = primeira ? 0 : (caso.anuencia.lembretes || 0) + 1;
@@ -438,8 +433,7 @@ module.exports = (app) => {
         throw new Erro(409, 'Este caso não tem mais documentos pendentes com a parceira. Atualize a tela.');
       }
       if (!caso.empresaId) throw new Erro(409, 'Este caso não tem empresa parceira: não há quem avisar pelo Portal.');
-      const ultima = ctx.db.get('SELECT texto, quando FROM eventos WHERE caso_id = ? AND titulo = ? ORDER BY id DESC LIMIT 1', id, titulo);
-      if (ultima && ultima.texto === texto && recente(ctx, ultima.quando)) throw new Erro(409, 'Esta mensagem já foi enviada à parceira há instantes. Atualize a tela.');
+      if (D.historico.repetido(ctx, id, titulo, texto)) throw new Erro(409, 'Esta mensagem já foi enviada à parceira há instantes. Atualize a tela.');
       // O domínio entrega o comentário com a marca do Portal, grava o evento e audita (historico.paraParceira) de uma vez.
       await D.historico.registrar(ctx, { casoId: id, funil: IND, tipo: 'parceira', titulo, texto, paraParceira: true });
       return { ok: true };

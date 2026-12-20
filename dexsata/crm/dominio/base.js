@@ -10,6 +10,7 @@
 //   reais(v, nome, opcional = false) → número em reais, com centavos (null quando opcional e vazio)
 //   cnj(v, nome = 'Número do processo') → '0000000-00.0000.0.00.0000', dígitos verificadores conferidos
 // zip(arquivos, quando) → Buffer do pacote ZIP (sem compressão, nomes em UTF-8)
+// zipPartes(arquivos, quando) → { partes, tamanho }: o mesmo pacote sem juntar, para o anexo em partes do núcleo
 const zlib = require('node:zlib');
 const IDS = require('../../bitrix/ids.json');
 
@@ -179,7 +180,14 @@ function nomeNoZip(bruto, usados) {
   usados.add(saida.toLowerCase());
   return saida;
 }
+// zipPartes(arquivos, quando) → { partes: [Buffer…], tamanho }: o mesmo pacote em pedaços, sem juntar — os bytes de cada
+// arquivo entram como estão (sem cópia) e o núcleo manda as partes uma atrás da outra (`{ arquivo: { nome, tipo, partes } }`):
+// um pacote de 80 MB não ocupa 160 MB de memória (os arquivos baixados mais a cópia juntada).
 function zip(arquivos, quando) {
+  const { partes } = zipPartes(arquivos, quando);
+  return Buffer.concat(partes);
+}
+function zipPartes(arquivos, quando) {
   if (!Array.isArray(arquivos) || arquivos.length > 0xFFFF) throw new Error('zip: esperava a lista de arquivos [{ nome, bytes }] (até 65535).');
   const { hora, data } = relogioDoZip(quando), usados = new Set(), partes = [], centrais = [];
   let pos = 0;
@@ -202,10 +210,11 @@ function zip(arquivos, quando) {
   const diretorio = Buffer.concat(centrais), fim = Buffer.alloc(22);
   fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(arquivos.length, 8); fim.writeUInt16LE(arquivos.length, 10);
   fim.writeUInt32LE(diretorio.length, 12); fim.writeUInt32LE(pos, 16);
-  return Buffer.concat([...partes, diretorio, fim]);
+  partes.push(diretorio, fim);
+  return { partes, tamanho: pos + diretorio.length + fim.length };
 }
 
 module.exports = {
   Erro, dx, sim, dinheiro, moeda, dia, ler, pdf, word, MARCA_DEXSATA, MARCA_PARCEIRA, FUNIS, CATEGORIAS_DRIVE, numeroCaso, nomeArquivo, cnjValido,
-  cnj, oQueSeLe, texto, reais, zip,
+  cnj, oQueSeLe, texto, reais, zip, zipPartes,
 };

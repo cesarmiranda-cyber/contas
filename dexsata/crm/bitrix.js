@@ -13,10 +13,17 @@ const DESLIGADO = 'Bitrix24 não conectado.';
 const SUMIU = 'Registro não encontrado.';
 const DEZ_MIN = 600000, CINCO_MIN = 300000;
 const PROFUNDIDADE = 12;                      // níveis de pasta que dentroDe sobe antes de desistir
-const PADRAO = { tempoLimite: 20000, tempoArquivo: 60000, simultaneos: 2, esperas: [600, 1500, 4000], maxDownload: 50 * 1024 * 1024 };
+// ritmo e rajada: o balde de fichas do cliente — no máximo `ritmo` pedidos por segundo, com uma rajada de `rajada` logo de saída.
+// O Bitrix24 tem o mesmo balde, de 50 pedidos escoando a 2 por segundo, e recusa com QUERY_LIMIT_EXCEEDED quem o enche: a rajada
+// daqui fica abaixo dos 50 para sobrar folga ao Portal do Parceiro, que usa o mesmo portal. ritmo 0 desliga.
+// lote: comandos por chamada de batch na leitura das páginas que faltam de uma lista (todos); 0 desliga e lê página a página.
+const PADRAO = { tempoLimite: 20000, tempoArquivo: 60000, simultaneos: 2, esperas: [600, 1500, 4000], maxDownload: 50 * 1024 * 1024, ritmo: 2, rajada: 40, lote: 50 };
 // Falhas em que o pedido com certeza não chegou ao Bitrix24: repetir não duplica nada.
 const NAO_SAIU = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 const CRIA = /(^|\.)(add|addsubfolder|uploadfile)$/;
+// Métodos que só leem: repetir não grava nada (B8: leitura que esgotou o tempo é repetida se o pedido ainda tem prazo) e não
+// contam como gravação (bx.gravacoes). O batch deste cliente só sai de todos(), com páginas de listas.
+const LEITURA = /^(batch|server\.time|user\.(get|current))$|\.(list|get|getchildren|fields)$/;
 const ARQUIVOS_DO_NEGOCIO = Object.entries(CAMPOS.negocio).filter(([, def]) => def.tipo === 'arquivo' && !def.varios).map(([codigo]) => dx(codigo));
 const SEL_CONTATO = ['ID', 'NAME', 'LAST_NAME', 'PHONE', 'EMAIL', CPF, dx('LGPDEM')];
 const SEL_EMPRESA = ['ID', 'TITLE', 'COMPANY_TYPE', CNPJ, ...Object.keys(CAMPOS.empresa).map(dx)];
@@ -126,9 +133,12 @@ function converter(entidade, obj, idDaLista) {
 // cada vez, para uma tela que dispara dezenas de chamadas não passar na frente de quem chega depois) e, quando o sinal dispara
 // (quem pediu foi embora, o prazo passou), o que ainda esperava vaga sai da fila, a chamada no ar é cancelada e nenhuma nova
 // tentativa é feita — tudo recusa com o motivo do sinal (sinal.reason), sem nada no registro. sinal null: o pedido não desiste.
+// opcoes.ate: o instante (Date.now) em que o prazo do pedido acaba (o GET tem prazo; POST e rotina não). A chamada nunca espera
+// além dele e a leitura que esgotou o tempo é repetida enquanto ele não chega.
 const pedidoEmCurso = new AsyncLocalStorage();
-function noPedido(sinal, fn) {
-  const pedido = { sinal: sinal || null, raias: new Map(), avisos: new Set() };
+function noPedido(sinal, fn, opcoes = {}) {
+  const ate = opcoes && Number.isFinite(opcoes.ate) ? opcoes.ate : 0;
+  const pedido = { sinal: sinal || null, raias: new Map(), avisos: new Set(), ate };
   if (pedido.sinal && !pedido.sinal.aborted) {
     // Um ouvinte só por pedido (e não um por chamada à espera), que avisa cada um que está esperando.
     pedido.sinal.addEventListener('abort', () => { for (const avisar of [...pedido.avisos]) avisar(); pedido.avisos.clear(); }, { once: true });
@@ -190,6 +200,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     if (!raia) { raia = { ativos: 0, espera: [] }; pedido.raias.set(geral, raia); }
     return raia;
   }
+  // A vaga só fica presa enquanto a chamada está no ar (e na espera da ficha do ritmo, que é curta): a espera entre uma
+  // tentativa e outra é fora da fila (comTentativas), para quem chega depois não ficar atrás de quem está dormindo.
   async function naFila(fazer) {
     const pedido = pedidoEmCurso.getStore() || null;
     if (desistiu(pedido)) throw pedido.sinal.reason;
@@ -199,6 +211,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       const v = vaga(geral, pedido);
       if (v) await v;
       try {
+        if (desistiu(pedido)) throw pedido.sinal.reason;
+        await ficha(pedido);
         if (desistiu(pedido)) throw pedido.sinal.reason;
         return await fazer(pedido);
       } finally { devolver(geral); }
@@ -210,6 +224,19 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     const relogio = setTimeout(() => { tirar(); ok(); }, ms);
     tirar = quandoDesistir(pedido, () => { clearTimeout(relogio); falha(pedido.sinal.reason); });
   });
+  // Limitador de taxa (balde de fichas): além de no máximo `simultaneos` no ar, no máximo `ritmo` pedidos por segundo depois de
+  // uma rajada de `rajada`. Relógio de parede de verdade (não o `agora` do que fica guardado): é tempo de espera, não data.
+  const balde = { fichas: cfg.rajada, em: Date.now() };
+  async function ficha(pedido) {
+    if (!(cfg.ritmo > 0)) return;
+    for (;;) {
+      const agora = Date.now();
+      balde.fichas = Math.min(cfg.rajada, balde.fichas + ((agora - balde.em) / 1000) * cfg.ritmo);
+      balde.em = agora;
+      if (balde.fichas >= 1) { balde.fichas -= 1; return; }
+      await dormir(Math.max(1, Math.ceil(((1 - balde.fichas) / cfg.ritmo) * 1000)), pedido);
+    }
+  }
 
   // ---------- um pedido, com tempo limite ----------
   const TEMPO = Symbol('tempo esgotado'), DESISTIU = Symbol('quem pediu desistiu');
@@ -226,8 +253,11 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   // Devolve { resposta, corpo } ou { falha: { classe, codigo, descricao, status, naoSaiu } }. Só lança quando o pedido em curso
   // desiste: aí lança o motivo dele (não é falha do Bitrix24 e não vai para o registro).
-  async function umPedido(url, opcoesRede, limite, bytes, pedido) {
+  async function umPedido(url, opcoesRede, limite0, bytes, pedido) {
     if (desistiu(pedido)) throw pedido.sinal.reason;
+    // Com prazo no pedido (GET), a chamada não espera além dele: o sinal do pedido dispara no fim do prazo e a cancela
+    // (a folga de meio segundo é para o motivo do sinal — o 503 do prazo — chegar antes do "tempo esgotado" da chamada).
+    const limite = pedido && pedido.ate ? Math.max(1, Math.min(limite0, pedido.ate - Date.now() + 500)) : limite0;
     let resposta, corpo;
     try {
       [resposta, corpo] = await comLimite(async (sinal) => {
@@ -249,24 +279,39 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   // Nova tentativa só quando não há risco de gravar duas vezes: limite de requisições, 503 e queda de rede
   // (em método que cria registro, queda de rede só se o pedido nem chegou a sair).
-  const repetivel = (metodo, f) => f.classe === 'limite' || (f.classe === 'rede' && (f.naoSaiu || !CRIA.test(metodo)));
-  // Quem pediu desistiu no meio da espera entre uma tentativa e outra: não tenta mais (dormir recusa com o motivo).
-  async function comTentativas(metodo, umaVez, pedido) {
+  // Tempo esgotado só se repete em leitura e dentro de um pedido com prazo que ainda tem pelo menos 1 s (uma vez): sem prazo
+  // (POST, rotina) a chamada que não respondeu em tempoLimite não vira outra espera do mesmo tamanho.
+  const comPrazo = (pedido) => !!(pedido && pedido.ate) && pedido.ate - Date.now() >= 1000;
+  const repetivel = (metodo, f, pedido, tempos) => f.classe === 'limite' || (f.classe === 'rede' && (f.naoSaiu || !CRIA.test(metodo)))
+    || (f.classe === 'tempo' && (metodo === 'download' || LEITURA.test(metodo)) && tempos <= 1 && comPrazo(pedido));
+  // Cada tentativa entra na fila, e a espera entre uma e outra é fora dela: a vaga fica livre para os outros enquanto esta dorme.
+  // Quem pediu desistiu no meio da espera: não tenta mais (dormir recusa com o motivo).
+  async function comTentativas(metodo, umaVez) {
+    const pedido = pedidoEmCurso.getStore() || null;
+    let tempos = 0;
     for (let n = 0; ; n++) {
-      const r = await umaVez();
-      if (!r.falha || n >= cfg.esperas.length || !repetivel(metodo, r.falha)) return r;
+      const r = await naFila(umaVez);
+      if (r.falha && r.falha.classe === 'tempo') tempos++;
+      if (!r.falha || n >= cfg.esperas.length || !repetivel(metodo, r.falha, pedido, tempos)) return r;
       await dormir(cfg.esperas[n], pedido);
     }
   }
+  // Gravações feitas por este cliente: o que o CRM guarda por uns minutos (D.guardado) é descartado quando o número muda.
+  // Conta ao começar e ao terminar, para a leitura que cruzou com a gravação não ficar guardada. cfg.mudancas (só o Bitrix24
+  // de mentira) soma as mudanças feitas por fora do cliente, direto na memória dele.
+  let gravadas = 0;
+  const gravacoes = () => gravadas + (typeof cfg.mudancas === 'function' ? Number(cfg.mudancas()) || 0 : 0);
   // Chamada REST. Devolve { d } (o envelope: result, next, total) ou { falha }.
-  function tentar(metodo, params = {}, limite = cfg.tempoLimite) {
+  async function tentar(metodo, params = {}, limite = cfg.tempoLimite) {
     if (typeof metodo !== 'string' || !/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/i.test(metodo)) throw new Error('Bitrix24: nome de método inválido.');
     const corpo = JSON.stringify(params ?? {});
     const opcoesRede = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: corpo, redirect: 'error' };
-    return naFila(async (pedido) => {
-      const r = await comTentativas(metodo, () => umPedido(ligacao.base + metodo, opcoesRede, limite, false, pedido), pedido);
+    const grava = !LEITURA.test(metodo);
+    if (grava) gravadas++;
+    try {
+      const r = await comTentativas(metodo, (pedido) => umPedido(ligacao.base + metodo, opcoesRede, limite, false, pedido));
       return r.falha ? r : { d: r.corpo };
-    });
+    } finally { if (grava) gravadas++; }
   }
   function recusa(metodo, f) {
     anotar(metodo, `${f.codigo}${f.status ? ` (HTTP ${f.status})` : ''} ${f.descricao}`);
@@ -289,12 +334,16 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
 
   const chamar = async (metodo, params) => (await pedir(metodo, params)).result;
   // quieto: o corte em max é o que o chamador quer (uma sonda que só pergunta "existe algum?") e não vai para o registro.
+  // A 1ª página vem sozinha e traz o total; as que faltam vêm em batch (até `lote` páginas por chamada, os lotes em paralelo
+  // pela fila), em vez de uma chamada atrás da outra. Parâmetro que não se escreve na consulta do batch sem mudar de sentido
+  // (true/false/null: o "campo vazio" é false, e na consulta viraria "" — condição ignorada) lê página a página, como antes.
+  const paginaDe = (r) => (Array.isArray(r) ? r : objeto(r) ? Object.values(r).find(Array.isArray) || [] : []);
   async function todos(metodo, params = {}, max = 3000, quieto = false) {
     if (!Number.isInteger(max) || max < 1) throw new Error('todos: max inválido.');
     const itens = []; let inicio = 0;
-    for (;;) {
+    for (let volta = 0; ; volta++) {
       const d = await pedir(metodo, { ...params, start: inicio });
-      const pagina = Array.isArray(d.result) ? d.result : objeto(d.result) ? Object.values(d.result).find(Array.isArray) || [] : [];
+      const pagina = paginaDe(d.result);
       itens.push(...pagina);
       const proximo = Number(d.next);
       const temMais = d.next != null && proximo > inicio && pagina.length > 0;
@@ -303,8 +352,47 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
         return itens.slice(0, max);
       }
       if (!temMais) return itens;
+      const total = Number(d.total);
+      if (volta === 0 && cfg.lote > 0 && Number.isSafeInteger(total) && total > proximo && cabeNaConsulta(params)) {
+        const resto = await emLote(metodo, params, proximo, proximo, Math.min(total, max));
+        itens.push(...resto);
+        if (!quieto && total > max) anotar(metodo, `a lista passou de ${max} itens e foi cortada`);
+        return itens.slice(0, max);
+      }
       inicio = proximo;
     }
+  }
+  // Escreve os parâmetros como o Bitrix24 lê a consulta de cada comando do batch (filter[>=DATE_CREATE]=…&select[0]=ID).
+  function cabeNaConsulta(v) {
+    if (Array.isArray(v)) return v.length > 0 && v.every(cabeNaConsulta);
+    if (objeto(v)) return Object.values(v).every(cabeNaConsulta);
+    return typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+  }
+  function consulta(v, chave, saida = []) {
+    if (Array.isArray(v)) v.forEach((x, i) => consulta(x, `${chave}[${i}]`, saida));
+    else if (objeto(v)) for (const [k, x] of Object.entries(v)) consulta(x, chave ? `${chave}[${encodeURIComponent(k)}]` : encodeURIComponent(k), saida);
+    else saida.push(`${chave}=${encodeURIComponent(String(v))}`);
+    return saida;
+  }
+  // As páginas de `de` até `ate` (exclusivo), de `passo` em `passo`, na ordem. Comando que falha recusa a lista inteira.
+  async function emLote(metodo, params, de, passo, ate) {
+    const inicios = [];
+    for (let s = de; s < ate; s += passo) inicios.push(s);
+    const lotes = [];
+    for (let i = 0; i < inicios.length; i += cfg.lote) lotes.push(inicios.slice(i, i + cfg.lote));
+    const partes = await Promise.all(lotes.map(async (lote) => {
+      const cmd = Object.fromEntries(lote.map((s, i) => [`p${i}`, `${metodo}?${consulta({ ...params, start: s }).join('&')}`]));
+      const d = (await pedir('batch', { halt: 0, cmd })).result;
+      const r = objeto(d) ? d : {};
+      const erros = objeto(r.result_error) ? r.result_error : {}, resultados = objeto(r.result) ? r.result : {};
+      return lote.map((_, i) => {
+        const k = `p${i}`, e = erros[k];
+        if (e) throw recusa(metodo, { codigo: (objeto(e) && e.error) || 'BATCH', status: 0, descricao: `no batch: ${objeto(e) ? e.error_description || '' : String(e)}` });
+        if (!Object.hasOwn(resultados, k)) throw recusa(metodo, { codigo: 'BATCH', status: 0, descricao: 'o batch voltou sem uma das páginas' });
+        return paginaDe(resultados[k]);
+      });
+    }));
+    return partes.flat(2);
   }
 
   // ---------- o que muda pouco fica guardado por cliente (nunca em variável do módulo) ----------
@@ -423,9 +511,10 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
 
   // ---------- negócios ----------
-  // select: só para consulta barata (a sonda "existe algum?", uma contagem): os campos brutos pedidos, mais ID, CATEGORY_ID e
-  // STAGE_ID, que vêm sempre (é pelo CATEGORY_ID que o funil é conferido). Sem select vem tudo ('*' e 'UF_*'). Negócio com
-  // select parcial não passa pelos mapeadores do domínio (D.caso, D.fatura…): os campos que faltam sairiam vazios, sem erro.
+  // select: os campos brutos pedidos, mais ID, CATEGORY_ID e STAGE_ID, que vêm sempre (é pelo CATEGORY_ID que o funil é
+  // conferido). Sem select vem tudo ('*' e 'UF_*'). Os mapeadores do domínio (D.caso, D.fatura…) deixam vazio o campo que
+  // não veio, sem erro: select parcial só para quem lê poucos campos de muitos negócios e sabe quais usa (#executiva), nunca
+  // para o que vai ser mostrado inteiro ou gravado de volta.
   const SEMPRE = ['ID', 'CATEGORY_ID', 'STAGE_ID'], CAMPO_BRUTO = /^(\*|UF_\*|[A-Z][A-Z0-9_]*)$/;
   function selecao(select) {
     if (select === undefined) return ['*', 'UF_*'];
@@ -439,6 +528,15 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     if (!seguro) return [];
     const l = await todos('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: sel, order: ordem || { ID: 'DESC' } }, max, quieto === true);
     return l.filter((d) => Number(d.CATEGORY_ID) === cat);
+  }
+  // Quantos negócios casam com o filtro, sem trazê-los: uma chamada só, com o ID, e o total que o Bitrix24 conta (selos do menu).
+  async function contar(funil, filtro = {}) {
+    const cat = categoria(funil), seguro = filtroSeguro(filtro, 'contar', 'negocio');
+    if (!seguro) return 0;
+    const d = await pedir('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: ['ID'], order: { ID: 'DESC' }, start: 0 });
+    if (d.total !== undefined && d.total !== null && Number.isSafeInteger(Number(d.total))) return Number(d.total);
+    const pagina = paginaDe(d.result);
+    return d.next == null ? pagina.length : (await negocios(funil, filtro, { select: ['ID'], quieto: true })).length;
   }
   // Sem `funil`, vale qualquer um dos 7 funis do projeto — nunca um negócio de fora deles.
   async function negocio(id, funil) {
@@ -454,11 +552,13 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   // Campo de arquivo não se limpa com "": o Bitrix24 ignora o pedido e o arquivo fica (conferido no portal).
   // É preciso dizer qual arquivo sai — por isso, só nesse caso, lê o negócio antes de gravar.
-  async function mudarNegocio(id, c) {
+  // { negocio }: o negócio bruto que quem chama acabou de ler (o mesmo id): para limpar arquivo, vale ele, sem ler de novo.
+  const lidoAntes = (n, o) => (objeto(o) && objeto(o.negocio) && idDe(o.negocio.ID) === n ? o.negocio : null);
+  async function mudarNegocio(id, c, opcoes = {}) {
     const n = exigeId(id), fields = { ...brutos(c, 'mudarNegocio') };
     const aLimpar = ARQUIVOS_DO_NEGOCIO.filter((k) => fields[k] === '' || fields[k] === null);
     if (aLimpar.length) {
-      const atual = await noRegistro('crm.deal.get', { id: n });
+      const atual = lidoAntes(n, opcoes) || await noRegistro('crm.deal.get', { id: n });
       for (const k of aLimpar) {
         const arquivo = objeto(atual) && objeto(atual[k]) ? idDe(atual[k].id) : 0;
         if (arquivo) fields[k] = { id: arquivo, remove: 'Y' }; else delete fields[k];
@@ -468,10 +568,13 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   // Etapa de outro funil o Bitrix24 não recusa: responde que gravou, deixa o negócio na etapa em que estava e grava os
   // outros campos do pedido (conferido no portal). Por isso confere antes que o negócio é do funil pedido — se não for, 404 e nada é gravado.
-  async function moverNegocio(id, funil, etapaNome, c = {}) {
+  // { negocio }: quem chama já leu o negócio (o mesmo id) e a conferência do funil é feita nele, sem ler de novo (o funil de um
+  // negócio não muda: o Bitrix24 não troca o funil por crm.deal.update).
+  async function moverNegocio(id, funil, etapaNome, c = {}, opcoes = {}) {
     const fields = { ...brutos(c, 'moverNegocio'), STAGE_ID: await etapa(funil, etapaNome) };
-    await negocio(id, funil);
-    await mudarNegocio(id, fields);
+    const atual = lidoAntes(exigeId(id), opcoes);
+    if (atual) { if (Number(atual.CATEGORY_ID) !== categoria(funil)) throw new Erro(404, SUMIU); } else await negocio(id, funil);
+    await mudarNegocio(id, fields, { negocio: atual });
   }
   const apagarNegocio = async (id) => { await noRegistro('crm.deal.delete', { id: exigeId(id) }); };
 
@@ -645,49 +748,67 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     try { u = new URL(String(texto || '')); } catch { return null; }
     return u.protocol === 'https:' && u.host === ligacao.host && !u.username && !u.password ? u.href : null;
   }
-  async function baixar(arquivoId) {
-    const f = await noRegistro('disk.file.get', { id: exigeId(arquivoId) });
+  // { arquivo }: o registro bruto de disk.file.get que quem chama acabou de ler (arquivoDentro) — o download sai dele, sem ler de novo.
+  async function baixar(arquivoId, opcoes = {}) {
+    const n = exigeId(arquivoId), lido = objeto(opcoes) && objeto(opcoes.arquivo) && idDe(opcoes.arquivo.ID) === n ? opcoes.arquivo : null;
+    const f = lido || await noRegistro('disk.file.get', { id: n });
     if (!objeto(f) || ehPasta(f) || noLixo(f)) throw new Erro(404, SUMIU);
     if (Number(f.SIZE) > cfg.maxDownload) throw new Erro(413, 'O arquivo é grande demais para baixar pelo CRM.');
     const url = noPortal(f.DOWNLOAD_URL);
     if (!url) throw recusa('download', { codigo: 'ENDERECO_RECUSADO', status: 0, descricao: 'o endereço de download não é do portal' });
     // redirect: 'error' — se o endereço mandasse para outro lugar, o servidor não vai atrás (o portal entrega o arquivo direto)
-    const r = await naFila((pedido) => comTentativas('download', () => umPedido(url, { method: 'GET', redirect: 'error' }, cfg.tempoArquivo, true, pedido), pedido));
+    const r = await comTentativas('download', (pedido) => umPedido(url, { method: 'GET', redirect: 'error' }, cfg.tempoArquivo, true, pedido));
     if (r.falha) throw recusa('download', r.falha);
     if (r.corpo.length > cfg.maxDownload) throw new Erro(413, 'O arquivo é grande demais para baixar pelo CRM.');
     return { nome: String(f.NAME || `arquivo-${f.ID}`), bytes: r.corpo };
   }
-  // Sobe pelos pais até achar a raiz. Qualquer dúvida (não existe, está no lixo, ciclo, fundo demais, Bitrix24 fora) é "não".
-  async function dentroDe(id, raizId, tipo = 'arquivo') {
+  // Sobe pelos pais até achar a raiz. Não existe, está no lixo, ciclo ou fundo demais é "não" (false / null). O Bitrix24 fora do
+  // ar ou no limite de pedidos NÃO é "não": recusa com 503 (limite) ou 502 (falha), para a tela dizer "tente de novo" em vez de
+  // "arquivo não encontrado".
+  const leiturasDoMemo = new WeakMap();
+  async function subir(id, raizId, tipo, memo) {
     const alvo = idDe(id), raiz = idDe(raizId);
-    if (!alvo || !raiz || (tipo !== 'arquivo' && tipo !== 'pasta')) return false;
-    try {
-      const ler = async (metodo, n) => {
-        const r = await tentar(metodo, { id: n });
-        if (r.falha) { if (!naoExiste(r.falha)) recusa(metodo, r.falha); return null; }
-        return objeto(r.d.result) && !noLixo(r.d.result) ? r.d.result : null;
-      };
-      const inicio = await ler(tipo === 'arquivo' ? 'disk.file.get' : 'disk.folder.get', alvo);
-      if (!inicio || (tipo === 'arquivo') === ehPasta(inicio)) return false;
-      let atual = tipo === 'arquivo' ? Number(inicio.PARENT_ID) || 0 : alvo, proximo = tipo === 'arquivo' ? null : inicio;
-      const vistos = new Set();
-      for (let nivel = 0; nivel < PROFUNDIDADE && atual && !vistos.has(atual); nivel++) {
-        if (atual === raiz) return true;
-        vistos.add(atual);
-        const f = proximo || await ler('disk.folder.get', atual);
-        proximo = null;
-        if (!f) return false;
-        atual = Number(f.PARENT_ID) || 0;
+    if (!alvo || !raiz || (tipo !== 'arquivo' && tipo !== 'pasta')) return null;
+    const ler = async (metodo, n) => {
+      const r = await tentar(metodo, { id: n });
+      if (r.falha) {
+        if (naoExiste(r.falha)) return null;
+        const e = recusa(metodo, r.falha);
+        if (r.falha.classe === 'limite') e.status = 503;
+        throw e;
       }
-      return false;
-    } catch (e) {
-      // Quem pediu desistiu: a recusa segue (não é "não está dentro", e não é falha do Bitrix24).
-      const pedido = pedidoEmCurso.getStore();
-      if (desistiu(pedido) && e === pedido.sinal.reason) throw e;
-      anotar('dentroDe', (e && e.message) || e);
-      return false;
+      return objeto(r.d.result) && !noLixo(r.d.result) ? r.d.result : null;
+    };
+    const inicio = await ler(tipo === 'arquivo' ? 'disk.file.get' : 'disk.folder.get', alvo);
+    if (!inicio || (tipo === 'arquivo') === ehPasta(inicio)) return null;
+    let atual = tipo === 'arquivo' ? Number(inicio.PARENT_ID) || 0 : alvo, proximo = tipo === 'arquivo' ? null : inicio;
+    const vistos = [];
+    // memo (pasta → está debaixo da raiz?) serve a vários arquivos da mesma pasta num pedido só (o .zip): cada pasta é lida uma
+    // vez — também quando os arquivos sobem ao mesmo tempo (a leitura no ar fica guardada e os outros esperam por ela)
+    let lidas = null;
+    if (memo) { lidas = leiturasDoMemo.get(memo); if (!lidas) { lidas = new Map(); leiturasDoMemo.set(memo, lidas); } }
+    const lerPasta = (n) => {
+      if (!lidas) return ler('disk.folder.get', n);
+      if (!lidas.has(n)) { const p = ler('disk.folder.get', n); lidas.set(n, p); p.catch(() => lidas.delete(n)); }
+      return lidas.get(n);
+    };
+    const fechar = (dentro) => { if (memo) for (const v of vistos) memo.set(v, dentro); return dentro ? inicio : null; };
+    for (let nivel = 0; nivel < PROFUNDIDADE && atual && !vistos.includes(atual); nivel++) {
+      if (atual === raiz) return fechar(true);
+      if (memo && memo.has(atual)) return fechar(memo.get(atual));
+      vistos.push(atual);
+      const f = proximo || await lerPasta(atual);
+      proximo = null;
+      if (!f) return fechar(false);
+      atual = Number(f.PARENT_ID) || 0;
     }
+    return fechar(false);
   }
+  async function dentroDe(id, raizId, tipo = 'arquivo') {
+    return !!(await subir(id, raizId, tipo, null));
+  }
+  // O registro bruto do arquivo (para bx.baixar(id, { arquivo })) se ele está debaixo da raiz; null se não está.
+  const arquivoDentro = (id, raizId, memo) => subir(id, raizId, 'arquivo', memo instanceof Map ? memo : null);
   // Vai para a lixeira do Drive (dá para recuperar pelo Bitrix24), não some de vez.
   const apagarArquivo = async (id) => { await noRegistro('disk.file.markdeleted', { id: exigeId(id) }); };
 
@@ -746,16 +867,16 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   const apagarTarefa = async (id) => naTarefa('tasks.task.delete', { taskId: exigeId(id) });
 
   const api = {
-    conectado: !!ligacao, dx, limparCache,
+    conectado: !!ligacao, dx, limparCache, gravacoes,
     chamar, todos, dic, campos, etapa, nomeEtapa, lista, nomeLista,
-    negocios, negocio, criarNegocio, mudarNegocio, moverNegocio, apagarNegocio,
+    negocios, contar, negocio, criarNegocio, mudarNegocio, moverNegocio, apagarNegocio,
     usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, empresas, empresa, criarEmpresa, mudarEmpresa,
     comentarios, comentar,
-    filhos, subpasta, enviar, baixar, dentroDe, apagarArquivo, pasta,
+    filhos, subpasta, enviar, baixar, dentroDe, arquivoDentro, apagarArquivo, pasta,
     criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa,
   };
   // Sem webhook o app sobe e mostra as telas; só o que depende do Bitrix24 responde 503.
-  if (!ligacao) for (const nome of Object.keys(api)) if (typeof api[nome] === 'function' && nome !== 'dx' && nome !== 'limparCache') api[nome] = async () => { throw new Erro(503, DESLIGADO); };
+  if (!ligacao) for (const nome of Object.keys(api)) if (typeof api[nome] === 'function' && nome !== 'dx' && nome !== 'limparCache' && nome !== 'gravacoes') api[nome] = async () => { throw new Erro(503, DESLIGADO); };
   return api;
 }
 

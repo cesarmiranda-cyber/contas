@@ -137,13 +137,8 @@ const listaDeCasos = (l) => l.map((c) => `${c.numero} (${c.etapa})`).join(', ');
 
 // Um cadastro por documento (ou por processo, na defesa) de cada vez: entre conferir o que já existe e gravar não pode entrar
 // o clique de outra pessoa — os dois criariam o mesmo contato. Vale dentro deste processo.
-const naVez = new Map();
-function umPorVez(chave, fazer) {
-  const vez = (naVez.get(chave) || Promise.resolve()).then(fazer);
-  const fim = vez.then(() => {}, () => {}).then(() => { if (naVez.get(chave) === fim) naVez.delete(chave); });
-  naVez.set(chave, fim);
-  return vez;
-}
+// A trava é a única do CRM (D.umPorVez): outro módulo que mexe no mesmo registro espera pela mesma chave.
+const { umPorVez } = D;
 const anotar = (oQue, e) => console.error(`${new Date().toISOString()} cadastro: ${oQue} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
 // Quando o negócio falha, o contato do cliente já foi gravado (criado, ou completado com o consentimento): a pessoa precisa saber
 // disso e que tentar de novo é seguro. Tempo esgotado pode ter criado o negócio do outro lado; a nova tentativa mostra o caso

@@ -1659,9 +1659,9 @@ test('arquivos.baixar só entrega arquivo que está debaixo da pasta do próprio
   // na lixeira do Drive, o arquivo deixa de existir para o CRM
   await c.f.bx.apagarArquivo(meu.id);
   await naoEncontra(d, meu.id);
-  // o Bitrix24 falha: na conferência da pasta, a dúvida é "não" (404); na hora de baixar, 502
+  // o Bitrix24 falha na conferência da pasta: 502 ("tente de novo"), não 404 — o arquivo existe; na hora de baixar, também 502
   c.f.falhar('disk.file.get');
-  await naoEncontra(d, fundo);
+  await c.recusa(() => S.arquivos.baixar(c.bia, d, fundo), 502, FORA);
   c.f.falhar('download');
   await c.recusa(() => S.arquivos.baixar(c.bia, d, fundo), 502, FORA);
   assert.equal((await S.arquivos.baixar(c.bia, d, fundo)).nome, 'comprovante.pdf');
@@ -1764,9 +1764,9 @@ test('acervo recusa perfil, classe desconhecida, arquivo de fora e formato errad
   await c.recusa(() => S.acervo.apagar(c.coord, 'Jurisprudências', sumula.id), 502, FORA);
   c.f.falhar('download');
   await c.recusa(() => S.acervo.baixar(c.coord, 'Jurisprudências', sumula.id), 502, FORA);
-  // na dúvida sobre onde o arquivo está, não entrega nem apaga
+  // o Bitrix24 falhou na conferência de onde o arquivo está: não entrega nem apaga, e diz que é o Bitrix24 (502), não "não encontrado"
   c.f.falhar('disk.file.get');
-  await c.recusa(() => S.acervo.apagar(c.coord, 'Jurisprudências', sumula.id), 404, 'Arquivo não encontrado.');
+  await c.recusa(() => S.acervo.apagar(c.coord, 'Jurisprudências', sumula.id), 502, FORA);
   assert.equal(c.f.arquivos.has(sumula.id), true);
   assert.deepEqual(await S.acervo.apagar(c.diretor, 'Jurisprudências', sumula.id), { id: sumula.id, nome: 'Súmula 297 STJ.pdf' });
 });

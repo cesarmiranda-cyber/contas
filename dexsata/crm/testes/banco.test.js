@@ -205,6 +205,46 @@ test('migração: banco antigo, sem o índice da auditoria, abre, ganha o índic
   assert.deepEqual(temIndice(), [{ name: 'auditoria_alvo' }], 'o índice ficou no arquivo');
 });
 
+// B1: o tempo lançado por prazo (índice de produtividade), a auditoria por período, o prazo de uma publicação e os follow-ups
+// de quem é responsável deixam de varrer a tabela inteira.
+const NOVOS = {
+  tempos_prazo: ['tempos', ['prazo_id'], "SELECT COALESCE(SUM(minutos), 0) FROM tempos WHERE prazo_id = 7 AND categoria = 'peca'"],
+  auditoria_quando: ['auditoria', ['quando'], "SELECT id, quando FROM auditoria WHERE quando >= '2026-12-01' ORDER BY quando DESC, id DESC LIMIT 50"],
+  prazos_publicacao: ['prazos', ['publicacao_id'], "SELECT id FROM prazos WHERE publicacao_id = 1 AND status <> 'cancelado' ORDER BY id LIMIT 1"],
+  followups_responsavel: ['followups', ['responsavel_id', 'quando'], "SELECT * FROM followups WHERE responsavel_id = '906' ORDER BY quando, id LIMIT 5000"],
+};
+test('esquema: tempos(prazo_id), auditoria(quando), prazos(publicacao_id) e followups(responsavel_id) têm índice, e as leituras usam ele', () => {
+  comBanco((db) => { for (const [nome, [, colunas]] of Object.entries(NOVOS)) assert.deepEqual(indiceDe(db, nome), colunas, nome); });
+  const arquivo = arquivoNovo();
+  Banco.abrir(arquivo).fechar();
+  for (const [nome, [, , sql]] of Object.entries(NOVOS)) {
+    const plano = cru(arquivo, (bd) => linhas(bd, 'EXPLAIN QUERY PLAN ' + sql)).map((l) => l.detail).join(' | ');
+    assert.match(plano, new RegExp(`INDEX ${nome}\\b`), `${sql} → ${plano}`);
+    assert.doesNotMatch(plano, /TEMP B-TREE FOR ORDER BY/, `${sql} → ${plano}`);
+  }
+});
+
+test('migração: banco antigo, sem os quatro índices novos, abre, ganha os índices e guarda as linhas', () => {
+  const arquivo = arquivoNovo();
+  Banco.abrir(arquivo).fechar();
+  cru(arquivo, (bd) => {
+    for (const nome of Object.keys(NOVOS)) bd.exec(`DROP INDEX IF EXISTS ${nome}`);       // como ficou o arquivo antes destes índices
+    bd.prepare("INSERT INTO auditoria (quando, quem_id, quem_nome, acao, alvo, detalhe) VALUES ('2026-12-14T12:00:00.000Z', '901', 'Diretoria', 'perfis.mudar', 'colaborador:905', '{}')").run();
+    bd.prepare("INSERT INTO followups (caso_id, cliente, quando, oque, responsavel_id, status, criado_em) VALUES (1003, 'Carla M. Ribeiro', '2026-12-15', 'Ligar', '906', 'aberto', '2026-12-14T12:00:00.000Z')").run();
+  });
+  const indices = () => cru(arquivo, (bd) => linhas(bd, `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${Object.keys(NOVOS).map((n) => `'${n}'`).join(', ')}) ORDER BY name`)).map((l) => l.name);
+  assert.deepEqual(indices(), [], 'o arquivo antigo não tinha os índices');
+  const db = Banco.abrir(arquivo);
+  try {
+    for (const [nome, [, colunas]] of Object.entries(NOVOS)) assert.deepEqual(indiceDe(db, nome), colunas, nome);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM auditoria').n, 1);
+    assert.deepEqual(db.all("SELECT cliente FROM followups WHERE responsavel_id = '906'"), [{ cliente: 'Carla M. Ribeiro' }]);
+  } finally {
+    db.fechar();
+  }
+  assert.deepEqual(indices(), Object.keys(NOVOS).sort(), 'os índices ficaram no arquivo');
+});
+
 test('esquema: a lista de "meus prazos" usa o índice, não varre a tabela', () => {
   const arquivo = arquivoNovo();
   Banco.abrir(arquivo).fechar();

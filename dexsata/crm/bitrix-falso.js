@@ -20,6 +20,7 @@ const CAMPOS = require('../bitrix/campos.json');
 const { dx, dia, FUNIS } = require('./dominio/base');
 
 const BASE = 'https://falso.invalid/rest/1/x/';
+const LEITURA = /^(download|batch|server\.time|user\.(get|current))$|\.(list|get|getchildren|fields)$/;
 const PAGINA = 50;
 const FUSO = 10800000;                         // o portal responde em +03:00
 const CPF = IDS.camposReaproveitados.contatoCpf, CNPJ = IDS.camposReaproveitados.empresaCnpj;
@@ -242,6 +243,31 @@ function ordenar(l, ordem, tipoDe) {
     return Number(x.ID) - Number(y.ID);
   });
 }
+// A consulta de um comando do batch (filter[>=DATE_CREATE]=…&select[0]=ID), lida como o PHP do Bitrix24 lê: tudo vira texto;
+// chaves 0, 1, 2… seguidas viram lista.
+function lerConsulta(texto) {
+  const raiz = {};
+  for (const par of String(texto || '').split('&')) {
+    if (!par) continue;
+    const i = par.indexOf('='), chave = decodeURIComponent((i < 0 ? par : par.slice(0, i)).replace(/\+/g, ' ')), valor = i < 0 ? '' : decodeURIComponent(par.slice(i + 1).replace(/\+/g, ' '));
+    const m = /^([^[\]]+)((?:\[[^\]]*\])*)$/.exec(chave);
+    if (!m) throw new Recusa(`batch: parâmetro mal escrito (${chave.slice(0, 60)})`);
+    const caminho = [m[1], ...[...m[2].matchAll(/\[([^\]]*)\]/g)].map((x) => x[1])];
+    let o = raiz;
+    caminho.forEach((k, j) => {
+      if (j === caminho.length - 1) { o[k] = valor; return; }
+      if (!objeto(o[k])) o[k] = {};
+      o = o[k];
+    });
+  }
+  const listas = (v) => {
+    if (!objeto(v)) return v;
+    const chaves = Object.keys(v);
+    for (const k of chaves) v[k] = listas(v[k]);
+    return chaves.length && chaves.every((k, i) => k === String(i)) ? chaves.map((k) => v[k]) : v;
+  };
+  return listas(raiz);
+}
 function paginar(l, inicio, projetar) {
   const semTotal = Number(inicio) === -1, de = semTotal ? 0 : Math.max(0, Math.trunc(Number(inicio)) || 0);
   const r = { result: l.slice(de, de + PAGINA).map(projetar) };
@@ -261,6 +287,7 @@ function criar({ relogio = () => new Date() } = {}) {
   const comentarios = new Bitrix.MapaDeIds(), pastas = new Bitrix.MapaDeIds(), arquivos = new Bitrix.MapaDeIds(), tarefas = new Bitrix.MapaDeIds();
   const lixo = new Bitrix.MapaDeIds();            // arquivos e pastas na lixeira do Drive
   const chamadas = [], falhas = [];
+  let mexidas = 0;                              // mudanças (pela rede ou pelos ajudantes): o cliente descarta o que guardou (bx.gravacoes)
   const TABELA = { negocio: negocios, contato: contatos, empresa: empresas };
 
   const tipoDe = (entidade) => (campo) => (Object.hasOwn(PADRAO[entidade], campo) ? PADRAO[entidade][campo][0] : UF[entidade].has(campo) ? COMPARA[UF[entidade].get(campo).tipo] : null);
@@ -406,6 +433,7 @@ function criar({ relogio = () => new Date() } = {}) {
 
   // ---------- usuários ----------
   function usuario({ id, nome, cargo = '', ativo = true, email } = {}) {
+    mexidas++;
     const n = Number(id);
     if (!Number.isInteger(n) || n <= 0) throw new Error('falso: f.usuario precisa de um id numérico.');
     const [primeiro, ...resto] = String(nome || `Usuário ${n}`).trim().split(/\s+/);
@@ -641,6 +669,29 @@ function criar({ relogio = () => new Date() } = {}) {
       return { result: { task: tarefaInteira(t) } };
     },
     'tasks.task.delete': (p) => { exigeTarefa(p.taskId ?? p.id, 'Não é possível excluir a tarefa porque o acesso foi negado', '1048582'); tarefas.delete(p.taskId ?? p.id); return { result: { task: true } }; },
+    // Um pedido com vários comandos (as páginas que faltam de uma lista, em crm/bitrix.js todos()). Cada comando é
+    // 'método?consulta'; o resultado de cada um vai por chave, e o erro de um não derruba os outros (halt 0).
+    batch: (p) => {
+      if (!objeto(p.cmd) || !Object.keys(p.cmd).length) throw new Recusa('batch: cmd vazio');
+      if (Object.keys(p.cmd).length > 50) throw new Recusa('Max batch length exceeded', 'ERROR_BATCH_LENGTH_EXCEEDED');
+      const r = { result: {}, result_error: {}, result_total: {}, result_next: {}, result_time: {} };
+      for (const [k, cmd] of Object.entries(p.cmd)) {
+        const texto = String(cmd), corte = texto.indexOf('?'), nome = corte < 0 ? texto : texto.slice(0, corte);
+        if (!Object.hasOwn(metodos, nome) || nome === 'batch') { r.result_error[k] = { error: 'ERROR_METHOD_NOT_FOUND', error_description: 'Method not found!' }; continue; }
+        const falha = falhaPedida(nome);
+        if (falha) { r.result_error[k] = falha === 'limite' ? { error: 'QUERY_LIMIT_EXCEEDED', error_description: 'Too many requests' } : { error: 'INTERNAL_SERVER_ERROR', error_description: 'Internal server error' }; continue; }
+        try {
+          const um = metodos[nome](lerConsulta(corte < 0 ? '' : texto.slice(corte + 1)));
+          r.result[k] = um.result;
+          if (um.total !== undefined) r.result_total[k] = um.total;
+          if (um.next !== undefined) r.result_next[k] = um.next;
+        } catch (e) {
+          if (!(e instanceof Recusa)) throw e;
+          r.result_error[k] = { error: e.codigo || 'ERROR', error_description: e.message };
+        }
+      }
+      return { result: r };
+    },
     'tasks.task.list': (p) => {
       const crit = criterios(p.filter, TIPO_TAREFA).map((c) => ({ ...c, campo: CHAVE_TAREFA[c.campo] }));
       const l = [...tarefas.values()].filter((t) => crit.every((c) => casa(t, c))).sort((a, b) => Number(a.id) - Number(b.id));
@@ -684,6 +735,7 @@ function criar({ relogio = () => new Date() } = {}) {
     if (!baixa && o.body) { try { params = JSON.parse(o.body); } catch { return erro(400, 'ERROR_JSON', 'falso: o corpo do pedido não é JSON'); } }
     if (baixa) params = { id: Number(String(u.searchParams.get('token') || '').split('|')[1]) || 0 };
     const c = anotar(metodo, resumir(params));
+    if (!LEITURA.test(metodo)) mexidas++;
     const falha = falhaPedida(metodo);
     if (falha) {
       c.falha = falha;
@@ -727,16 +779,19 @@ function criar({ relogio = () => new Date() } = {}) {
   }
   const semRecusa = (fazer) => { try { return fazer(); } catch (e) { if (e instanceof Recusa) throw new Error(`falso: ${e.message}`); throw e; } };
   function novo(funil, etapaNome, campos = {}) {
+    mexidas++;
     if (!Object.hasOwn(IDS.funis, funil)) throw new Error(`falso: funil desconhecido "${funil}".`);
     const e = ETAPAS[funil].find((x) => x.nome === etapaNome);
     if (!e) throw new Error(`falso: a etapa "${etapaNome}" não existe no funil ${funil}.`);
     return semRecusa(() => criarNegocio({ OPENED: 'Y', ...repartir('negocio', campos, 'f.novo'), CATEGORY_ID: IDS.funis[funil], STAGE_ID: e.id }, true));
   }
   function empresa(campos = {}) {
+    mexidas++;
     if (!String(campos.nome ?? campos.TITLE ?? '').trim()) throw new Error('falso: f.empresa precisa de nome.');
     return semRecusa(() => criarSimples('empresa', { OPENED: 'Y', COMPANY_TYPE: IDS.tipoEmpresaParceira, ...repartir('empresa', campos, 'f.empresa') }, true));
   }
   function contato(campos = {}) {
+    mexidas++;
     const partes = String(campos.nome ?? '').trim().split(/\s+/).filter(Boolean);
     if (!partes.length && !campos.NAME) throw new Error('falso: f.contato precisa de nome.');
     const fields = { OPENED: 'Y', ...(partes.length ? { NAME: partes[0], LAST_NAME: partes.slice(1).join(' ') } : {}), ...repartir('contato', campos, 'f.contato') };
@@ -744,9 +799,9 @@ function criar({ relogio = () => new Date() } = {}) {
     if (campos.email) fields.EMAIL = [{ VALUE: String(campos.email), VALUE_TYPE: 'WORK' }];
     return semRecusa(() => criarSimples('contato', fields, true));
   }
-  const pasta = (paiId, nome) => semRecusa(() => { const ja = irmaos(exigePasta(paiId).ID).find((f) => f.TYPE === 'folder' && f.NAME === String(nome).trim()); return Number((ja || novaPasta(paiId, nome)).ID); });
-  const arquivo = (pastaId, nome, conteudo = '', { em } = {}) => semRecusa(() => Number(novoArquivo(pastaId, nome, Buffer.isBuffer(conteudo) ? conteudo : Buffer.from(String(conteudo)), { em }).ID));
-  const comentario = (negocioId, texto, o) => novoComentario(negocioId, texto, o);
+  const pasta = (paiId, nome) => semRecusa(() => { mexidas++; const ja = irmaos(exigePasta(paiId).ID).find((f) => f.TYPE === 'folder' && f.NAME === String(nome).trim()); return Number((ja || novaPasta(paiId, nome)).ID); });
+  const arquivo = (pastaId, nome, conteudo = '', { em } = {}) => semRecusa(() => (mexidas++, Number(novoArquivo(pastaId, nome, Buffer.isBuffer(conteudo) ? conteudo : Buffer.from(String(conteudo)), { em }).ID)));
+  const comentario = (negocioId, texto, o) => { mexidas++; return novoComentario(negocioId, texto, o); };
   function falhar(metodoOuRegex, vezes = 1, tipo = 'erro') {
     if (!['erro', 'limite', '503', 'rede', 'lento'].includes(tipo)) throw new Error(`falso: tipo de falha desconhecido "${tipo}".`);
     if (!(metodoOuRegex instanceof RegExp) && typeof metodoOuRegex !== 'string') throw new Error('falso: f.falhar espera o nome do método ou uma expressão regular.');
@@ -755,8 +810,12 @@ function criar({ relogio = () => new Date() } = {}) {
   const etapa = (funil, nome) => { const e = (ETAPAS[funil] || []).find((x) => x.nome === nome); if (!e) throw new Error(`falso: a etapa "${nome}" não existe no funil ${funil}.`); return e.id; };
   const lista = (campo, nome) => idDaLista(Object.hasOwn(CAMPOS.negocio, campo) ? 'negocio' : 'empresa')(campo, nome);
 
-  const bx = Bitrix.criar(BASE, buscar, { agora: agoraMs });
-  return { buscar, bx, usuario, empresa, contato, novo, pasta, arquivo, comentario, falhar, etapa, lista,
+  // Sem limitador de taxa: este Bitrix24 é memória, não rede. mudancas: o que os ajudantes (novo, arquivo…) mexem por fora do
+  // cliente também invalida o que ele guarda.
+  const bx = Bitrix.criar(BASE, buscar, { agora: agoraMs, ritmo: 0, mudancas: () => mexidas });
+  // mexeu(): o teste que muda um registro direto na memória (f.negocios.get(id)…) avisa, para o que o CRM guardou valer de novo.
+  const mexeu = () => { mexidas++; };
+  return { buscar, bx, usuario, empresa, contato, novo, pasta, arquivo, comentario, falhar, etapa, lista, mexeu,
     negocios, contatos, empresas, pastas, arquivos, tarefas, comentarios, usuarios, chamadas };
 }
 

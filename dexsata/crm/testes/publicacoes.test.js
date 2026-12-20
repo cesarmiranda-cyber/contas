@@ -449,6 +449,28 @@ test('aceitar todas: distribui as sugestões completas e diz quantas ficaram de 
   assert.deepEqual([denovo.corpo.distribuidas, denovo.corpo.fora.length, a.db.get('SELECT COUNT(*) AS n FROM prazos').n], [0, 2, 2]);
 });
 
+// M4: a caixa cheia não vira um POST de minutos — cada rodada distribui no máximo 10 e diz quantas restam; a tela chama de
+// novo com os ids já vistos (os que ficaram de fora), até zerar.
+test('aceitar todas em rodadas: no máximo 10 por POST, "restantes" e "vistos" até zerar, sem repetir quem ficou de fora', async (t) => {
+  const a = await cena(t), c = caso(a, { advogado: BEATRIZ });
+  const boas = Array.from({ length: 23 }, () => pub(a, { processo: c.processo }));
+  const semPrazo = pub(a, { processo: c.processo, texto: JUNTADA });
+  const rodadas = [];
+  let vistos = [];
+  for (let i = 0; i < 5; i++) {
+    const r = await a.post('/api/publicacoes/aceitar-todas', { vistos }, { usuario: COORD });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    rodadas.push([r.corpo.distribuidas, r.corpo.restantes, r.corpo.fora.map((x) => x.id)]);
+    vistos = vistos.concat(r.corpo.vistos);
+    if (!r.corpo.restantes) break;
+  }
+  assert.deepEqual(rodadas, [[10, 13, [semPrazo]], [10, 3, []], [3, 0, []]]);
+  assert.ok(boas.every((id) => etapaDe(a, PUB, id) === 'Distribuída · prazo criado'));
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM prazos').n, 23);
+  await recusa(a, '/api/publicacoes/aceitar-todas', { vistos: 'x' }, 400, /já vistas/);
+  await recusa(a, '/api/publicacoes/aceitar-todas', { vistos: [1, -2] }, 400, /já vistas/);
+});
+
 // ---------- cartões: precificar, revisão, andamento, chamados ----------
 
 test('precificar: o valor vai para o caso e o pedido segue para "Orçamento para aprovar"; valor ruim e etapa errada não gravam', async (t) => {
@@ -614,6 +636,35 @@ test('selo do menu: publicações pendentes mais pastas aguardando distribuiçã
   caso(a, { etapa: LIVRE, advogado: null, processo: '' }); caso(a, { etapa: CONFERENCIA, processo: '' });
   assert.equal((await a.get('/api/selos', { usuario: COORD })).corpo.publicacoes, 3);
   assert.equal((await a.get('/api/selos', { usuario: DIRETOR })).corpo.publicacoes, 3);
+});
+
+// M2: o selo é pedido de tempos em tempos por toda tela aberta: só a contagem (o total da 1ª página, só o ID), guardada por
+// um minuto para todos, e descartada quando o CRM grava no Bitrix24.
+test('selo do menu: só conta (1 página, só o ID), fica guardado um minuto para todos e gravar descarta', async (t) => {
+  const relogio = { ms: Date.parse(`${HOJE}T15:00:00.000Z`) };
+  const a = await cena(t, { relogio: () => new Date(relogio.ms) }), c = caso(a);
+  for (let i = 0; i < 120; i++) pub(a, { processo: c.processo });
+  caso(a, { etapa: LIVRE, advogado: null, processo: '' });
+  const listas = (de) => a.f.chamadas.slice(de).filter((x) => x.metodo === 'crm.deal.list' || x.metodo === 'batch');
+  const selo = async (usuario = COORD) => (await a.get('/api/selos', { usuario })).corpo.publicacoes;
+  let de = a.f.chamadas.length;
+  assert.equal(await selo(), 121);
+  const lidas = listas(de);
+  assert.equal(lidas.length, 2, lidas.map((x) => x.metodo).join(', '));
+  assert.ok(lidas.every((x) => x.params.start === 0 && JSON.stringify(x.params.select) === '["ID"]'), JSON.stringify(lidas.map((x) => x.params)));
+  de = a.f.chamadas.length;
+  assert.equal(await selo(DIRETOR), 121);
+  relogio.ms += 50000;
+  assert.equal(await selo(), 121);
+  assert.equal(listas(de).length, 0, 'dentro do minuto, para qualquer um, a contagem guardada');
+  relogio.ms += 11000;
+  assert.equal(await selo(), 121);
+  assert.equal(listas(de).length, 2, 'passado o minuto, conta de novo');
+  // o CRM gravou no Bitrix24: a contagem é lida de novo na hora
+  de = a.f.chamadas.length;
+  await a.f.bx.mudarNegocio(c.id, { TITLE: 'gravado pelo CRM' });
+  assert.equal(await selo(), 121);
+  assert.equal(listas(de).length, 2);
 });
 
 test('automação: só com o parâmetro ligado, em dia útil a partir das 7h, e só as pastas livres desde antes de hoje — para o advogado de menor carga', async (t) => {

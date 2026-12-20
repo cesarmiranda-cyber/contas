@@ -103,9 +103,9 @@ ctx.nivel(m)   '' | 'ver' | 'editar' | 'proprios' | 'total'   ·   ctx.proprios(
 ctx.exige(m, acao)   lança Erro 403
 ctx.auditar(acao, alvo, detalhe)       ctx.agora() ISO   ·   ctx.hoje() 'AAAA-MM-DD' de Brasília   ·   ctx.ip
 ```
-Retorno: objeto → JSON 200. Arquivo: `return { arquivo: { nome, tipo, bytes } }` (o núcleo manda como anexo). Erro: `throw new Erro(status, 'mensagem para a pessoa')`.
+Retorno: objeto → JSON 200. Arquivo: `return { arquivo: { nome, tipo, bytes } }` ou `{ arquivo: { nome, tipo, partes } }` (o núcleo manda como anexo; `partes` é uma lista de Buffers mandados um atrás do outro, sem juntar — o .zip de `D.zipPartes`, para o pacote não ocupar o dobro de memória). Erro: `throw new Erro(status, 'mensagem para a pessoa')`.
 - Manipulador que termina sem devolver nada (`undefined`) responde `{}`: fez o que tinha de fazer, e a casca trata `null` como resposta inesperada. `null` devolvido às claras sai como `null`.
-- `arquivo` só é anexo quando `bytes` é Buffer (ou Uint8Array); `{ arquivo: { id, nome, tamanho } }` sem bytes é resposta JSON comum.
+- `arquivo` só é anexo quando `bytes` é Buffer (ou Uint8Array) ou `partes` é uma lista deles; `{ arquivo: { id, nome, tamanho } }` sem bytes é resposta JSON comum.
 - O `Content-Type` do anexo sai de uma lista fechada (`TIPOS_ANEXO` em `crm/server.js`), pelo `tipo` pedido quando ele está na lista, senão pela extensão do nome: `pdf`, `docx`, `xlsx`, `doc`, `xls`, `csv`, `txt`, `png`, `jpg`/`jpeg`, `zip` e `ics` (`text/calendar; charset=utf-8`: o celular e o Outlook abrem a agenda direto no calendário). Fora da lista vai como `application/octet-stream` — nada de HTML ou SVG servido pelo endereço do CRM.
 
 ### Identidade
@@ -117,15 +117,17 @@ Só para quem é `diretor` de verdade (ou administrador):
 O banco e o Bitrix de exemplo são refeitos quando o dia muda (datas do exemplo são relativas a hoje).
 
 ### Estáticos e cabeçalhos
-`GET /` → `index.html` com `<!--TELAS-->` trocado pelas `<script src="/telas/x.js">` de todos os arquivos de `public/telas`; `GET /index.html` entrega a mesma casca (a v0.1.0 abria nos dois endereços, e quem guardou o antigo continua entrando). Servidos também `/base.css`, `/base.js`, `/telas/*.js`, `/icone.svg`. Tudo com `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e
+`GET /` → `index.html` com `<!--TELAS-->` trocado pelas `<script src="/telas/x.js">` de todos os arquivos de `public/telas`; `GET /index.html` entrega a mesma casca (a v0.1.0 abria nos dois endereços, e quem guardou o antigo continua entrando). Servidos também `/base.css`, `/base.js`, `/telas/*.js`, `/icone.svg`.
+- **Cache e compressão dos estáticos.** Na partida (ou a cada pedido, em desenvolvimento) cada arquivo ganha uma versão (os 12 primeiros dígitos do SHA-256 do conteúdo) e as formas brotli e gzip. A casca sai com os endereços versionados (`/telas/x.js?v=<versão>`, `/base.js?v=…`, `/base.css?v=…`, `/icone.svg?v=…`) e com `Cache-Control: no-store` (cada abertura pega a lista de versões nova). O estático pedido com a versão certa sai `public, max-age=31536000, immutable`; sem versão (ou com outra) sai `no-cache` com `ETag` (a versão) — `If-None-Match` igual responde 304. A compressão vai pelo `Accept-Encoding` (brotli antes de gzip; `q=0` recusa), com `Vary: Accept-Encoding`. As respostas da API continuam `no-store`.
+- Todas as respostas com `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e
 `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com`
 (o CRM abre dentro do Bitrix24, em moldura). Sem `script` embutido no HTML. A moldura é por **endereço exato, nunca curinga**: o portal da DEXSATA e o invólucro do Vibe (`vibecode.bitrix24.com`, que embrulha o app numa moldura própria quando a altura automática está ligada). Com `*.bitrix24.com.br` o portal de qualquer outra empresa e, com `*.bitrix24.com`, qualquer app do Vibe (`app-….vibecode.bitrix24.com`) poderia emoldurar o CRM e roubar cliques de quem está logado. Portal novo ou endereço novo do Vibe entram aqui, um a um.
 
 ### Prazo, desistência e a fila do Bitrix24 por pedido
-- Cada pedido de API (e cada rotina, e cada consulta de `/api/eu`) roda dentro de `Bitrix.noPedido(sinal, fn)` (seção 3): as chamadas ao Bitrix24 que ele fizer dividem uma **raia** — no máximo `simultaneos` (2) dele na fila do cliente de cada vez. Uma tela que dispara dezenas de chamadas não passa na frente de quem chega depois: a chamada do outro pedido entra logo atrás das 2 que estão no ar. A fila do cliente continua com no máximo 2 chamadas no ar.
-- **GET** tem prazo, contado do começo da função do módulo: 25 s quando o pedido espera JSON (`Accept: application/json`, que a casca manda) e 110 s no resto (download: a casca pede com `Accept: */*`). Prazo passado → **503 "O Bitrix24 está demorando. Tente de novo em instantes."** (uma linha no registro, com método e caminho), antes de a casca desistir (30 s e 120 s). Quem foi embora (conexão fechada antes da resposta: aba fechada, tela trocada, a casca desistiu) não recebe nada e não vai para o registro. Nos dois casos o que o pedido ainda esperava na fila do Bitrix24 sai dela, a chamada no ar é cancelada e nenhuma nova tentativa é feita; a função do módulo recebe a recusa no `await` em que estava (erro com `status` 499 quando quem pediu foi embora, 503 quando o prazo passou). Módulo que pega erro do Bitrix24 para mostrar um aviso na tela em vez de falhar (o acervo em `pastas` e em `prazo`) repassa, sem escrever no console, o erro que é o motivo do sinal do pedido (`ctx.sinal.reason`: o 499 ou o 503) — o 503 já tem a linha dele no registro.
+- Cada pedido de API (e cada rotina, e cada consulta de `/api/eu`) roda dentro de `Bitrix.noPedido(sinal, fn, { ate })` (seção 3; `ate` é o instante em que o prazo do GET passa): as chamadas ao Bitrix24 que ele fizer dividem uma **raia** — no máximo `simultaneos` (2) dele na fila do cliente de cada vez. Uma tela que dispara dezenas de chamadas não passa na frente de quem chega depois: a chamada do outro pedido entra logo atrás das 2 que estão no ar. A fila do cliente continua com no máximo 2 chamadas no ar.
+- **GET** tem prazo, contado do começo da função do módulo: 25 s quando o pedido espera JSON (`Accept: application/json`, que a casca manda) e 110 s no resto (download: a casca pede com `Accept: */*`). Prazo passado → **503 "O Bitrix24 está demorando. Tente de novo em instantes."** (uma linha no registro, com método e caminho), antes de a casca desistir (30 s e 120 s). Quem foi embora (conexão fechada antes da resposta: aba fechada, tela trocada, a casca desistiu) não recebe nada e não vai para o registro. Nos dois casos o que o pedido ainda esperava na fila do Bitrix24 sai dela, a chamada no ar é cancelada e nenhuma nova tentativa é feita; a função do módulo recebe a recusa no `await` em que estava (erro com `status` 499 quando quem pediu foi embora, 503 quando o prazo passou). Cada chamada ao Bitrix24 do GET usa como tempo-limite o que sobra do prazo do pedido (não os 20 s inteiros), e uma leitura que esgotou o tempo só é repetida se ainda sobra ao menos 1 s. Módulo que pega erro do Bitrix24 para mostrar um aviso na tela em vez de falhar (o acervo em `pastas` e em `prazo`) repassa, sem escrever no console, o erro que é o motivo do sinal do pedido (`ctx.sinal.reason`: o 499 ou o 503) — o 503 já tem a linha dele no registro.
 - **POST** não tem prazo e nunca é cortado (gravação pela metade é pior que gravação lenta): vai até o fim mesmo se quem pediu foi embora.
-- O que é de todos não é cancelado por quem desiste: as consultas de `/api/eu` (conexão e `vazio`) e as cargas guardadas do cliente (`dic`, usuários) rodam como pedido à parte.
+- O que é de todos não é cancelado por quem desiste: as consultas de `/api/eu` (conexão e `vazio`), as cargas guardadas do cliente (`dic`, usuários) e as de `D.guardado` (seção 5: o painel executivo, o selo de publicações, o acervo) rodam como pedido à parte. Quem desiste sai na hora com o motivo do seu sinal; a carga de `D.guardado` só é cancelada quando ninguém mais espera por ela.
 - No modo de exemplo, a instância de exemplo só é solta quando a função do módulo termina de vez (depois do prazo ela ainda pode estar no meio).
 - Só para os testes: `criarApp({ prazoMs: { json, arquivo } })` troca os prazos.
 
@@ -143,17 +145,28 @@ const bx = Bitrix.criar(webhook, buscar = fetch, opcoes = {});
     // webhook: 'https://<portal>/rest/<usuário>/<chave>/'. Vazio ou fora desse formato: o cliente nasce desligado (um aviso no console, sem repetir o endereço)
     // opcoes, com os padrões: { tempoLimite: 20000 /*ms por pedido REST*/, tempoArquivo: 60000 /*ms do envio e do download de arquivo*/,
     //   simultaneos: 2 /*pedidos ao mesmo tempo por cliente, e no máximo isso de cada pedido em curso na fila (raia); o resto espera*/, esperas: [600, 1500, 4000] /*ms entre as novas tentativas*/,
-    //   maxDownload: 50 MB /*bx.baixar acima disso → Erro 413*/, agora: Date.now /*relógio do que fica guardado: dic 10 min, usuários 5 min*/ }
+    //   maxDownload: 50 MB /*bx.baixar acima disso → Erro 413*/, agora: Date.now /*relógio do que fica guardado: dic 10 min, usuários 5 min*/,
+    //   ritmo: 2, rajada: 40 /*limitador: no máximo `ritmo` pedidos por segundo em média, com folga de `rajada` (o balde do Bitrix24 é de 50 a 2/s;
+    //   os 10 que sobram são do Portal do Parceiro); 0 desliga*/,
+    //   lote: 50 /*comandos por batch na leitura das páginas de bx.todos; 0 desliga*/, mudancas: () => 0 /*só para o de mentira: mexidas fora do cliente*/ }
     // Nova tentativa só sem risco de gravar em dobro: limite de requisições (QUERY_LIMIT_EXCEEDED), HTTP 503 e queda de rede — em método que cria
-    // registro (…add, addsubfolder, uploadfile), queda de rede só se o pedido nem saiu. Tempo esgotado não se repete.
+    // registro (…add, addsubfolder, uploadfile), queda de rede só se o pedido nem saiu. Tempo esgotado só se repete em leitura (…list, …get,
+    // getchildren, fields, batch, download), uma vez, e só se o pedido ainda tem ao menos 1 s de prazo. A vaga na fila é solta enquanto se espera
+    // entre uma tentativa e outra (quem espera não segura a fila), e cada tentativa passa de novo pelo limitador.
 bx.conectado                              // true quando há webhook válido. Desligado, toda função (menos dx e limparCache) → Erro 503 "Bitrix24 não conectado."
-Bitrix.noPedido(sinal, fn) → promessa de fn()   // do módulo bitrix.js (não do cliente): roda fn como um pedido. As chamadas que fn fizer, em qualquer
+Bitrix.noPedido(sinal, fn, { ate }) → promessa de fn()   // do módulo bitrix.js (não do cliente): roda fn como um pedido. ate: instante (ms) do fim do
+    // prazo do pedido — cada chamada usa no máximo o que falta até lá. As chamadas que fn fizer, em qualquer
     // cliente, dividem uma raia (no máximo `simultaneos` dela na fila do cliente de cada vez) e, quando `sinal` (AbortSignal, ou null = não desiste)
     // dispara, o que ainda esperava vaga sai da fila, a chamada no ar é cancelada, não há nova tentativa e tudo recusa com sinal.reason (sem nada no
     // registro). O servidor já roda todo pedido e toda rotina assim (seção 2); módulo não chama. As cargas guardadas (dic, usuários) rodam à parte.
 await bx.chamar(metodo, params)           // devolve d.result; falha → Erro 502 "O Bitrix24 não respondeu…" (detalhe só no log)
 await bx.todos(metodo, params, max=3000, quieto=false)  // todas as páginas (start/next). Passou de max: corta e anota no log ("a lista passou de N itens
                                           // e foi cortada") — menos com quieto: true, quando o corte é o que se quer (a sonda que só pergunta "existe algum?")
+                                          // A 1ª página vem sozinha; pelo total dela, as outras vêm em batch (até `lote` páginas por pedido, os batches em
+                                          // paralelo), na ordem. Filtro com true/false/null não cabe na consulta do batch (viraria "" e a condição sumiria):
+                                          // essas listas seguem página a página. Erro de uma página dentro do batch → a lista inteira falha (502).
+await bx.contar(funil, filtro={})         // quantos negócios: o total da 1ª página, pedida só com o ID (selos, contagens)
+bx.gravacoes()                            // número que sobe a cada gravação feita por este cliente (D.guardado descarta o que guardou quando muda)
 await bx.dic()                            // { etapas:{[funil]:[{id,nome,tipo}]}, listas:{[CAMPO]:[{id,nome}]}, listasEmpresa:{…} } — guardado 10 min
 bx.dx('NUMERO')                           // 'UF_CRM_DX_NUMERO'
 await bx.campos({ TESE: 'Revisão de veículos', ORCVALOR: 2500, URGENTE: true, ENVEM: iso, ADVOGADO: '905', ITENS: ['a','b'] })
@@ -165,11 +178,14 @@ await bx.etapa(funil, nome) → STAGE_ID          await bx.nomeEtapa(funil, stag
 await bx.lista(campo, nome) → id                await bx.nomeLista(campo, id) → nome   (campo curto: 'TESE')
 // negócios — funil: 'Indicações' | 'Trabalhista' | 'Diligências da parceira' | 'Publicações' | 'Chamados' | 'Faturas' | 'Despesas'
 await bx.negocios(funil, filtro={}, {ordem, max, quieto, select})   // sempre com CATEGORY_ID do funil; select ['*','UF_*']
-                                          // select: só os campos brutos pedidos (mais ID, CATEGORY_ID e STAGE_ID), para consulta barata
-                                          // ("existe algum?"); o resultado parcial não passa pelos mapeadores do domínio. quieto: o corte em max não vai para o log
+                                          // select: só os campos brutos pedidos (mais ID, CATEGORY_ID e STAGE_ID). Os mapeadores do domínio deixam vazio o
+                                          // campo que não veio: select parcial só para quem lê poucos campos de muitos negócios e sabe quais usa (#executiva),
+                                          // nunca para o que é mostrado inteiro ou gravado de volta. quieto: o corte em max não vai para o log
 await bx.negocio(id, funil)                         // bruto; 404 se não existe ou é de outro funil
 await bx.criarNegocio(funil, etapaNome, campos) → id
-await bx.mudarNegocio(id, campos)                   await bx.moverNegocio(id, funil, etapaNome, campos={})
+await bx.mudarNegocio(id, campos, { negocio })      await bx.moverNegocio(id, funil, etapaNome, campos={}, { negocio })
+                                          // negocio: o registro bruto que quem chama acabou de ler (mesmo ID). moverNegocio confere o funil nele (CATEGORY_ID; outro → 404)
+                                          // em vez de ler o negócio de novo; mudarNegocio o usa para limpar campo de arquivo sem reler
 await bx.apagarNegocio(id)
 // pessoas
 await bx.usuarios() → [{ id:'11', nome, cargo, ativo }]   (5 min)        await bx.nomeUsuario(id) → string
@@ -184,7 +200,10 @@ await bx.comentarios(negocioId) → [{ id, quando, autorId, texto }]       await
 // Drive
 await bx.filhos(pastaId) → [{ id, nome, tipo:'pasta'|'arquivo', tamanho, em, paiId }]
 await bx.subpasta(paiId, nome) → id (acha ou cria)   await bx.enviar(pastaId, nome, base64) → { id, nome, tamanho, em }
-await bx.baixar(arquivoId) → { nome, bytes }         await bx.dentroDe(id, raizId, tipo='arquivo') → boolean (sobe pelos pais)
+await bx.baixar(arquivoId, { arquivo }) → { nome, bytes }   // arquivo: o registro bruto já lido (de arquivoDentro): sem disk.file.get de novo
+await bx.dentroDe(id, raizId, tipo='arquivo') → boolean (sobe pelos pais). Bitrix24 falhando na subida não é "não": Erro 502 (503 no limite de pedidos)
+await bx.arquivoDentro(id, raizId, memo) → registro bruto do arquivo | null   // a mesma subida; memo (Map) serve a vários arquivos num pedido (o .zip):
+                                          // cada pasta é lida uma vez, também quando os arquivos sobem ao mesmo tempo
 await bx.apagarArquivo(id)                           await bx.pasta(id) → { id, nome, paiId } | null
 // tarefas (espelho dos prazos)
 await bx.criarTarefa({ titulo, descricao, responsavelId, prazo, negocioId }) → id
@@ -264,6 +283,8 @@ D.reais(v, nome, opcional = false) → número em reais, com centavos (null quan
     // 1234.56 | "1234.56" | "3.000,00" | "3000,5" | "R$ 3.000": milhar com ponto só em grupos de 3, vírgula decimal até 2 casas, ponto decimal só com 1 ou 2 casas;
     // zero, negativo, acima de 1 bilhão ou formato estranho → "<nome>: valor inválido."; vazio obrigatório → "<nome>: informe o valor."
 D.cnj(v, nome = 'Número do processo') → '0000000-00.0000.0.00.0000'      // com ou sem pontuação na entrada; dígitos verificadores conferidos
+D.zipPartes(arquivos, quando) → { partes, tamanho }   // o mesmo pacote de D.zip, sem juntar: os bytes de cada arquivo entram sem cópia; a rota devolve
+    // { arquivo: { nome, tipo, partes } } e o núcleo manda as partes em sequência (o .zip de 80 MB não ocupa 160 MB)
 D.zip(arquivos, quando) → Buffer    // arquivos [{ nome, bytes }]; ZIP sem compressão, nomes em UTF-8 (bit 11), nome repetido (sem diferenciar maiúsculas) vira
     // "nome (2).ext"; nome limpo como D.nomeArquivo (sem barras: nada sai da pasta); data e hora de cada arquivo = as de Brasília no instante `quando` (ctx.agora())
 
@@ -284,7 +305,22 @@ await D.casoPorId(ctx, id, { modulo }) → { d, caso }     // 404 também quando
     // funis alcançados: quem tem o módulo de um funil e não o do outro só alcança o dele, por qualquer módulo e mesmo sendo o dono no Bitrix24
     // (o comercial: `leads` sim, `indicacoes` não — nem por prazos, acordos ou desempenho). Sem módulo de funil nenhum (o financeiro): os dois.
     // A opção { caso: d } de followups.criar e de D.ia segue a mesma regra
-await D.transicao(ctx, id, acao, dados) → { etapa }
+await D.transicao(ctx, id, acao, dados) → { etapa, avisos? }
+    // Uma transição de cada vez por caso (D.umPorVez, chave caso:<id>). Depois de gravar, relê a etapa: se o caso não está onde a ação o pôs (o Portal
+    // ou o Bitrix24 mudou ao mesmo tempo — outro processo, sem trava em comum), avisa quem fez ("O caso foi gravado, mas logo em seguida estava na
+    // etapa …"), grava etapaDivergente no detalhe da auditoria e uma linha no log. Releitura que falha vira o aviso "Não deu para conferir a etapa…".
+
+// uma de cada vez e o que fica guardado (crm/dominio/vez.js)
+await D.umPorVez(chave, fazer) → o que fazer() devolver   // a trava do CRM inteiro: dois módulos que mexem no mesmo registro usam a mesma chave
+    // ('caso:<id>', 'msg1:<id>' — o registro da mensagem 1 de #anuencias e de #ia —, 'parceira:<id>' — o aviso à parceira das duas telas —, 'pub:<id>',
+    // 'fatura:<id>', 'diligencia:<id>', 'gerar:<AAAA-MM>'…). Vale dentro deste processo. Quem já está dentro de uma chave não pede a mesma de novo.
+D.REPETIDO_MS (10 min)   D.recente(ctx, quando) → boolean   // a mesma mensagem sobre o mesmo item a menos disto da anterior é o pedido repetido (409)
+await D.historico.repetido(ctx, casoId, titulo, texto) → boolean   // a mesma mensagem já está no histórico do caso há menos de D.REPETIDO_MS
+await D.guardado(ctx, chave, ms, carregar, { gravacoes = true }) → o que carregar() devolveu, guardado `ms` (relógio do app) por cliente do Bitrix24.
+    // gravacoes: qualquer gravação deste cliente (bx.gravacoes) descarta na próxima leitura. A carga é um pedido à parte: quem desiste sai com o motivo do
+    // seu sinal e a carga só é cancelada quando ninguém espera por ela; falha não fica guardada. Só o que não depende de quem pede (a permissão vem antes).
+    // Em uso: 'executiva:<mês>:<dia>' (3 min), 'selo:publicacoes' (1 min), 'acervo:<classe>' (10 min, sem gravacoes: enviar e apagar descartam)
+D.esquecer(ctx, prefixo)                                    // descarta o guardado com chave que começa com o prefixo
 
 // prazos: valem os do banco do app; cada prazo tem uma tarefa-espelho no Bitrix24 (se a criação da tarefa falhar, o prazo vale do mesmo jeito)
 await D.prazos.criar(ctx, { casoId, tipo, prioridade, advogadoId, inicio, dataInterna, dataFatal, publicacaoId, auto }) → id
@@ -316,9 +352,13 @@ D.tempo.indice(ctx, { dias:30 }) → [{ advogadoId, nome, n1, n2, n3, minPadrao,
 // arquivos do caso
 await D.arquivos.pasta(ctx, d, categoria) → id          await D.arquivos.listar(ctx, d) → [{ categoria, arquivos:[{ id, nome, tamanho, em }] }]
 await D.arquivos.enviar(ctx, d, categoria, nome, base64) → { id, nome, tamanho, em }
-await D.arquivos.baixar(ctx, d, arquivoId) → { nome, bytes }     // 404 se o arquivo não está debaixo da pasta do caso
+await D.arquivos.baixar(ctx, d, arquivoId, { memo }) → { nome, bytes }     // 404 se o arquivo não está debaixo da pasta do caso; 502/503 se o Bitrix24
+    // falhou na conferência. O registro lido na conferência é o do download (um disk.file.get por arquivo); memo (new Map()) para vários arquivos num pedido
 D.acervo.CLASSES           // ['Jurisprudências', 'Modelos de peça'] (congelada): as classes que D.acervo.* aceitam; outra → 404
-await D.acervo.listar(ctx, 'Jurisprudências'|'Modelos de peça') → [{ id, nome, categoria /*subpasta, '' na raiz*/, tamanho, em }]
+await D.acervo.listar(ctx, 'Jurisprudências'|'Modelos de peça', { soGuardado }) → [{ id, nome, categoria /*subpasta, '' na raiz*/, tamanho, em }]
+    // guardada 10 min por classe (D.guardado), descartada por enviar e apagar; o que mudar direto no Drive aparece em até 10 min. soGuardado: só o que já
+    // está guardado, sem pedir nada ao Bitrix24 (null quando não há) — #pastas e #prazo leem as jurisprudências só na seção/aba delas e, nas outras,
+    // mostram a contagem guardada ou { carregar: true }
 await D.acervo.baixar(ctx, classe, id) → { nome, bytes }      await D.acervo.enviar(ctx, classe, categoria, nome, base64)      await D.acervo.apagar(ctx, classe, id)
 
 // parâmetros do escritório (tabela config). Sem valor definido → null
@@ -454,6 +494,8 @@ ia_conversas(id PK, caso_id INT, ia /*caroline fernanda*/, cliente, telefone, es
 ia_mensagens(id PK, conversa_id INT NOT NULL REFERENCES ia_conversas(id), de /*ia cliente humano sistema*/, texto, quando)
 ```
 `ia_conversas`/`ia_mensagens` são o ponto de encaixe do WhatsApp: no modo real ficam vazias até a integração existir.
+
+Índices (`CREATE INDEX IF NOT EXISTS`: o arquivo antigo ganha o que falta ao abrir): prazos(advogado_id, status, data_interna), prazos(caso_id), prazos(publicacao_id), eventos(caso_id), eventos(prazo_id), consultas(status), consultas(prazo_id), consulta_msgs(consulta_id), agenda(usuario_id, data), followups(status, quando), followups(caso_id), followups(responsavel_id, quando), auditoria(alvo, acao), auditoria(quando), tempos(usuario_id, data), tempos(prazo_id), anexos(negocio_id), ia_mensagens(conversa_id).
 
 Permissões do arquivo: os dados são de clientes (CPF, contratos, valores), então só o usuário do app lê e grava. Pasta que o `Banco.abrir` cria nasce `700`; pasta que já existia fica como está (pode ser de outros, como `/tmp`). O arquivo do banco nasce `600` antes de o SQLite abrir (o `-wal` e o `-shm` nascem com as permissões dele) e, se já existia aberto para todos (o da v0.1.0), é fechado para `600` na abertura, com o `-wal` e o `-shm`. Sem permissão para mudar (arquivo de outro dono), o banco abre do mesmo jeito e fica uma linha no console.
 
@@ -601,6 +643,7 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - Aba `parametros`: cada automação traz `aviso` com o que a impede de gravar mesmo ligada, lido dos mesmos parâmetros que a rotina confere. Hoje só `auto_andamento` tem: `dias_andamento` ou `parado_dias` sem um inteiro maior que zero, ou `dias_andamento` que leva a data interna a mais de um ano — os motivos `sem dias_andamento`, `sem parado_dias` e `dias_andamento passa de um ano` da rotina `publicacoes.andamento`.
 
 **prazo**
+- `GET /api/prazo/abrir?aba=jurisprudencias` (ou com `busca`) lê o acervo de jurisprudências; nas outras abas vai o que já está guardado (`D.acervo.listar` com `soGuardado`) e, sem nada guardado, `jurisprudencias.carregar: true` (a tela mostra o atalho para a aba, sem número). Os modelos de peça vêm sempre (guardados 10 min).
 - `GET /api/prazo/pacote`: até 120 documentos (mais → 413 "São mais de 120 documentos para um arquivo só: baixe um a um.") e até 60 MB juntos, conferidos pela soma dos tamanhos da lista e de novo pelos bytes de verdade, baixados de 4 em 4 (passou → 413 "Os documentos passam de 60 MB juntos: baixe um a um."). O que a listagem da pasta do caso trouxe sai por `ctx.bx.baixar`; o id que só o checklist cita passa por `D.arquivos.baixar` (confere que está debaixo da pasta do caso). Documento que saiu da pasta recusa o pacote inteiro com 404 dizendo qual ("… não está mais na pasta do caso. Atualize a tela e baixe os outros um a um."): nunca sai .zip pela metade. Nome do arquivo: `Documentos para <tipo> - <cliente>.zip`.
 - Além do funil gravado no prazo (`D.prazos.obter`), o caso é conferido pelo funil em que o negócio está agora (`CATEGORY_ID`): num funil cujo módulo o perfil não tem → 404 "Prazo não encontrado." (`abrir`, `cumprir`, `devolver`, `documento`, `arquivo` e `pacote`). Negócio que não existe mais (ou saiu dos funis de caso): `abrir` mostra o prazo sem o caso; `devolver`, `documento`, `arquivo` e `pacote` → 409 "O caso deste prazo não está mais no Bitrix24.".
 
@@ -620,6 +663,7 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `POST /api/publicacoes/registrar`: uma de cada vez por processo (os dígitos) e data; a mesma publicação (mesmo processo, mesma data e mesmo texto) → 409.
 - `POST /api/publicacoes/distribuir`: o prazo que uma tentativa anterior já criou para a publicação (`publicacao_id`, status diferente de `cancelado`) é aproveitado, com aviso, e a resposta usa o tipo e o advogado dele: `{ ok, prazoId, advogadoId, advogado, tipo, reaproveitado, avisos }`. Se a publicação não sai da caixa depois do prazo criado, o erro começa com "O prazo foi criado (<tipo> para <nome>), mas…" (404 quando a publicação sumiu do Bitrix24; senão o mesmo 4xx, ou 502), e "Distribuir" de novo aproveita o mesmo prazo.
 - `POST /api/publicacoes/ciente` com o prazo de uma distribuição que não terminou → 409.
+- `POST /api/publicacoes/aceitar-todas { vistos }` vai em rodadas: no máximo 10 publicações ou 15 s por POST, e devolve `restantes` (quantas completas ainda esperam) e `vistos` (os ids que ficaram de fora nesta rodada e seguem na caixa). A tela chama de novo com os `vistos` somados até `restantes` ser 0, mostrando "Distribuindo: x de y". O selo de publicações é só contagem (`bx.contar`), guardada 1 min para todos (`D.guardado`, descartada quando o CRM grava).
 - `POST /api/publicacoes/aceitar-todas`: erro que não é 4xx para a rodada (as publicações seguintes vão para `fora` como "Não processada…"); a mensagem dele vai para `fora` quando ele tem status (o "O prazo foi criado…, mas…" inclusive) e, sem status, sai "O Bitrix24 não respondeu ao distribuir esta publicação. Tente de novo.".
 - A regra de citação casa a palavra inteira (`cite-se`, `citem-se`, `citação`, `citado`, `citada`), nunca "cit" solto ("explicitar", "solicitação", "licitação").
 
@@ -654,7 +698,7 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `POST /api/acordos/remuneracao`: a pessoa nunca recebe mais que a remuneração do mês. Já lançada e sem `falta` → 409; com `falta` maior que zero, lança a diferença como complemento (título terminado em " · complemento", valor = `falta`, origem "Diferença de …") e devolve `{ ok, id, valor, complemento }`; a auditoria leva `total` e `jaLancado`. A tela oferece "Lançar a diferença".
 
 **executiva**
-- `GET /api/executiva/painel` lê só a janela dos 6 meses ou as etapas em aberto, cada leitura até `CORTE` (3000), e devolve `cortes` (os rótulos das leituras que bateram no teto) e `corte`; a tela diz quais números podem estar incompletos.
+- `GET /api/executiva/painel` lê só a janela dos 6 meses ou as etapas em aberto, cada lista só com os campos que as contas usam (`select`), e guarda a leitura por 3 min por mês e dia (`D.guardado`, descartada quando o CRM grava no Bitrix24; a produtividade, do banco, é sempre a de agora). Cada leitura até `CORTE` (3000), e devolve `cortes` (os rótulos das leituras que bateram no teto) e `corte`; a tela diz quais números podem estar incompletos.
 - Cada item de `parceiras` traz `seisMeses` (indicações recebidas na janela), `ativos` (casos dela hoje numa etapa em andamento; rascunho e captado não contam) e `nova` (primeiras indicações no mês: nenhuma antes, nem na janela nem antes dela).
 - Funil das indicações: das recebidas no mês, quantas já passaram de cada passo (anuência, aceite, protocolo); cada passo cabe no anterior, nunca passa de 100%.
 
@@ -667,6 +711,7 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `GET /api/faturas/painel`: as em aberto (etapas tipo `A`) e as encerradas em leituras separadas, cada uma até `TETO` (3000); com as encerradas cortadas, as pagas (`PAGOEM`) e as repassadas (`REPEM`) no mês são lidas à parte, pelas datas. Devolve `cortado: { abertas, encerradas }` e `corte`. Os casos são lidos só para as faturas da tabela e as em aberto, de 50 em 50.
 - `opcoes.parceiras[].parceira` é `false` para empresa que só aparece em fatura antiga (vale no filtro; a fatura nova só oferece as parceiras). `POST /api/faturas/nova` com `empresaId` que não é parceira do cadastro → 400 "Parceira: escolha uma parceira do cadastro.".
 - `lembretes` trazem a linha inteira, com `passo`: o lembrete do dia abre com qualquer filtro na tabela.
+- `POST /api/faturas/gerar { competencia, empresas }` vai em rodadas: no máximo 10 faturas criadas ou 15 s por POST; as parceiras que não couberam voltam em `restantes` e a tela as manda de novo, mostrando "Gerando: x de y".
 - O e-mail da parceira (`finEmail`) e o do cliente fora do padrão estrito (princípio 6) saem `''`.
 
 **ia**

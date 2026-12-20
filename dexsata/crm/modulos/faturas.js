@@ -27,6 +27,7 @@ const MOTIVOS = {
   sem_cadastro: 'sem valor do pacote mensal ou sem dia de vencimento no cadastro da empresa',
 };
 const MAX_LINHAS = 300;
+const LOTE_GERAR = 10, RODADA_MS = 15000;       // gerar faturas: faturas e tempo por POST (a tela manda as restantes de novo)
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 // ---------- entrada do navegador ----------
@@ -262,13 +263,8 @@ async function paraGerar(ctx, competencia) {
 
 // Uma gravação de cada vez por chave (fatura, ou geração de uma competência): o segundo clique espera o primeiro, relê e já
 // encontra a mudança — nada sai em dobro. Vale dentro deste processo.
-const filas = new Map();
-function umPorVez(chave, fazer) {
-  const vez = (filas.get(chave) || Promise.resolve()).then(fazer);
-  const fim = vez.then(() => {}, () => {}).then(() => { if (filas.get(chave) === fim) filas.delete(chave); });
-  filas.set(chave, fim);
-  return vez;
-}
+// A trava é a única do CRM (D.umPorVez): outro módulo que mexe no mesmo registro espera pela mesma chave.
+const { umPorVez } = D;
 const anotar = (oQue, e) => console.error(`${new Date().toISOString()} faturas: ${oQue} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
 
 async function painel(ctx) {
@@ -364,15 +360,20 @@ module.exports = (app) => {
   });
 
   // Cria o pacote mensal de cada parceira pedida que ainda não tem o da competência. Idempotente: repetir não cria de novo.
+  // Em rodadas: cada POST cria no máximo LOTE_GERAR faturas ou o que couber em RODADA_MS; as parceiras que não couberam voltam
+  // em `restantes` e a tela as manda de novo, mostrando "x de y" (nenhum POST fica minutos no ar com o Bitrix24 lento).
   app.post('/api/faturas/gerar', { modulo: 'faturas', acao: 'total' }, async (ctx) => {
     const hoje = ctx.hoje(), competencia = umDe(ctx.corpo.competencia, competencias(hoje), 'Competência'), pedidas = idsDe(ctx.corpo.empresas, 'Parceiras');
     return umPorVez(`gerar:${competencia}`, async () => {
       const itens = await paraGerar(ctx, competencia), porId = new Map(itens.map((i) => [i.empresaId, i]));
       if (pedidas.some((id) => !porId.has(id))) throw new Erro(400, 'Parceiras: há empresa que não está na prévia. Atualize a tela.');
-      const criadas = [], puladas = [], falhas = [];
+      const criadas = [], puladas = [], falhas = [], restantes = [], ateMs = Date.now() + RODADA_MS;
+      let tentadas = 0;
       for (const id of pedidas) {
         const i = porId.get(id);
         if (i.situacao !== 'gerar') { puladas.push({ empresaId: id, empresa: i.empresa, motivo: MOTIVOS[i.situacao] }); continue; }
+        if (tentadas >= LOTE_GERAR || Date.now() >= ateMs) { restantes.push(id); continue; }
+        tentadas += 1;
         try {
           const faturaId = await D.faturas.criar(ctx, { empresaId: id, tipo: PACOTE, titulo: `Pacote mensal · ${mesPorExtenso(competencia)}`, valor: i.valor, vence: i.vence, competencia });
           criadas.push({ empresaId: id, empresa: i.empresa, id: faturaId, valor: i.valor, vence: i.vence });
@@ -382,7 +383,7 @@ module.exports = (app) => {
         }
       }
       if (criadas.length || falhas.length) ctx.auditar('faturas.gerar', `competencia:${competencia}`, { criadas: criadas.map((x) => x.id), puladas: puladas.length, falhas: falhas.length });
-      return { ok: true, competencia, criadas, puladas, falhas };
+      return { ok: true, competencia, criadas, puladas, falhas, restantes };
     });
   });
 

@@ -252,6 +252,25 @@ test('painel: lê em lote — dobrar as faturas (e os casos delas) não aumenta 
   assert.equal(pedidos24, pedidos12, `pedidos ao Bitrix24: ${pedidos12} com 12 faturas, ${pedidos24} com 24`);
 });
 
+// M4: muitas parceiras não viram um POST de minutos — no máximo 10 faturas por rodada; as que não couberam voltam em
+// "restantes" e a tela as manda de novo.
+test('gerar faturas em rodadas: no máximo 10 por POST, as restantes voltam e a rodada seguinte termina sem repetir', async (t) => {
+  const a = await cena(t);
+  const ids = Array.from({ length: 23 }, (_, i) => parceira(a, `Parceira ${String(i).padStart(2, '0')} Ltda.`, { pacote: 1000 + i, diaVenc: 28 }));
+  const rodadas = [];
+  let empresas = ids;
+  while (empresas.length && rodadas.length < 5) {
+    const r = await a.post('/api/faturas/gerar', { competencia: '2026-12', empresas }, { usuario: FINANCEIRO });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    rodadas.push([r.corpo.criadas.length, r.corpo.restantes.length]);
+    empresas = r.corpo.restantes;
+  }
+  assert.deepEqual(rodadas, [[10, 13], [10, 3], [3, 0]]);
+  const criadas = doFunil(a).filter((d) => ids.includes(Number(d.COMPANY_ID)));
+  assert.equal(criadas.length, 23);
+  assert.equal(new Set(criadas.map((d) => Number(d.COMPANY_ID))).size, 23, 'uma por parceira');
+});
+
 test('gerar faturas do mês: prévia com valor e vencimento em dia útil; gera só quem falta; repetir não cria de novo', async (t) => {
   const a = await cena(t);
   const alfa = parceira(a, 'Alfa Revisões', { pacote: 4000, diaVenc: 25 });           // 25/12 é Natal (sexta): vence na segunda, 28/12

@@ -87,7 +87,8 @@ DX.tela('prazo', {
     const aba = ABAS.some(([a]) => a === args[1]) ? args[1] : 'resumo';
     const busca = aba === 'jurisprudencias' ? String(q.busca || '').slice(0, 80) : '';
     let novo;
-    try { novo = await DX.api(DX.url('/api/prazo/abrir', { id, busca })); }
+    // aba: o servidor só lê o acervo de jurisprudências na aba delas (nas outras, o que já está guardado)
+    try { novo = await DX.api(DX.url('/api/prazo/abrir', { id, busca, aba: aba === 'jurisprudencias' ? aba : '' })); }
     catch (e) {
       // o servidor responde 404 tanto ao prazo que não existe quanto ao de outra pessoa: tentar de novo não adianta
       if (e && e.status === 404) return ui.vazio('Este prazo não existe ou não está na sua fila. Abra-o pela lista de prazos.', { titulo: 'Prazo não encontrado', icone: 'busca', acoes: ui.botao({ rotulo: 'Ir para Meus prazos', href: DX.rota('prazos') }) });
@@ -119,7 +120,7 @@ function tela(aba) {
   const itens = ABAS.map(([id, rotulo]) => {
     let r = rotulo;
     if (id === 'documentos') r = `${rotulo} (${d.documentos.total})`;
-    if (id === 'jurisprudencias' && j.acesso) r = `${rotulo} (${j.doCaso.length})`;
+    if (id === 'jurisprudencias' && j.acesso && !j.carregar) r = `${rotulo} (${j.doCaso.length})`;
     return { id, rotulo: r, href: DX.rota('prazo', p.id, id === 'resumo' ? '' : id), tom: id === 'jurisprudencias' && j.acesso && j.doCaso.length ? 'azul' : null };
   });
   const principal = { resumo: abaResumo, fase: abaFase, historico: abaHistorico, documentos: abaDocumentos, modelos: abaModelos, jurisprudencias: abaJurisprudencias, ia: abaIa }[aba]();
@@ -184,6 +185,10 @@ function cartaoJurisprudenciasDoCaso() {
   const j = d.jurisprudencias;
   if (!j.acesso) return '';
   let corpo;
+  if (j.carregar) {
+    return ui.cartao({ titulo: 'Jurisprudências do caso', corpo: ui.vazio('As decisões do acervo para este caso ficam na aba Jurisprudências.', { icone: 'balanca',
+      acoes: ui.botao({ rotulo: 'Ver as jurisprudências', href: DX.rota('prazo', d.prazo.id, 'jurisprudencias') }) }) });
+  }
   if (!j.total) corpo = acervoVazio('jurisprudencias');
   else if (!j.doCaso.length) corpo = ui.vazio(`Nenhuma decisão na pasta da tese “${d.caso.tese || '—'}” do acervo. Busque por outros termos.`, { icone: 'busca' });
   else corpo = H`<ul class="prazo-linhas">${j.doCaso.slice(0, 3).map((x) => linhaJuris(x, true))}</ul>`;

@@ -1597,3 +1597,30 @@ test('transição: dois pedidos quase juntos no mesmo caso — um vale; o outro 
   // e a fila do caso não fica presa: depois de tudo isso, ele segue normalmente
   await c.transita(BEATRIZ, id, 'protocolar', { processo: CNJ, tribunal: 'TJRS — 3ª Vara Cível de Porto Alegre' }, 'Protocolada · processo ativo');
 });
+
+// B9: entre a conferência e a gravação, o Portal do Parceiro (outro processo, sem trava em comum) pode mudar a etapa. A
+// transição relê o caso logo depois de gravar: se ele não está onde a ação o pôs, avisa quem fez, registra na auditoria
+// (etapaDivergente) e no log; se está, não diz nada.
+test('transição: relê a etapa depois de gravar e avisa quando alguém mudou o caso ao mesmo tempo', async (t) => {
+  const c = await cena(t);
+  const id = c.novoCaso({ etapa: 'Aguardando distribuição' }), outro = c.novoCaso({ etapa: 'Aguardando distribuição' });
+  const bx = c.f.bx, original = bx.moverNegocio;
+  // o "Portal" muda o caso logo depois da gravação do CRM
+  bx.moverNegocio = async (n, ...resto) => {
+    await original(n, ...resto);
+    if (Number(n) === id) c.bruto(id).STAGE_ID = c.f.etapa('Indicações', 'Cancelada');
+  };
+  t.after(() => { bx.moverNegocio = original; });
+  const linhas = [], erro = console.error;
+  console.error = (...x) => linhas.push(x.map(String).join(' '));
+  let r;
+  try { r = await c.ok(DIRETOR, 'transicao', id, 'distribuir', { advogadoId: String(BEATRIZ) }); } finally { console.error = erro; }
+  assert.equal(r.etapa, 'Com o advogado · conferência');
+  assert.match((r.avisos || []).join(' '), /logo em seguida estava na etapa "Cancelada" e não em "Com o advogado · conferência"/);
+  assert.equal(c.auditoria('casos.distribuir', id).pop().detalhe.etapaDivergente, 'Cancelada');
+  assert.ok(linhas.some((l) => /mudança ao mesmo tempo/.test(l)), linhas.join('\n'));
+  // sem mudança por fora: a releitura confere e não diz nada
+  const r2 = await c.ok(DIRETOR, 'transicao', outro, 'distribuir', { advogadoId: String(BEATRIZ) });
+  assert.deepEqual(r2, { etapa: 'Com o advogado · conferência' });
+  assert.equal(c.auditoria('casos.distribuir', outro).pop().detalhe.etapaDivergente, undefined);
+});
