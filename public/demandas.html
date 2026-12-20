@@ -462,16 +462,18 @@ const abre = guarda(async id => {
       $('#ftab').querySelectorAll('tr').forEach((tr, i) => { if (!i) return; const m = tr.querySelector('[data-k="massaMg"]'); if (m.value.trim() && isFinite(parseFloat(String(m.value).replace(',', '.'))) && /^[\d.,\s]+$/.test(m.value)) m.dataset.manual = '1'; else { m.value = ''; m.dataset.manual = ''; } }); todasMassas();
       // conferência na hora (faixa da IN 28 e %VD) e preenchimento da linha a partir do nome do ativo
       const NUMF = v => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : null; }, UNF = { g: 1e6, mg: 1e3, 'µg': 1 }, fmtc = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 3 }), INFO = {};
-      const infoDe = async nome => { const gr = $('#fform').grupo.value, k = nome.toLowerCase() + '|' + gr; if (!(k in INFO)) { INFO[k] = null; try { INFO[k] = (await api('GET', '/suplementos/ativo?nome=' + encodeURIComponent(nome) + '&grupo=' + gr)).info; } catch { delete INFO[k]; } } return INFO[k]; };
+      const infoDe = nome => { const gr = $('#fform').grupo.value, k = nome.toLowerCase() + '|' + gr; if (!INFO[k]) INFO[k] = api('GET', '/suplementos/ativo?nome=' + encodeURIComponent(nome) + '&grupo=' + gr).then(r => r.info).catch(() => { delete INFO[k]; return null; }); return INFO[k]; };   // guarda a promessa: linhas com o mesmo ativo esperam a mesma resposta
       const confere = async tr => {
         const cel = tr.querySelector('.fst'); if (!cel) return; const gk = k => tr.querySelector(`[data-k="${k}"]`).value, ativo = gk('ativo').trim(), q = NUMF(gk('qtd')), cor = c => { cel.style.color = c; };
         if (gk('tipo') === 'aditivo') { cel.textContent = ativo || gk('materiaPrima') ? 'aditivo: sem limite nem %VD' : ''; cor('#6b7280'); return; }
         if (!ativo || q == null) { cel.textContent = ''; return; }
         const inf = await infoDe(ativo); if (!inf) { cel.textContent = ''; return; }
-        const f = $('#fform'), cpd = NUMF(f.capsulasPorDose.value) || 1, dpd = NUMF(f.dosesPorDia.value) || 1, un = gk('un'), dose = q * cpd, dia = dose * dpd, L = inf.limite, p = [];
+        const f = $('#fform'), cpd = NUMF(f.capsulasPorDose.value) || 1, dpd = NUMF(f.dosesPorDia.value) || 1, un = gk('un'), L = inf.limite, p = [];
+        let somaQ = 0, nl = 0; $('#ftab').querySelectorAll('tr').forEach((t2, i) => { if (!i) return; const v = k => t2.querySelector(`[data-k="${k}"]`).value, q2 = NUMF(v('qtd')); if (v('tipo') !== 'aditivo' && q2 != null && v('ativo').trim().toLowerCase() === ativo.toLowerCase() && UNF[v('un')]) { somaQ += q2 * UNF[v('un')] / UNF[un]; nl++; } });
+        const dose = (nl > 1 ? somaQ : q) * cpd, dia = dose * dpd;
         let est = 'ok';
         if (L && L.na) { p.push('✖ não autorizado neste grupo'); est = 'er'; }
-        else if (L) { const pd = dia * UNF[un] / UNF[L.un || un]; p.push(`${fmtc(dia)} ${un}/dia · ${L.min != null && L.max != null ? `faixa ${fmtc(L.min)}–${fmtc(L.max)}` : L.max != null ? `máx. ${fmtc(L.max)}` : L.min != null ? `mín. ${fmtc(L.min)}` : 'sem faixa'} ${L.un || un}`);
+        else if (L) { const pd = dia * UNF[un] / UNF[L.un || un]; p.push(`${nl > 1 ? `soma de ${nl} linhas: ` : ''}${fmtc(dia)} ${un}/dia · ${L.min != null && L.max != null ? `faixa ${fmtc(L.min)}–${fmtc(L.max)}` : L.max != null ? `máx. ${fmtc(L.max)}` : L.min != null ? `mín. ${fmtc(L.min)}` : 'sem faixa'} ${L.un || un}`);
           if (L.max != null && pd > L.max + 1e-9) { p.push('✖ acima do máximo'); est = 'er'; }
           else if (L.min != null && pd < L.min - 1e-9) { if (inf.soma) { p.push(`⚠ o mínimo vale para a soma com ${(inf.soma.a === inf.ativo ? inf.soma.b : inf.soma.a).toLowerCase()}`); est = 'av'; } else { p.push('✖ abaixo do mínimo'); est = 'er'; } }
           else p.push('✔'); }
