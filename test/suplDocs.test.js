@@ -35,16 +35,30 @@ test('ordem de produção: preenche o modelo xlsx e mantém fórmulas, logotipo 
 
 test('relatório de cálculo: capa e cabeçalho do modelo, tabelas por ingrediente, total e limites', () => {
   const { buf, calculo } = S.gerarMemorial({ produto: 'Magnésio Teste', form, limites: { magnesio: { min: 60, max: 350, un: 'mg', ref: 'IN 28/2018, Anexos III e IV' } }, producao: { capsPorFrasco: 60 } });
-  const x = arq(buf, 'word/document.xml'); assert.match(x, /RELATÓRIO DE CÁLCULO/); assert.match(x, /Magnésio Teste/); assert.match(x, /CÁLCULOS – CELULOSE MICROCRISTALINA/); assert.match(x, /VERIFICAÇÃO DOS LIMITES/); assert.match(x, /IN 28\/2018, Anexos III e IV/); assert.match(x, /INFORMAÇÃO NUTRICIONAL/); assert.match(x, /Porções por embalagem: 30/);
+  const x = arq(buf, 'word/document.xml'); assert.match(x, /RELATÓRIO DE CÁLCULO/); assert.match(x, /Magnésio Teste/); assert.match(x, /CÁLCULOS – CELULOSE MICROCRISTALINA/); assert.doesNotMatch(x, /VERIFICAÇÃO DOS LIMITES/); assert.match(x, /LIMITE MÍNIMO|Limite mínimo/); assert.match(x, /LEGENDA/); assert.match(x, /COMPOSIÇÃO CENTESIMAL/); assert.match(x, />FÓRMULA</); assert.doesNotMatch(x, /POR DOSE</); assert.match(x, /Kcal/); assert.match(x, /SÓDIO \(mg\)/); assert.match(x, /IN 28\/2018, Anexos III e IV/); assert.match(x, /Fibra alimentar \(g\)/); assert.match(x, /Valor energético \(kcal = kJ\)/); assert.match(x, /INFORMAÇÃO NUTRICIONAL/); assert.match(x, /Porções por embalagem: 30/);
   assert.match(arq(buf, 'word/header1.xml'), /Magnésio Teste/); assert.doesNotMatch(x, /Cloreto de Magnésio/); assert.equal(calculo.totais.length >= 3, true);
 });
 
 test('adequação de rotulagem: slides do modelo com produto, designação, peso, alegações e remoção de slides', () => {
   const buf = S.gerarAdequacao({ produto: 'Vitamina Teste', empresa: 'Empresa X', form, limites: {}, producao: { capsPorFrasco: 60 }, corante: false, ignorar: [10], alegacoes: {} });
-  const nomes = lerZip(buf).map(e => e.nome), slides = nomes.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n)); assert.equal(slides.length, 16);
+  const nomes = lerZip(buf).map(e => e.nome), slides = nomes.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n)); assert.equal(slides.length, 15);   // 18 − corante(6) − advertência de grupos(10) − responsável técnico(15): só entram os slides que se aplicam
   const todo = slides.map(n => arq(buf, n)).join(''); assert.match(todo, /RÓTULO ALVO DA ADEQUAÇÃO – VITAMINA TESTE/); assert.doesNotMatch(todo, /CLORETO DE MAGN/); assert.match(todo, /SUPLEMENTO ALIMENTAR EM CÁPSULAS/); assert.match(todo, /EMPRESA X - DATA/); assert.match(todo, /Peso Líquido: \d+,\d+g/); assert.match(todo, /CONTÉM 60 CÁPSULAS/);
   assert.match(todo, /O magnésio auxilia no funcionamento muscular/); assert.match(arq(buf, 'ppt/presentation.xml'), /sldIdLst/);
   const sem = S.gerarAdequacao({ produto: 'X', form: { ...form, itens: [{ materiaPrima: 'Vit C', ativo: 'Vitamina C', un: 'mg', qtd: '100' }] }, limites: {}, producao: {}, corante: true }), t2 = lerZip(sem).filter(e => /^ppt\/slides\/slide7?\.xml$/.test(e.nome)).map(e => e.dados.toString('utf8')).join(''); assert.doesNotMatch(t2, /O magnésio auxilia/);
+});
+
+test('adequação: ajustes pedidos pelo cliente (conservação, advertência, tabela IN 75 no slide 12, origem, designação e peso editáveis)', () => {
+  const buf = S.gerarAdequacao({ produto: 'Pré Treino', empresa: 'Nutre Vida', form, limites: {}, producao: { capsPorFrasco: 60, rtNoRotulo: true, advGrupos: true, advTexto: 'Texto X do rótulo', conservacao: 'Manter a 25 °C', designacao: 'Suplemento alimentar em pó', pesoLiquido: '300' }, corante: false, alegacoes: {} });
+  const sl = n => arq(buf, `ppt/slides/slide${n}.xml`), todo = lerZip(buf).filter(e => /^ppt\/slides\/slide\d+\.xml$/.test(e.nome)).map(e => e.dados.toString('utf8')).join('');
+  assert.equal(lerZip(buf).filter(e => /^ppt\/slides\/slide\d+\.xml$/.test(e.nome)).length, 17);
+  assert.match(sl(9), /Manter a 25 °C/); assert.match(sl(10), /Texto X do rótulo/); assert.match(sl(2), /SUPLEMENTO ALIMENTAR EM PÓ/); assert.match(sl(3), /Peso Líquido: 300g/);
+  assert.match(sl(12), /INFORMAÇÃO NUTRICIONAL/); assert.match(sl(12), /Valor energético \(kcal = kJ\)/); assert.match(sl(12), /Fibra alimentar/); assert.match(sl(12), /Ingredientes:/);
+  assert.match(sl(14), /\[INFORMAR RAZÃO SOCIAL/); assert.doesNotMatch(sl(14), /15\.652\.740/); assert.match(todo, /responsável técnico/);
+});
+
+test('ordem de produção: perda do pó entra como percentual (13 → 13%, não 1300%)', () => {
+  const x = arq(S.gerarOrdemProducao({ produto: 'P', lote: '1', frascos: 10, capsPorFrasco: 60, perdaPo: '13', itens: [{ nome: 'A', pesoG: 0.3 }], forma: 'capsula' }), 'xl/worksheets/sheet1.xml');
+  assert.match(x, /<c r="D19"[^>]*><v>0\.13<\/v>/);
 });
 
 test('API: limites importados da legislação, dados do lote e geração dos três documentos', async () => {
