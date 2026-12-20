@@ -8,7 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { soDigitos, docValido } = require('../lib/regras');
 const Bitrix = require('./bitrix');
 
-const VERSAO = '0.2.1';
+const VERSAO = '0.3.0';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -61,6 +61,7 @@ function criarApp(opcoes = {}) {
     CREATE TABLE IF NOT EXISTS aceites (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, negocio_id INTEGER NOT NULL, termo TEXT NOT NULL, quando TEXT NOT NULL, ip TEXT);
     CREATE TABLE IF NOT EXISTS auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, empresa_id INTEGER, usuario_id INTEGER, quem TEXT NOT NULL, acao TEXT NOT NULL, alvo TEXT, detalhe TEXT, ip TEXT);
     CREATE TABLE IF NOT EXISTS avisos (usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id), prefs TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS auditoria_empresa ON auditoria (empresa_id, id);
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS aceites_sem_update BEFORE UPDATE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
@@ -134,6 +135,22 @@ function criarApp(opcoes = {}) {
     },
   };
 
+  // ---------- envio repetido: a tela manda uma chave por formulário; a mesma chave em até 10 minutos devolve o mesmo resultado ----------
+  // (clique duplo, ou nova tentativa depois de a resposta se perder no caminho, não cria um segundo negócio). Falha não é lembrada.
+  const enviados = new Map();
+  function umaVez(u, rota, chave, fn) {
+    chave = typeof chave === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(chave) ? `${u.id}|${rota}|${chave}` : '';
+    if (!chave) return fn();
+    const agoraMs = Date.now();
+    for (const [k, v] of enviados) if (agoraMs - v.em > 600000) enviados.delete(k);
+    const ja = enviados.get(chave);
+    if (ja) return ja.p;
+    const e = { em: agoraMs, p: fn() };
+    e.p.catch(() => { if (enviados.get(chave) === e) enviados.delete(chave); });
+    enviados.set(chave, e);
+    return e.p;
+  }
+
   // ---------- rotas da parceira (com sessão) ----------
   const rotas = {
     'GET /api/eu': async (u) => { let e = {}; try { e = await bx.empresa(u.empresaId); } catch { /* o portal abre mesmo se o Bitrix24 estiver fora */ } return { versao: VERSAO, nome: u.nome, email: u.email, empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin' }; },
@@ -156,7 +173,7 @@ function criarApp(opcoes = {}) {
       if (cpf.length !== 11 || !docValido(cpf)) throw new Erro(400, 'CPF inválido.');
       return bx.cpfNaCarteira(u.empresaId, cpf);
     },
-    'POST /api/indicacoes': async (u, corpo, _q, ctx) => {
+    'POST /api/indicacoes': async (u, corpo, _q, ctx) => umaVez(u, 'indicacoes', corpo.chave, async () => {
       const op = await bx.opcoes();
       const d = { tese: String(corpo.tese || ''), procedimento: String(corpo.procedimento || ''), resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true, casoOrigem: 0 };
       if (!op.teses.includes(d.tese)) throw new Erro(400, 'Escolha o serviço.');
@@ -175,7 +192,7 @@ function criarApp(opcoes = {}) {
       const r = await bx.criarIndicacao(u.empresaId, `${u.nome} <${u.email}>`, d);
       auditar(u, d.casoOrigem ? 'indicacao.incidental.criada' : 'indicacao.criada', `negocio:${r.id}`, { numero: r.numero, tese: d.tese }, ctx.ip);
       return r;
-    },
+    }),
     'POST /api/caso/rascunho': async (u, corpo) => { await bx.editarRascunho(u.empresaId, corpo.id, { resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true }); return { ok: true }; },
     'POST /api/caso/anexar': async (u, corpo, _q, ctx) => {
       const a = pdf(corpo);
@@ -200,15 +217,15 @@ function criarApp(opcoes = {}) {
       auditar(u, item.defesa ? 'defesa.enviada' : 'indicacao.enviada', `negocio:${item.id}`, { numero: item.numero }, ctx.ip);
       return { ok: true };
     },
-    'POST /api/defesas': async (u, corpo, _q, ctx) => {
+    'POST /api/defesas': async (u, corpo, _q, ctx) => umaVez(u, 'defesas', corpo.chave, async () => {
       const d = { processo: texto(corpo.processo, 0, 40), tribunal: texto(corpo.tribunal, 3, 160, 'Informe o tribunal e a vara.'), autor: texto(corpo.autor, 3, 160, 'Informe o autor da ação.'), tipoAcao: texto(corpo.tipoAcao, 3, 160, 'Informe o tipo de ação.'),
         ar: String(corpo.ar || ''), audiencia: corpo.audiencia === true, resumo: texto(corpo.resumo, 0, 4000), contra: corpo.contra === 'Sócio' ? 'Sócio' : 'CNPJ da empresa' };
       if (soDigitos(d.processo).length !== 20) throw new Erro(400, 'O número do processo (CNJ) tem 20 dígitos.');
-      if (d.ar && (!/^\d{4}-\d{2}-\d{2}$/.test(d.ar) || Number.isNaN(Date.parse(d.ar)) || d.ar > agora().slice(0, 10))) throw new Erro(400, 'Data de recebimento do AR inválida.');
+      if (d.ar && (!/^\d{4}-\d{2}-\d{2}$/.test(d.ar) || Number.isNaN(Date.parse(d.ar)) || d.ar > Bitrix.hojeBR())) throw new Erro(400, 'Data de recebimento do AR inválida.');
       const r = await bx.criarDefesa(u.empresaId, `${u.nome} <${u.email}>`, d);
       auditar(u, 'defesa.criada', `negocio:${r.id}`, { numero: r.numero, processo: d.processo }, ctx.ip);
       return r;
-    },
+    }),
     'POST /api/caso/acao': async (u, corpo, _q, ctx) => {
       const r = await bx.acaoCaso(u.empresaId, corpo.id, String(corpo.acao || ''), agora());
       auditar(u, `caso.${corpo.acao}`, `negocio:${Number(corpo.id)}`, { numero: r.numero, etapa: r.etapa }, ctx.ip);
@@ -253,13 +270,13 @@ function criarApp(opcoes = {}) {
     'GET /api/faturas': async (u) => bx.faturas(u.empresaId),
 
     'GET /api/chamados': async (u) => bx.chamados(u.empresaId),
-    'POST /api/chamados': async (u, corpo, _q, ctx) => {
+    'POST /api/chamados': async (u, corpo, _q, ctx) => umaVez(u, 'chamados', corpo.chave, async () => {
       const op = await bx.opcoes();
       if (!op.destinos.includes(corpo.destino)) throw new Erro(400, 'Escolha o tipo de chamado.');
       const r = await bx.abrirChamado(u.empresaId, u.nome, { destino: corpo.destino, casoId: Number(corpo.casoId) || 0, assunto: texto(corpo.assunto, 5, 160, 'Informe o assunto.'), mensagem: texto(corpo.mensagem, 10, 4000, 'Descreva o chamado em pelo menos 10 caracteres.') });
       auditar(u, 'chamado.aberto', `negocio:${r.id}`, { numero: r.numero }, ctx.ip);
       return r;
-    },
+    }),
     'GET /api/chamado': async (u, _c, qs) => ({ mensagens: await bx.conversaChamado(u.empresaId, qs.get('id')) }),
     'POST /api/chamado/responder': async (u, corpo, _q, ctx) => { const mensagens = await bx.responderChamado(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 4000, 'Escreva a mensagem.')); auditar(u, 'chamado.mensagem', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { mensagens }; },
 
@@ -327,18 +344,28 @@ function criarApp(opcoes = {}) {
   const PAGINA = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
   const json = (res, status, corpo, extra = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra }); res.end(JSON.stringify(corpo)); };
   const lerCorpo = (req, limite) => new Promise((ok, falha) => {
-    let t = 0; const partes = [];
+    let t = 0, fim = false; const partes = [];
+    // Uma resposta só; o que foi lido é solto em qualquer saída (inclusive quando quem enviava desiste no meio).
+    const acabar = (e, v) => { if (fim) return; fim = true; partes.length = 0; if (e) falha(e); else ok(v); };
     // Acima do limite o resto é descartado e a resposta é um 413 limpo; só um exagero (4x) derruba a conexão.
-    req.on('data', (c) => { t += c.length; if (t > limite * 4) { falha(new Erro(413, 'Arquivo grande demais.')); req.destroy(); } else if (t <= limite) partes.push(c); else partes.length = 0; });
-    req.on('end', () => { if (t > limite) return falha(new Erro(413, limite > 65536 ? 'O PDF passa de 10 MB.' : 'Requisição grande demais.')); try { ok(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {}); } catch { falha(new Erro(400, 'JSON inválido.')); } });
-    req.on('error', falha);
+    req.on('data', (c) => { if (fim) return; t += c.length; if (t > limite * 4) { acabar(new Erro(413, 'Arquivo grande demais.')); req.destroy(); } else if (t <= limite) partes.push(c); else partes.length = 0; });
+    req.on('end', () => {
+      if (fim) return;
+      if (t > limite) return acabar(new Erro(413, limite > 65536 ? 'O PDF passa de 10 MB.' : 'Requisição grande demais.'));
+      let v; try { v = partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {}; } catch { return acabar(new Erro(400, 'JSON inválido.')); }
+      acabar(null, v);
+    });
+    req.on('aborted', () => acabar(new Erro(400, 'O envio foi interrompido.')));
+    req.on('close', () => acabar(new Erro(400, 'O envio foi interrompido.')));
+    req.on('error', (e) => acabar(Object.assign(new Erro(400, 'O envio foi interrompido.'), { detalhe: e })));
   });
 
   async function tratar(req, res) {
-    const url = new URL(req.url, 'http://local');
-    const chave = `${req.method} ${url.pathname}`;
+    let url, chave = `${req.method} ?`;
     const ctx = { ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60), cookie: null };
     try {
+      try { url = new URL(req.url, 'http://local'); } catch { throw new Erro(400, 'Endereço inválido.'); }
+      chave = `${req.method} ${url.pathname}`;
       if (url.pathname === '/saude') return json(res, 200, { ok: true, versao: VERSAO });
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -375,10 +402,18 @@ function criarApp(opcoes = {}) {
       return json(res, status, { erro: status === 500 ? 'Erro interno. Tente de novo.' : e.message });
     }
   }
-  return { servidor: http.createServer(tratar), db };
+  // Nenhuma falha de um pedido derruba o servidor de todas as parceiras: sem resposta ainda, vai um 500 limpo.
+  const servidor = http.createServer((req, res) => tratar(req, res).catch((e) => {
+    console.error(agora(), 'falha sem tratamento no pedido', req.method, String(req.url).slice(0, 200), e);
+    try { if (!res.headersSent) json(res, 500, { erro: 'Erro interno. Tente de novo.' }); else res.destroy(); } catch { res.destroy(); }
+  }));
+  return { servidor, db };
 }
 
 if (require.main === module) {
+  // Promessa esquecida ou exceção solta ficam no registro e não derrubam o servidor de todas as parceiras.
+  process.on('unhandledRejection', (e) => console.error(agora(), 'promessa sem tratamento:', e));
+  process.on('uncaughtException', (e) => console.error(agora(), 'exceção sem tratamento:', e));
   const { servidor, db } = criarApp();
   const porta = Number(process.env.PORT || 3000);
   servidor.listen(porta, () => console.log(`Portal do Parceiro ${VERSAO} na porta ${porta}`));

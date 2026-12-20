@@ -14,35 +14,80 @@ const COLUNA = { 'Novo · dar ciência': 'novo', 'Em andamento': 'andamento', 'C
 
 class NaoPertence extends Error { constructor() { super('Registro não encontrado.'); this.status = 404; } }
 const erro = (status, msg) => Object.assign(new Error(msg), { status });
+const FORA = 'O Bitrix24 não respondeu como esperado. Tente de novo em instantes.';
+const OCUPADO = 'O Bitrix24 está ocupado ou fora de alcance agora. Aguarde um instante e tente de novo.';
+// Só leitura é repetida depois de limite, 503 ou queda de rede: repetir add/upload/comentário poderia gravar duas vezes.
+const LEITURA = /(^|\.)(get|list|getchildren|fields)$/;
+const MAX_PAGINAS = 40;
+// Dia de hoje em Brasília (AAAA-MM-DD): às 22h de 31/12 aqui ainda é 31/12, embora em UTC já seja 1º/1.
+const DIA_BR = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+const hojeBR = (ms = Date.now()) => DIA_BR.format(new Date(ms));
+const anoBR = () => hojeBR().slice(0, 4);
+const cpfComPontos = (d) => `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const dx = (c) => `UF_CRM_DX_${c}`;
 const sim = (v) => v === '1' || v === 1 || v === true || v === 'Y';
 const ler = (txt, padrao) => { try { const v = JSON.parse(txt || ''); return v ?? padrao; } catch { return padrao; } };
 const limpo = (nome) => String(nome || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 
-function criar(webhook, buscar = fetch) {
+// opcoes (para testes): esperas entre tentativas (ms), simultaneos (chamadas no ar), validadeNome (ms do cache de nomes).
+function criar(webhook, buscar = fetch, opcoes = {}) {
   const base = String(webhook || '').replace(/\/+$/, '') + '/';
+  const ESPERAS = opcoes.esperas || [1000, 2500, 5000], SIMULTANEOS = opcoes.simultaneos || 2, VALIDADE_NOME = opcoes.validadeNome ?? 3600000;
+
+  // ---- fila: no máximo SIMULTANEOS chamadas no ar; o Bitrix24 recusa rajadas (QUERY_LIMIT_EXCEEDED) ----
+  let noAr = 0; const espera = [];
+  const vaga = () => { if (noAr < SIMULTANEOS) { noAr++; return Promise.resolve(); } return new Promise((ok) => espera.push(ok)); };
+  const devolver = () => { const proximo = espera.shift(); if (proximo) proximo(); else noAr--; };
+  // Uma ida ao Bitrix24. Devolve { d } ou { falha: { classe: 'limite' | 'rede' | 'tempo' | 'resposta', codigo, descricao } }.
+  async function umaVez(metodo, corpo) {
+    let r, d;
+    try {
+      r = await buscar(base + metodo, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: corpo, signal: AbortSignal.timeout(40000) });
+      d = await r.json().catch(() => null);
+    } catch (e) {
+      const tempo = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      return { falha: { classe: tempo ? 'tempo' : 'rede', codigo: tempo ? 'TEMPO_ESGOTADO' : 'REDE', descricao: `${(e && e.message) || e} ${(e && e.cause && e.cause.code) || ''}` } };
+    }
+    if (!d || typeof d !== 'object') d = {};
+    const status = Number(r.status) || 0;
+    if (r.ok && !d.error) return { d };
+    const codigo = typeof d.error === 'string' && d.error ? d.error : `HTTP_${status}`;
+    return { falha: { classe: codigo === 'QUERY_LIMIT_EXCEEDED' || status === 503 ? 'limite' : 'resposta', codigo, descricao: String(d.error_description || ''), status } };
+  }
+  const naoExiste = (f) => f.classe === 'resposta' && f.codigo !== 'ERROR_METHOD_NOT_FOUND' && (/NOT_FOUND/.test(f.codigo) || /not found|could not find|does not exist|não encontrad/i.test(f.descricao));
   async function chamar(metodo, params = {}) {
     if (base === '/') throw erro(503, 'A ligação com o Bitrix24 não está configurada.');
-    const r = await buscar(base + metodo, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(40000) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || d.error) throw Object.assign(erro(502, 'O Bitrix24 não respondeu como esperado. Tente de novo em instantes.'), { detalhe: `${metodo}: ${d.error || r.status} ${d.error_description || ''}` });
-    return d;
+    const corpo = JSON.stringify(params), repete = LEITURA.test(metodo);
+    await vaga();
+    let r;
+    try {
+      for (let n = 0; ; n++) {
+        r = await umaVez(metodo, corpo);
+        if (!r.falha || !repete || n >= ESPERAS.length || !['limite', 'rede'].includes(r.falha.classe)) break;
+        await dormir(ESPERAS[n]);
+      }
+    } finally { devolver(); }
+    if (!r.falha) return r.d;
+    const f = r.falha, detalhe = `${metodo}: ${f.codigo}${f.status ? ` (HTTP ${f.status})` : ''} ${f.descricao}`.trim();
+    if (f.classe !== 'resposta') throw Object.assign(erro(503, OCUPADO), { codigo: f.codigo, detalhe });
+    throw Object.assign(erro(502, FORA), { codigo: f.codigo, naoExiste: naoExiste(f), detalhe });
   }
   async function todos(metodo, params) {
     const itens = []; let inicio = 0;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; ; i++) {
       const d = await chamar(metodo, { ...params, start: inicio });
       itens.push(...(Array.isArray(d.result) ? d.result : []));
       if (d.next == null) break;
+      if (i + 1 >= MAX_PAGINAS) { console.error(new Date().toISOString(), `Bitrix24: ${metodo} cortado em ${MAX_PAGINAS} páginas (${itens.length} de ${d.total ?? '?'} itens).`); break; }
       inicio = d.next;
     }
     return itens;
   }
 
-  // ---- dicionários (etapas e listas), renovados a cada 10 minutos ----
-  let meta = null, metaEm = 0;
-  async function dic() {
-    if (meta && Date.now() - metaEm < 600000) return meta;
+  // ---- dicionários (etapas e listas), renovados a cada 10 minutos; quem chega durante a carga espera a mesma carga ----
+  let meta = null, metaEm = 0, carregando = null;
+  async function carregar() {
     const etapas = {};
     for (const [nome, id] of Object.entries(FUNIL)) {
       const l = await todos('crm.status.list', { filter: { ENTITY_ID: `DEAL_STAGE_${id}` }, order: { SORT: 'ASC' } });
@@ -55,23 +100,65 @@ function criar(webhook, buscar = fetch) {
     meta = { etapas, listas }; metaEm = Date.now();
     return meta;
   }
+  function dic() {
+    if (meta && Date.now() - metaEm < 600000) return Promise.resolve(meta);
+    if (!carregando) carregando = carregar().finally(() => { carregando = null; });
+    return carregando;
+  }
+
+  // ---- uma gravação por vez em cada negócio: quem chega depois espera e relê o negócio já gravado ----
+  const vezes = new Map();
+  function umPorVez(id, fn) {
+    const chave = /^\d{1,12}$/.test(String(id)) ? String(Number(id)) : String(id), antes = vezes.get(chave) || Promise.resolve();
+    const minha = antes.then(() => fn());
+    const fim = minha.then(() => {}, () => {});
+    vezes.set(chave, fim);
+    fim.then(() => { if (vezes.get(chave) === fim) vezes.delete(chave); });
+    return minha;
+  }
+  // Negócio recém-criado cujo passo seguinte falhou: apaga para não ficar pela metade (nem virar duplicata na nova tentativa).
+  async function desfazer(id, e) {
+    try { await chamar('crm.deal.delete', { id: Number(id) }); }
+    catch (e2) { console.error(new Date().toISOString(), `Portal: negócio ${id} ficou pela metade e não foi apagado —`, e2.detalhe || e2.message); }
+    throw e;
+  }
   const nomeDe = (m, campo, id) => (m.listas[dx(campo)] || []).find((v) => v.id === String(id))?.nome || '';
   const idDe = (m, campo, nome) => (m.listas[dx(campo)] || []).find((v) => v.nome === nome)?.id || null;
   const etapaDe = (m, funil, id) => m.etapas[funil].find((e) => e.id === id) || { id, nome: String(id || ''), tipo: 'A' };
   const idEtapa = (m, funil, nome) => { const e = m.etapas[funil].find((x) => x.nome === nome); if (!e) throw erro(500, `Etapa ausente no Bitrix24: ${nome}`); return e.id; };
 
+  // Nomes de usuários do Bitrix24 (advogado, responsável): em lote de até 50, guardados por VALIDADE_NOME.
+  // Quem pede um nome já a caminho espera a mesma busca; busca que falhou não fica guardada (a próxima tela tenta de novo).
   const nomes = new Map();
-  async function pessoa(id) {
-    id = Number(id) || 0; if (!id) return '';
-    if (!nomes.has(id)) { try { const u = (await chamar('user.get', { ID: id })).result?.[0] || {}; nomes.set(id, [u.NAME, u.LAST_NAME].filter(Boolean).join(' ')); } catch { nomes.set(id, ''); } }
-    return nomes.get(id);
+  async function nomesDe(lista) {
+    const ids = [...new Set([].concat(lista || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))], agoraMs = Date.now();
+    const faltam = ids.filter((id) => { const n = nomes.get(id); return !n || agoraMs - n.em > VALIDADE_NOME; });
+    for (let i = 0; i < faltam.length; i += 50) {
+      const lote = faltam.slice(i, i + 50);
+      const busca = todos('user.get', { FILTER: { ID: lote } }).then((l) => new Map(l.map((u) => [Number(u.ID), [u.NAME, u.LAST_NAME].filter(Boolean).join(' ')])));
+      for (const id of lote) {
+        const e = { em: agoraMs, p: busca.then((m) => m.get(id) || '') };
+        e.p.catch(() => { if (nomes.get(id) === e) nomes.delete(id); });
+        nomes.set(id, e);
+      }
+    }
+    const v = await Promise.all(ids.map((id) => nomes.get(id).p.catch(() => '')));
+    return new Map(ids.map((id, i) => [id, v[i]]));
   }
+  const nomeEm = (mapa, id) => mapa.get(Number(id)) || '';
   async function contatos(ids) {
     const mapa = new Map(); ids = [...new Set(ids.map(Number).filter(Boolean))];
     for (let i = 0; i < ids.length; i += 50) for (const c of await todos('crm.contact.list', { filter: { ID: ids.slice(i, i + 50) }, select: ['ID', 'NAME', 'LAST_NAME', CPF] })) {
       mapa.set(Number(c.ID), { nome: [c.NAME, c.LAST_NAME].filter(Boolean).join(' '), cpf: R.mascara(String(c[CPF] || '').replace(/\D/g, '')) });
     }
     return mapa;
+  }
+  // O CPF pode estar gravado só com dígitos ou com a pontuação de quem digitou no Bitrix24: procura as duas formas e confere os dígitos.
+  async function contatosPorCpf(cpf, select) {
+    const d = String(cpf || '').replace(/\D/g, '');
+    if (d.length !== 11) return [];
+    const l = (await chamar('crm.contact.list', { filter: { [CPF]: [d, cpfComPontos(d)] }, select: [...new Set([...select, CPF])], order: { ID: 'ASC' } })).result || [];
+    return l.filter((c) => String(c[CPF] || '').replace(/\D/g, '') === d);
   }
 
   // ---- leitura de negócios: lista SEMPRE filtrada pela empresa; abertura confere dono e funil ----
@@ -82,7 +169,7 @@ function criar(webhook, buscar = fetch) {
   async function bruto(empresaId, funil, id) {
     if (!/^\d{1,12}$/.test(String(id))) throw new NaoPertence();
     let d;
-    try { d = (await chamar('crm.deal.get', { id: Number(id) })).result; } catch (e) { if (e.status === 502) throw new NaoPertence(); throw e; }
+    try { d = (await chamar('crm.deal.get', { id: Number(id) })).result; } catch (e) { if (e.naoExiste) throw new NaoPertence(); throw e; }
     if (!d || Number(d.COMPANY_ID) !== Number(empresaId) || Number(d.CATEGORY_ID) !== FUNIL[funil]) throw new NaoPertence();
     return d;
   }
@@ -95,7 +182,7 @@ function criar(webhook, buscar = fetch) {
   }
   const publico = (c) => c.map((i) => ({ ...i, arquivos: i.arquivos.map((a) => ({ nome: a.nome, tamanho: a.tamanho, em: a.em })) }));
 
-  async function caso(m, d, cs) {
+  function caso(m, d, cs, nm) {
     const e = etapaDe(m, 'casos', d.STAGE_ID), tese = nomeDe(m, 'TESE', d[dx('TESE')]), c = cs.get(Number(d.CONTACT_ID)) || { nome: '', cpf: '' }, ck = lista(m, d);
     return {
       id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, titulo: d.TITLE || '', defesa: tese === DEFESA, tese, procedimento: nomeDe(m, 'PROCED', d[dx('PROCED')]),
@@ -103,7 +190,7 @@ function criar(webhook, buscar = fetch) {
       criadoEm: d.DATE_CREATE || '', enviadoEm: d[dx('ENVEM')] || '', anuenciaEm: d[dx('ANUEM')] || '', distribuidoEm: d[dx('DISTEM')] || '', aceiteEm: d[dx('ACEITEEM')] || '',
       limiteProtocolo: d[dx('LIMPROT')] || '', protocoladoEm: d[dx('PROTEM')] || '', processo: d[dx('PROCESSO')] || '', tribunal: d[dx('TRIBUNAL')] || '', parteContraria: d[dx('PARTECONT')] || '',
       fase: nomeDe(m, 'FASE', d[dx('FASE')]), faseDetalhe: d[dx('FASEDET')] || '', faseEm: d[dx('FASEEM')] || '', ultimaMovimentacao: d[dx('ULTMOVEM')] || '',
-      advogado: await pessoa(d[dx('ADVOGADO')]), resultado: nomeDe(m, 'RESULTADO', d[dx('RESULTADO')]), motivoEncerramento: d[dx('MOTENC')] || '',
+      advogado: nomeEm(nm, d[dx('ADVOGADO')]), resultado: nomeDe(m, 'RESULTADO', d[dx('RESULTADO')]), motivoEncerramento: d[dx('MOTENC')] || '',
       orcamentoValor: Number(String(d[dx('ORCVALOR')] || '').split('|')[0]) || 0, orcamentoSituacao: nomeDe(m, 'ORCSIT', d[dx('ORCSIT')]), orcamentoEm: d[dx('ORCEM')] || '',
       contra: nomeDe(m, 'CONTRA', d[dx('CONTRA')]), documentoMonitorado: d[dx('DOCMONIT')] || '', autor: d[dx('AUTOR')] || '', tipoAcao: d[dx('TIPOACAO')] || '', captadoEm: d[dx('CAPTEM')] || '',
       arEm: d[dx('AREM')] || '', prazoDefesa: d[dx('PRZDEFESA')] || '', audiencia: sim(d[dx('AUDIENCIA')]), casoOrigem: Number(d[dx('CASOORIG')]) || 0,
@@ -126,9 +213,17 @@ function criar(webhook, buscar = fetch) {
   // ---- Drive: pasta única por CPF, subpasta por caso; a parceira nunca recebe link do Drive ----
   async function subpasta(pai, nome) {
     nome = limpo(nome);
-    const ja = (await chamar('disk.folder.getchildren', { id: pai, filter: { NAME: nome } })).result || [];
-    const achada = ja.find((f) => f.NAME === nome && String(f.TYPE) === 'folder');
-    return Number(achada ? achada.ID : (await chamar('disk.folder.addsubfolder', { id: pai, data: { NAME: nome } })).result.ID);
+    const procurar = async () => ((await chamar('disk.folder.getchildren', { id: pai, filter: { NAME: nome } })).result || []).find((f) => f.NAME === nome && String(f.TYPE) === 'folder');
+    const achada = await procurar();
+    if (achada) return Number(achada.ID);
+    try { return Number((await chamar('disk.folder.addsubfolder', { id: pai, data: { NAME: nome } })).result.ID); }
+    catch (e) {
+      // "Já existe" (DISK_OBJ_22000): outro envio criou a mesma pasta entre a procura e a criação. Usa a que está lá.
+      if (e.codigo !== 'DISK_OBJ_22000' && !/já existe|already exists/i.test(e.detalhe || '')) throw e;
+      const agora = await procurar();
+      if (!agora) throw e;
+      return Number(agora.ID);
+    }
   }
   async function pastaDoCaso(d, sub) {
     let raiz = Number(d[dx('PASTA')]) || 0;
@@ -155,11 +250,11 @@ function criar(webhook, buscar = fetch) {
   // ---- conversa (linha do tempo): a parceira só vê o que ela escreveu e o que a DEXSATA marcou para ela ----
   async function conversa(id) {
     const l = await todos('crm.timeline.comment.list', { filter: { ENTITY_ID: Number(id), ENTITY_TYPE: 'deal' }, select: ['ID', 'CREATED', 'COMMENT', 'AUTHOR_ID'], order: { ID: 'ASC' } });
-    const saida = [];
+    const saida = [], nm = await nomesDe(l.filter((c) => String(c.COMMENT || '').startsWith(MARCA_DEXSATA)).map((c) => c.AUTHOR_ID));
     for (const c of l) {
       const t = String(c.COMMENT || '');
       if (t.startsWith(MARCA_PARCEIRA)) { const [cab, ...resto] = t.slice(MARCA_PARCEIRA.length).split('\n'); saida.push({ de: 'parceira', quem: cab.trim(), texto: resto.join('\n').trim(), quando: c.CREATED }); }
-      else if (t.startsWith(MARCA_DEXSATA)) saida.push({ de: 'dexsata', quem: (await pessoa(c.AUTHOR_ID)) || 'DEXSATA', texto: t.slice(MARCA_DEXSATA.length).trim(), quando: c.CREATED });
+      else if (t.startsWith(MARCA_DEXSATA)) saida.push({ de: 'dexsata', quem: nomeEm(nm, c.AUTHOR_ID) || 'DEXSATA', texto: t.slice(MARCA_DEXSATA.length).trim(), quando: c.CREATED });
     }
     return saida;
   }
@@ -183,22 +278,23 @@ function criar(webhook, buscar = fetch) {
     },
 
     async casos(empresaId) {
-      const m = await dic(), l = await listar(empresaId, 'casos'), cs = await contatos(l.map((d) => d.CONTACT_ID));
-      return Promise.all(l.map((d) => caso(m, d, cs)));
+      const m = await dic(), l = await listar(empresaId, 'casos');
+      const [cs, nm] = await Promise.all([contatos(l.map((d) => d.CONTACT_ID)), nomesDe(l.map((d) => d[dx('ADVOGADO')]))]);
+      return l.map((d) => caso(m, d, cs, nm));
     },
     async resumoCaso(empresaId, id) { const m = await dic(), d = await bruto(empresaId, 'casos', id); return { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, defesa: nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA }; },
     async caso(empresaId, id) {
       const m = await dic(), d = await bruto(empresaId, 'casos', id), cid = Number(d.ID);
-      const [cs, irmaos, brutosPrazos, observacoes] = await Promise.all([contatos([d.CONTACT_ID]),
-        Number(d.CONTACT_ID) ? listar(empresaId, 'casos', { CONTACT_ID: Number(d.CONTACT_ID) }) : [], listar(empresaId, 'prazos', { [dx('CASO')]: cid }), conversa(cid)]);
-      const c = await caso(m, d, cs), casosPorId = new Map([[c.id, c]]);
+      const [cs, irmaos, brutosPrazos, observacoes, nm] = await Promise.all([contatos([d.CONTACT_ID]),
+        Number(d.CONTACT_ID) ? listar(empresaId, 'casos', { CONTACT_ID: Number(d.CONTACT_ID) }) : [], listar(empresaId, 'prazos', { [dx('CASO')]: cid }), conversa(cid), nomesDe([d[dx('ADVOGADO')]])]);
+      const c = caso(m, d, cs, nm), casosPorId = new Map([[c.id, c]]);
       return { ...c, checklist: publico(lista(m, d)), outros: irmaos.filter((x) => Number(x.ID) !== cid).map((x) => ({ id: Number(x.ID), numero: x[dx('NUMERO')] || `#${x.ID}`, tese: nomeDe(m, 'TESE', x[dx('TESE')]), etapa: etapaDe(m, 'casos', x.STAGE_ID).nome, etapaTipo: etapaDe(m, 'casos', x.STAGE_ID).tipo })),
         prazos: brutosPrazos.map((p) => prazo(m, p, cs, casosPorId)), observacoes };
     },
 
     // O aviso de "cliente já cadastrado" só considera casos da PRÓPRIA parceira: nada sobre outras empresas é revelado.
     async cpfNaCarteira(empresaId, cpf) {
-      const cont = (await chamar('crm.contact.list', { filter: { [CPF]: cpf }, select: ['ID', 'NAME', 'LAST_NAME'] })).result || [];
+      const cont = await contatosPorCpf(cpf, ['ID', 'NAME', 'LAST_NAME']);
       if (!cont[0]) return { existe: false };
       const m = await dic(), l = await listar(empresaId, 'casos', { CONTACT_ID: Number(cont[0].ID) });
       if (!l.length) return { existe: false };
@@ -210,7 +306,7 @@ function criar(webhook, buscar = fetch) {
       let contato = 0;
       if (dados.casoOrigem) contato = Number((await bruto(empresaId, 'casos', dados.casoOrigem)).CONTACT_ID) || 0;
       else {
-        const achados = (await chamar('crm.contact.list', { filter: { [CPF]: dados.cpf }, select: ['ID'] })).result || [];
+        const achados = await contatosPorCpf(dados.cpf, ['ID']);
         contato = achados[0] ? Number(achados[0].ID) : 0;
         if (!contato) { const p = dados.nome.split(/\s+/); contato = Number((await chamar('crm.contact.add', { fields: { NAME: p[0], LAST_NAME: p.slice(1).join(' '), [CPF]: dados.cpf, PHONE: [{ VALUE: dados.telefone, VALUE_TYPE: 'MOBILE' }], OPENED: 'Y' } })).result); }
       }
@@ -222,7 +318,12 @@ function criar(webhook, buscar = fetch) {
       };
       return this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
     },
-    async _numerar(id) { const numero = `SOL-${new Date().getFullYear()}-${String(id).padStart(4, '0')}`; await mudar(id, { [dx('NUMERO')]: numero }); return { id, numero }; },
+    // Numeração pelo ano de Brasília. Se não der para numerar, o negócio recém-criado é apagado e o erro volta para a tela.
+    async _numerar(id) {
+      const numero = `SOL-${anoBR()}-${String(id).padStart(4, '0')}`;
+      try { await mudar(id, { [dx('NUMERO')]: numero }); } catch (e) { await desfazer(id, e); }
+      return { id, numero };
+    },
 
     async editarRascunho(empresaId, id, dados) {
       const m = await dic(), d = await bruto(empresaId, 'casos', id);
@@ -238,22 +339,28 @@ function criar(webhook, buscar = fetch) {
       return { m, d, ck, i, editavel: ['Rascunho', 'Devolvida · complementar documentos', 'Aprovado · enviar documentos'].includes(e) };
     },
     async _gravar(d, ck) { const g = {}; for (const i of ck) if (i.situacao !== 'pendente') g[i.item] = { situacao: i.situacao, arquivos: i.arquivos, justificativa: i.justificativa }; await mudar(d.ID, { [dx('CHECKLIST')]: JSON.stringify(g) }); },
-    async anexar(empresaId, id, item, nome, base64) {
-      const { d, ck, i, editavel } = await this._item(empresaId, id, item);
-      if (!editavel) throw erro(409, 'Este caso não aceita documentos nesta etapa.');
-      if (!d[dx('NUMERO')]) d[dx('NUMERO')] = `SOL-${new Date().getFullYear()}-${String(d.ID).padStart(4, '0')}`;
-      const arq = await enviarArquivo(await pastaDoCaso(d, 'Pedido da parceira'), `${String(i.n).padStart(2, '0')} - ${nome}`, base64);
-      i.arquivos = i.multiplo ? [...i.arquivos, arq].slice(-10) : [arq]; i.situacao = 'enviado'; i.justificativa = '';
-      await this._gravar(d, ck);
-      return publico(ck);
+    // O checklist é gravado inteiro: uma alteração por vez em cada caso, relendo o negócio dentro da vez,
+    // para que dois anexos simultâneos não apaguem um ao outro.
+    anexar(empresaId, id, item, nome, base64) {
+      return umPorVez(id, async () => {
+        const { d, ck, i, editavel } = await this._item(empresaId, id, item);
+        if (!editavel) throw erro(409, 'Este caso não aceita documentos nesta etapa.');
+        if (!d[dx('NUMERO')]) d[dx('NUMERO')] = `SOL-${anoBR()}-${String(d.ID).padStart(4, '0')}`;
+        const arq = await enviarArquivo(await pastaDoCaso(d, 'Pedido da parceira'), `${String(i.n).padStart(2, '0')} - ${nome}`, base64);
+        i.arquivos = i.multiplo ? [...i.arquivos, arq].slice(-10) : [arq]; i.situacao = 'enviado'; i.justificativa = '';
+        await this._gravar(d, ck);
+        return publico(ck);
+      });
     },
-    async naoSeAplica(empresaId, id, item, justificativa) {
-      const { d, ck, i, editavel } = await this._item(empresaId, id, item);
-      if (!editavel) throw erro(409, 'Este caso não aceita alterações nesta etapa.');
-      if (justificativa === null) { i.situacao = 'pendente'; i.arquivos = []; i.justificativa = ''; }
-      else { i.situacao = 'nao_aplica'; i.arquivos = []; i.justificativa = justificativa; }
-      await this._gravar(d, ck);
-      return publico(ck);
+    naoSeAplica(empresaId, id, item, justificativa) {
+      return umPorVez(id, async () => {
+        const { d, ck, i, editavel } = await this._item(empresaId, id, item);
+        if (!editavel) throw erro(409, 'Este caso não aceita alterações nesta etapa.');
+        if (justificativa === null) { i.situacao = 'pendente'; i.arquivos = []; i.justificativa = ''; }
+        else { i.situacao = 'nao_aplica'; i.arquivos = []; i.justificativa = justificativa; }
+        await this._gravar(d, ck);
+        return publico(ck);
+      });
     },
     async baixarDocumento(empresaId, id, item, n) {
       const { i } = await this._item(empresaId, id, item), a = i.arquivos[Number(n) || 0];
@@ -315,25 +422,34 @@ function criar(webhook, buscar = fetch) {
     },
     async ciencia(empresaId, id, autor, quando) { const { m } = await this._prazo(empresaId, id, ['novo']); await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Em andamento'), [dx('CIENCIAEM')]: quando, [dx('CIENCIAPOR')]: autor }); },
     async movimentar(empresaId, id, autor, texto) { await this._prazo(empresaId, id, ['andamento']); await comentar(id, autor, texto); },
-    async anexarPrazo(empresaId, id, n, nome, base64) {
-      const { d, extra } = await this._prazo(empresaId, id, ['andamento']);
-      const itens = [].concat(d[dx('ITENS')] || []).filter(Boolean);
-      if (!itens[n - 1]) throw erro(400, 'Item desconhecido.');
-      const c = await bruto(empresaId, 'casos', d[dx('CASO')]);
-      extra.itens = { ...(extra.itens || {}), [n]: await enviarArquivo(await pastaDoCaso(c, 'Retornos da parceira'), nome, base64) };
-      await mudar(id, { [dx('TENTATIVAS')]: JSON.stringify(extra) });
+    // TENTATIVAS guarda anexos e tentativas de contato juntos: uma gravação por vez no prazo, relendo dentro da vez.
+    anexarPrazo(empresaId, id, n, nome, base64) {
+      return umPorVez(id, async () => {
+        const { d, extra } = await this._prazo(empresaId, id, ['andamento']);
+        const itens = [].concat(d[dx('ITENS')] || []).filter(Boolean);
+        if (!itens[n - 1]) throw erro(400, 'Item desconhecido.');
+        const casoId = (await bruto(empresaId, 'casos', d[dx('CASO')])).ID;
+        // a pasta do caso também é criada pelos anexos do caso: entra na vez do caso, relendo-o (a pasta pode ter acabado de nascer)
+        const arq = await umPorVez(casoId, async () => enviarArquivo(await pastaDoCaso(await bruto(empresaId, 'casos', casoId), 'Retornos da parceira'), nome, base64));
+        extra.itens = { ...(extra.itens || {}), [n]: arq };
+        await mudar(id, { [dx('TENTATIVAS')]: JSON.stringify(extra) });
+      });
     },
-    async entregar(empresaId, id) {
-      const { m, d, extra } = await this._prazo(empresaId, id, ['andamento']);
-      const itens = [].concat(d[dx('ITENS')] || []).filter(Boolean), falta = itens.filter((_, i) => !(extra.itens || {})[i + 1]).length;
-      if (falta) throw erro(400, `Faltam ${falta} documentos pedidos pelo advogado.`);
-      await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Com o advogado · validando'), [dx('CONCLUSAO')]: idDe(m, 'CONCLUSAO', 'Entrega dos documentos'), [dx('DECISAO')]: idDe(m, 'DECISAO', 'Pendente') });
+    entregar(empresaId, id) {
+      return umPorVez(id, async () => {   // depois dos anexos em curso neste prazo
+        const { m, d, extra } = await this._prazo(empresaId, id, ['andamento']);
+        const itens = [].concat(d[dx('ITENS')] || []).filter(Boolean), falta = itens.filter((_, i) => !(extra.itens || {})[i + 1]).length;
+        if (falta) throw erro(400, `Faltam ${falta} documentos pedidos pelo advogado.`);
+        await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Com o advogado · validando'), [dx('CONCLUSAO')]: idDe(m, 'CONCLUSAO', 'Entrega dos documentos'), [dx('DECISAO')]: idDe(m, 'DECISAO', 'Pendente') });
+      });
     },
-    async pedirBaixa(empresaId, id, autor, quando, p) {
-      const { m, extra } = await this._prazo(empresaId, id, ['andamento']);
-      extra.tentativas = p.tentativas;
-      await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Com o advogado · validando'), [dx('CONCLUSAO')]: idDe(m, 'CONCLUSAO', 'Pedido de baixa'), [dx('MOTBAIXA')]: idDe(m, 'MOTBAIXA', p.motivo),
-        [dx('TENTATIVAS')]: JSON.stringify(extra), [dx('INFOHIST')]: p.informacoes, [dx('RISCOEM')]: quando, [dx('RISCOPOR')]: autor, [dx('DECISAO')]: idDe(m, 'DECISAO', 'Pendente') });
+    pedirBaixa(empresaId, id, autor, quando, p) {
+      return umPorVez(id, async () => {
+        const { m, extra } = await this._prazo(empresaId, id, ['andamento']);
+        extra.tentativas = p.tentativas;
+        await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Com o advogado · validando'), [dx('CONCLUSAO')]: idDe(m, 'CONCLUSAO', 'Pedido de baixa'), [dx('MOTBAIXA')]: idDe(m, 'MOTBAIXA', p.motivo),
+          [dx('TENTATIVAS')]: JSON.stringify(extra), [dx('INFOHIST')]: p.informacoes, [dx('RISCOEM')]: quando, [dx('RISCOPOR')]: autor, [dx('DECISAO')]: idDe(m, 'DECISAO', 'Pendente') });
+      });
     },
     async maisPrazo(empresaId, id, autor, texto) { await this._prazo(empresaId, id, ['novo', 'andamento']); await mudar(id, { [dx('MAISPRAZO')]: `${autor}: ${texto}` }); },
 
@@ -348,16 +464,16 @@ function criar(webhook, buscar = fetch) {
     // ---- chamados ----
     async chamados(empresaId) {
       const m = await dic();
-      return Promise.all((await listar(empresaId, 'chamados')).map(async (d) => { const e = etapaDe(m, 'chamados', d.STAGE_ID); return { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, assunto: d.TITLE || '', destino: nomeDe(m, 'DESTINO', d[dx('DESTINO')]), casoId: Number(d[dx('CASO')]) || 0,
-        abertoEm: d.DATE_CREATE || '', abertoPor: d[dx('ABERTOPOR')] || '', primeiraResposta: d[dx('RESP1EM')] || '', responsavel: await pessoa(d[dx('RESPPOR')]), etapa: e.nome, etapaTipo: e.tipo }; }));
+      const l = await listar(empresaId, 'chamados'), nm = await nomesDe(l.map((d) => d[dx('RESPPOR')]));
+      return l.map((d) => { const e = etapaDe(m, 'chamados', d.STAGE_ID); return { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, assunto: d.TITLE || '', destino: nomeDe(m, 'DESTINO', d[dx('DESTINO')]), casoId: Number(d[dx('CASO')]) || 0,
+        abertoEm: d.DATE_CREATE || '', abertoPor: d[dx('ABERTOPOR')] || '', primeiraResposta: d[dx('RESP1EM')] || '', responsavel: nomeEm(nm, d[dx('RESPPOR')]), etapa: e.nome, etapaTipo: e.tipo }; });
     },
     async abrirChamado(empresaId, autor, p) {
       const m = await dic();
       if (p.casoId) await bruto(empresaId, 'casos', p.casoId);
       const id = Number((await chamar('crm.deal.add', { fields: { TITLE: p.assunto, CATEGORY_ID: FUNIL.chamados, STAGE_ID: idEtapa(m, 'chamados', 'Aberto'), COMPANY_ID: Number(empresaId), OPENED: 'Y', [dx('DESTINO')]: idDe(m, 'DESTINO', p.destino), [dx('CASO')]: p.casoId || '', [dx('ABERTOPOR')]: autor } })).result);
       const numero = `CH-${String(id).padStart(4, '0')}`;
-      await mudar(id, { [dx('NUMERO')]: numero });
-      await comentar(id, autor, p.mensagem);
+      try { await mudar(id, { [dx('NUMERO')]: numero }); await comentar(id, autor, p.mensagem); } catch (e) { await desfazer(id, e); }   // chamado sem número ou sem mensagem não fica
       return { id, numero };
     },
     async conversaChamado(empresaId, id) { await bruto(empresaId, 'chamados', id); return conversa(id); },
@@ -370,11 +486,11 @@ function criar(webhook, buscar = fetch) {
     },
 
     // ---- materiais (modelos e guias) ----
-    async materiais() { return ((await chamar('disk.folder.getchildren', { id: IDS.drive['Materiais do portal'] })).result || []).filter((f) => String(f.TYPE) === 'file').map((f) => ({ id: Number(f.ID), nome: f.NAME, tamanho: Number(f.SIZE) || 0 })); },
+    async materiais() { return (await todos('disk.folder.getchildren', { id: IDS.drive['Materiais do portal'] })).filter((f) => String(f.TYPE) === 'file').map((f) => ({ id: Number(f.ID), nome: f.NAME, tamanho: Number(f.SIZE) || 0 })); },
     async baixarMaterial(id) { if (!(await this.materiais()).some((f) => f.id === Number(id))) throw new NaoPertence(); return baixar(id); },
     chamar,
   };
   return api;
 }
 
-module.exports = { criar, NaoPertence, FUNIL, MARCA_DEXSATA, MARCA_PARCEIRA, DEFESA };
+module.exports = { criar, NaoPertence, FUNIL, MARCA_DEXSATA, MARCA_PARCEIRA, DEFESA, hojeBR };

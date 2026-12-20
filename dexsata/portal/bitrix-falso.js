@@ -13,7 +13,8 @@ const LISTAS = {
 };
 const igual = (a, b) => Array.isArray(b) ? b.map(String).includes(String(a)) : String(a ?? '') === String(b ?? '');
 
-function criar() {
+// opcoes vão para o Bitrix.criar do Portal (ex.: esperas curtas nos testes).
+function criar(opcoes = {}) {
   const negocios = new Map(), contatos = new Map(), empresas = new Map(), comentarios = [], pastas = new Map(), arquivos = new Map(); let seq = 100;
   const etapaId = (funil, nome) => { const f = FUNIS.find((x) => x.nome === funil); return `C${IDS.funis[funil]}:E${f.etapas.findIndex((e) => e.nome === nome)}`; };
   const lista = (campo, nome) => `${campo}-${LISTAS[campo].indexOf(nome)}`;
@@ -25,15 +26,16 @@ function criar() {
     'crm.deal.list': (p) => ({ result: [...negocios.values()].filter((d) => Object.entries(p.filter).every(([k, v]) => igual(d[k], v))).sort((a, b) => b.ID - a.ID) }),
     'crm.deal.get': (p) => { const d = negocios.get(Number(p.id)); return d ? { result: d } : { error: 'NOT_FOUND' }; },
     'crm.deal.add': (p) => { const id = ++seq; negocios.set(id, { ID: id, DATE_CREATE: new Date().toISOString(), ...p.fields }); return { result: id }; },
+    'crm.deal.delete': (p) => (negocios.delete(Number(p.id)) ? { result: true } : { error: 'NOT_FOUND' }),
     'crm.deal.update': (p) => { Object.assign(negocios.get(Number(p.id)), p.fields); return { result: true }; },
     'crm.contact.list': (p) => ({ result: [...contatos.values()].filter((c) => Object.entries(p.filter).every(([k, v]) => igual(c[k], v))) }),
     'crm.contact.add': (p) => { const id = ++seq; contatos.set(id, { ID: id, ...p.fields }); return { result: id }; },
     'crm.contact.get': (p) => ({ result: contatos.get(Number(p.id)) }),
-    'user.get': (p) => ({ result: [{ ID: p.ID, NAME: 'Dra. Helena', LAST_NAME: 'Prado' }] }),
+    'user.get': (p) => ({ result: [].concat(p.FILTER?.ID ?? p.ID ?? []).map((id) => ({ ID: String(id), NAME: 'Dra. Helena', LAST_NAME: 'Prado' })) }),
     'crm.timeline.comment.add': (p) => { const id = ++seq; comentarios.push({ ID: id, CREATED: new Date().toISOString(), AUTHOR_ID: 1, ...p.fields }); return { result: id }; },
     'crm.timeline.comment.list': (p) => ({ result: comentarios.filter((c) => Number(c.ENTITY_ID) === Number(p.filter.ENTITY_ID)) }),
     'disk.folder.getchildren': (p) => ({ result: [...pastas.values(), ...arquivos.values()].filter((f) => f.PAI === Number(p.id) && (!p.filter || f.NAME === p.filter.NAME)) }),
-    'disk.folder.addsubfolder': (p) => { const id = ++seq; pastas.set(id, { ID: id, NAME: p.data.NAME, TYPE: 'folder', PAI: Number(p.id) }); return { result: { ID: id } }; },
+    'disk.folder.addsubfolder': (p) => { if ([...pastas.values()].some((f) => f.PAI === Number(p.id) && f.NAME === p.data.NAME)) return { error: 'DISK_OBJ_22000', error_description: 'Já existe uma pasta com este nome.' }; const id = ++seq; pastas.set(id, { ID: id, NAME: p.data.NAME, TYPE: 'folder', PAI: Number(p.id) }); return { result: { ID: id } }; },
     'disk.folder.uploadfile': (p) => { const id = ++seq, bytes = Buffer.from(p.fileContent[1], 'base64'); arquivos.set(id, { ID: id, NAME: p.data.NAME, TYPE: 'file', SIZE: bytes.length, PAI: Number(p.id), bytes, DOWNLOAD_URL: `https://falso/baixar/${id}` }); return { result: arquivos.get(id) }; },
     'disk.file.get': (p) => { const f = arquivos.get(Number(p.id)); return f ? { result: f } : { error: 'NOT_FOUND' }; },
   };
@@ -43,6 +45,6 @@ function criar() {
     const r = m[nome](JSON.parse(o.body)); return { ok: !r.error, status: r.error ? 400 : 200, json: async () => r };
   };
   const novo = (funil, etapa, empresa, campos = {}) => { const id = ++seq; negocios.set(id, { ID: id, DATE_CREATE: new Date().toISOString(), CATEGORY_ID: IDS.funis[funil], STAGE_ID: etapaId(funil, etapa), COMPANY_ID: empresa, ...campos }); return id; };
-  return { bx: Bitrix.criar('https://falso/rest/1/x/', buscar), negocios, contatos, empresas, comentarios, arquivos, pastas, etapaId, lista, novo, seq: () => ++seq };
+  return { bx: Bitrix.criar('https://falso/rest/1/x/', buscar, opcoes), buscar, negocios, contatos, empresas, comentarios, arquivos, pastas, etapaId, lista, novo, seq: () => ++seq };
 }
 module.exports = { criar, LISTAS };

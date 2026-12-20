@@ -73,6 +73,14 @@ async function api(caminho, corpo) {
 }
 async function dados(nome, novo) { if (novo || !S.cache[nome]) S.cache[nome] = await api('/api/' + nome); return S.cache[nome]; }
 const limpar = (...n) => n.forEach((k) => { delete S.cache[k]; if (k === 'casos' || k === 'prazos') S.caso = null; });
+// Enquanto um PDF sobe, os botões de anexar ficam desligados: um envio por vez.
+async function enviando(fn) {
+  const bts = [...document.querySelectorAll('[data-a=anexar],[data-a=anexarprazo]')];
+  bts.forEach((b) => { b.disabled = true; }); aviso('Enviando o PDF…');
+  try { return await fn(); } finally { bts.forEach((b) => { b.disabled = false; }); }
+}
+// Chave de envio do formulário: a mesma em novas tentativas (o servidor devolve o que já criou), nova a cada formulário desenhado.
+const chave = (f) => f.dataset.chave || (f.dataset.chave = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, ''));
 const ir = (h) => { if (location.hash === '#' + h) rota(); else location.hash = h; };
 const lerPdf = () => new Promise((ok, falha) => {
   const i = $('#arq'); i.value = '';
@@ -367,7 +375,7 @@ const AC = {
   tese: (d) => { S.nv.tese = d.v; rota(); },
   passo: (d) => { S.nv.passo = Number(d.v); rota(); },
   aceite: (d, el) => { const a = S.nv.aceites, i = a.indexOf(d.v); if (el.checked && i < 0) a.push(d.v); if (!el.checked && i >= 0) a.splice(i, 1); },
-  anexar: async (d) => { const a = await lerPdf(); aviso('Enviando o PDF…'); await api('/api/caso/anexar', { id: Number(d.id), item: d.item, ...a }); aviso('Documento anexado.'); await redesenhar('casos'); },
+  anexar: async (d) => { const a = await lerPdf(); await enviando(() => api('/api/caso/anexar', { id: Number(d.id), item: d.item, ...a })); aviso('Documento anexado.'); await redesenhar('casos'); },
   nsa: async (d) => {
     let corpo = { id: Number(d.id), item: d.item, desfazer: true };
     if (d.des && d.p && !confirm(d.p)) return;
@@ -377,7 +385,7 @@ const AC = {
   enviar: async (d) => { await api('/api/indicacao/enviar', { id: Number(d.id), aceites: d.def ? [] : S.nv.aceites }); S.nv = null; limpar('casos'); aviso(d.def ? 'Pedido de defesa enviado à DEXSATA.' : 'Indicação enviada. O cliente receberá o pedido de anuência.'); ir('caso/' + d.id); },
   acao: async (d) => { if (d.p && !confirm(d.p)) return; await api('/api/caso/acao', { id: Number(d.id), acao: d.ac }); aviso('Feito.'); limpar('casos'); if (d.ir) { S.nv = null; ir(d.ir); } else await rota(); },
   ciencia: async (d) => { await api('/api/prazo/ciencia', { id: Number(d.id) }); aviso('Ciência registrada.'); await redesenhar('prazos'); },
-  anexarprazo: async (d) => { const a = await lerPdf(); aviso('Enviando o PDF…'); await api('/api/prazo/anexar', { id: Number(d.id), n: Number(d.n), ...a }); aviso('Documento anexado.'); await redesenhar('prazos'); },
+  anexarprazo: async (d) => { const a = await lerPdf(); await enviando(() => api('/api/prazo/anexar', { id: Number(d.id), n: Number(d.n), ...a })); aviso('Documento anexado.'); await redesenhar('prazos'); },
   entregar: async (d) => { if (!confirm('Entregar os documentos ao advogado para validação?')) return; await api('/api/prazo/entregar', { id: Number(d.id) }); aviso('Entregue ao advogado.'); await redesenhar('prazos'); },
   pix: async (d) => { try { await navigator.clipboard.writeText(d.v); aviso('Código Pix copiado.'); } catch { prompt('Copie o código Pix:', d.v); } },
   imprimir: () => window.print(),
@@ -397,11 +405,11 @@ const FM = {
   fcarteira: async (f) => { S.f.carteira = campos(f); await rota(); },
   rascunho: async (f) => {
     const c = campos(f); S.nv.d = { ...c, urgente: f.urgente.checked };
-    const r = await api('/api/indicacoes', { tese: S.nv.tese, nome: c.nome, cpf: c.cpf, telefone: c.telefone, procedimento: c.procedimento || '', resumo: c.resumo, urgente: f.urgente.checked });
+    const r = await api('/api/indicacoes', { chave: chave(f), tese: S.nv.tese, nome: c.nome, cpf: c.cpf, telefone: c.telefone, procedimento: c.procedimento || '', resumo: c.resumo, urgente: f.urgente.checked });
     limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id);
   },
-  incidental: async (f) => { const c = campos(f); const r = await api('/api/indicacoes', { casoOrigem: Number(c.casoOrigem), tese: c.tese, procedimento: c.procedimento, resumo: c.resumo, urgente: f.urgente.checked }); limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id); },
-  defesa: async (f) => { const c = campos(f); const r = await api('/api/defesas', { ...c, audiencia: f.audiencia.checked }); limpar('casos'); aviso(`Rascunho ${r.numero} salvo.`); ir('defesa/' + r.id); },
+  incidental: async (f) => { const c = campos(f); const r = await api('/api/indicacoes', { chave: chave(f), casoOrigem: Number(c.casoOrigem), tese: c.tese, procedimento: c.procedimento, resumo: c.resumo, urgente: f.urgente.checked }); limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id); },
+  defesa: async (f) => { const c = campos(f); const r = await api('/api/defesas', { ...c, chave: chave(f), audiencia: f.audiencia.checked }); limpar('casos'); aviso(`Rascunho ${r.numero} salvo.`); ir('defesa/' + r.id); },
   monitorado: async (f) => { await api('/api/monitorados', campos(f)); aviso('Documento incluído no monitoramento.'); await redesenhar('monitorados'); },
   observacao: async (f) => { const c = campos(f); await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); S.caso = null; await rota(); },
   movimento: async (f) => { const c = campos(f); await api('/api/prazo/movimento', { id: Number(c.id), texto: c.texto }); f.reset(); aviso('Andamento registrado.'); },
@@ -409,7 +417,7 @@ const FM = {
     await api('/api/prazo/baixa', { id: Number(c.id), motivo: c.motivo, informacoes: c.informacoes, termoRisco: f.termoRisco.checked, tentativas: [0, 1, 2, 3].map((i) => ({ data: c['d' + i], meio: c['m' + i], resultado: c['r' + i] })).filter((t) => t.data || t.meio || t.resultado) }); aviso('Pedido de baixa enviado ao advogado.'); await redesenhar('prazos'); },
   maisprazo: async (f) => { const c = campos(f); await api('/api/prazo/mais-prazo', { id: Number(c.id), texto: c.texto }); aviso('Pedido enviado ao advogado.'); await redesenhar('prazos'); },
   avisos: async (f) => { const p = {}; f.querySelectorAll('input[type=checkbox]').forEach((i) => { p[i.name] = i.checked; }); S.cache.avisos = await api('/api/avisos', p); aviso('Preferências salvas.'); },
-  chamado: async (f) => { const c = campos(f); const r = await api('/api/chamados', { ...c, casoId: Number(c.casoId) || 0 }); limpar('chamados'); aviso(`Chamado ${r.numero} aberto.`); ir('suporte/' + r.id); },
+  chamado: async (f) => { const c = campos(f); const r = await api('/api/chamados', { ...c, chave: chave(f), casoId: Number(c.casoId) || 0 }); limpar('chamados'); aviso(`Chamado ${r.numero} aberto.`); ir('suporte/' + r.id); },
   responder: async (f) => { const c = campos(f); await api('/api/chamado/responder', { id: Number(c.id), texto: c.texto }); await redesenhar('chamados'); },
   usuario: async (f) => { const c = campos(f); const r = await api('/api/equipe', { nome: c.nome, email: c.email, admin: f.admin.checked }); await rota(); mostrarLink(r.convite); },
   senha: async (f) => { const c = campos(f); if (c.nova !== c.nova2) throw new Error('As senhas novas não são iguais.'); await api('/api/senha', { atual: c.atual, nova: c.nova }); f.reset(); aviso('Senha trocada.'); },
