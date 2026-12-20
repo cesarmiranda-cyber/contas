@@ -96,3 +96,14 @@ test('suplementos: nota viii/ix da IN 28 — o mínimo de fenilalanina+tirosina 
   const D = require('../lib/suplDocs'); assert.equal(D.calcular(f([it('L-tirosina', 100), it('L-fenilalanina', 200)]), {}).totais.every(t => t.status === 'OK'), true);
   assert.equal(D.calcular(f([it('L-tirosina', 3)]), {}).totais[0].status, 'ABAIXO');
 });
+
+test('memorial: sem nº de cápsulas na formulação, a ordem usa frascos × cápsulas por frasco do lote', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-')), bitrix = { enabled: false, async call() { return { result: [] }; } }, fin = createFinStore(dir);
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, fin, store: { log() {} }, dir });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u', nome: 'Ana', admin: true })).json; };
+  const n = await call('POST', '/suplementos/negocios', { titulo: 'Creatina Teste', empresaId: '5' }), P = `/suplementos/negocios/${n.id}`;
+  await call('PUT', `${P}/formulacao`, { forma: 'capsula', grupo: '19a', capsulasPorDose: '2', dosesPorDia: '1', lote: '', itens: [{ materiaPrima: 'Creatina monohidratada', ativo: 'Creatina', un: 'mg', qtd: '1500' }] });
+  await call('PUT', `${P}/producao`, { lote: 'PA1', frascos: 10, capsPorFrasco: 60 });
+  const r = await call('POST', `${P}/memorial`, {});
+  assert.equal(r.memorial.ordem.length, 1); assert.equal(r.memorial.ordem[0].g, 900);   // 1500 mg × 600 cápsulas
+});
