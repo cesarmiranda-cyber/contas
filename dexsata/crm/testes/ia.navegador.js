@@ -888,5 +888,13 @@ async function tropecos() {
   for (const [nome, parte] of [['coordenação', coordenacao], ['diretoria', diretoria], ['advogada', advogada], ['simulação', simulacao], ['sem exemplo', semExemplo], ['fidelidade', fidelidade], ['injeção', injecao], ['tropeços', tropecos]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 901, rota: '#ia', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#ia', '#simulacao']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

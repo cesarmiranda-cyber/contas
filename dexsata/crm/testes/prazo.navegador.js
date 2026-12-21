@@ -795,5 +795,13 @@ async function realAcervoFora() {
   for (const parte of [realAdvogada, realCoordenador, realInjecao, realAcervoFora]) {
     try { await parte(); } catch (e) { c.ok(false, `roteiro ${parte.name} interrompido: ${String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')}`); }
   }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 905, rota: '#prazo/1', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#prazo/1', '#prazo/2']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

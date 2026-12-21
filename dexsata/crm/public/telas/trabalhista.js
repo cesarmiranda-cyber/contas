@@ -100,13 +100,18 @@ let filtroHist = '';
 let vinhaDe = '';          // de onde a pessoa veio: a trilha da página 19 começa em "Funil trabalhista"
 let ultimaLista = '';      // endereço da lista com os filtros, para voltar a ela
 
-window.addEventListener('hashchange', (e) => {
-  let de = '';
-  try { de = decodeURIComponent(String(e.oldURL || '').split('#')[1] || ''); } catch (_) { de = ''; }
+function notarOrigem(de) {
   if (/^trabalhista\/\d/.test(de)) return;                         // troca de seção: a origem continua a mesma
   vinhaDe = /^trabalhista(\?|$)/.test(de) ? 'lista' : de.split(/[/?]/)[0];
   filtroHist = '';
+}
+window.addEventListener('hashchange', (e) => {
+  let de = '';
+  try { de = decodeURIComponent(String(e.oldURL || '').split('#')[1] || ''); } catch (_) { de = ''; }
+  notarOrigem(de);
 });
+// Com as telas sob demanda, este arquivo pode chegar depois da troca de endereço que trouxe a pessoa até a pasta.
+notarOrigem(DX.anterior());
 
 const id = () => p.caso.id;
 const pode = (acao) => !!(p && p.pode.acoes.includes(acao));

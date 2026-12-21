@@ -1026,6 +1026,19 @@ async function rodar() {
       await page.clock.fastForward(31000);
       await page.waitForFunction(() => document.querySelector('#menu [data-selo="prazos"]').textContent === '31');
       igual(pedidosDe(s, '/api/selos').length, n0 + 1, 'depois de 90 s com a aba visível, atualiza os selos');
+      // aba escondida (outra aba do Bitrix24 na frente): a sondagem para; ao voltar depois de 90 s, atualiza na hora
+      const visibilidade = (v) => page.evaluate((x) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => x }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+      await visibilidade('hidden');
+      await page.clock.fastForward(200000);
+      await page.waitForTimeout(150);
+      igual(pedidosDe(s, '/api/selos').length, n0 + 1, 'aba escondida: nenhum pedido de selos em 200 s');
+      estado.selos = { prazos: 32 };
+      await visibilidade('visible');
+      await page.waitForFunction(() => document.querySelector('#menu [data-selo="prazos"]').textContent === '32');
+      igual(pedidosDe(s, '/api/selos').length, n0 + 2, 'a aba volta depois de 90 s: atualiza os selos na hora, uma vez');
+      await visibilidade('hidden'); await visibilidade('visible');
+      await page.waitForTimeout(150);
+      igual(pedidosDe(s, '/api/selos').length, n0 + 2, 'esconder e mostrar logo em seguida não pede de novo');
       // tempo limite: 30 s
       estado.respostas['/api/pendurado'] = () => 'pendurar';
       s.tolerados.push(/Failed to load resource/);
@@ -1449,6 +1462,34 @@ async function rodar() {
       igual(await aberto(), 1, 'clique dentro (ou arrasto que termina fora) não fecha');
       await page.click('.dx-modal-x');
       igual(await aberto(), 0, 'o X fecha');
+      // clique duplo no botão que abre o modal: o segundo aperto cai no fundo que acabou de aparecer e não pode fechar o modal
+      await page.dblclick('#b-modal');
+      igual(await aberto(), 1, 'clique duplo no botão que abre o modal deixa o modal aberto');
+      await page.mouse.click(8, 8);
+      igual(await aberto(), 0, 'depois do clique duplo, um clique fora ainda fecha');
+      // modal aberto por ação async (o botão fica ocupado e perde o foco): ao fechar, o foco volta ao botão, não ao body
+      await page.evaluate(() => {
+        DX.acao('t.modal-lento', async () => { await new Promise((ok) => setTimeout(ok, 60)); DX.modal('Depois do servidor', DX.H`<p>Resposta.</p>`); });
+        const b = document.createElement('button'); b.type = 'button'; b.id = 'b-modal-lento'; b.className = 'dx-bt'; b.dataset.a = 't.modal-lento'; b.textContent = 'Lento';
+        document.getElementById('b-modal').after(b);
+      });
+      await page.click('#b-modal-lento');
+      await page.waitForSelector('.dx-modal');
+      await page.waitForFunction(() => !document.getElementById('b-modal-lento').disabled);
+      await page.keyboard.press('Escape');
+      igual([await aberto(), await page.evaluate(() => document.activeElement.id)], [0, 'b-modal-lento'], 'modal aberto por ação async: Esc fecha e o foco volta ao botão que abriu');
+      await page.evaluate(() => {
+        DX.acao('t.modal-espera', async () => { await new Promise((ok) => setTimeout(ok, 30)); DX.modal('Ainda ocupado', DX.H`<p>…</p>`); await new Promise((ok) => { window.__soltar = ok; }); });
+        const b = document.createElement('button'); b.type = 'button'; b.id = 'b-modal-espera'; b.className = 'dx-bt'; b.dataset.a = 't.modal-espera'; b.textContent = 'Espera';
+        document.getElementById('b-modal-lento').after(b);
+      });
+      await page.click('#b-modal-espera');
+      await page.waitForSelector('.dx-modal');
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => window.__soltar());
+      await page.waitForFunction(() => !document.getElementById('b-modal-espera').disabled);
+      igual(await page.evaluate(() => document.activeElement.id), 'b-modal-espera', 'modal fechado com o botão ainda ocupado: o foco volta a ele quando a ação termina');
+      await page.evaluate(() => { document.getElementById('b-modal-lento').remove(); document.getElementById('b-modal-espera').remove(); });
       // modal fixo
       await page.evaluate(() => { window.__m = DX.modal('Processando', DX.H`<p>Aguarde o Bitrix24…</p><button id="m-ok" type="button" class="dx-bt">Ok</button>`, { fixo: true, largura: 'pequena' }); });
       await page.keyboard.press('Escape');

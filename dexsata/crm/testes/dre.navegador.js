@@ -761,5 +761,13 @@ async function falha() {
   for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso], ['injeção', injecao], ['corte', corte], ['falha', falha]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `roteiro "${nome}" parou: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' ') : e}`); }
   }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 904, rota: '#dre', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#dre']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

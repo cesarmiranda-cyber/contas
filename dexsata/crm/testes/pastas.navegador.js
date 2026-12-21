@@ -811,5 +811,71 @@ async function perfilMudou() {
   for (const [nome, parte] of [['advogada', advogada], ['coordenação técnica', coordenacaoTecnica], ['coordenação administrativa', coordenacaoAdministrativa], ['comercial', comercial], ['sem exemplo', semExemplo], ['marcação nos dados', marcacaoNosDados], ['aceite no padrão', aceiteNoPadrao], ['perfil mudou', perfilMudou]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
+  // Auditoria do front: telas sob demanda. A casca baixa só a tela aberta; a pasta, aberta direto a partir de "Meus prazos"
+  // (o arquivo dela chega depois da troca de endereço), mantém a trilha da página 13; arquivo que falha mostra "Tentar de novo".
+  try {
+    const arquivos = [];
+    const sd = await abrir({ persona: 905, rota: '#prazos', modulos: ['prazos', 'pastas', 'acervo'], antes: async (pagina) => {
+      pagina.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/telas/') || u.pathname === '/api/eu' || u.pathname === '/api/selos' || u.pathname === '/api/prazos/painel') arquivos.push(`${r.resourceType()} ${u.pathname}`); });
+    } });
+    try {
+      const p = sd.pagina;
+      c.igual(arquivos.filter((a) => a.includes('/telas/')), ['script /telas/prazos.js'], 'sob demanda: a primeira abertura baixa só o arquivo da tela aberta');
+      c.ok(arquivos.indexOf('fetch /api/eu') >= 0 && arquivos.indexOf('fetch /api/selos') > arquivos.indexOf('fetch /api/prazos/painel'), `sob demanda: /api/eu sai na partida e os selos esperam o pedido da tela (${arquivos.join(', ')})`);
+      c.igual(await p.evaluate(() => document.querySelectorAll('script[src*="/telas/"]').length), 1, 'sob demanda: um <script> de tela na página');
+      c.igual(await p.evaluate(() => document.querySelectorAll('link[rel="prefetch"]').length), 0, 'sob demanda: logo depois da primeira tela, nada de prefetch (a rede fica para os pedidos da pessoa)');
+      await p.hover('#menu a[data-m="pastas"]');
+      c.ok(await p.waitForFunction(() => document.querySelectorAll('link[rel="prefetch"][href*="/telas/pastas.js"]').length === 1, null, { timeout: 2000 }).then(() => true, () => false), 'sob demanda: passar o ponteiro no item do menu já busca o arquivo daquela tela (rel=prefetch)');
+      c.ok(await p.waitForFunction(() => document.querySelectorAll('link[rel="prefetch"][href*="/telas/acervo.js"]').length === 1, null, { timeout: 15000 }).then(() => true, () => false), 'sob demanda: com a rede assentada, o arquivo das outras telas desce para o cache (rel=prefetch)');
+      c.igual(await p.evaluate(() => document.querySelectorAll('link[rel="prefetch"][href*="/telas/pastas.js"]').length), 1, 'sob demanda: o arquivo já buscado pelo ponteiro não é buscado de novo');
+      c.ok(await p.evaluate(() => !document.querySelector('script[src*="/telas/pastas.js"]')), 'sob demanda: o prefetch não roda o arquivo (sem <script> da pasta ainda)');
+      await sd.ir('#pasta/1001');
+      c.ok((await texto(sd, 'main#tela .dx-trilha')).startsWith('Meus prazos') && (await atributo(sd, 'main#tela .dx-trilha a', 'href')) === '#prazos', 'sob demanda: a pasta aberta a partir de "Meus prazos" (arquivo baixado na hora) mantém a trilha da página 13');
+      c.igual(await p.evaluate(() => DX.anterior()), 'prazos', 'DX.anterior(): o endereço de antes da última troca');
+      c.ok(await p.evaluate(() => document.querySelector('#menu [data-m="pastas"]').classList.contains('on')), 'sob demanda: a tela que chegou depois acende o item do menu dela');
+      // um arquivo de tela que não chega: cartão de erro com "Tentar de novo", que funciona quando a rede volta
+      await sd.ir('#prazos');
+      const sd2 = await abrir({ persona: 905, rota: '#prazos', modulos: ['prazos', 'pastas'], antes: async (pagina) => {
+        let falhar = true;
+        await pagina.route('**/telas/pastas.js*', (r) => (falhar ? r.abort('failed') : r.continue()));
+        pagina.__soltar = () => { falhar = false; };
+      } });
+      try {
+        await sd2.pagina.evaluate(() => { document.querySelectorAll('link[rel="prefetch"]').forEach((l) => l.remove()); });
+        await sd2.ir('#pasta/1001');
+        c.ok((await texto(sd2, 'main#tela')).includes('Não foi possível abrir esta tela') && (await texto(sd2, 'main#tela')).includes('Esta tela não carregou'), 'sob demanda: arquivo que não chega vira cartão de erro, com mensagem para a pessoa');
+        c.igual(await sd2.pagina.evaluate(() => Array.from(document.querySelectorAll('.dx-aviso')).map((a) => a.textContent).filter((t) => /não carregou/.test(t)).length), 0, 'sob demanda: sem aviso duplicado de "parte do CRM não carregou"');
+        sd2.pagina.__soltar();
+        await sd2.pagina.evaluate(() => { document.body.dataset.pronto = '0'; });
+        await sd2.pagina.click('main#tela .dx-bt');
+        await sd2.pronto();
+        c.ok((await texto(sd2, 'main#tela .dx-trilha')).startsWith('Meus prazos'), 'sob demanda: "Tentar de novo" baixa o arquivo e abre a pasta');
+        c.ok(sd2.semErros([/pedido falhou: GET \/telas\/pastas\.js/, /net::ERR_FAILED/]), 'sob demanda: sem erro de JavaScript: ' + sd2.erros.join(' | '));
+      } finally { await sd2.fechar(); }
+      // ação de uma tela que ainda não veio: a casca baixa as telas e roda a ação
+      await sd.ir('#prazos');
+      const sd3 = await abrir({ persona: 905, rota: '#prazos', modulos: ['prazos', 'pastas'] });
+      try {
+        await sd3.pagina.evaluate(() => {
+          const b = document.createElement('button'); b.type = 'button'; b.id = 'sd-acao'; b.className = 'dx-bt'; b.dataset.a = 'pastas.abrir'; b.dataset.id = '1001'; b.textContent = 'x';
+          document.querySelector('main#tela').prepend(b);
+        });
+        await sd3.pagina.evaluate(() => { document.body.dataset.pronto = '0'; });
+        await sd3.pagina.click('#sd-acao');
+        await sd3.pronto();
+        c.igual([await sd3.pagina.evaluate(() => location.hash), await sd3.pagina.evaluate(() => Array.from(document.querySelectorAll('.dx-aviso')).map((a) => a.dataset.msg).filter((t) => /ainda não está disponível/.test(t)))], ['#pasta/1001', []], 'sob demanda: a ação de uma tela que ainda não veio baixa o arquivo e roda (sem "ainda não está disponível")');
+        c.ok(sd3.semErros(), 'sob demanda (ação): sem erro de JavaScript: ' + sd3.erros.join(' | '));
+      } finally { await sd3.fechar(); }
+      c.ok(sd.semErros(), 'sob demanda: sem erro de JavaScript: ' + sd.erros.join(' | '));
+    } finally { await sd.fechar(); }
+  } catch (e) { c.ok(false, `sob demanda: o roteiro parou — ${String((e && e.stack) || e).split('\n').slice(0, 3).join(' ')}`); }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 901, rota: '#pastas', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#pastas', '#pasta/1001/resumo', '#pasta/1001/prazos', '#pasta/1001/documentos', '#pasta/1001/historico', '#pasta/1001/ia', '#pasta/1001/jurisprudencias', '#pasta/1001/processo', '#pasta/1001/chamados', '#pasta/1001/anotacoes']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

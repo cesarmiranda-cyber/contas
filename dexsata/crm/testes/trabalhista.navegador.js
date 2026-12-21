@@ -595,5 +595,13 @@ async function real() {
   for (const [nome, roteiro] of [['advogada', advogada], ['caminho do processo', caminhoDoProcesso], ['lista', lista], ['outras pessoas', outrasPessoas], ['real', real]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.stack) || e).split('\n').slice(0, 3).join(' ')}`); }
   }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 907, rota: '#trabalhista', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#trabalhista', '#trabalhista/1002/resumo', '#trabalhista/1002/qualificacao', '#trabalhista/1002/contrato', '#trabalhista/1002/reuniao', '#trabalhista/1002/documentos', '#trabalhista/1002/prazos', '#trabalhista/1002/processo', '#trabalhista/1002/acordo', '#trabalhista/1002/jurisprudencias', '#trabalhista/1002/historico']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

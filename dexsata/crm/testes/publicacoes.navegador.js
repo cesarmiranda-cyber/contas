@@ -618,5 +618,13 @@ async function realComHtml() {
   for (const [nome, roteiro] of [['coordenador', coordenador], ['diretoria e advogada', diretoriaEAdvogada], ['real', real], ['HTML nos dados', realComHtml]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`); }
   }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 902, rota: '#publicacoes', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#publicacoes']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

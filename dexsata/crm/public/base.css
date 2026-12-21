@@ -702,6 +702,17 @@ select.dx-entrada {
   #tela { padding: 22px 22px 36px; }
   #dx-barra { padding-inline: 22px; }
 }
+/* Celular (área da tela abaixo de 480 px; dentro do Bitrix24 ela nunca é tão estreita): etiqueta e botão de texto longo
+   quebram linha em vez de passar da borda e fazer a tela rolar de lado. */
+@container tela (max-width: 479.98px) {
+  .dx-chip, .dx-bt { white-space: normal; max-width: 100%; }
+  .dx-bt { text-align: center; }
+  .dx-lista { grid-template-columns: minmax(0, 1fr); }
+  .dx-lista dd { white-space: normal; overflow-wrap: anywhere; }
+  .dx-tempo-c { overflow-wrap: anywhere; }
+  .dx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .dx-kpis > * { grid-column: auto !important; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; }
   .dx-esq-l, .dx-esq-b, .dx-esq-kpis i, .dx-modal, .dx-modal-fundo, .dx-aviso { animation: none; }

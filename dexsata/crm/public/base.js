@@ -45,6 +45,9 @@
  *  DX.recarregar()                 refaz a tela atual mantendo a rolagem e os modais abertos (devolve Promise; navegar fecha os modais).
  *                                  await DX.api(…, {…}); DX.fecharModais(); DX.recarregar();
  *  DX.atual()                      rota aberta: { nome, args, q }.                    DX.atual().args[0]
+ *  DX.anterior()                   endereço (sem "#") de antes da última troca de endereço: de onde a pessoa veio.
+ *                                  Use no lugar de ouvir 'hashchange': com as telas sob demanda, o arquivo da tela pode chegar
+ *                                  depois da troca que trouxe a pessoa até ela.
  *  DX.titulo(texto)                troca o título do documento depois de carregar.    DX.titulo('Réplica · Ana C. Prado')
  *  DX.selos()                      atualiza já os selos do menu (depois de POST isso acontece sozinho).
  *
@@ -1290,10 +1293,14 @@ function modal(titulo, h, op) {
   fundo.className = 'dx-modal-fundo';
   montar(fundo, H`<div class="dx-modal" role="${op.alerta ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="${idTitulo}" tabindex="-1" style="max-width:${largura}px"><header class="dx-modal-cab"><h2 id="${idTitulo}">${titulo}</h2>${op.fixo ? '' : H`<button type="button" class="dx-modal-x" aria-label="Fechar">${icone('fechar')}</button>`}</header><div class="dx-modal-corpo">${h}</div></div>`);
   const caixa = fundo.firstElementChild;
-  const m = { fundo, caixa, op, antes: document.activeElement };
+  // Quem abriu recebe o foco de volta. A ação async desabilita o botão enquanto roda e ele perde o foco (fica no body):
+  // nesse caso volta para o botão que estava ocupado, não para o body.
+  const ativo = document.activeElement;
+  const m = { fundo, caixa, op, antes: ativo && ativo !== document.body ? ativo : focoOcupado && focoOcupado.isConnected ? focoOcupado : ativo };
   let apertouNoFundo = false;
-  // só fecha se o clique começou e terminou no fundo (arrastar uma seleção para fora não fecha)
-  fundo.addEventListener('mousedown', (ev) => { apertouNoFundo = ev.target === fundo; });
+  // só fecha se o clique começou e terminou no fundo (arrastar uma seleção para fora não fecha). O segundo aperto de um
+  // clique duplo (detail > 1) não conta: no clique duplo no botão que abre o modal ele cai no fundo que acabou de aparecer.
+  fundo.addEventListener('mousedown', (ev) => { apertouNoFundo = ev.target === fundo && !(ev.detail > 1); });
   fundo.addEventListener('click', (ev) => { if (ev.target === fundo && apertouNoFundo && !op.fixo) fecharEste(m); });
   const x = caixa.querySelector('.dx-modal-x');
   if (x) x.addEventListener('click', () => fecharEste(m));
@@ -1313,7 +1320,10 @@ function fecharEste(m) {
     if (typeof x.op.aoFechar === 'function') { try { x.op.aoFechar(); } catch (e) { relatar(e); } }
   }
   travarFundo();
-  const volta = m.antes && m.antes.isConnected && typeof m.antes.focus === 'function' ? m.antes : document.getElementById('tela');
+  // o botão que abriu ainda pode estar ocupado (desabilitado não recebe foco): ocupar(el, false) devolve o foco a ele depois
+  const a = m.antes, pode = a && a !== document.body && a.isConnected && typeof a.focus === 'function';
+  if (pode && ocupados.has(a)) { const e = estadoAntes.get(a); if (e) e.foco = true; }
+  const volta = pode && !a.disabled ? a : document.getElementById('tela');
   if (volta) volta.focus({ preventScroll: true });
 }
 const modalDe = (caixa) => modais.find((m) => m.caixa === caixa);
@@ -1364,6 +1374,7 @@ const acoes = Object.create(null);
 const formularios = Object.create(null);
 const ocupados = new WeakSet();
 const estadoAntes = new WeakMap();
+let focoOcupado = null;                  // o último botão ocupado que tinha o foco (para o modal aberto por ele devolver o foco)
 
 function registrar(mapa, tipo, nome, fn, reservado) {
   if (typeof nome !== 'string' || !nome || typeof fn !== 'function') throw new TypeError(`DX.${tipo}(nome, função): faltou o nome ou a função.`);
@@ -1378,6 +1389,7 @@ function ocupar(el, sim) {
   if (!el) return;
   if (sim) {
     estadoAntes.set(el, { desabilitado: !!el.disabled, foco: document.activeElement === el });
+    if (document.activeElement === el) focoOcupado = el;
     ocupados.add(el);
     el.classList.add('dx-ocupado');
     el.setAttribute('aria-busy', 'true');
@@ -1387,6 +1399,7 @@ function ocupar(el, sim) {
   const antes = estadoAntes.get(el) || {};
   estadoAntes.delete(el);
   ocupados.delete(el);
+  if (focoOcupado === el) focoOcupado = null;
   el.classList.remove('dx-ocupado');
   el.removeAttribute('aria-busy');
   if ('disabled' in el) el.disabled = !!antes.desabilitado;
@@ -1398,8 +1411,11 @@ const ehCampo = (el) => el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || 
 const ativaSozinho = (el) => ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY'].includes(el.tagName) || (el.tagName === 'A' && el.hasAttribute('href'));
 
 async function disparar(el, ev) {
-  const nome = el.dataset.a, fn = acoes[nome];
+  const nome = el.dataset.a;
+  let fn = acoes[nome];
   if (el.tagName === 'A' ? !el.getAttribute('href') : el.tagName === 'BUTTON' && el.getAttribute('type') !== 'submit') ev.preventDefault();
+  // ação de uma tela cujo arquivo ainda não veio (telas sob demanda): baixa as telas e tenta de novo
+  if (!fn && faltamArquivos()) { await carregarTodas(); fn = acoes[nome]; }
   if (!fn) { console.error(`DX.acao: "${nome}" não foi registrada.`); aviso('Esta ação ainda não está disponível.', true); return; }
   if (ocupados.has(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
   const dados = Object.assign({}, el.dataset);
@@ -1441,6 +1457,7 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();                                              // formulário nenhum recarrega a página
   const nome = f.dataset.f;
   if (!nome) return;
+  if (!formularios[nome] && faltamArquivos()) await carregarTodas();
   const fn = formularios[nome];
   if (!fn) { console.error(`DX.form: "${nome}" não foi registrado.`); aviso('Este formulário ainda não está disponível.', true); return; }
   if (ocupados.has(f)) return;
@@ -1683,7 +1700,7 @@ function desenharMenu() {
   const grupos = MENU.map((g) => ({ grupo: g.grupo, itens: g.itens.filter(ve) })).filter((g) => g.itens.length);
   montar(nav, H`<div class="dx-marca">${LOGO}<span class="dx-marca-t"><b>DEXSATA</b><small>CRM INTERNO</small></span></div>
     <label class="dx-mbusca">${icone('busca')}<input type="search" id="dx-mbusca" placeholder="Buscar no menu" aria-label="Buscar no menu" autocomplete="off" spellcheck="false"></label>
-    <div class="dx-mlista">${grupos.map((g) => H`<div class="dx-mgrupo" role="group" aria-label="${g.grupo}"><p class="dx-mgrupo-t">${g.grupo}</p>${g.itens.map((it) => H`<a class="${telas[it.rota] ? 'dx-mi' : 'dx-mi dx-mi-breve'}" href="${rota(it.rota)}" data-m="${it.rota}" data-dica-lado="direita">${icone(it.icone)}<span class="dx-mi-t">${it.rotulo}</span><span class="dx-selo" data-selo="${it.rota}" hidden></span></a>`)}</div>`)}<p class="dx-mnada" hidden>Nada encontrado no menu.</p></div>
+    <div class="dx-mlista">${grupos.map((g) => H`<div class="dx-mgrupo" role="group" aria-label="${g.grupo}"><p class="dx-mgrupo-t">${g.grupo}</p>${g.itens.map((it) => H`<a class="${existe(it.rota) ? 'dx-mi' : 'dx-mi dx-mi-breve'}" href="${rota(it.rota)}" data-m="${it.rota}" data-dica-lado="direita">${icone(it.icone)}<span class="dx-mi-t">${it.rotulo}</span><span class="dx-selo" data-selo="${it.rota}" hidden></span></a>`)}</div>`)}<p class="dx-mnada" hidden>Nada encontrado no menu.</p></div>
     <div class="dx-mpe">${controlesDoModo()}<div class="dx-eu">${avatar(eu.nome)}<span class="dx-eu-t"><b title="${eu.nome}">${eu.nome}</b><small>${eu.perfilNome || ''}</small></span><button type="button" class="dx-mrec" data-a="dx.menu" data-dica-lado="direita"></button></div></div>`);
   pintarSelos();
   aplicarMenu();
@@ -1821,7 +1838,9 @@ async function recarregarTudo() {
   desenharMenu();
   desenharFaixas();
   atualizarSelos();
-  const r = lerHash(location.hash), item = itemDoMenu(menuDaRota(r.nome, telas[r.nome]));
+  const r = lerHash(location.hash);
+  try { await garantirTela(r.nome); } catch (e) { /* navegar() mostra o erro com "Tentar de novo" */ }
+  const item = itemDoMenu(menuDaRota(r.nome, telas[r.nome]));
   if (item && !ve(item)) history.replaceState(null, '', inicio());     // a tela aberta não existe para o novo perfil
   await navegar();
 }
@@ -1869,6 +1888,79 @@ registrar(acoes, 'acao', 'dx.demo.restaurar', async () => { await pedir('/api/de
 
 const telas = Object.create(null);
 let vezDaNavegacao = 0;
+
+// Telas sob demanda. O servidor põe no <script> do base.js a lista "rota:arquivo" (data-telas): a casca baixa só o arquivo
+// da tela aberta, os outros quando a pessoa vai a eles (e, com a primeira tela pronta, eles descem para o cache do navegador
+// sem rodar). Sem a lista (casca antiga, roteiro de teste com <script> das telas), tudo chega por <script> como antes.
+const ARQUIVOS = (() => {
+  const s = document.currentScript, lista = s && s.getAttribute('data-telas');
+  if (!lista) return null;
+  const m = Object.create(null);
+  for (const par of lista.trim().split(/\s+/)) {
+    const i = par.indexOf(':'), nome = par.slice(0, i), arq = par.slice(i + 1);
+    if (/^[a-z][a-z0-9-]*$/.test(nome) && /^\/telas\/[a-z0-9_-]+\.js(\?v=[0-9a-f]+)?$/.test(arq)) m[nome] = arq;
+  }
+  return m;
+})();
+const baixando = Object.create(null);    // arquivo → Promise do <script> dele
+function carregarArquivo(arq) {
+  if (!baixando[arq]) {
+    baixando[arq] = new Promise((ok, falha) => {
+      const el = document.createElement('script');
+      el.src = arq;
+      el.setAttribute('data-dx-sob-demanda', '');
+      el.onload = () => ok();
+      el.onerror = () => { delete baixando[arq]; el.remove(); falha(erroDe('Esta tela não carregou. Confira a sua conexão e tente de novo.', 0)); };
+      document.body.appendChild(el);
+    });
+  }
+  return baixando[arq];
+}
+const existe = (nome) => !!(telas[nome] || (ARQUIVOS && ARQUIVOS[nome]));
+// A tela registrada (baixa o arquivo dela, se ainda não veio). Rota que não existe → undefined.
+async function garantirTela(nome) {
+  if (!telas[nome] && ARQUIVOS && ARQUIVOS[nome]) await carregarArquivo(ARQUIVOS[nome]);
+  return telas[nome];
+}
+const faltamArquivos = () => !!ARQUIVOS && Object.keys(ARQUIVOS).some((n) => !telas[n]);
+function carregarTodas() {
+  if (!ARQUIVOS) return Promise.resolve();
+  return Promise.all(Array.from(new Set(Object.values(ARQUIVOS))).map((a) => carregarArquivo(a).catch(() => {})));
+}
+// Com a primeira tela pronta e a rede livre, os outros arquivos descem para o cache (rel=prefetch: baixa sem rodar).
+let prebuscou = false;
+function prebuscar() {
+  if (prebuscou || !ARQUIVOS) return;
+  prebuscou = true;
+  const ja = new Set(Object.keys(baixando));
+  for (const arq of new Set(Object.values(ARQUIVOS))) {
+    if (ja.has(arq) || jaPedidos.has(arq)) continue;
+    const l = document.createElement('link');
+    l.rel = 'prefetch'; l.href = arq; l.as = 'script';
+    document.head.appendChild(l);
+  }
+}
+// Espera a rede assentar (a primeira tela já pediu o que precisava): no 4G lento, baixar as outras telas logo junto
+// atrasaria o próximo pedido da pessoa. Antes disso, passar o ponteiro (ou o foco) num link já busca o arquivo daquela tela.
+function agendarPrebusca() {
+  if (prebuscou || !ARQUIVOS) return;
+  const vai = () => setTimeout(prebuscar, 5000);
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(vai, { timeout: 4000 }); else vai();
+}
+const jaPedidos = new Set();
+function prebuscarDoLink(ev) {
+  if (!ARQUIVOS || prebuscou) return;
+  const a = ev.target instanceof Element ? ev.target.closest('a[href^="#"]') : null;
+  if (!a) return;
+  const nome = lerHash(a.getAttribute('href')).nome, arq = ARQUIVOS[nome];
+  if (!arq || telas[nome] || baixando[arq] || jaPedidos.has(arq)) return;
+  jaPedidos.add(arq);
+  const l = document.createElement('link');
+  l.rel = 'prefetch'; l.href = arq; l.as = 'script';
+  document.head.appendChild(l);
+}
+document.addEventListener('pointerover', prebuscarDoLink, { passive: true });
+document.addEventListener('focusin', prebuscarDoLink);
 let rotaAtual = null;                    // { nome, args, q, menu }
 
 function decodificar(t) { try { return decodeURIComponent(t); } catch (e) { return t; } }
@@ -1905,8 +1997,8 @@ function tela(nome, def) {
 }
 function inicio() {
   const ini = eu && typeof eu.inicio === 'string' ? eu.inicio : '';
-  const haTelas = MENU.some((g) => g.itens.some((it) => telas[it.rota]));
-  const entregue = (nome) => !haTelas || !!telas[nome];
+  const haTelas = MENU.some((g) => g.itens.some((it) => existe(it.rota)));
+  const entregue = (nome) => !haTelas || existe(nome);
   if (/^#[a-z]/.test(ini) && entregue(ini.slice(1).split(/[/?]/)[0])) return ini;
   for (const g of MENU) for (const it of g.itens) if (ve(it) && entregue(it.rota)) return rota(it.rota);
   if (/^#[a-z]/.test(ini)) return ini;
@@ -1933,7 +2025,7 @@ function indisponivel(nome, porPerfil) {
 }
 // Item que está no menu de quem entrou, mas cuja tela ainda não veio nesta versão (entrega em etapas).
 function emConstrucao(item) {
-  const prontas = MENU.flatMap((g) => g.itens).filter((it) => telas[it.rota] && ve(it));
+  const prontas = MENU.flatMap((g) => g.itens).filter((it) => existe(it.rota) && ve(it));
   return cartao({
     titulo: 'Tela em construção',
     corpo: H`<p><b>${item.rotulo}</b> faz parte do CRM DEXSATA e entra em uma próxima atualização.</p>${prontas.length ? H`<p class="dx-sub">Já estão prontas: ${prontas.map((it, i) => H`${i ? ' · ' : ''}<a href="${rota(it.rota)}">${it.rotulo}</a>`)}.</p>` : ''}${fila(botao({ rotulo: 'Ir para o início', href: inicio(), tipo: 'primario' }))}`,
@@ -1962,6 +2054,24 @@ async function navegar(op) {
   const minha = ++vezDaNavegacao;
   const main = document.getElementById('tela');
   if (!main) return;
+  if (!telas[r.nome] && ARQUIVOS && ARQUIVOS[r.nome]) {
+    // o arquivo da tela ainda não veio: baixa (o menu e o acesso dependem do que a tela registra)
+    pronto(false);
+    if (!manter) { fecharModais(); montar(main, esqueletoDeTela()); main.scrollTop = 0; }
+    let falhou = null;
+    try { await garantirTela(r.nome); } catch (e) { falhou = e; }
+    if (minha !== vezDaNavegacao) return;
+    if (falhou || !telas[r.nome]) {
+      rotaAtual = { nome: r.nome, args: r.args, q: r.q, menu: menuDaRota(r.nome, null) };
+      acenderMenu(rotaAtual.menu);
+      document.title = 'CRM DEXSATA';
+      main.classList.remove('dx-recarregando');
+      main.removeAttribute('aria-busy');
+      montar(main, erro(falhou ? mensagemDe(falhou) : 'Esta tela não carregou. Recarregue a página.', { titulo: 'Não foi possível abrir esta tela' }));
+      pronto(true);
+      return;
+    }
+  }
   const t = telas[r.nome];
   rotaAtual = { nome: r.nome, args: r.args, q: r.q, menu: menuDaRota(r.nome, t) };
   if (!manter) fecharModais();
@@ -1975,16 +2085,19 @@ async function navegar(op) {
     montar(main, !t && item && ve(item) ? emConstrucao(item) : indisponivel(r.nome, !!t));
     main.scrollTop = 0;
     pronto(true);
+    agendarPrebusca();
     return;
   }
   document.title = t.titulo || 'CRM DEXSATA';
-  const rolagem = main.scrollTop, foco = manter ? marcaDoFoco(main) : null;
+  const rolagem = main.scrollTop;
   const focoNaTela = !document.activeElement || document.activeElement === document.body || main.contains(document.activeElement);
   if (manter) { main.classList.add('dx-recarregando'); main.setAttribute('aria-busy', 'true'); }
   else { montar(main, esqueletoDeTela()); main.scrollTop = 0; }
   let h, falha = null;
   try { h = await t.abrir({ args: r.args.slice(), q: Object.assign({}, r.q) }); } catch (e) { falha = e; }
   if (minha !== vezDaNavegacao) return;                              // outra navegação começou no meio: este resultado é velho
+  // o foco de agora (não o do começo): o modal que fechou no meio devolveu o foco ao botão que o abriu, e é ele que se procura
+  const foco = manter ? marcaDoFoco(main) : null;
   main.classList.remove('dx-recarregando');
   main.removeAttribute('aria-busy');
   try {
@@ -1995,11 +2108,23 @@ async function navegar(op) {
     if (ehDefeito(e)) console.error(e);
     montar(main, erro(ehDefeito(e) ? 'Algo deu errado ao montar esta tela: ' + mensagemDe(e) : mensagemDe(e), { titulo: 'Não foi possível abrir esta tela' }));
   }
-  if (manter) { main.scrollTop = rolagem; devolverFoco(main, foco); }
+  if (manter) {
+    main.scrollTop = rolagem;
+    devolverFoco(main, foco);
+    // o elemento que tinha o foco saiu com o desenho novo e não há equivalente: o foco fica na área da tela, não no body
+    if (!modais.length && (!document.activeElement || document.activeElement === document.body)) main.focus({ preventScroll: true });
+  }
   else if (focoNaTela) main.focus({ preventScroll: true });
   pronto(true);
+  agendarPrebusca();
 }
-window.addEventListener('hashchange', () => { navegar(); });
+// O endereço de antes da última troca de endereço (sem o "#"), para a tela saber de onde a pessoa veio (DX.anterior()).
+let enderecoAnterior = '';
+window.addEventListener('hashchange', (ev) => {
+  const i = String(ev.oldURL || '').indexOf('#');
+  enderecoAnterior = i >= 0 ? decodificar(String(ev.oldURL).slice(i + 1)) : '';
+  navegar();
+});
 
 /* ───────────── 17. Partida ───────────── */
 
@@ -2032,15 +2157,33 @@ async function buscarEu() {
   }
 }
 let modoLido = false;
+// Primeira abertura: /api/eu e o arquivo da tela do endereço saem assim que o base.js roda, junto com o resto da página.
+let euAdiantado = null;
+function adiantar() {
+  // adiantar é só ganho de tempo: se algo aqui falhar, a partida faz tudo do jeito de sempre
+  try {
+    modoLido = true;
+    lerModoDoEndereco();
+    modoQueCaiu = null;
+    euAdiantado = buscarEu();
+    euAdiantado.catch(() => {});         // quem trata é a partida
+    const nome = lerHash(location.hash).nome;
+    if (ARQUIVOS && ARQUIVOS[nome]) carregarArquivo(ARQUIVOS[nome]).catch(() => {});
+  } catch {
+    if (!euAdiantado) { modoLido = false; modoQueCaiu = null; }
+  }
+}
 async function partida() {
   pronto(false);
-  modoQueCaiu = null;
+  const adiantado = euAdiantado;
+  euAdiantado = null;
+  if (!adiantado) modoQueCaiu = null;
   if (!modoLido) { modoLido = true; lerModoDoEndereco(); }
   let r = raizDoApp();
   if (!r) { r = document.createElement('div'); r.id = 'dx-raiz'; document.body.prepend(r); }
   montar(r, H`<p class="dx-partida" role="status">Carregando o CRM DEXSATA…</p>`);
   let d;
-  try { d = await buscarEu(); }
+  try { d = await (adiantado || buscarEu()); }
   catch (e) {
     // O servidor já diz o motivo (sem identidade, sem perfil, bloqueado, visitante); a linha de baixo só diz como voltar.
     if (e.status === 401) return telaCheia('Sem acesso', mensagemDe(e), 'Se você já está no Bitrix24, feche o CRM e abra de novo pelo menu.');
@@ -2053,13 +2196,14 @@ async function partida() {
   desenharMenu();
   desenharFaixas();
   if (modoQueCaiu) aviso(textosDaQueda(modoQueCaiu).join(': '), true);
-  atualizarSelos();
-  return navegar();
+  // os selos esperam a primeira tela: no Bitrix24 lento, o pedido da tela vai na frente
+  try { await navegar(); } finally { atualizarSelos(); }
 }
 
 window.addEventListener('error', (ev) => {
   const alvo = ev.target;
   if (alvo && alvo !== window && alvo.tagName) {                    // um arquivo do CRM não carregou
+    if (alvo.hasAttribute('data-dx-sob-demanda') || (alvo.tagName === 'LINK' && alvo.rel === 'prefetch')) return;   // a casca já trata (cartão com "Tentar de novo")
     if (alvo.tagName === 'SCRIPT' || alvo.tagName === 'LINK') aviso('Uma parte do CRM não carregou. Recarregue a página; se continuar, avise o suporte.', true);
     return;
   }
@@ -2075,7 +2219,7 @@ function aoCarregar() {
   for (const a of avisosPendentes.splice(0)) aviso(a[0], a[1]);
   partida();
 }
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aoCarregar); else aoCarregar();
+if (document.readyState === 'loading') { adiantar(); document.addEventListener('DOMContentLoaded', aoCarregar); } else aoCarregar();
 
 /* ───────────── 18. O objeto DX ───────────── */
 
@@ -2093,6 +2237,7 @@ const DX = {
   api, url,
   H, cru, attrs, juntar, juntarTexto, montar, css,
   tela, rota, ir, recarregar,
+  anterior: () => enderecoAnterior,
   atual: () => (rotaAtual ? { nome: rotaAtual.nome, args: rotaAtual.args.slice(), q: Object.assign({}, rotaAtual.q) } : null),
   titulo(texto) { document.title = String(texto == null ? '' : texto) || 'CRM DEXSATA'; },
   selos: atualizarSelos,

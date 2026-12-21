@@ -32,6 +32,8 @@ DX.css(`
   .executiva-par > .dx-duas > .dx-pilha { flex-basis: 100%; }
   .executiva-par > .dx-duas > aside.dx-pilha { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* celular: os dois cartões da coluna lateral, um embaixo do outro (lado a lado, os valores passavam da borda) */
+@container tela (max-width: 479.98px) { .executiva-par > .dx-duas > aside.dx-pilha { grid-template-columns: minmax(0, 1fr); } }
 `);
 
 const TOM_DA_LINHA = { pacote: 'marinho', honorarios: 'celeste', orcamento: 'laranja', outras: 'cinza' };

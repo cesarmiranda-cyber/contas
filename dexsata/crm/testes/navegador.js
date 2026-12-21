@@ -209,6 +209,21 @@ async function abrir(o = {}) {
         await pagina.setViewportSize({ width: px, height: alturaPx || pagina.viewportSize().height });
         await assentar(pagina);
       },
+      // Rotas em que a área da tela (ou o documento) rola de lado na janela de agora: [] quando nenhuma. Ex.: no celular,
+      // await n.largura(390, 844); c.igual(await n.rolagemDeLado(['#pastas', '#pasta/1001']), [], 'celular: nada rola de lado')
+      async rolagemDeLado(rotas) {
+        const saida = [];
+        for (const r of rotas) {
+          await n.ir(r);
+          await assentar(pagina);
+          const m = await pagina.evaluate(() => {
+            const main = document.querySelector('main#tela'), doc = document.scrollingElement;
+            return { tela: main ? main.scrollWidth - main.clientWidth : 0, doc: doc.scrollWidth - doc.clientWidth };
+          });
+          if (m.tela > 1 || m.doc > 1) saida.push(`${r} (tela +${m.tela}px, documento +${m.doc}px)`);
+        }
+        return saida;
+      },
       // Imagem da tela inteira (com { janela: true }, só a janela): veja fotografar, no começo do arquivo.
       imagem: (caminho, op) => fotografar(pagina, caminho, op),
       async fechar() { await navegador.close().catch(() => {}); await t.fechar(); limpar(); },

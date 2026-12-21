@@ -561,5 +561,13 @@ async function injecao() {
   for (const [nome, parte] of [['comercial #funil', comercialFunil], ['comercial #followup', comercialAgenda], ['diretoria', diretoria], ['advogada', advogada], ['coordenação administrativa', coordenacaoAdm], ['sem exemplo', semExemplo], ['HTML no dado', injecao]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 906, rota: '#funil', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#funil', '#followup']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

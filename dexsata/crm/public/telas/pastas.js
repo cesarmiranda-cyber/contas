@@ -10,6 +10,7 @@ const H = DX.H, ui = DX.ui, fmt = DX.fmt;
 DX.css(`
 .pastas-filtros { display: grid; grid-template-columns: minmax(230px, 2.2fr) repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
 .pastas-filtros-b { display: flex; align-items: center; gap: 8px; }
+@container tela (max-width: 479.98px) { .pastas-filtros { grid-template-columns: minmax(0, 1fr); } }
 .pastas-cliente { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .pastas-corpo { display: grid; grid-template-columns: minmax(230px, 252px) minmax(0, 1fr); gap: var(--dx-vao); align-items: start; }
 .pastas-menu { padding: 10px; }
@@ -77,11 +78,13 @@ let filtroHist = '';
 let histInteiro = false;
 let vinhaDe = '';          // tela de onde a pessoa veio (a trilha da página 13 começa em "Meus prazos")
 
-window.addEventListener('hashchange', (e) => {
-  const antes = String(e.oldURL || '').split('#')[1] || '';
-  const nome = antes.split(/[/?]/)[0];
+function notarOrigem(antes) {
+  const nome = String(antes || '').split(/[/?]/)[0];
   if (nome !== 'pasta') vinhaDe = nome;
-});
+}
+window.addEventListener('hashchange', (e) => notarOrigem(String(e.oldURL || '').split('#')[1] || ''));
+// Com as telas sob demanda, este arquivo pode chegar depois da troca de endereço que trouxe a pessoa até a pasta.
+notarOrigem(DX.anterior());
 
 /* ───────────── #pastas · lista ───────────── */
 

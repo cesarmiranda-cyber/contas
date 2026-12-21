@@ -1419,17 +1419,24 @@ function arvorePublica() {
   return { raiz, pub, telas };
 }
 
-test('estáticos: a casca com as telas em ordem alfabética, e só os arquivos da lista — sem identidade', async (t) => {
-  const { pub } = arvorePublica();
+// Auditoria do front (telas sob demanda): a casca baixava as 15 telas (~600 KB, 160 KB comprimidos) antes de abrir qualquer uma.
+// Agora o <script> do base.js leva a lista "rota:arquivo" (data-telas) e a casca baixa só a tela aberta. Arquivo sem
+// DX.tela('rota') reconhecível ('9' e 'a_b' não são nome de rota) continua indo por <script>, em ordem alfabética.
+test('estáticos: a casca com a lista das telas sob demanda (data-telas no base.js), em ordem alfabética, e só os arquivos da lista — sem identidade', async (t) => {
+  const { pub, telas } = arvorePublica();
+  fs.writeFileSync(path.join(telas, 'prazos.js'), "DX.tela('prazos', {});\nDX.tela(\"prazos-extra\", {});\n// DX.tela('prazos') repetida não repete\nDX.tela('prazos', {});\n");
   const a = await subir(t, { pastas: { publico: pub } });
   const sem = { usuario: null };
   const casca = await a.get('/', sem);
   assert.equal(casca.status, 200);
   assert.equal(casca.cabecalhos['content-type'], 'text/html; charset=utf-8');
   conferirSeguranca(casca, '/');
-  const scripts = [...casca.corpo.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
+  const scripts = [...casca.corpo.matchAll(/<script src="([^"]+)"[^>]*><\/script>/g)].map((m) => m[1]);
   const comVersao = (caminho) => `${caminho}?v=${versaoDe(fs.readFileSync(path.join(pub, caminho)))}`;
-  assert.deepEqual(scripts, ['/base.js', '/telas/9.js', '/telas/a_b.js', '/telas/acervo.js', '/telas/prazo.js', '/telas/prazos.js', '/telas/zeta-2.js'].map(comVersao));
+  assert.deepEqual(scripts, ['/base.js', '/telas/9.js', '/telas/a_b.js'].map(comVersao));
+  const lista = /<script src="[^"]+" data-telas="([^"]+)"><\/script>/.exec(casca.corpo);
+  assert.ok(lista, 'o base.js leva data-telas');
+  assert.deepEqual(lista[1].split(' '), [['acervo', 'acervo'], ['prazo', 'prazo'], ['prazos', 'prazos'], ['prazos-extra', 'prazos'], ['zeta-2', 'zeta-2']].map(([r, n]) => `${r}:${comVersao(`/telas/${n}.js`)}`));
   assert.ok(casca.corpo.includes(`<link rel="stylesheet" href="${comVersao('/base.css')}">`), 'o estilo também vai com a versão');
   assert.ok(!casca.corpo.includes('<!--TELAS-->'));
   assert.ok(!/<script(?![^>]*\ssrc=)/.test(casca.corpo), 'nenhum script embutido na página');
@@ -1520,11 +1527,32 @@ test('estáticos: fora do modo de desenvolvimento ficam na memória; com dev, s�
   assert.equal((await d.get('/telas/nova.js', sem)).status, 200);
   assert.equal((await d.get('/telas/acervo.js', sem)).status, 404);
   const casca = (await d.get('/', sem)).corpo;
-  assert.ok(casca.includes(`<script src="/telas/nova.js?v=${versaoDe(Buffer.from("DX.tela('nova');\n"))}"></script>`) && !casca.includes('/telas/acervo.js'));
+  assert.ok(/data-telas="[^"]*\bnova:\/telas\/nova\.js\?v=/.test(casca) && casca.includes(`nova:/telas/nova.js?v=${versaoDe(Buffer.from("DX.tela('nova');\n"))}`) && !casca.includes('/telas/acervo.js'));
   // E continua sendo lista branca: arquivo novo fora do padrão não passa a ser servido.
   fs.writeFileSync(path.join(vivo.pub, 'novo.txt'), MARCA_DE_FORA);
   assert.equal((await d.get('/novo.txt', sem)).status, 404);
   assert.equal((await d.get('/telas/../server.js', sem)).status, 404);
+});
+
+// Auditoria do front: com dev, cada pedido de estático recomprimia a pasta inteira (brotli 11 de ~600 KB, mais de 1 s de laço
+// travado por pedido; a casca com 17 arquivos levava ~20 s para abrir). Agora só o arquivo que mudou é comprimido de novo.
+test('estáticos com dev: a compressão fica guardada pela versão; arquivo mudado sai comprimido de novo, com a versão nova', async (t) => {
+  const zlib = require('node:zlib');
+  const { pub } = arvorePublica();
+  const grande = (marca) => `window.X = '${marca}';\n${Array.from({ length: 6000 }, (_, i) => `// linha ${i} ${(i * 7919) % 104729}\n`).join('')}`;
+  fs.writeFileSync(path.join(pub, 'base.js'), grande('um'));
+  const d = await subir(t, { pastas: { publico: pub }, dev: true });
+  const sem = { usuario: null, cabecalhos: { 'accept-encoding': 'br' } };
+  await d.get('/base.js', sem);                                   // primeira vez: comprime
+  const ini = process.hrtime.bigint();
+  for (let i = 0; i < 5; i++) assert.equal((await d.get('/base.js', sem)).status, 200);
+  const ms = Number(process.hrtime.bigint() - ini) / 1e6;
+  assert.ok(ms < 400, `5 pedidos sem mudança no disco não recomprimem (levaram ${Math.round(ms)} ms)`);
+  fs.writeFileSync(path.join(pub, 'base.js'), grande('dois'));
+  const r = await d.get('/base.js', sem);
+  assert.equal(r.cabecalhos['content-encoding'], 'br');
+  assert.match(zlib.brotliDecompressSync(r.bytes).toString('utf8'), /^window\.X = 'dois';/);
+  assert.equal(r.cabecalhos.etag, `"${versaoDe(fs.readFileSync(path.join(pub, 'base.js')))}"`);
 });
 
 // M8 da auditoria: os estáticos saíam com no-store e sem compressão — cada abertura do CRM baixava uns 600 KB de novo.
@@ -1535,7 +1563,7 @@ test('estáticos: endereço com versão é guardado por um ano (immutable); sem 
   const sem = { usuario: null };
   const disco = fs.readFileSync(path.join(pub, 'base.js')), v = versaoDe(disco);
   const casca = await a.get('/', sem);
-  assert.ok(casca.corpo.includes(`<script src="/base.js?v=${v}"></script>`));
+  assert.ok(casca.corpo.includes(`<script src="/base.js?v=${v}" data-telas="`));
   conferirSeguranca(casca, 'casca', 'no-store');
   // com a versão certa: um ano, immutable
   const certo = await a.get(`/base.js?v=${v}`, sem);

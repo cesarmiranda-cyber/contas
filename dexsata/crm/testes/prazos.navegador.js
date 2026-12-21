@@ -668,5 +668,28 @@ async function realComHtml() {
   for (const roteiro of [advogada, coordenacaoTecnica, comercial, realVazio, realComCaso, realComMuitosCasos, realComHtml]) {
     try { await roteiro(); } catch (e) { c.ok(false, `${roteiro.name}: ${(e && e.stack) || e}`); }
   }
+  // Auditoria do front: o modal aberto por "Abrir e dar ciência" recarrega a tela quando fecha; o foco voltava para o body
+  // (o botão que abriu sai com o desenho novo). Agora volta para o botão equivalente da tela nova.
+  try {
+    const fo = await abrir({ persona: 905, rota: '#prazos', modulos: MODULOS });
+    try {
+      const fp = fo.pagina;
+      await fp.locator('#prazos-retornos .dx-ficha', { hasText: 'José P. Lima' }).locator('[data-a="prazos.retorno"]').click();
+      await fp.waitForSelector('.dx-modal');
+      await fp.evaluate(() => { document.body.dataset.pronto = '0'; });
+      await fp.keyboard.press('Escape');
+      await fo.pronto();
+      c.igual(await fp.evaluate(() => { const a = document.activeElement; return a && a.dataset.a === 'prazos.retorno' && a.closest('.dx-ficha').innerText.includes('José P. Lima') ? 'botão do retorno' : a ? `${a.tagName}#${a.id}` : 'nada'; }), 'botão do retorno', 'fechar o retorno (que recarrega a tela) devolve o foco ao botão que abriu');
+      c.ok(fo.semErros(), 'foco: sem erro de JavaScript: ' + fo.erros.join(' | '));
+    } finally { await fo.fechar(); }
+  } catch (e) { c.ok(false, `foco: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
+  // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).
+  try {
+    const cel = await abrir({ persona: 905, rota: '#prazos', modulos: MODULOS, largura: 390, altura: 844 });
+    try {
+      c.igual(await cel.rolagemDeLado(['#prazos', '#prazos?periodo=semana']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
+    } finally { await cel.fechar(); }
+  } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   c.fim();
 })();

@@ -550,12 +550,20 @@ function criarApp(opcoes = {}) {
   // arquivo, muda o endereço. Sem a versão (ou com outra) vale no-cache: o navegador confere a cada vez (ETag → 304).
   // A casca é no-store, sempre. gzip e brotli são calculados aqui, na partida, e escolhidos pelo Accept-Encoding.
   const versaoDe = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+  // Em desenvolvimento a pasta é relida a cada pedido; a compressão (brotli 11 de ~600 KB leva mais de 1 s e trava o laço) só
+  // é refeita para o arquivo que mudou: a forma comprimida fica guardada pela versão do conteúdo.
+  const jaComprimidos = new Map();
   function comprimido(tipo, bytes) {
-    const e = { tipo, bytes, versao: versaoDe(bytes) };
+    const versao = versaoDe(bytes), chave = `${tipo}|${versao}`;
+    const pronto = jaComprimidos.get(chave);
+    if (pronto) return pronto;
+    const e = { tipo, bytes, versao };
     const gz = zlib.gzipSync(bytes, { level: 9 });
     const br = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
     if (gz.length < bytes.length) e.gzip = gz;
     if (br.length < bytes.length) e.br = br;
+    if (jaComprimidos.size > 200) jaComprimidos.clear();
+    jaComprimidos.set(chave, e);
     return e;
   }
   function lerPublico() {
@@ -568,13 +576,24 @@ function criarApp(opcoes = {}) {
       if (m) telas.push(m[1]);
     }
     telas.sort();
-    for (const nome of telas) mapa.set(`/telas/${nome}.js`, comprimido(ESTATICOS['base.js'], fs.readFileSync(path.join(PUBLICO, 'telas', `${nome}.js`))));
+    const rotasDe = {};                          // arquivo → rotas que ele registra com DX.tela('rota', …)
+    for (const nome of telas) {
+      const bytes = fs.readFileSync(path.join(PUBLICO, 'telas', `${nome}.js`));
+      mapa.set(`/telas/${nome}.js`, comprimido(ESTATICOS['base.js'], bytes));
+      rotasDe[nome] = [...new Set([...bytes.toString('utf8').matchAll(/\bDX\.tela\(\s*['"]([a-z][a-z0-9-]*)['"]/g)].map((m) => m[1]))];
+    }
     if (raiz.includes('index.html')) {
       const comVersao = (caminho) => `${caminho}?v=${mapa.get(caminho).versao}`;
-      const marcas = telas.map((n) => `<script src="${comVersao(`/telas/${n}.js`)}"></script>`).join('\n');
-      let pagina = fs.readFileSync(path.join(PUBLICO, 'index.html'), 'utf8').replace('<!--TELAS-->', () => marcas);
+      let pagina = fs.readFileSync(path.join(PUBLICO, 'index.html'), 'utf8');
+      // Telas sob demanda: o <script> do base.js leva a lista "rota:arquivo" (data-telas) e a casca baixa só o arquivo da tela
+      // aberta (os outros, quando a pessoa vai a eles). Arquivo sem DX.tela('rota') reconhecível, ou casca sem o base.js, vai
+      // por <script> no lugar de <!--TELAS-->, como antes.
+      const sobDemanda = mapa.has('/base.js') && pagina.includes('"/base.js"');
+      const lista = sobDemanda ? telas.flatMap((n) => rotasDe[n].map((r) => `${r}:${comVersao(`/telas/${n}.js`)}`)) : [];
+      const marcas = telas.filter((n) => !sobDemanda || !rotasDe[n].length).map((n) => `<script src="${comVersao(`/telas/${n}.js`)}"></script>`).join('\n');
+      pagina = pagina.replace('<!--TELAS-->', () => marcas);
       // as referências da casca aos estáticos da raiz ganham a versão (só o atributo exato: "/base.js", "/base.css", "/icone.svg")
-      for (const nome of Object.keys(ESTATICOS)) if (mapa.has(`/${nome}`)) pagina = pagina.split(`"/${nome}"`).join(`"${comVersao(`/${nome}`)}"`);
+      for (const nome of Object.keys(ESTATICOS)) if (mapa.has(`/${nome}`)) pagina = pagina.split(`"/${nome}"`).join(`"${comVersao(`/${nome}`)}"${nome === 'base.js' && lista.length ? ` data-telas="${lista.join(' ')}"` : ''}`);
       const casca = { ...comprimido('text/html; charset=utf-8', Buffer.from(pagina, 'utf8')), casca: true };
       mapa.set('/', casca);
       mapa.set('/index.html', casca);            // a v0.1.0 abria nos dois endereços; quem tem o antigo guardado continua entrando
