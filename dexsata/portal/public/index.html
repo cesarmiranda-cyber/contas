@@ -43,8 +43,8 @@ table{width:100%;border-collapse:collapse}th{font-size:11.5px;text-transform:upp
 #toast{position:fixed;right:18px;bottom:18px;background:#1b2333;color:#fff;padding:11px 16px;border-radius:10px;max-width:420px;display:none;z-index:9;box-shadow:0 6px 24px rgba(0,0,0,.25)}#toast.e{background:var(--vm)}
 #login{min-height:100vh;display:grid;place-items:center;background:var(--nv);padding:20px}#login .cx{background:#fff;border-radius:14px;padding:28px;width:100%;max-width:400px}
 ol.pa{margin:0;padding-left:18px}ol.pa li{margin-bottom:6px}.vz{padding:22px;text-align:center;color:var(--mt)}
-@media(max-width:980px){.col,.g6,.g4,.g3,.tl{grid-template-columns:1fr 1fr}.col{grid-template-columns:1fr}}
-@media(max-width:760px){#menu{position:fixed;left:-260px;z-index:8;transition:left .2s}#menu.ab{left:0}#hmb{display:inline-block;margin-bottom:10px}#tela{padding:14px}.g2,.g6,.g4,.g3,.tl{grid-template-columns:1fr}}
+@media(max-width:980px){.col,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.col{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){#menu{position:fixed;left:-260px;z-index:8;transition:left .2s}#menu.ab{left:0}#hmb{display:inline-block;margin-bottom:10px}#tela{padding:14px}.g2,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr)}}
 @media print{#menu,.np,#toast{display:none!important}#tela{padding:0;max-width:none}body{background:#fff}}
 </style>
 </head>
@@ -63,35 +63,95 @@ const hoje = () => new Date().toLocaleDateString('sv-SE');
 const dias = (v) => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(v || ''); return m ? Math.round((new Date(m[1] + 'T12:00:00') - new Date(hoje() + 'T12:00:00')) / 86400000) : null; };
 const faltam = (v) => { const d = dias(v); return d === null ? '—' : d < 0 ? `<span class="ch p">vencido há ${-d} d</span>` : d === 0 ? '<span class="ch p">vence hoje</span>' : `<span class="ch ${d <= 3 ? 'a' : 'z'}">${dt(v)} · ${d} d</span>`; };
 const chip = (c) => { const n = c.etapa || '', k = c.etapaTipo === 'G' ? 'g' : c.etapaTipo === 'P' || /^Vencida/.test(n) ? 'p' : /Aguardando|para aprovar|Devolvida|enviar documentos|Captado|Rascunho/.test(n) ? 'a' : ''; return `<span class="ch ${k}">${esc(n)}</span>`; };
-function aviso(t, erro) { const e = $('#toast'); e.textContent = t; e.className = erro ? 'e' : ''; e.style.display = 'block'; clearTimeout(aviso.t); aviso.t = setTimeout(() => { e.style.display = 'none'; }, erro ? 7000 : 3500); }
-async function api(caminho, corpo) {
-  const r = await fetch(caminho, { method: corpo ? 'POST' : 'GET', headers: corpo ? { 'Content-Type': 'application/json', 'X-DX': '1' } : {}, body: corpo ? JSON.stringify(corpo) : undefined, credentials: 'same-origin' });
+// fixo: o aviso fica na tela até o próximo (envio de PDF em andamento).
+function aviso(t, erro, fixo) { const e = $('#toast'); e.textContent = t; e.className = erro ? 'e' : ''; e.style.display = 'block'; clearTimeout(aviso.t); if (!fixo) aviso.t = setTimeout(() => { e.style.display = 'none'; }, erro ? 7000 : 3500); }
+const SEM_REDE = 'Sem conexão com o servidor. Confira a internet e tente de novo.', DEMOROU = 'O servidor demorou para responder. Confira a conexão e tente de novo.';
+const erroAmigavel = (msg, extra) => Object.assign(new Error(msg), { amigavel: true }, extra);
+// Uma ida ao servidor. Sem resposta em `limite` ms, desiste (rede parada não prende a tela para sempre).
+// Com `progresso`, o envio vai por XMLHttpRequest para informar quanto do arquivo já subiu.
+function pedir(caminho, corpo, limite, progresso) {
+  if (progresso) return new Promise((ok, falha) => {
+    const x = new XMLHttpRequest(); x.open('POST', caminho); x.setRequestHeader('Content-Type', 'application/json'); x.setRequestHeader('X-DX', '1'); x.timeout = limite;
+    x.upload.onprogress = (e) => { if (e.lengthComputable) progresso(e.loaded / e.total); };
+    x.onload = () => ok({ status: x.status, ok: x.status >= 200 && x.status < 300, json: async () => JSON.parse(x.responseText) });
+    x.onerror = x.onabort = () => falha(erroAmigavel(SEM_REDE, { rede: true })); x.ontimeout = () => falha(erroAmigavel(DEMOROU, { rede: true }));
+    x.send(JSON.stringify(corpo));
+  });
+  const c = new AbortController(), relogio = setTimeout(() => c.abort(), limite);
+  return fetch(caminho, { method: corpo ? 'POST' : 'GET', headers: corpo ? { 'Content-Type': 'application/json', 'X-DX': '1' } : {}, body: corpo ? JSON.stringify(corpo) : undefined, credentials: 'same-origin', signal: c.signal })
+    .catch((e) => { throw erroAmigavel(c.signal.aborted ? DEMOROU : SEM_REDE, { rede: true, causa: e }); }).finally(() => clearTimeout(relogio));
+}
+// Leitura (GET) que esbarra em rede caindo ou servidor/Bitrix24 ocupado (502/503/504) é repetida sozinha, até 2 vezes.
+// Envio (POST) não é repetido: poderia gravar duas vezes.
+async function api(caminho, corpo, op = {}) {
+  let r;
+  for (let n = 0; ; n++) {
+    try { r = await pedir(caminho, corpo, op.limite || (corpo ? 60000 : 45000), op.progresso); } catch (e) { if (corpo || n >= 2) throw e; await new Promise((ok) => setTimeout(ok, 700 * (n + 1) ** 2)); continue; }
+    if (corpo || n >= 2 || ![502, 503, 504].includes(r.status)) break;
+    await new Promise((ok) => setTimeout(ok, 700 * (n + 1) ** 2));
+  }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && S.eu) { S.eu = null; S.cache = {}; telaEntrar(d.erro); throw new Error(d.erro || 'Sua sessão terminou.'); }
-  if (!r.ok) throw new Error(d.erro || 'Não foi possível concluir. Tente de novo.');
+  if (r.status === 401 && S.eu) { sessaoTerminou(d.erro); throw erroAmigavel(d.erro || 'Sua sessão terminou.', { sessao: true }); }
+  if (!r.ok) throw erroAmigavel(d.erro || (r.status >= 500 ? 'O servidor não respondeu como esperado. Tente de novo em instantes.' : 'Não foi possível concluir. Tente de novo.'), { status: r.status });
   return d;
 }
-async function dados(nome, novo) { if (novo || !S.cache[nome]) S.cache[nome] = await api('/api/' + nome); return S.cache[nome]; }
-const limpar = (...n) => n.forEach((k) => { delete S.cache[k]; if (k === 'casos' || k === 'prazos') S.caso = null; });
-// Enquanto um PDF sobe, os botões de anexar ficam desligados: um envio por vez.
+function sessaoTerminou(msg) { S.eu = null; S.cache = {}; S.caso = null; S.nv = null; telaEntrar(msg || 'Sua sessão terminou. Entre de novo.'); }
+// Listas guardadas por 1 minuto; quem pede uma lista já a caminho espera a mesma ida ao servidor.
+const VALIDADE = 60000;
+function dados(nome, novo) {
+  const c = S.cache[nome];
+  if (!novo && c && (c.p || Date.now() - c.em < VALIDADE)) return c.p || Promise.resolve(c.v);
+  const e = { em: 0, v: c && c.v, p: null };
+  e.p = api('/api/' + nome).then((v) => { e.v = v; e.em = Date.now(); e.p = null; return v; }, (x) => { if (S.cache[nome] === e) delete S.cache[nome]; throw x; });
+  S.cache[nome] = e;
+  return e.p;
+}
+const guardado = (nome) => S.cache[nome] && S.cache[nome].v;
+// Serviços, procedimentos, motivos e destinos: só as telas que usam esperam por eles (o painel abre sem).
+const opcoes = async () => S.op || (S.op = await dados('opcoes'));
+const limpar = (...n) => n.forEach((k) => { delete S.cache[k]; if (k === 'casos' || k === 'prazos') S.caso = null; if (k === 'casos' && S.nv) S.nv.caso = null; });
+// Enquanto um PDF sobe, os botões de anexar ficam desligados: um envio por vez. O aviso mostra quanto já subiu.
 async function enviando(fn) {
   const bts = [...document.querySelectorAll('[data-a=anexar],[data-a=anexarprazo]')];
-  bts.forEach((b) => { b.disabled = true; }); aviso('Enviando o PDF…');
-  try { return await fn(); } finally { bts.forEach((b) => { b.disabled = false; }); }
+  bts.forEach((b) => { b.disabled = true; }); aviso('Enviando o PDF…', false, true);
+  let ult = -1; const progresso = (f) => { const pc = Math.min(99, Math.floor(f * 100)); if (pc !== ult) { ult = pc; aviso(`Enviando o PDF… ${pc}%`, false, true); } };
+  try { return await fn(progresso); } finally { bts.forEach((b) => { b.disabled = false; }); }
+}
+// O checklist que o servidor devolve depois de anexar ou de "não se aplica" atualiza a pasta guardada: a tela redesenha sem buscar o caso de novo.
+function novoChecklist(id, checklist) {
+  for (const c of [S.nv && S.nv.caso, S.caso && S.caso.dados]) if (c && String(c.id) === String(id) && checklist) { c.checklist = checklist; c.docs = { total: checklist.length, resolvidos: checklist.filter((i) => i.situacao !== 'pendente').length }; }
+  delete S.cache.casos;
 }
 // Chave de envio do formulário: a mesma em novas tentativas (o servidor devolve o que já criou), nova a cada formulário desenhado.
 const chave = (f) => f.dataset.chave || (f.dataset.chave = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, ''));
 const ir = (h) => { if (location.hash === '#' + h) rota(); else location.hash = h; };
+// Escolha do PDF. Desistir (fechar a janela) não é erro e não prende a tela: a espera pelo arquivo fica fora da trava de
+// "um envio por vez" (no celular, nem todo navegador avisa a desistência). Uma nova escolha substitui a anterior.
 const lerPdf = () => new Promise((ok, falha) => {
   const i = $('#arq'); i.value = '';
-  i.onchange = () => { const f = i.files[0]; if (!f) return; if (!/\.pdf$/i.test(f.name)) return falha(new Error('Envie o documento em PDF.')); if (f.size > 10 * 1024 * 1024) return falha(new Error('O PDF passa de 10 MB.'));
-    const l = new FileReader(); l.onload = () => ok({ nome: f.name, conteudo: String(l.result).split(',')[1] || '' }); l.onerror = () => falha(new Error('Não foi possível ler o arquivo.')); l.readAsDataURL(f); };
-  i.oncancel = () => falha(new Error('Nenhum arquivo escolhido.'));
+  i.onchange = () => { const f = i.files[0]; if (!f) return; if (!/\.pdf$/i.test(f.name)) return falha(erroAmigavel('Envie o documento em PDF.')); if (f.size > 10 * 1024 * 1024) return falha(erroAmigavel('O PDF passa de 10 MB.'));
+    const l = new FileReader(); l.onload = () => ok({ nome: f.name, conteudo: String(l.result).split(',')[1] || '' }); l.onerror = () => falha(erroAmigavel('Não foi possível ler o arquivo.')); l.readAsDataURL(f); };
+  i.oncancel = () => falha(erroAmigavel('', { desistiu: true }));
   i.click();
 });
+function baixarBlob(blob, nome) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); }
 function csv(nome, cab, linhas) {
   const t = [cab, ...linhas].map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + t], { type: 'text/csv;charset=utf-8' })); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  baixarBlob(new Blob(['﻿' + t], { type: 'text/csv;charset=utf-8' }), nome);
+}
+// Download de documento ou material pela própria página: se falhar (sessão vencida, arquivo fora do Bitrix24), a pessoa
+// continua no portal e vê o motivo, em vez de uma página com JSON.
+async function baixarArquivo(url) {
+  aviso('Baixando…', false, true);
+  let r;
+  for (let n = 0; n < 2; n++) {
+    try { r = await pedir(url, null, 120000); } catch (e) { if (n) throw e; await new Promise((ok) => setTimeout(ok, 800)); continue; }
+    if (n || ![502, 503, 504].includes(r.status)) break;
+    await new Promise((ok) => setTimeout(ok, 800));
+  }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); if (r.status === 401 && S.eu) { sessaoTerminou(d.erro); throw erroAmigavel('', { sessao: true }); } throw erroAmigavel(d.erro && r.status < 500 ? d.erro : 'Não foi possível baixar o arquivo. Tente de novo em instantes.'); }
+  const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || 'arquivo.pdf';
+  baixarBlob(await r.blob(), nome); aviso('Download concluído.');
 }
 
 /* ---------- entrada ---------- */
@@ -123,7 +183,7 @@ function moldura() {
   <main id="tela"></main></div>`;
 }
 function selos() {
-  const c = S.cache.casos, p = S.cache.prazos;
+  const c = guardado('casos'), p = guardado('prazos');
   const v = { defesas: c ? c.filter((x) => x.etapa === 'Captado · novo').length : 0, prazos: p ? p.filter((x) => x.coluna === 'novo').length : 0 };
   for (const [k, n] of Object.entries(v)) { const e = $(`[data-b=${k}]`); if (e) { e.hidden = !n; e.textContent = n; } }
 }
@@ -165,13 +225,14 @@ const passos = (p) => `<div class="ps">${['1 · Serviço', '2 · Dados do client
 function checklistHtml(c, editavel) {
   const ck = c.checklist, ok = ck.filter((i) => i.situacao !== 'pendente').length;
   return `<div class="fl sp"><h2>Documentos${c.defesa ? ' da defesa' : ' do cliente'} <span class="mt pq">somente PDF, até 10 MB cada</span></h2><b>${ok} de ${ck.length} resolvidos</b></div><div class="bar" style="margin-bottom:8px"><i style="width:${Math.round(ok / ck.length * 100)}%"></i></div>
-  ${ck.map((i) => `<div class="dc"><span class="n">${i.n}</span><div><b>${esc(i.nome)}</b>${i.arquivos.map((a, n) => `<div class="pq"><a href="/api/caso/documento?id=${c.id}&item=${encodeURIComponent(i.item)}&n=${n}">${esc(a.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(a.tamanho / 1024))} KB</span></div>`).join('')}${i.situacao === 'nao_aplica' ? `<div class="pq mt">Justificativa: ${esc(i.justificativa)}</div>` : ''}</div>
+  ${ck.map((i) => `<div class="dc"><span class="n">${i.n}</span><div><b>${esc(i.nome)}</b>${i.arquivos.map((a, n) => `<div class="pq"><a href="/api/caso/documento?id=${c.id}&item=${encodeURIComponent(i.item)}&n=${n}" data-a="baixar">${esc(a.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(a.tamanho / 1024))} KB</span></div>`).join('')}${i.situacao === 'nao_aplica' ? `<div class="pq mt">Justificativa: ${esc(i.justificativa)}</div>` : ''}</div>
   <div class="fl" style="justify-content:flex-end"><span class="ch ${i.situacao === 'enviado' ? 'g' : i.situacao === 'nao_aplica' ? 'z' : 'a'}">${i.situacao === 'enviado' ? 'Enviado' : i.situacao === 'nao_aplica' ? 'Não se aplica' : 'Pendente'}</span>
   ${editavel ? `<button class="bt s" data-a="anexar" data-id="${c.id}" data-item="${esc(i.item)}">${i.situacao === 'enviado' ? (i.multiplo ? 'Anexar outro' : 'Trocar PDF') : 'Anexar PDF'}</button>${i.situacao === 'pendente' ? `<button class="bt s" data-a="nsa" data-id="${c.id}" data-item="${esc(i.item)}">Não se aplica</button>` : `<button class="bt s" data-a="nsa" data-des="1" data-id="${c.id}" data-item="${esc(i.item)}" ${i.situacao === 'enviado' ? 'data-p="Remover o arquivo anexado deste documento?"' : ''}>${i.situacao === 'enviado' ? 'Remover' : 'Desfazer'}</button>`}` : ''}</div></div>`).join('')}`;
 }
 T.nova = async (id) => {
-  const op = S.op;
-  if (id) { const c = await api('/api/caso?id=' + encodeURIComponent(id)); if (c.etapa !== 'Rascunho') return ir('caso/' + c.id); if (c.defesa) return ir('defesa/' + c.id); if (!S.nv || S.nv.id !== c.id) S.nv = { passo: 3, id: c.id, aceites: [] }; S.nv.caso = c; }
+  const op = await opcoes();
+  // Passar de um passo a outro reaproveita a pasta já carregada (por 1 minuto); anexo e "não se aplica" já a atualizam.
+  if (id) { const c = S.nv && String(S.nv.id) === String(id) && S.nv.caso && Date.now() - S.nv.em < 60000 ? S.nv.caso : await api('/api/caso?id=' + encodeURIComponent(id)); if (c.etapa !== 'Rascunho') return ir('caso/' + c.id); if (c.defesa) return ir('defesa/' + c.id); if (!S.nv || S.nv.id !== c.id) S.nv = { passo: 3, id: c.id, aceites: [] }; if (S.nv.caso !== c) { S.nv.caso = c; S.nv.em = Date.now(); } }
   else if (!S.nv || S.nv.id) S.nv = { passo: 1, tese: '', aceites: [], d: {} };
   const n = S.nv, c = n.caso; let corpo;
   if (n.passo === 1) corpo = `<div class="cd"><h2>Qual serviço você quer indicar?</h2><div class="tl">${op.teses.map((t) => `<button type="button" class="${n.tese === t ? 'on' : ''}" data-a="tese" data-v="${esc(t)}"><b>${esc(t === 'Busca e apreensão' ? 'Defesa em busca e apreensão' : t)}</b><span class="mt pq">${esc(DESC[t] || '')}</span></button>`).join('')}</div>
@@ -190,13 +251,13 @@ T.nova = async (id) => {
     <h2 style="margin-top:14px">Aceites obrigatórios</h2>${ACEITES.map(([k, t]) => `<label style="display:block;margin:6px 0"><input type="checkbox" data-a="aceite" data-v="${k}" ${n.aceites.includes(k) ? 'checked' : ''}> ${t}</label>`).join('')}
     <p class="mt pq">Os aceites ficam registrados com data, hora, usuário e IP.</p>
     <div class="fl sp"><button class="bt" data-a="passo" data-v="3">Voltar</button><div class="fl"><a class="bt" href="#painel">Salvar rascunho</a><button class="bt p" data-a="enviar" data-id="${c.id}">Enviar indicação</button></div></div></div>`;
-  const lado = `<div><div class="cd"><h3>Conferência automática</h3><div class="pq">${[['Serviço escolhido', !!(n.tese || c)], ['CPF válido e cliente identificado', !!c], ['Arquivos em PDF, até 10 MB', !!c && c.checklist.some((i) => i.situacao === 'enviado')], ['Checklist completo', !!c && c.checklist.every((i) => i.situacao !== 'pendente')], ['Aceites marcados', n.aceites.length === 4]].map(([t, v]) => `<div>${v ? '✅' : '⬜'} ${t}</div>`).join('')}</div><p class="mt pq" style="margin-bottom:0">A conferência do conteúdo dos documentos é feita pelo advogado da DEXSATA.</p></div>
+  const lado = `<div><div class="cd"><h3>Conferência automática</h3><div class="pq">${[['Serviço escolhido', !!(n.tese || c)], ['CPF válido e cliente identificado', !!c], ['Arquivos em PDF, até 10 MB', !!c && c.checklist.some((i) => i.situacao === 'enviado')], ['Checklist completo', !!c && c.checklist.every((i) => i.situacao !== 'pendente')], ['Aceites marcados', n.aceites.length === 4]].map(([t, v], i) => `<div${i === 4 ? ' data-conf="aceites"' : ''}>${v ? '✅' : '⬜'} ${t}</div>`).join('')}</div><p class="mt pq" style="margin-bottom:0">A conferência do conteúdo dos documentos é feita pelo advogado da DEXSATA.</p></div>
     <div class="cd"><h3>O que acontece depois</h3><ol class="pa pq"><li>O cliente recebe o pedido de <b>anuência</b> pelo WhatsApp.</li><li>Com o SIM, a DEXSATA distribui o caso a um advogado.</li><li>O advogado confere os documentos; se faltar algo, a indicação volta para você.</li><li>Aprovada, a ação é elaborada e protocolada. Você acompanha a fase aqui.</li></ol></div></div>`;
   return topo('Nova indicação', 'Indique um cliente em quatro passos') + abasInd('nova') + passos(n.passo) + `<div class="col"><div>${corpo}</div>${lado}</div>`;
 };
 
 T.incidental = async () => {
-  const casos = (await dados('casos')).filter((c) => !c.defesa && c.cliente && c.etapa !== 'Rascunho'), vistos = new Set(), cli = casos.filter((c) => !vistos.has(c.cpf) && vistos.add(c.cpf));
+  const casos = (await Promise.all([dados('casos'), opcoes()]))[0].filter((c) => !c.defesa && c.cliente && c.etapa !== 'Rascunho'), vistos = new Set(), cli = casos.filter((c) => !vistos.has(c.cpf) && vistos.add(c.cpf));
   return topo('Indicação incidental', 'Novo pedido para um cliente que já está na sua carteira') + abasInd('incidental') + `<div class="col"><form class="cd" data-f="incidental">
   ${cli.length ? `<label class="c">Cliente (pasta existente)</label><select name="casoOrigem" required><option value="">Escolha…</option>${cli.map((c) => `<option value="${c.id}">${esc(c.cliente)} · ${esc(c.cpf)} · ${esc(c.numero)}</option>`).join('')}</select>
   <div class="g2" style="margin-top:12px"><div><label class="c">Novo serviço</label><select name="tese" required><option value="">Escolha…</option>${S.op.teses.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div><div><label class="c">Procedimento (veículos, empréstimos e imóveis)</label><select name="procedimento"><option value="">—</option>${S.op.procedimentos.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div></div>
@@ -270,9 +331,9 @@ T.caso = async (id, aba = 'resumo') => {
       ${c.prazos.filter((p) => p.coluna !== 'baixado').map((p) => `<div class="cd vm fl sp"><div><b>Prazo da parceira: ${esc(p.titulo)}</b><div class="pq">vence ${dt(p.vence)} · ${esc(p.etapa)}</div></div><a class="bt p" href="#prazo/${p.id}">Abrir prazo</a></div>`).join('')}
       <div class="cd"><h2>Resumo</h2><p>${esc(c.resumo || 'Sem resumo.')}</p>${c.motivoEncerramento ? `<p><b>Motivo do encerramento:</b> ${esc(c.motivoEncerramento)}</p>` : ''}</div></div>
       <div class="cd"><h3>Dados</h3><div class="pq">${[['Nº', c.numero], ['Origem', c.origem], [c.defesa ? 'Autor' : 'Cliente', c.defesa ? c.autor : `${c.cliente} · ${c.cpf}`], ['Serviço', c.defesa ? c.tipoAcao : c.tese], ['Procedimento', c.procedimento], ['Processo', c.processo], ['Tribunal e vara', c.tribunal], ['Parte contrária', c.parteContraria], ['Advogado', c.advogado], ['Enviado em', c.enviadoEm && dt(c.enviadoEm)], ['Limite de protocolo', c.limiteProtocolo && dt(c.limiteProtocolo)], ['Prazo de defesa', c.prazoDefesa && dt(c.prazoDefesa)], ['Resultado', c.resultado]].filter((x) => x[1]).map(([n, v]) => `<div class="fl sp" style="padding:4px 0;border-bottom:1px solid #f0f2f5"><span class="mt">${n}</span><b style="text-align:right">${esc(v)}</b></div>`).join('')}</div></div></div>`,
-    prazos: `<div class="cd"><h2>Prazos e diligências deste caso</h2>${c.prazos.length ? `<table><tr><th>Prazo</th><th>Pedido</th><th>Vence</th><th>Situação</th><th></th></tr>${c.prazos.map((p) => `<tr><td>${esc(p.titulo)}</td><td>${esc(p.pedido)}</td><td>${p.coluna === 'baixado' ? dt(p.vence) : faltam(p.vence)}</td><td><span class="ch ${p.coluna === 'baixado' ? 'g' : 'a'}">${esc(p.etapa)}</span></td><td><a class="bt s" href="#prazo/${p.id}">Abrir</a></td></tr>`).join('')}</table>` : vazio('Nenhum prazo para a sua empresa neste caso.')}</div>`,
+    prazos: `<div class="cd"><h2>Prazos e diligências deste caso</h2>${c.prazos.length ? `<div class="tb"><table><tr><th>Prazo</th><th>Pedido</th><th>Vence</th><th>Situação</th><th></th></tr>${c.prazos.map((p) => `<tr><td>${esc(p.titulo)}</td><td>${esc(p.pedido)}</td><td>${p.coluna === 'baixado' ? dt(p.vence) : faltam(p.vence)}</td><td><span class="ch ${p.coluna === 'baixado' ? 'g' : 'a'}">${esc(p.etapa)}</span></td><td><a class="bt s" href="#prazo/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>` : vazio('Nenhum prazo para a sua empresa neste caso.')}</div>`,
     documentos: `<div class="cd">${checklistHtml(c, docsEdit)}${docsEdit && c.etapa !== 'Rascunho' ? `<div class="dr" style="margin-top:12px"><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="documentos-enviados" data-p="Confirmar o envio dos documentos ao advogado?">${c.defesa ? 'Enviar documentos' : 'Devolver pasta ao advogado'}</button></div>` : ''}${docsEdit ? '' : '<p class="mt pq">Nesta etapa os documentos estão com o advogado e não podem ser trocados. Para enviar algo novo, use Observações ou aguarde um prazo.</p>'}</div>`,
-    outros: `<div class="cd"><h2>Outros casos deste ${c.defesa ? 'processo' : 'CPF'} na sua carteira</h2>${c.outros.length ? `<table><tr><th>Nº</th><th>Serviço</th><th>Situação</th></tr>${c.outros.map((o) => `<tr><td><a href="#caso/${o.id}">${esc(o.numero)}</a></td><td>${esc(o.tese)}</td><td>${chip(o)}</td></tr>`).join('')}</table>` : vazio('Nenhum outro caso.')}${c.defesa || c.etapa === 'Rascunho' ? '' : `<div class="dr" style="margin-top:10px"><a class="bt" href="#incidental">Nova indicação incidental</a></div>`}</div>`,
+    outros: `<div class="cd"><h2>Outros casos deste ${c.defesa ? 'processo' : 'CPF'} na sua carteira</h2>${c.outros.length ? `<div class="tb"><table><tr><th>Nº</th><th>Serviço</th><th>Situação</th></tr>${c.outros.map((o) => `<tr><td><a href="#caso/${o.id}">${esc(o.numero)}</a></td><td>${esc(o.tese)}</td><td>${chip(o)}</td></tr>`).join('')}</table></div>` : vazio('Nenhum outro caso.')}${c.defesa || c.etapa === 'Rascunho' ? '' : `<div class="dr" style="margin-top:10px"><a class="bt" href="#incidental">Nova indicação incidental</a></div>`}</div>`,
     historico: `<div class="cd"><h2>Histórico do processo</h2>${hist.map(([q, t]) => `<div class="fl" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><span class="mt" style="width:130px">${dth(q)}</span><span>${esc(t)}</span></div>`).join('') || vazio('Sem eventos.')}</div>`,
     observacoes: `<div class="cd"><h2>Observações com o advogado</h2><div id="conv">${c.observacoes.map((m) => `<div class="msg ${m.de === 'parceira' ? 'eu' : ''}"><small>${esc(m.quem)} · ${dth(m.quando)}</small>${esc(m.texto).replace(/\n/g, '<br>')}</div>`).join('') || vazio('Nenhuma mensagem ainda.')}</div><form data-f="observacao" class="fl" style="margin-top:10px"><input type="hidden" name="id" value="${c.id}"><input type="text" name="texto" required minlength="2" maxlength="2000" placeholder="Escreva ao advogado responsável" style="flex:1" aria-label="Mensagem"><button class="bt p">Enviar</button></form><p class="mt pq">As mensagens ficam registradas na pasta do caso.</p></div>` };
   if (!abas[aba]) aba = 'resumo';
@@ -291,7 +352,7 @@ T.prazos = async () => {
   <form class="cd" data-f="avisos"><h2>Avisos</h2>${[['prazoNovo', 'Novo prazo para a minha empresa'], ['prazoVencendo', 'Prazo vencendo em 3 dias'], ['orcamento', 'Orçamento para aprovar'], ['faseProcessual', 'Mudança de fase processual'], ['fatura', 'Fatura emitida ou vencendo']].map(([c, n]) => `<label style="display:block;margin:5px 0"><input type="checkbox" name="${c}" ${av[c] ? 'checked' : ''}> ${n}</label>`).join('')}<p class="mt pq">Os avisos aparecem no painel. O envio por e-mail e WhatsApp será ligado pela DEXSATA; sua escolha já fica gravada.</p><button class="bt">Salvar preferências</button></form></div>`;
 };
 T.prazo = async (id) => {
-  const pr = await dados('prazos', true), p = pr.find((x) => String(x.id) === String(id));
+  const [pr] = await Promise.all([dados('prazos'), opcoes()]), p = pr.find((x) => String(x.id) === String(id));
   if (!p) throw new Error('Registro não encontrado.');
   const n = { novo: 1, andamento: 2, validando: 3, baixado: 4 }[p.coluna], and = p.coluna === 'andamento';
   return topo(esc(p.titulo), `${esc(p.cliente)} ${p.numeroCaso ? '· ' + esc(p.numeroCaso) : ''}`, '<a class="bt" href="#prazos">← Prazos</a>') + `<div class="st" style="margin-bottom:16px">${['1 · Ciência', '2 · Em andamento', '3 · Com o advogado', '4 · Validado e baixado'].map((t, i) => `<span class="${i + 1 < n || n === 4 ? 'ok' : i + 1 === n ? 'on' : ''}">${t}</span>`).join('')}</div>
@@ -313,8 +374,8 @@ T.prazo = async (id) => {
 
 /* ---- faturas ---- */
 T.faturas = async () => {
-  const fs = await dados('faturas'), ano = hoje().slice(0, 4), ab = fs.filter((f) => f.etapaTipo === 'A' && !/Recebida/.test(f.etapa)), pg = fs.filter((f) => (f.etapaTipo === 'G' || /Recebida/.test(f.etapa)) && (f.pagoEm || f.vencimento || '').startsWith(ano));
-  const orc = (await dados('casos')).filter((c) => c.orcamentoSituacao === 'Aprovado');
+  const [fs, casos] = await Promise.all([dados('faturas'), dados('casos')]), ano = hoje().slice(0, 4), ab = fs.filter((f) => f.etapaTipo === 'A' && !/Recebida/.test(f.etapa)), pg = fs.filter((f) => (f.etapaTipo === 'G' || /Recebida/.test(f.etapa)) && (f.pagoEm || f.vencimento || '').startsWith(ano));
+  const orc = casos.filter((c) => c.orcamentoSituacao === 'Aprovado');
   return topo('Faturas', 'Pacote mensal e orçamentos aprovados') + `<div class="g3" style="margin-bottom:16px"><div class="kp"><b>${rs(ab.reduce((s, f) => s + f.valor, 0))}</b><span>Em aberto (${ab.length})</span></div><div class="kp"><b>${rs(pg.reduce((s, f) => s + (f.valorPago || f.valor), 0))}</b><span>Pago em ${ano}</span></div><div class="kp"><b>${rs(orc.reduce((s, c) => s + c.orcamentoValor, 0))}</b><span>Orçamentos aprovados (${orc.length})</span></div></div>
   <div class="cd"><h2>Histórico</h2>${fs.length ? `<div class="tb"><table><tr><th>Competência</th><th>Fatura</th><th>Valor</th><th>Vencimento</th><th>Situação</th><th>Pagamento</th></tr>${fs.map((f) => `<tr><td>${esc(f.competencia || '—')}</td><td>${esc(f.titulo)}<div class="mt pq">${esc(f.tipo)}</div></td><td><b>${rs(f.valor)}</b></td><td>${dt(f.vencimento)}</td><td>${chip(f)}</td><td>${f.etapaTipo === 'A' && !/Recebida/.test(f.etapa) ? `<div class="fl">${f.boleto ? `<a class="bt s p" href="${esc(f.boleto)}" target="_blank" rel="noopener noreferrer">Boleto</a>` : ''}${f.pix ? `<button class="bt s" data-a="pix" data-v="${esc(f.pix)}">Copiar Pix</button>` : ''}${!f.boleto && !f.pix ? '<span class="mt pq">Boleto em emissão</span>' : ''}</div>` : f.pagoEm ? `<span class="mt pq">Pago em ${dt(f.pagoEm)}</span>` : '—'}</td></tr>`).join('')}</table></div>` : vazio('Nenhuma fatura emitida até agora.')}</div>
   <div class="cd az pq"><b>Sobre os honorários.</b> As faturas cobrem o pacote mensal da sua empresa e os orçamentos que ela aprovou. Os honorários do cliente final são contratados e pagos direto ao escritório: a parceira não recebe nem repassa valores do cliente. Dúvidas? <a href="#suporte">Abra um chamado para o Financeiro</a>.</div>`;
@@ -323,10 +384,11 @@ T.faturas = async () => {
 /* ---- suporte ---- */
 const FAQ = [['Como acompanho uma indicação?', 'Em Clientes e processos, abra a pasta do cliente: a situação, a fase processual e o histórico ficam lá.'], ['O que é a anuência?', 'É o SIM do cliente, pelo WhatsApp, autorizando o contato do escritório. Sem anuência, a indicação não segue.'], ['Por que só PDF?', 'Os documentos vão direto para a pasta do processo. PDF garante leitura e protocolo sem conversão.'], ['Um documento não existe para este cliente. E agora?', 'Marque "Não se aplica" e explique o motivo. O advogado avalia a justificativa.'], ['Quem pode criar usuários?', 'O administrador da sua empresa, no menu Equipe.']];
 T.suporte = async (id) => {
-  const [chs, casos, mats] = await Promise.all([dados('chamados', !!id), dados('casos'), dados('materiais').catch(() => [])]);
+  // a conversa vem junto com as listas (o servidor confere se o chamado é da empresa)
+  const [chs, casos, mats, conv] = await Promise.all([dados('chamados', !!id), dados('casos'), dados('materiais').catch(() => []), id ? api('/api/chamado?id=' + encodeURIComponent(id)) : null, opcoes()]);
   const sel = id ? chs.find((c) => String(c.id) === String(id)) : null;
   if (id && !sel) throw new Error('Registro não encontrado.');
-  const msgs = sel ? (await api('/api/chamado?id=' + sel.id)).mensagens : [];
+  const msgs = sel ? conv.mensagens : [];
   return topo('Suporte DEXSATA', 'Chamados, perguntas frequentes e materiais') + `<div class="col"><div>
   ${sel ? `<div class="cd"><div class="fl sp"><h2>${esc(sel.numero)} · ${esc(sel.assunto)}</h2><a class="bt s" href="#suporte">Fechar conversa</a></div><div class="fl" style="margin-bottom:8px">${chip(sel)}<span class="ch z">${esc(sel.destino)}</span></div>${msgs.map((m) => `<div class="msg ${m.de === 'parceira' ? 'eu' : ''}"><small>${esc(m.quem)} · ${dth(m.quando)}</small>${esc(m.texto).replace(/\n/g, '<br>')}</div>`).join('')}
     ${sel.etapaTipo === 'A' ? `<form data-f="responder" class="fl" style="margin-top:10px"><input type="hidden" name="id" value="${sel.id}"><input type="text" name="texto" required minlength="2" maxlength="4000" placeholder="Escreva sua mensagem" style="flex:1" aria-label="Mensagem"><button class="bt p">Enviar</button></form>` : '<p class="mt pq">Chamado encerrado. Abra um novo se precisar.</p>'}</div>` : ''}
@@ -335,7 +397,7 @@ T.suporte = async (id) => {
   <label class="c" style="margin-top:10px">Mensagem</label><textarea name="mensagem" required minlength="10" maxlength="4000"></textarea><div class="dr" style="margin-top:8px"><button class="bt p">Abrir chamado</button></div></form>
   <div class="cd"><h2>Meus chamados</h2>${chs.length ? `<div class="tb"><table><tr><th>Nº</th><th>Assunto</th><th>Destino</th><th>Aberto</th><th>Responsável</th><th>Espera</th><th>Situação</th></tr>${chs.map((c) => `<tr class="lk" data-a="abrir" data-id="${c.id}" data-r="suporte"><td><a href="#suporte/${c.id}">${esc(c.numero)}</a></td><td>${esc(c.assunto)}</td><td>${esc(c.destino)}</td><td>${dt(c.abertoEm)}</td><td>${esc(c.responsavel || '—')}</td><td>${c.primeiraResposta ? 'respondido' : c.etapaTipo === 'A' ? `${Math.max(0, -dias(c.abertoEm))} d` : '—'}</td><td>${chip(c)}</td></tr>`).join('')}</table></div>` : vazio('Nenhum chamado aberto.')}</div></div>
   <div><div class="cd"><h3>Perguntas frequentes</h3>${FAQ.map(([p, r]) => `<details style="margin-bottom:6px"><summary><b>${p}</b></summary><div class="pq mt" style="padding:4px 0 4px 14px">${r}</div></details>`).join('')}</div>
-  <div class="cd"><h3>Materiais</h3>${mats.length ? mats.map((m) => `<div class="pq" style="padding:4px 0"><a href="/api/material?id=${m.id}">${esc(m.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(m.tamanho / 1024))} KB</span></div>`).join('') : '<span class="mt pq">Modelos e guias publicados pela DEXSATA aparecem aqui.</span>'}</div>
+  <div class="cd"><h3>Materiais</h3>${mats.length ? mats.map((m) => `<div class="pq" style="padding:4px 0"><a href="/api/material?id=${m.id}" data-a="baixar">${esc(m.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(m.tamanho / 1024))} KB</span></div>`).join('') : '<span class="mt pq">Modelos e guias publicados pela DEXSATA aparecem aqui.</span>'}</div>
   <div class="cd"><h3>Contato direto</h3><p class="pq" style="margin:0">O canal oficial é o chamado: fica registrado, tem responsável e prazo de resposta. Para prazo judicial correndo, marque a indicação como <b>urgente</b> ou use Observações na pasta do cliente.</p></div></div></div>`;
 };
 
@@ -352,41 +414,47 @@ T.conta = async () => topo('Minha conta', esc(S.eu.email)) + `<div class="col"><
 
 /* ---------- roteador ---------- */
 let vez = 0;
+const decodificar = (v) => { try { return decodeURIComponent(v); } catch { return ''; } };
 async function rota() {
-  if (!S.eu) return;
+  if (!S.eu || !$('#tela')) return;
   const [nome, ...args] = (location.hash.slice(1) || 'painel').split('/'), tela = T[nome] ? nome : 'painel', minha = ++vez, t = $('#tela');
+  document.body.dataset.pronto = '0';
   document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('on', a.dataset.m === ({ caso: 'carteira', prazo: 'prazos' }[tela] || tela)));
   $('#menu').classList.remove('ab');
   if (!t.innerHTML) t.innerHTML = vazio('Carregando…');
   t.style.opacity = '.55';
-  try { const h = await T[tela](...args.map(decodeURIComponent)); if (minha === vez && typeof h === 'string') { t.innerHTML = h; selos(); } }
-  catch (e) { if (minha === vez && S.eu) t.innerHTML = topo('Não foi possível abrir', '') + `<div class="cd vm">${esc(e.message)}</div><a class="bt" href="#painel">Voltar ao painel</a>`; }
-  if (minha === vez) t.style.opacity = '';
+  try { const h = await T[tela](...args.map(decodificar)); if (minha === vez && typeof h === 'string' && t.isConnected) { t.innerHTML = h; selos(); } }
+  catch (e) { if (minha === vez && S.eu && t.isConnected) t.innerHTML = topo('Não foi possível abrir', '') + `<div class="cd vm">${esc(mensagem(e))}</div><a class="bt" href="#painel">Voltar ao painel</a>`; }
+  if (minha === vez) { t.style.opacity = ''; document.body.dataset.pronto = '1'; }
 }
+// Erro de programação (TypeError etc.) não vira mensagem técnica na tela: fica no console e a pessoa vê um texto claro.
+const mensagem = (e) => { if (e && (e.amigavel || !(e instanceof TypeError || e instanceof ReferenceError || e instanceof SyntaxError || e instanceof RangeError))) return (e && e.message) || 'Não foi possível concluir. Tente de novo.'; console.error(e); return 'Algo deu errado nesta tela. Recarregue a página e tente de novo.'; };
 const redesenhar = (...cache) => { limpar(...cache); return rota(); };
 
 /* ---------- ações ---------- */
 const AC = {
   menu: () => $('#menu').classList.toggle('ab'),
-  sair: async () => { await api('/api/sair', {}); S.eu = null; S.cache = {}; S.nv = null; S.caso = null; history.replaceState(null, '', location.pathname); telaEntrar(); },
+  sair: async () => { await api('/api/sair', {}).catch((e) => { if (!e.sessao) throw e; }); S.eu = null; S.cache = {}; S.nv = null; S.caso = null; history.replaceState(null, '', location.pathname); telaEntrar(); },
   sino: () => $('#alertas')?.scrollIntoView({ behavior: 'smooth' }),
   filtro: (d) => { S.f[d.t] = d.v; rota(); },
   abrir: (d, el, ev) => { if (!ev.target.closest('a,button')) ir(`${d.r}/${d.id}`); },
   tese: (d) => { S.nv.tese = d.v; rota(); },
-  passo: (d) => { S.nv.passo = Number(d.v); rota(); },
-  aceite: (d, el) => { const a = S.nv.aceites, i = a.indexOf(d.v); if (el.checked && i < 0) a.push(d.v); if (!el.checked && i >= 0) a.splice(i, 1); },
-  anexar: async (d) => { const a = await lerPdf(); await enviando(() => api('/api/caso/anexar', { id: Number(d.id), item: d.item, ...a })); aviso('Documento anexado.'); await redesenhar('casos'); },
+  // o que já foi digitado nos dados do cliente fica guardado ao voltar um passo
+  passo: (d) => { const f = $('[data-f=rascunho]'); if (f) S.nv.d = { ...campos(f), urgente: f.urgente.checked }; S.nv.passo = Number(d.v); rota(); },
+  aceite: (d, el) => { const a = S.nv.aceites, i = a.indexOf(d.v); if (el.checked && i < 0) a.push(d.v); if (!el.checked && i >= 0) a.splice(i, 1); const c = $('[data-conf=aceites]'); if (c) c.textContent = `${a.length === 4 ? '✅' : '⬜'} Aceites marcados`; },
+  anexar: async (d, a) => { const r = await enviando((pr) => api('/api/caso/anexar', { id: Number(d.id), item: d.item, ...a }, { limite: 600000, progresso: pr })); aviso('Documento anexado.'); novoChecklist(d.id, r.checklist); await rota(); },
   nsa: async (d) => {
     let corpo = { id: Number(d.id), item: d.item, desfazer: true };
     if (d.des && d.p && !confirm(d.p)) return;
     if (!d.des) { const j = prompt('Por que este documento não se aplica a este cliente? (mínimo 10 caracteres)'); if (j === null) return; corpo = { id: Number(d.id), item: d.item, justificativa: j }; }
-    await api('/api/caso/nao-se-aplica', corpo); await redesenhar('casos');
+    const r = await api('/api/caso/nao-se-aplica', corpo); novoChecklist(d.id, r.checklist); await rota();
   },
   enviar: async (d) => { await api('/api/indicacao/enviar', { id: Number(d.id), aceites: d.def ? [] : S.nv.aceites }); S.nv = null; limpar('casos'); aviso(d.def ? 'Pedido de defesa enviado à DEXSATA.' : 'Indicação enviada. O cliente receberá o pedido de anuência.'); ir('caso/' + d.id); },
   acao: async (d) => { if (d.p && !confirm(d.p)) return; await api('/api/caso/acao', { id: Number(d.id), acao: d.ac }); aviso('Feito.'); limpar('casos'); if (d.ir) { S.nv = null; ir(d.ir); } else await rota(); },
   ciencia: async (d) => { await api('/api/prazo/ciencia', { id: Number(d.id) }); aviso('Ciência registrada.'); await redesenhar('prazos'); },
-  anexarprazo: async (d) => { const a = await lerPdf(); await enviando(() => api('/api/prazo/anexar', { id: Number(d.id), n: Number(d.n), ...a })); aviso('Documento anexado.'); await redesenhar('prazos'); },
+  anexarprazo: async (d, a) => { await enviando((pr) => api('/api/prazo/anexar', { id: Number(d.id), n: Number(d.n), ...a }, { limite: 600000, progresso: pr })); aviso('Documento anexado.'); await redesenhar('prazos'); },
   entregar: async (d) => { if (!confirm('Entregar os documentos ao advogado para validação?')) return; await api('/api/prazo/entregar', { id: Number(d.id) }); aviso('Entregue ao advogado.'); await redesenhar('prazos'); },
+  baixar: async (d, el) => baixarArquivo(el.getAttribute('href')),
   pix: async (d) => { try { await navigator.clipboard.writeText(d.v); aviso('Código Pix copiado.'); } catch { prompt('Copie o código Pix:', d.v); } },
   imprimir: () => window.print(),
   exportar: async (d) => {
@@ -411,25 +479,31 @@ const FM = {
   incidental: async (f) => { const c = campos(f); const r = await api('/api/indicacoes', { chave: chave(f), casoOrigem: Number(c.casoOrigem), tese: c.tese, procedimento: c.procedimento, resumo: c.resumo, urgente: f.urgente.checked }); limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id); },
   defesa: async (f) => { const c = campos(f); const r = await api('/api/defesas', { ...c, chave: chave(f), audiencia: f.audiencia.checked }); limpar('casos'); aviso(`Rascunho ${r.numero} salvo.`); ir('defesa/' + r.id); },
   monitorado: async (f) => { await api('/api/monitorados', campos(f)); aviso('Documento incluído no monitoramento.'); await redesenhar('monitorados'); },
-  observacao: async (f) => { const c = campos(f); await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); S.caso = null; await rota(); },
+  observacao: async (f) => { const c = campos(f); const r = await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); if (S.caso && String(S.caso.id) === String(c.id)) S.caso.dados.observacoes = r.observacoes; else S.caso = null; await rota(); },
   movimento: async (f) => { const c = campos(f); await api('/api/prazo/movimento', { id: Number(c.id), texto: c.texto }); f.reset(); aviso('Andamento registrado.'); },
   baixa: async (f) => { const c = campos(f); if (!confirm('Pedir a baixa deste prazo sem entregar os documentos?')) return;
     await api('/api/prazo/baixa', { id: Number(c.id), motivo: c.motivo, informacoes: c.informacoes, termoRisco: f.termoRisco.checked, tentativas: [0, 1, 2, 3].map((i) => ({ data: c['d' + i], meio: c['m' + i], resultado: c['r' + i] })).filter((t) => t.data || t.meio || t.resultado) }); aviso('Pedido de baixa enviado ao advogado.'); await redesenhar('prazos'); },
   maisprazo: async (f) => { const c = campos(f); await api('/api/prazo/mais-prazo', { id: Number(c.id), texto: c.texto }); aviso('Pedido enviado ao advogado.'); await redesenhar('prazos'); },
-  avisos: async (f) => { const p = {}; f.querySelectorAll('input[type=checkbox]').forEach((i) => { p[i.name] = i.checked; }); S.cache.avisos = await api('/api/avisos', p); aviso('Preferências salvas.'); },
+  avisos: async (f) => { const p = {}; f.querySelectorAll('input[type=checkbox]').forEach((i) => { p[i.name] = i.checked; }); S.cache.avisos = { em: Date.now(), v: await api('/api/avisos', p) }; aviso('Preferências salvas.'); },
   chamado: async (f) => { const c = campos(f); const r = await api('/api/chamados', { ...c, chave: chave(f), casoId: Number(c.casoId) || 0 }); limpar('chamados'); aviso(`Chamado ${r.numero} aberto.`); ir('suporte/' + r.id); },
   responder: async (f) => { const c = campos(f); await api('/api/chamado/responder', { id: Number(c.id), texto: c.texto }); await redesenhar('chamados'); },
   usuario: async (f) => { const c = campos(f); const r = await api('/api/equipe', { nome: c.nome, email: c.email, admin: f.admin.checked }); await rota(); mostrarLink(r.convite); },
   senha: async (f) => { const c = campos(f); if (c.nova !== c.nova2) throw new Error('As senhas novas não são iguais.'); await api('/api/senha', { atual: c.atual, nova: c.nova }); f.reset(); aviso('Senha trocada.'); },
 };
 let ocupado = false;
-async function executar(fn, ...a) { if (ocupado) return; ocupado = true; try { await fn(...a); } catch (e) { aviso(e.message || 'Não foi possível concluir.', true); } finally { ocupado = false; } }
+async function executar(fn, ...a) { if (ocupado) return; ocupado = true; try { await fn(...a); } catch (e) { if (!e.sessao && !e.desistiu) aviso(mensagem(e), true); } finally { ocupado = false; } }
+const IMEDIATAS = ['aceite', 'menu'];   // não esperam a vez: só mudam estado da tela
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('#menu a[href]')) $('#menu').classList.remove('ab');   // no celular, tocar na tela atual também fecha o menu
   const el = ev.target.closest('[data-a]'); if (!el || !AC[el.dataset.a]) return;
   const passivo = el.dataset.a === 'abrir' || el.type === 'checkbox';   // linha clicável e caixa de marcar mantêm o comportamento nativo
   if (!passivo) ev.preventDefault();
+  if (IMEDIATAS.includes(el.dataset.a)) return AC[el.dataset.a](el.dataset, el, ev);
+  // Anexar: primeiro a escolha do arquivo (fora da trava), depois o envio, um por vez.
+  if (el.dataset.a === 'anexar' || el.dataset.a === 'anexarprazo') { if (ocupado) return; lerPdf().then((a) => executar(AC[el.dataset.a], el.dataset, a), (e) => { if (!e.desistiu) aviso(mensagem(e), true); }); return; }
   executar(AC[el.dataset.a], el.dataset, el, ev);
 });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $('#menu.ab')) $('#menu').classList.remove('ab'); });
 document.addEventListener('submit', (ev) => { const f = ev.target.closest('[data-f]'); if (!f) return; ev.preventDefault(); executar(FM[f.dataset.f], f); });
 document.addEventListener('input', (ev) => { if (ev.target.id === 'bmenu') { const q = ev.target.value.toLowerCase(); document.querySelectorAll('#menu a').forEach((a) => { a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none'; }); } });
 document.addEventListener('change', async (ev) => {
@@ -437,7 +511,7 @@ document.addEventListener('change', async (ev) => {
   if (el.name === 'cpf' && el.form?.dataset.f === 'rascunho') { const cx = $('#jacad'); cx.innerHTML = ''; const n = el.value.replace(/\D/g, ''); if (n.length !== 11) return;
     try { const r = await api('/api/cpf?n=' + n); if (r.existe) cx.innerHTML = `<div class="cd am pq" style="margin:12px 0 0"><b>Cliente já cadastrado na sua carteira:</b> ${esc(r.nome)} — ${r.casos.map((c) => `${esc(c.numero)} (${esc(c.tese)}, ${esc(c.etapa)})`).join('; ')}. Para um novo pedido do mesmo cliente, prefira a <a href="#incidental">indicação incidental</a>.</div>`; } catch (e) { cx.innerHTML = `<div class="cd vm pq" style="margin:12px 0 0">${esc(e.message)}</div>`; } }
   if (el.name === 'ar' && el.form?.dataset.f === 'defesa') $('#przdef').innerHTML = el.value ? `<div class="cd vm pq"><b>Prazo de defesa correndo:</b> AR recebido em ${dt(el.value)}. A contestação vence em 15 dias úteis; a data exata aparece ao salvar e é confirmada pelo advogado.</div>` : '';
-  if (el.closest('[data-f=fcarteira]') && el.tagName === 'SELECT') el.form.requestSubmit();
+  if (el.closest('[data-f=fcarteira]') && el.tagName === 'SELECT') { if (el.form.requestSubmit) el.form.requestSubmit(); else executar(FM.fcarteira, el.form); }
 });
 window.addEventListener('hashchange', () => { if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9)); rota(); });
 
@@ -445,8 +519,13 @@ async function iniciar() {
   // Aberto por dentro do Bitrix24 (em moldura): nada de login nem de dados aqui, só o atalho para a aba própria.
   if (window.top !== window.self) { $('#raiz').innerHTML = `<div id="login"><div class="cx" style="text-align:center"><div style="font-weight:800;letter-spacing:.06em;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div><p>O portal das empresas parceiras abre em uma aba própria, com login separado do Bitrix24.</p><a class="bt p" href="${esc(location.origin)}/" target="_blank" rel="noopener">Abrir o Portal do Parceiro</a><p class="mt pq" style="margin:14px 0 0">Endereço para enviar às parceiras:<br><b>${esc(location.origin)}</b></p></div></div>`; return; }
   if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9));
-  try { const r = await fetch('/api/eu', { credentials: 'same-origin' }); if (!r.ok) return telaEntrar(r.status === 403 ? (await r.json()).erro : ''); S.eu = await r.json(); S.op = await api('/api/opcoes'); }
-  catch { return telaEntrar('Não foi possível falar com o servidor. Tente de novo em instantes.'); }
+  // Quem volta com a sessão aberta (o caso comum) não espera /api/eu para pedir os dados do painel: vão juntos.
+  // Sem sessão, esses pedidos voltam 401 e são descartados.
+  if (!S.eu && /^(#painel)?$/.test(location.hash)) for (const n of ['casos', 'prazos', 'faturas']) dados(n).catch(() => {});
+  let eu;
+  try { eu = await api('/api/eu'); }
+  catch (e) { S.cache = {}; return telaEntrar(e.status === 401 ? '' : e.status === 403 ? e.message : e.rede ? 'Não foi possível falar com o servidor. Confira a internet e tente de novo.' : 'Não foi possível falar com o servidor. Tente de novo em instantes.'); }
+  S.eu = eu; S.op = null; opcoes().catch(() => {});   // as telas que precisam das opções esperam por elas; o painel não
   $('#toast').style.display = 'none'; moldura(); rota();
 }
 iniciar();

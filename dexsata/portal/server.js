@@ -4,11 +4,12 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { soDigitos, docValido } = require('../lib/regras');
 const Bitrix = require('./bitrix');
 
-const VERSAO = '0.3.0';
+const VERSAO = '0.3.1';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -341,8 +342,33 @@ function criarApp(opcoes = {}) {
     'POST /interno/auditoria': async (corpo) => q('SELECT id, quando, empresa_id AS empresaId, quem, acao, alvo, detalhe, ip FROM auditoria WHERE (? = 0 OR empresa_id = ?) ORDER BY id DESC LIMIT 500').all(Number(corpo.empresaId) || 0, Number(corpo.empresaId) || 0),
   };
 
+  // A página vai comprimida (brotli ou gzip, feitos uma vez ao subir) e com ETag: na reabertura o navegador só confere (304)
+  // e não baixa de novo. "no-cache" = sempre confere com o servidor, então uma versão nova do portal chega na hora.
   const PAGINA = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
-  const json = (res, status, corpo, extra = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra }); res.end(JSON.stringify(corpo)); };
+  const PAGINA_BR = zlib.brotliCompressSync(PAGINA, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: PAGINA.length } });
+  const PAGINA_GZ = zlib.gzipSync(PAGINA, { level: 9 });
+  const PAGINA_ETAG = `"${crypto.createHash('sha256').update(PAGINA).digest('base64url').slice(0, 22)}"`;
+  const CABECALHOS_PAGINA = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: PAGINA_ETAG, Vary: 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com" };
+  const aceita = (req, tipo) => String(req.headers['accept-encoding'] || '').toLowerCase().split(',').some((p) => { const [nome, ...par] = p.split(';').map((x) => x.trim()); const q = par.find((x) => x.startsWith('q=')); return nome === tipo && (!q || Number(q.slice(2)) > 0); });
+  function pagina(req, res) {
+    const etags = String(req.headers['if-none-match'] || '').split(',').map((e) => e.trim().replace(/^W\//, ''));
+    if (etags.includes(PAGINA_ETAG)) { res.writeHead(304, CABECALHOS_PAGINA); return res.end(); }
+    const [corpo, codif] = aceita(req, 'br') ? [PAGINA_BR, 'br'] : aceita(req, 'gzip') ? [PAGINA_GZ, 'gzip'] : [PAGINA, null];
+    res.writeHead(200, { ...CABECALHOS_PAGINA, 'Content-Length': corpo.length, ...(codif ? { 'Content-Encoding': codif } : {}) });
+    return res.end(req.method === 'HEAD' ? undefined : corpo);
+  }
+  // JSON acima de 1 KB vai comprimido quando o navegador aceita (a lista de casos encolhe para ~1/6 no 4G).
+  const json = (res, status, corpo, extra = {}) => {
+    let bytes = Buffer.from(JSON.stringify(corpo)), codif = null;
+    const req = res.req;
+    if (bytes.length > 1024 && req) {
+      if (aceita(req, 'br')) { bytes = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }); codif = 'br'; }
+      else if (aceita(req, 'gzip')) { bytes = zlib.gzipSync(bytes, { level: 6 }); codif = 'gzip'; }
+    }
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Accept-Encoding', 'Content-Length': bytes.length, ...(codif ? { 'Content-Encoding': codif } : {}), ...extra });
+    res.end(bytes);
+  };
   const lerCorpo = (req, limite) => new Promise((ok, falha) => {
     let t = 0, fim = false; const partes = [];
     // Uma resposta só; o que foi lido é solto em qualquer saída (inclusive quando quem enviava desiste no meio).
@@ -367,11 +393,7 @@ function criarApp(opcoes = {}) {
       try { url = new URL(req.url, 'http://local'); } catch { throw new Erro(400, 'Endereço inválido.'); }
       chave = `${req.method} ${url.pathname}`;
       if (url.pathname === '/saude') return json(res, 200, { ok: true, versao: VERSAO });
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com" });
-        return res.end(PAGINA);
-      }
+      if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html')) return pagina(req, res);
       let corpo = {};
       if (req.method === 'POST') {
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new Erro(415, 'Formato não aceito.');

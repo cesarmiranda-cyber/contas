@@ -302,3 +302,92 @@ test('B5: envio interrompido no meio é encerrado sem virar erro interno', async
   assert.equal(resp.writableEnded, true, 'o pedido foi encerrado');
   assert.deepEqual(registro.filter((l) => /aborted|Erro interno/.test(l)), [], 'nada de erro 500 no registro');
 });
+
+// ---------- auditoria do frontend (F*): velocidade e falhas vistas pelo navegador; o roteiro completo é portal/portal.navegador.js ----------
+const http = require('node:http');
+const zlib = require('node:zlib');
+const cruHttp = (base, caminho, cabecalhos = {}) => new Promise((ok, falha) => {
+  http.get(base + caminho, { headers: cabecalhos }, (r) => { const partes = []; r.on('data', (c) => partes.push(c)); r.on('end', () => ok({ status: r.statusCode, h: r.headers, corpo: Buffer.concat(partes) })); }).on('error', falha);
+});
+
+test('F1: a página vai comprimida (brotli ou gzip), com ETag; a reabertura recebe 304 com os mesmos cabeçalhos de segurança', async (t) => {
+  const app = await subir(Falso.criar().bx); t.after(app.fechar);
+  const original = require('node:fs').readFileSync(require('node:path').join(__dirname, 'public', 'index.html'));
+  const br = await cruHttp(app.base, '/', { 'Accept-Encoding': 'gzip, deflate, br' });
+  assert.equal(br.status, 200); assert.equal(br.h['content-encoding'], 'br');
+  assert.ok(br.corpo.length < original.length / 3, `comprimida: ${br.corpo.length} de ${original.length}`);
+  assert.deepEqual(zlib.brotliDecompressSync(br.corpo), original);
+  const gz = await cruHttp(app.base, '/', { 'Accept-Encoding': 'gzip' });
+  assert.equal(gz.h['content-encoding'], 'gzip'); assert.deepEqual(zlib.gunzipSync(gz.corpo), original);
+  const sem = await cruHttp(app.base, '/', { 'Accept-Encoding': 'br;q=0, identity' });
+  assert.equal(sem.h['content-encoding'], undefined); assert.deepEqual(sem.corpo, original);
+  for (const r of [br, gz, sem]) {
+    assert.equal(r.h['cache-control'], 'no-cache'); assert.match(r.h.vary, /Accept-Encoding/); assert.ok(r.h.etag);
+    assert.match(r.h['content-security-policy'], /frame-ancestors/); assert.equal(r.h['x-content-type-options'], 'nosniff'); assert.equal(r.h['referrer-policy'], 'no-referrer');
+  }
+  const de = await cruHttp(app.base, '/', { 'If-None-Match': br.h.etag, 'Accept-Encoding': 'br' });
+  assert.equal(de.status, 304); assert.equal(de.corpo.length, 0); assert.match(de.h['content-security-policy'], /frame-ancestors/);
+  assert.equal((await cruHttp(app.base, '/', { 'If-None-Match': '"outra"' })).status, 200, 'ETag velho baixa a versão nova');
+  assert.equal((await cruHttp(app.base, '/index.html', { 'Accept-Encoding': 'br' })).h['content-encoding'], 'br');
+});
+
+test('F2: JSON grande vai comprimido; pequeno, erro e download não; dados idênticos', async (t) => {
+  const { f, bx } = bancada();
+  for (let i = 0; i < 40; i++) f.novo('Indicações', 'Aguardando distribuição', 501, { TITLE: `c${i}`, UF_CRM_DX_RESUMO: 'Resumo do caso '.repeat(10) });
+  const app = await subir(bx); t.after(app.fechar);
+  const ck = await app.entrar(501, 'a@a.test');
+  const comp = await cruHttp(app.base, '/api/casos', { Cookie: ck, 'Accept-Encoding': 'gzip, br' });
+  const plano = await cruHttp(app.base, '/api/casos', { Cookie: ck });
+  assert.equal(comp.h['content-encoding'], 'br'); assert.equal(plano.h['content-encoding'], undefined);
+  assert.equal(comp.h['cache-control'], 'no-store');
+  assert.deepEqual(JSON.parse(zlib.brotliDecompressSync(comp.corpo)), JSON.parse(plano.corpo));
+  assert.ok(comp.corpo.length < plano.corpo.length / 3);
+  const pequeno = await cruHttp(app.base, '/saude', { 'Accept-Encoding': 'gzip, br' });
+  assert.equal(pequeno.h['content-encoding'], undefined);
+  const erro = await cruHttp(app.base, '/api/caso?id=999999', { Cookie: ck, 'Accept-Encoding': 'gzip, br' });
+  assert.equal(erro.status, 404); assert.equal(JSON.parse(erro.corpo).erro, 'Registro não encontrado.');
+  // o fetch do navegador e do Node descomprime sozinho
+  assert.equal((await app.chamar('/api/casos', null, { Cookie: ck })).corpo.length, 40);
+});
+
+test('F3: casos e prazos pedidos juntos leem os casos do Bitrix24 uma vez; depois de gravar, a leitura é nova', async () => {
+  const { f, bx, conta } = bancada();
+  const id = f.novo('Indicações', 'Orçamento para aprovar', 501, { TITLE: 'c', UF_CRM_DX_TESE: f.lista('TESE', 'Agronegócio') });
+  f.novo('Diligências da parceira', 'Novo · dar ciência', 501, { TITLE: 'p', UF_CRM_DX_CASO: id });
+  await bx.opcoes();
+  const antes = conta['crm.deal.list'] || 0;
+  const [casos, prazos] = await Promise.all([bx.casos(501), bx.prazos(501), bx.casos(501)]);
+  assert.equal(casos.length, 1); assert.equal(prazos[0].cliente, '');
+  assert.equal(conta['crm.deal.list'] - antes, 2, 'uma lista de casos e uma de prazos (antes: duas de casos)');
+  // leitura começada antes de uma gravação não é aproveitada por quem pede depois dela
+  const lenta = bx.casos(501);
+  await bx.acaoCaso(501, id, 'aprovar-orcamento', new Date().toISOString());
+  const depois = await bx.casos(501);
+  assert.equal(depois[0].etapa, 'Aguardando distribuição');
+  await lenta;
+  assert.equal((await bx.casos(501))[0].etapa, 'Aguardando distribuição');
+  assert.equal(await Promise.all([bx.casos(502), bx.casos(501)]).then((r) => r[0].length), 0, 'outra empresa não aproveita a leitura');
+});
+
+test('F4: documento que sumiu do Drive vira 404 com mensagem clara (não 502 nem nova tentativa)', async (t) => {
+  const { f, bx, conta } = bancada();
+  const id = casoRascunho(f, 501);
+  const app = await subir(bx); t.after(app.fechar);
+  const ck = await app.entrar(501, 'a@a.test');
+  await bx.anexar(501, id, 'rg_cpf', 'rg.pdf', PDF);
+  f.arquivos.clear();   // o arquivo foi apagado do Drive por fora do portal
+  const antes = conta['disk.file.get'] || 0;
+  const erro = console.error; console.error = () => {}; t.after(() => { console.error = erro; });
+  const r = await app.chamar(`/api/caso/documento?id=${id}&item=rg_cpf&n=0`, null, { Cookie: ck });
+  assert.equal(r.status, 404); assert.match(r.corpo.erro, /não está mais disponível/);
+  assert.equal(conta['disk.file.get'] - antes, 1);
+});
+
+test('F5: na tela, leitura repete em queda de rede/503, envio não; rede caída e prazo esgotado viram mensagem em português', () => {
+  const pagina = require('node:fs').readFileSync(require('node:path').join(__dirname, 'public', 'index.html'), 'utf8');
+  assert.match(pagina, /if \(corpo \|\| n >= 2 \|\| !\[502, 503, 504\]\.includes\(r\.status\)\) break;/);
+  assert.match(pagina, /SEM_REDE = 'Sem conexão com o servidor\. Confira a internet e tente de novo\.'/);
+  assert.doesNotMatch(pagina, /aviso\(e\.message/, 'nenhum aviso mostra a mensagem crua do navegador');
+  assert.match(pagina, /lerPdf\(\)\.then\(\(a\) => executar\(/, 'a escolha do arquivo fica fora da trava de um envio por vez');
+  assert.match(pagina, /data-a="baixar"/, 'downloads passam pela página');
+});

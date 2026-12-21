@@ -36,7 +36,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   const ESPERAS = opcoes.esperas || [1000, 2500, 5000], SIMULTANEOS = opcoes.simultaneos || 2, VALIDADE_NOME = opcoes.validadeNome ?? 3600000;
 
   // ---- fila: no máximo SIMULTANEOS chamadas no ar; o Bitrix24 recusa rajadas (QUERY_LIMIT_EXCEEDED) ----
-  let noAr = 0; const espera = [];
+  let noAr = 0, escritas = 0; const espera = [];
   const vaga = () => { if (noAr < SIMULTANEOS) { noAr++; return Promise.resolve(); } return new Promise((ok) => espera.push(ok)); };
   const devolver = () => { const proximo = espera.shift(); if (proximo) proximo(); else noAr--; };
   // Uma ida ao Bitrix24. Devolve { d } ou { falha: { classe: 'limite' | 'rede' | 'tempo' | 'resposta', codigo, descricao } }.
@@ -59,6 +59,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   async function chamar(metodo, params = {}) {
     if (base === '/') throw erro(503, 'A ligação com o Bitrix24 não está configurada.');
     const corpo = JSON.stringify(params), repete = LEITURA.test(metodo);
+    if (!repete) escritas++;   // leitura já a caminho antes de uma gravação não é mais aproveitada (veja casos)
     await vaga();
     let r;
     try {
@@ -241,7 +242,9 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     return { id: Number(r.ID), nome: r.NAME, tamanho: Number(r.SIZE) || 0, em: new Date().toISOString() };
   }
   async function baixar(arquivoId) {
-    const f = (await chamar('disk.file.get', { id: Number(arquivoId) })).result;
+    let f;
+    try { f = (await chamar('disk.file.get', { id: Number(arquivoId) })).result; }
+    catch (e) { if (e.naoExiste) throw erro(404, 'Este arquivo não está mais disponível. Fale com a DEXSATA.'); throw e; }
     const r = await buscar(f.DOWNLOAD_URL, { signal: AbortSignal.timeout(60000) });
     if (!r.ok) throw erro(502, 'Não foi possível baixar o arquivo.');
     return { nome: f.NAME, bytes: Buffer.from(await r.arrayBuffer()) };
@@ -260,6 +263,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   const comentar = (id, autor, texto) => chamar('crm.timeline.comment.add', { fields: { ENTITY_ID: Number(id), ENTITY_TYPE: 'deal', COMMENT: `${MARCA_PARCEIRA} ${autor}\n${texto}` } });
 
+  const casosNoAr = new Map();
   const api = {
     FUNIL, TESES_PORTAL, COM_ORCAMENTO, COM_PROCEDIMENTO, DEFESA,
     async opcoes() { const m = await dic(); return { teses: TESES_PORTAL, comOrcamento: COM_ORCAMENTO, comProcedimento: COM_PROCEDIMENTO, procedimentos: (m.listas[dx('PROCED')] || []).map((v) => v.nome), motivosBaixa: (m.listas[dx('MOTBAIXA')] || []).map((v) => v.nome), destinos: (m.listas[dx('DESTINO')] || []).map((v) => v.nome) }; },
@@ -277,10 +281,19 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       await chamar('crm.company.update', { id: Number(empresaId), fields: { [dx('DOCSMONIT')]: [...atuais, [m.tipo, m.documento, m.nome, m.papel].join('|')] } });
     },
 
-    async casos(empresaId) {
-      const m = await dic(), l = await listar(empresaId, 'casos');
-      const [cs, nm] = await Promise.all([contatos(l.map((d) => d.CONTACT_ID)), nomesDe(l.map((d) => d[dx('ADVOGADO')]))]);
-      return l.map((d) => caso(m, d, cs, nm));
+    // O painel pede casos e prazos juntos, e prazos também lê os casos: a leitura que já está a caminho para a mesma
+    // empresa é aproveitada, se nada foi gravado no Bitrix24 desde que ela saiu (nada fica guardado depois que ela termina).
+    casos(empresaId) {
+      const chave = Number(empresaId), ja = casosNoAr.get(chave);
+      if (ja && ja.escritas === escritas) return ja.p;
+      const e = { escritas, p: null };
+      const p = e.p = (async () => {
+        const m = await dic(), l = await listar(empresaId, 'casos');
+        const [cs, nm] = await Promise.all([contatos(l.map((d) => d.CONTACT_ID)), nomesDe(l.map((d) => d[dx('ADVOGADO')]))]);
+        return l.map((d) => caso(m, d, cs, nm));
+      })().finally(() => { if (casosNoAr.get(chave) === e) casosNoAr.delete(chave); });
+      casosNoAr.set(chave, e);
+      return p;
     },
     async resumoCaso(empresaId, id) { const m = await dic(), d = await bruto(empresaId, 'casos', id); return { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, defesa: nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA }; },
     async caso(empresaId, id) {
