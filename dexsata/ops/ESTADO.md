@@ -107,3 +107,9 @@ Publicado (v17, 14/12 06:35 UTC): revisão de segurança da base; HEAD 88f40ee; 
 - 13:4x UTC — eu: índice auditoria(alvo, acao) com 2 testes (falharam antes) → d45f965. contar-tudo.sh 3 rodando (b97e0rw36) para a v18.
 
 Publicado (v18, 14/12 13:44 UTC): revisão de cada tela contra o PDF, verificação da base, contrato, fechamento das pontas e índice da auditoria; HEAD b5c28d3 (código d45f965); suíte 1040/1040; 15 roteiros 4.182 verificações 0 falhas (contar-tudo.sh, conferido por mim); ver-pacote "tudo certo"; publicar HTTP 200 "versão guardada: v18", running, OWNER_ONLY; conferir-producao 111 pedidos · 0 com problema.
+
+## 20–21/12 — auditoria, correções e validação real
+- Auditoria de backend (DOCX enviado). Portal 0.3.0 publicado (ec1a686): 13 correções. CRM v19 (c1a773b): 12 correções. CRM v20 (35fdcc4): leituras das telas em batch (bx.juntos).
+- Banca real: crm/testes/real-processos.js + real-guarda.js. Rodar: DX_BITRIX_WEBHOOK=… node crm/testes/real-processos.js --portal portal --responsaveis 11 --chefe 1 (de uma cópia git archive HEAD).
+- Rodada 5 (v20): 196 passos, 188 OK, 8 pulados com motivo, 0 falhas, LIMPO. conferir-producao v20: 111 pedidos, 0 problemas.
+- Pendente do usuário: trocar webhook e republicar; conferir robôs dos funis.
