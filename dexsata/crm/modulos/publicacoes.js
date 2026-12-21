@@ -218,20 +218,24 @@ async function painel(ctx, periodo) {
   const paradoDias = numero(ctx, 'parado_dias'), corte = paradoDias ? R.somaDias(hoje, 1 - paradoDias) : '';
   const etapa = (funil, nomes) => Promise.all([].concat(nomes).map((n) => bx.etapa(funil, n)));
   const [ePend, eFila, eAtivasInd, eAtivasTrab] = await Promise.all([bx.etapa(PUB, PENDENTE), etapa(IND, [PRECIFICAR, DISTRIBUIR, CONFERENCIA]), etapa(IND, ATIVAS[IND]), etapa(TRAB, ATIVAS[TRAB])]);
-  const [pendentes, doPeriodo, fila, paradosInd, paradosTrab, chamados] = await Promise.all([
+  // As leituras saem juntas (na tela, D.juntos as põe num batch só); os usuários do contexto vêm ao mesmo tempo. Os chamados
+  // (que têm a cadeia deles: chamados → casos → contexto) seguem por fora e só são esperados no fim, sem segurar a caixa.
+  const chamadosP = D.chamados.listar(ctx, { etapas: ['Aberto'] });
+  chamadosP.catch(() => {});                      // a recusa é tratada no await de baixo; aqui só não fica solta
+  const [pendentes, doPeriodo, fila, paradosInd, paradosTrab] = await Promise.all([
     bx.negocios(PUB, { STAGE_ID: ePend }),
     bx.negocios(PUB, { [`>=${dx('PUBEM')}`]: f.de, [`<${dx('PUBEM')}`]: R.somaDias(f.ate, 1) }),
     bx.negocios(IND, { STAGE_ID: eFila }),
     paradoDias ? bx.negocios(IND, { STAGE_ID: eAtivasInd, [`<${dx('ULTMOVEM')}`]: corte }) : [],
     paradoDias ? bx.negocios(TRAB, { STAGE_ID: eAtivasTrab, [`<${dx('ULTMOVEM')}`]: corte }) : [],
-    D.chamados.listar(ctx, { etapas: ['Aberto'] }),
+    bx.usuarios(),
   ]);
   pendentes.sort((a, b) => Number(a.ID) - Number(b.ID));                  // ordem de chegada
   const naCaixa = pendentes.slice(0, MAX_CAIXA), casosDasPubs = await casosDasPublicacoes(ctx, naCaixa);
   const c = await D.contexto(ctx, [...naCaixa, ...fila, ...paradosInd, ...paradosTrab, ...casosDasPubs]);
   const nomeDaEtapa = (d) => (c.etapas.get(d.STAGE_ID) || {}).nome || '', tipoDaEtapa = (d) => (c.etapas.get(d.STAGE_ID) || {}).tipo || '';
   const advs = advogadosComCarga(ctx, fila.filter((d) => nomeDaEtapa(d) === CONFERENCIA));
-  const dic = await bx.dic();
+  const [dic, chamados] = await Promise.all([bx.dic(), chamadosP]);
 
   // caixa de publicações: cada sugestão conta com a carga que as anteriores já deram
   const porId = new Map(casosDasPubs.map((d) => [Number(d.ID), d])), porProcesso = indicePorProcesso(casosDasPubs, tipoDaEtapa);
@@ -488,7 +492,8 @@ function criarAndamento(ctx, caso, { hoje, paradoDias, data, auto = false }) {
 module.exports = (app) => {
   app.get('/api/publicacoes/painel', QUEM, async (ctx) => {
     const periodo = ctx.q.get('periodo');
-    return painel(ctx, vazio(periodo) ? 'dia' : umDe(periodo, PERIODOS, 'Período'));
+    const p = vazio(periodo) ? 'dia' : umDe(periodo, PERIODOS, 'Período');
+    return D.juntos(ctx, () => painel(ctx, p));
   });
 
   // ----- caixa de publicações -----

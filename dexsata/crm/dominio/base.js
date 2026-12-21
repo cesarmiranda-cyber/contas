@@ -214,7 +214,11 @@ function zipPartes(arquivos, quando) {
   return { partes, tamanho: pos + diretorio.length + fim.length };
 }
 
+// As leituras de listas que fn faz ao mesmo tempo (Promise.all) saem num batch só do Bitrix24 (bx.juntos, seção 3). Cliente sem
+// juntos (o de um teste) roda fn como está.
+const juntos = (ctx, fn) => (ctx && ctx.bx && typeof ctx.bx.juntos === 'function' ? ctx.bx.juntos(fn) : Promise.resolve().then(fn));
+
 module.exports = {
-  Erro, dx, sim, dinheiro, moeda, dia, ler, pdf, word, MARCA_DEXSATA, MARCA_PARCEIRA, FUNIS, CATEGORIAS_DRIVE, numeroCaso, nomeArquivo, cnjValido,
+  juntos, Erro, dx, sim, dinheiro, moeda, dia, ler, pdf, word, MARCA_DEXSATA, MARCA_PARCEIRA, FUNIS, CATEGORIAS_DRIVE, numeroCaso, nomeArquivo, cnjValido,
   cnj, oQueSeLe, texto, reais, zip, zipPartes,
 };

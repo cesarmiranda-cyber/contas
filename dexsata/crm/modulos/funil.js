@@ -187,8 +187,9 @@ async function painel(ctx) {
   const hoje = ctx.hoje(), mes = hoje.slice(0, 7), agoraMs = Date.parse(ctx.agora());
   const veCusto = !!ctx.nivel('dre');
   // em andamento (o quadro e os processos) e encerrados (desqualificados e encerradas), cada leitura com o seu teto
+  // (com os usuários do contexto junto, e não numa rodada depois; na tela, D.juntos põe as listas num batch só)
   const [andamento, encerrados, trafego] = await Promise.all([
-    porEtapas(ctx, (e) => e.tipo === 'A'), porEtapas(ctx, (e) => e.tipo !== 'A'), veCusto ? trafegoDoMes(ctx, mes) : null,
+    porEtapas(ctx, (e) => e.tipo === 'A'), porEtapas(ctx, (e) => e.tipo !== 'A'), veCusto ? trafegoDoMes(ctx, mes) : null, ctx.bx.usuarios(),
   ]);
   const casos = andamento.casos.concat(encerrados.casos);
   const extra = porCaso(ctx);
@@ -391,7 +392,7 @@ async function automatizar(ctx) {
 
 module.exports = (app) => {
   // Tudo o que #funil mostra, numa chamada só.
-  app.get('/api/funil/painel', { modulo: MODULO }, async (ctx) => painel(ctx));
+  app.get('/api/funil/painel', { modulo: MODULO }, async (ctx) => D.juntos(ctx, () => painel(ctx)));
   // Tudo o que #followup mostra, numa chamada só.
   app.get('/api/funil/followups', { modulo: MODULO }, async (ctx) => agenda(ctx));
 

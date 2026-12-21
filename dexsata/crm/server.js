@@ -459,15 +459,17 @@ function criarApp(opcoes = {}) {
   }
   const sondaBitrix = sonda('Bitrix24 sem resposta', async () => {
     if (!bx || typeof bx.dic !== 'function') return false;
-    await bx.dic();
+    // Dentro de bx.juntos as 9 listas do dicionário (etapas dos 7 funis e as listas dos campos) saem num batch só.
+    if (typeof bx.juntos === 'function') await bx.juntos(() => bx.dic()); else await bx.dic();
     return true;
   }, 60000);
   // Só pergunta se existe algum: um negócio de cada funil, só com o ID (o cliente junta CATEGORY_ID e STAGE_ID), em vez de
-  // uma página de negócios completos.
+  // uma página de negócios completos. Os dois funis ao mesmo tempo, num batch só (bx.juntos), e não um depois do outro.
   const sondaVazio = sonda('Bitrix24 sem resposta (contagem de casos)', async () => {
     if (!bx || typeof bx.negocios !== 'function') return false;
-    for (const funil of ['Indicações', 'Trabalhista']) if ((await bx.negocios(funil, {}, { max: 1, quieto: true, select: ['ID'] })).length) return false;
-    return true;
+    const ler = () => Promise.all(['Indicações', 'Trabalhista'].map((funil) => bx.negocios(funil, {}, { max: 1, quieto: true, select: ['ID'] })));
+    const listas = typeof bx.juntos === 'function' ? await bx.juntos(ler) : await ler();
+    return !listas.some((l) => l.length);
   }, 300000);
 
   // ---------- rotas do próprio núcleo ----------

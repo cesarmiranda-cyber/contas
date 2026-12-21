@@ -90,18 +90,22 @@ async function carregar(ctx) {
   const bx = ctx.bx, hoje = ctx.hoje();
   const etapas = (funil, nomes) => Promise.all(nomes.map((n) => bx.etapa(funil, n)));
   const [eInd, eTrab, eFat] = await Promise.all([etapas(IND, [AGUARDANDO, NAO, ...COM_A_PARCEIRA]), etapas(TRAB, [CONTRATO, PASTA]), etapas(FAT, [...FAT_ABERTAS, REPASSE])]);
-  const [ind, trab, fats, chamados, diligencias, parceiras] = await Promise.all([
-    bx.negocios(IND, { STAGE_ID: eInd }), bx.negocios(TRAB, { STAGE_ID: eTrab }), bx.negocios(FAT, { STAGE_ID: eFat }),
+  // Chamados e diligências (cada um com a sua cadeia: lista → casos → contexto), parceiras e usuários seguem por fora e são
+  // esperados junto com o contexto, em vez de segurar a leitura dos casos das faturas. Na tela, D.juntos põe num batch só o que
+  // sai na mesma rodada.
+  const porFora = Promise.all([
     D.chamados.listar(ctx, { etapas: CHAMADOS_ABERTOS }), D.diligencias.listar(ctx, { etapas: DILIG_ABERTAS }),
-    bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }),
+    bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), bx.usuarios(),
   ]);
+  porFora.catch(() => {});                        // a recusa é tratada no await de baixo; aqui só não fica solta
+  const [ind, trab, fats] = await Promise.all([bx.negocios(IND, { STAGE_ID: eInd }), bx.negocios(TRAB, { STAGE_ID: eTrab }), bx.negocios(FAT, { STAGE_ID: eFat })]);
   // Os casos das faturas que pedem providência (o advogado e a reclamada da parcela, o cliente do repasse): numa leitura por
   // funil, só os que ainda não vieram.
   const repasse = eFat[eFat.length - 1], lidos = new Set([...ind, ...trab].map((d) => Number(d.ID)));
   const pedem = fats.filter((d) => d.STAGE_ID === repasse || (D.dia(d[dx('VENCE')] || '') && D.dia(d[dx('VENCE')]) < hoje));
   const casoIds = [...new Set(pedem.map((d) => Number(d[dx('CASO')]) || 0).filter((n) => n > 0 && !lidos.has(n)))];
   const [ci, ct] = casoIds.length ? await Promise.all([bx.negocios(IND, { ID: casoIds }), bx.negocios(TRAB, { ID: casoIds })]) : [[], []];
-  const c = await D.contexto(ctx, [...ind, ...trab, ...fats, ...ci, ...ct]);
+  const [c, [chamados, diligencias, parceiras]] = await Promise.all([D.contexto(ctx, [...ind, ...trab, ...fats, ...ci, ...ct]), porFora]);
   return { c, ind, trab, fats, extras: [...ci, ...ct], chamados, diligencias, parceiras, followups: D.followups.listar(ctx, { status: 'aberto' }) };
 }
 
@@ -349,7 +353,7 @@ module.exports = (app) => {
   app.get('/api/anuencias/painel', { perfis: TELA }, async (ctx) => {
     exigeVisaoGeral(ctx);
     const periodo = umDe(ctx.q.get('periodo') || 'hoje', Object.keys(HORIZONTE), 'Período');
-    const r = montar(ctx, await carregar(ctx), periodo);
+    const r = montar(ctx, await D.juntos(ctx, () => carregar(ctx)), periodo);
     for (const i of r.agenda.itens) delete i.casoIds;
     return r;
   });

@@ -347,9 +347,14 @@ async function carregar(ctx, P, mes, janelas) {
   // Do mais recente para o mais antigo pela data que filtrou: no teto, o que fica de fora é o mais antigo.
   const ler = (funil, filtro, campo) => lerAteOTeto(bx, funil, filtro, campo ? { [dx(campo)]: 'DESC', ID: 'DESC' } : undefined);
   const fim = R.somaDias(P.ate, 1), lead = (extra) => ler('Trabalhista', { [dx('ORIGEM')]: origem, ...extra });
-  const [criados, assinados, ...lidas] = await Promise.all([
+  // Tudo de uma vez (D.juntos: um batch só): as listas, a sonda de "CRM vazio" (um registro por funil, só o ID; só conta quando
+  // as listas voltam vazias, mas sai junto em vez de numa rodada a mais) e os usuários do contexto, que não dependem delas.
+  const sonda = (funil) => bx.negocios(funil, {}, { max: 1, quieto: true, select: ['ID'] });
+  const [criados, assinados, sondas, , ...lidas] = await Promise.all([
     lead({ '>=DATE_CREATE': P.de, '<DATE_CREATE': fim }),
     lead({ [`>=${dx('CONTASSEM')}`]: P.de, [`<${dx('CONTASSEM')}`]: fim }),
+    Promise.all([sonda('Faturas'), sonda('Despesas')]),
+    bx.usuarios(),
     ...leituras.map(([funil, filtro, campo]) => ler(funil, filtro, campo)),
   ]);
   const corte = { ate: '', mes: false, abertos: false, leads: criados.cortada || assinados.cortada };
@@ -367,11 +372,7 @@ async function carregar(ctx, P, mes, janelas) {
   };
   const faturas = juntar('Faturas'), despesas = juntar('Despesas');
   // Nada na janela nem em aberto: só uma sonda de um registro por funil diz se o CRM está vazio ou se o período é que não tem nada.
-  let vazio = false;
-  if (!faturas.length && !despesas.length) {
-    const sonda = (funil) => bx.negocios(funil, {}, { max: 1, quieto: true, select: ['ID'] });
-    vazio = (await Promise.all([sonda('Faturas'), sonda('Despesas')])).every((l) => !l.length);
-  }
+  const vazio = !faturas.length && !despesas.length && sondas.every((l) => !l.length);
   const c = await D.contexto(ctx, [...faturas, ...despesas]);
   const campanha = (d) => String(d[dx('CAMPANHA')] || '').trim();
   return {
@@ -394,7 +395,7 @@ function filtrosDe(ctx, q) {
 async function montarPainel(ctx, f) {
   const hoje = ctx.hoje(), atual = hoje.slice(0, 7), p = parametros(ctx);
   const { P, fimGrafico, mes, janelas } = janelasDe(f, atual);
-  const dados = await carregar(ctx, P, mes, janelas);
+  const dados = await D.juntos(ctx, () => carregar(ctx, P, mes, janelas));
   const a = apurar(dados, P.de, P.ate, p);
   const anteriores = [1, 2].map((k) => { const x = periodoDe(f.tipo, f.ref, -k); return { ...x, a: apurar(dados, x.de, x.ate, p) }; });
   const ant = anteriores[0];

@@ -932,6 +932,9 @@ test('Bitrix24 falhando no meio: mensagem clara (502), nada gravado pela metade 
   const FORA = 'O Bitrix24 não respondeu. Tente de novo em instantes.';
 
   for (const caminho of ['/api/prazos/painel', '/api/prazos/agenda-ics', '/api/prazos/casos', `/api/prazos/diligencia?id=${id}`]) {
+    // A leitura que falha recusa a tela na hora; as que corriam junto (as diligências, com a cadeia delas) ainda terminam por
+    // baixo. Espera elas acabarem, para a falha preparada abaixo cair na leitura da tela seguinte, e não numa delas.
+    await new Promise((ok) => setTimeout(ok, 50));
     const antes = c.foto();
     c.f.falhar(/^crm\.deal\.(list|get)$/, 1);
     const r = await c.a.get(caminho, { usuario: BEATRIZ });

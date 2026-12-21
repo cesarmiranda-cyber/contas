@@ -136,6 +136,9 @@ function converter(entidade, obj, idDaLista) {
 // opcoes.ate: o instante (Date.now) em que o prazo do pedido acaba (o GET tem prazo; POST e rotina não). A chamada nunca espera
 // além dele e a leitura que esgotou o tempo é repetida enquanto ele não chega.
 const pedidoEmCurso = new AsyncLocalStorage();
+// bx.juntos(fn): dentro de fn, as 1ªs páginas de listas (todos) pedidas na mesma volta do laço de eventos, pelo mesmo pedido,
+// saem juntas num batch só (seção 3 do contrato). Fora de juntos, cada lista é uma chamada, como sempre.
+const juntando = new AsyncLocalStorage();
 function noPedido(sinal, fn, opcoes = {}) {
   const ate = opcoes && Number.isFinite(opcoes.ate) ? opcoes.ate : 0;
   const pedido = { sinal: sinal || null, raias: new Map(), avisos: new Set(), ate };
@@ -342,7 +345,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     if (!Number.isInteger(max) || max < 1) throw new Error('todos: max inválido.');
     const itens = []; let inicio = 0;
     for (let volta = 0; ; volta++) {
-      const d = await pedir(metodo, { ...params, start: inicio });
+      const d = volta === 0 ? await primeiraPagina(metodo, params) : await pedir(metodo, { ...params, start: inicio });
       const pagina = paginaDe(d.result);
       itens.push(...pagina);
       const proximo = Number(d.next);
@@ -374,6 +377,53 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     else saida.push(`${chave}=${encodeURIComponent(String(v))}`);
     return saida;
   }
+  // ---------- juntos: as 1ªs páginas de listas independentes num batch só ----------
+  // Dentro de bx.juntos, a 1ª página de cada lista que cabe na consulta do batch espera o fim da volta do laço de eventos
+  // (setImmediate): o que o mesmo pedido pediu nessa volta (os ramos de um Promise.all) sai num batch de até `lote` comandos.
+  // Uma só na volta sai sozinha, como fora de juntos. Cada comando devolve o mesmo envelope (result, next, total) da chamada
+  // avulsa, e o resto da lista segue como sempre (emLote). Comando recusado por limite (QUERY_LIMIT_EXCEEDED) é repetido
+  // sozinho, com as novas tentativas de sempre; outro erro de um comando recusa só aquela lista (502), como a chamada avulsa.
+  const coletas = new Map();                  // pedido em curso (ou SEM_PEDIDO) → comandos à espera da volta
+  const SEM_PEDIDO = {};
+  // A lista que não cabe na consulta do batch (filtro com true/false/null) também espera a volta e sai sozinha, depois do
+  // batch: na fila, o batch (de onde saem as páginas seguintes das listas dele) vai na frente.
+  function primeiraPagina(metodo, params) {
+    const pagina = { ...params, start: 0 };
+    if (!juntando.getStore() || !(cfg.lote > 1)) return pedir(metodo, pagina);
+    const chave = pedidoEmCurso.getStore() || SEM_PEDIDO;
+    let coleta = coletas.get(chave);
+    if (!coleta) {
+      coleta = { cabem: [], avulsas: [] };
+      coletas.set(chave, coleta);
+      setImmediate(() => {
+        coletas.delete(chave);
+        for (let i = 0; i < coleta.cabem.length; i += cfg.lote) despachar(coleta.cabem.slice(i, i + cfg.lote));
+        for (const x of coleta.avulsas) sozinho(x);
+      });
+    }
+    return new Promise((ok, falha) => (cabeNaConsulta(pagina) ? coleta.cabem : coleta.avulsas).push({ metodo, pagina, ok, falha }));
+  }
+  const sozinho = (x) => pedir(x.metodo, x.pagina).then(x.ok, x.falha);
+  async function despachar(lote) {
+    if (lote.length === 1) { sozinho(lote[0]); return; }
+    let r;
+    try {
+      const cmd = Object.fromEntries(lote.map((x, i) => [`l${i}`, `${x.metodo}?${consulta(x.pagina).join('&')}`]));
+      const d = (await pedir('batch', { halt: 0, cmd })).result;
+      r = objeto(d) ? d : {};
+    } catch (e) { for (const x of lote) x.falha(e); return; }
+    const erros = objeto(r.result_error) ? r.result_error : {}, resultados = objeto(r.result) ? r.result : {};
+    const proximos = objeto(r.result_next) ? r.result_next : {}, totais = objeto(r.result_total) ? r.result_total : {};
+    lote.forEach((x, i) => {
+      const k = `l${i}`, e = erros[k];
+      if (e && objeto(e) && e.error === 'QUERY_LIMIT_EXCEEDED') sozinho(x);
+      else if (e) x.falha(recusa(x.metodo, { codigo: (objeto(e) && e.error) || 'BATCH', status: 0, descricao: `no batch: ${objeto(e) ? e.error_description || '' : String(e)}` }));
+      else if (!Object.hasOwn(resultados, k)) x.falha(recusa(x.metodo, { codigo: 'BATCH', status: 0, descricao: 'o batch voltou sem uma das listas' }));
+      else x.ok({ result: resultados[k], ...(Object.hasOwn(proximos, k) ? { next: proximos[k] } : {}), ...(Object.hasOwn(totais, k) ? { total: totais[k] } : {}) });
+    });
+  }
+  const juntos = (fn) => juntando.run(true, () => Promise.resolve().then(fn));
+
   // As páginas de `de` até `ate` (exclusivo), de `passo` em `passo`, na ordem. Comando que falha recusa a lista inteira.
   async function emLote(metodo, params, de, passo, ate) {
     const inicios = [];
@@ -428,6 +478,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     }
     return listas;
   }
+  // Carregado de dentro de bx.juntos (as telas, /api/eu), as 9 listas saem num batch só; fora dele, uma chamada cada.
   const dic = guardar(async () => {
     const [porFunil, listas, listasEmpresa] = await Promise.all([
       Promise.all(FUNIS.map((funil) => todos('crm.status.list', { filter: { ENTITY_ID: `DEAL_STAGE_${IDS.funis[funil]}` }, order: { SORT: 'ASC' } }))),
@@ -867,7 +918,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   const apagarTarefa = async (id) => naTarefa('tasks.task.delete', { taskId: exigeId(id) });
 
   const api = {
-    conectado: !!ligacao, dx, limparCache, gravacoes,
+    conectado: !!ligacao, dx, limparCache, gravacoes, juntos,
     chamar, todos, dic, campos, etapa, nomeEtapa, lista, nomeLista,
     negocios, contar, negocio, criarNegocio, mudarNegocio, moverNegocio, apagarNegocio,
     usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, empresas, empresa, criarEmpresa, mudarEmpresa,
@@ -876,7 +927,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa,
   };
   // Sem webhook o app sobe e mostra as telas; só o que depende do Bitrix24 responde 503.
-  if (!ligacao) for (const nome of Object.keys(api)) if (typeof api[nome] === 'function' && nome !== 'dx' && nome !== 'limparCache' && nome !== 'gravacoes') api[nome] = async () => { throw new Erro(503, DESLIGADO); };
+  if (!ligacao) for (const nome of Object.keys(api)) if (typeof api[nome] === 'function' && nome !== 'dx' && nome !== 'limparCache' && nome !== 'gravacoes' && nome !== 'juntos') api[nome] = async () => { throw new Erro(503, DESLIGADO); };
   return api;
 }
 

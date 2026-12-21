@@ -1685,7 +1685,11 @@ function redeLenta(ms) {
     r.chegadas.push(marca);
     r.noAr++;
     r.pico = Math.max(r.pico, r.noAr);
-    const h = setTimeout(() => { if (feito) return; feito = true; r.noAr--; ok({ ok: true, status: 200, json: async () => ({ result: marca, total: 0 }) }); }, r.ms);
+    // batch (as leituras juntas de bx.juntos): cada comando volta como a chamada avulsa, com o resultado e o total.
+    let cmd = null;
+    try { cmd = String(url).endsWith('/batch') ? JSON.parse(o.body).cmd : null; } catch { /* sem comandos */ }
+    const corpo = cmd ? { result: { result: Object.fromEntries(Object.keys(cmd).map((k) => [k, marca])), result_total: Object.fromEntries(Object.keys(cmd).map((k) => [k, 0])) } } : { result: marca, total: 0 };
+    const h = setTimeout(() => { if (feito) return; feito = true; r.noAr--; ok({ ok: true, status: 200, json: async () => corpo }); }, r.ms);
     o.signal.addEventListener('abort', () => {
       if (feito) return;
       feito = true;
@@ -2452,7 +2456,7 @@ test('/api/eu: Bitrix24 que não responde não segura a tela — a resposta sai 
   levou = Date.now() - inicio;
   assert.ok(levou < 1500, `os cinco seguintes levaram ${levou} ms`);
   assert.equal(pendurado.chamadas.filter((c) => c === 'dic').length, 1);
-  assert.equal(consultasDeCasos(pendurado).length, 1);
+  assert.equal(consultasDeCasos(pendurado).length, 2, 'uma consulta pendurada só (os dois funis saem juntos, uma vez)');
 
   // Bitrix24 lento, mas que responde: quem não esperou recebe false; o resultado serve aos próximos.
   const lento = bitrixSimples({ dic: () => esperar(300).then(() => ({})) });
@@ -2495,12 +2499,13 @@ test('/api/eu: vazio — nenhum negócio em Indicações nem em Trabalhista; con
   assert.equal(consultasDeCasos(bx).length, 2);
   relogio.avancar(3000);
   assert.equal(await vazio(), false);
-  assert.deepEqual(consultasDeCasos(bx).slice(2).map((c) => c[1]), ['Indicações'], 'achou em Indicações: nem pergunta por Trabalhista');
+  // Os dois funis são perguntados juntos (num batch só, no cliente de verdade), e não um depois do outro.
+  assert.deepEqual(consultasDeCasos(bx).slice(2).map((c) => c[1]), ['Indicações', 'Trabalhista'], 'achou em Indicações: não é vazio');
   // Só no Trabalhista também não é vazio.
   bx.casos = { 'Indicações': [], Trabalhista: [{ id: 2 }] };
   relogio.avancar(5 * 60000 + 1000);
   assert.equal(await vazio(), false);
-  assert.deepEqual(consultasDeCasos(bx).slice(3).map((c) => c[1]), ['Indicações', 'Trabalhista']);
+  assert.deepEqual(consultasDeCasos(bx).slice(4).map((c) => c[1]), ['Indicações', 'Trabalhista']);
   // Falha do Bitrix24: false (nunca oferecer dados de exemplo por engano), sem erro na tela, e nova tentativa em meio minuto.
   bx.casos = { 'Indicações': [], Trabalhista: [] };
   falhar = true;

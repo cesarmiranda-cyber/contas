@@ -656,7 +656,7 @@ test('casos: só os das faturas que vão para a tela, em lote — o histórico d
   casosDe(20, 3000, 'Paga', '2026-11-15');                       // 22 e depois 42 faturas: uma página do Bitrix24 nos dois
   const lidos = () => {
     const ids = new Set();
-    for (const ch of a.f.chamadas) {
+    for (const ch of a.f.comandos()) {                              // com as leituras que saíram juntas num batch
       const f = ch.params && ch.params.filter;
       if (ch.metodo === 'crm.deal.list' && f && Array.isArray(f.ID) && [IDS.funis['Indicações'], IDS.funis.Trabalhista].includes(Number(f.CATEGORY_ID))) for (const x of f.ID) ids.add(Number(x));
     }

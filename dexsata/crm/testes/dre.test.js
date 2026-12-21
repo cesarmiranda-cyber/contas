@@ -730,7 +730,7 @@ test('o número de chamadas ao Bitrix24 não cresce com o número de faturas, de
   const medir = async () => {
     const antes = a.f.chamadas.length;
     await painel(a);
-    listas = a.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.deal.list');
+    listas = a.f.comandos(antes).filter((c) => c.metodo === 'crm.deal.list');
     return a.f.chamadas.length - antes;
   };
   lote(4, 'a');
@@ -743,10 +743,14 @@ test('o número de chamadas ao Bitrix24 não cresce com o número de faturas, de
   // Uma listagem por critério — pagas e recebidas (pelo "Pago em" ou, sem ele, pelo "Recebido em"), repasses e vencimentos do
   // mês na janela, o que está em aberto, leads criados e assinados — e os nomes em lote: 10 listagens e as empresas. Nenhuma lê
   // Faturas ou Despesas inteiras.
-  assert.ok(com4 <= 11, `${com4} chamadas`);
+  // As listagens que cabem na consulta do batch saem juntas (D.juntos): a rodada inteira em poucos pedidos.
+  assert.ok(com4 <= 5, `${com4} chamadas`);
   const funil = (c) => Number(c.params.filter.CATEGORY_ID);
-  assert.equal(listas.filter((c) => [29, 31].includes(funil(c))).length, 8);
-  for (const c of listas.filter((x) => [29, 31].includes(funil(x)))) {
+  // A sonda de "CRM vazio" (um registro de cada funil, só o ID) sai junto com as listagens: é a única sem filtro.
+  const sonda = (c) => Object.keys(c.params.filter).join() === 'CATEGORY_ID' && [].concat(c.params.select).every((x) => ['ID', 'CATEGORY_ID', 'STAGE_ID'].includes(x));
+  assert.deepEqual(listas.filter(sonda).map(funil).sort(), [29, 31]);
+  assert.equal(listas.filter((c) => [29, 31].includes(funil(c)) && !sonda(c)).length, 8);
+  for (const c of listas.filter((x) => [29, 31].includes(funil(x)) && !sonda(x))) {
     assert.ok(Object.keys(c.params.filter).some((k) => /^(>=UF_CRM_DX_(PAGOEM|RECEBEM|REPEM|VENCE)|STAGE_ID)$/.test(k)), `listagem sem filtro de data nem de etapa: ${JSON.stringify(c.params.filter)}`);
   }
 });
@@ -758,7 +762,7 @@ test('leitura por período: o que se moveu fora da janela da tela não é lido; 
   despesa(a, { titulo: 'Contabilidade de fevereiro de 2025', categoria: 'Contabilidade', valor: 1234, vence: '2025-02-05', pagoEm: '2025-02-05', recorrencia: 'Não repete' });
   const antes = a.f.chamadas.length;
   const p = await painel(a);
-  const filtros = a.f.chamadas.slice(antes).filter((c) => c.metodo === 'crm.deal.list' && [29, 31].includes(Number(c.params.filter.CATEGORY_ID))).map((c) => c.params.filter);
+  const filtros = a.f.comandos(antes).filter((c) => c.metodo === 'crm.deal.list' && [29, 31].includes(Number(c.params.filter.CATEGORY_ID))).map((c) => c.params.filter);
   // novembro com o comparativo (setembro e outubro), o gráfico (junho a novembro) e os lançamentos de dezembro: uma janela só
   const desde = filtros.filter((f) => f['>=UF_CRM_DX_PAGOEM']).map((f) => [f['>=UF_CRM_DX_PAGOEM'], f['<UF_CRM_DX_PAGOEM']]);
   assert.deepEqual(desde, [['2026-06-01', '2027-01-01'], ['2026-06-01', '2027-01-01']]);

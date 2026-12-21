@@ -178,8 +178,10 @@ async function carregar(ctx) {
   const bx = ctx.bx, mes = ctx.hoje().slice(0, 7);
   const etapas = (await bx.dic()).etapas[FUNIL] || [], de = (quais) => etapas.filter(quais).map((e) => e.id);
   const noMes = (campo) => ({ [`>=${dx(campo)}`]: `${mes}-01`, [`<${dx(campo)}`]: `${somaMes(mes, 1)}-01` });
+  // Os usuários (do contexto que vem depois) saem junto com as listas, e não numa rodada só deles.
   const [parceiras, abertas, encerradas] = await Promise.all([
     bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), ateOTeto(bx, { STAGE_ID: de((e) => e.tipo === 'A') }), ateOTeto(bx, { STAGE_ID: de((e) => e.tipo !== 'A') }),
+    bx.usuarios(),
   ]);
   const doMes = encerradas.cortada
     ? (await Promise.all([bx.negocios(FUNIL, { STAGE_ID: de((e) => e.nome === 'Paga'), ...noMes('PAGOEM') }), bx.negocios(FUNIL, noMes('REPEM'))])).flat()
@@ -189,17 +191,14 @@ async function carregar(ctx) {
   return { brutas: [...porId.values()], parceiras, cortado: { abertas: abertas.cortada, encerradas: encerradas.cortada } };
 }
 // Os casos das faturas que vão para a tela (as da tabela e as em aberto): número do caso, cliente e contato do cliente direto.
-// Só esses, de LOTE em LOTE: primeiro em Indicações; em Trabalhista, só os que não estavam lá.
+// Só esses, de LOTE em LOTE, nos dois funis ao mesmo tempo (um id é de um funil só: o que um acha o outro não acha), na ordem
+// dos funis — em vez de Trabalhista esperar Indicações para ler só os que faltaram. Na tela, D.juntos põe tudo num batch só.
 async function casosDe(ctx, ids) {
-  const casos = [];
-  let faltam = [...new Set(ids)].filter((id) => id > 0);
-  for (const funil of FUNIS_DE_CASO) {
-    if (!faltam.length) break;
-    const achados = (await Promise.all(lotes(faltam, LOTE).map((lote) => ctx.bx.negocios(funil, { ID: lote })))).flat();
-    const vistos = new Set(achados.map((d) => Number(d.ID)));
-    casos.push(...achados);
-    faltam = faltam.filter((id) => !vistos.has(id));
-  }
+  const faltam = [...new Set(ids)].filter((id) => id > 0);
+  if (!faltam.length) return [];
+  const porFunil = await Promise.all(FUNIS_DE_CASO.map(async (funil) => (await Promise.all(lotes(faltam, LOTE).map((lote) => ctx.bx.negocios(funil, { ID: lote })))).flat()));
+  const vistos = new Set(), casos = [];
+  for (const d of porFunil.flat()) if (!vistos.has(Number(d.ID))) { vistos.add(Number(d.ID)); casos.push(d); }
   return casos;
 }
 function contatoDe(c, f, parceiras) {
@@ -350,7 +349,8 @@ async function painel(ctx) {
 }
 
 module.exports = (app) => {
-  app.get('/api/faturas/painel', { modulo: 'faturas' }, painel);
+  // As leituras de cada rodada saem num batch só (D.juntos).
+  app.get('/api/faturas/painel', { modulo: 'faturas' }, (ctx) => D.juntos(ctx, () => painel(ctx)));
 
   // Prévia do "Gerar faturas do mês": parceiras com pacote mensal, valor, vencimento e o que fica de fora. Só lê.
   app.get('/api/faturas/previa', { modulo: 'faturas', acao: 'total' }, async (ctx) => {

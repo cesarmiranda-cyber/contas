@@ -58,7 +58,10 @@ describe('sem webhook', () => {
       assert.equal(bx.conectado, false);
       assert.equal(bx.dx('NUMERO'), 'UF_CRM_DX_NUMERO');
       bx.limparCache();
-      const funcoes = Object.keys(bx).filter((k) => typeof bx[k] === 'function' && k !== 'dx' && k !== 'limparCache' && k !== 'gravacoes');
+      // juntos só agrupa as leituras de quem chama: sem conexão, a função roda e cada leitura dela é que recusa.
+      assert.equal(await bx.juntos(() => 'rodou'), 'rodou');
+      await recusa(() => bx.juntos(() => bx.negocios('Chamados')), 503, 'Bitrix24 não conectado.');
+      const funcoes = Object.keys(bx).filter((k) => typeof bx[k] === 'function' && k !== 'dx' && k !== 'limparCache' && k !== 'gravacoes' && k !== 'juntos');
       assert.ok(funcoes.length >= 35, 'a interface inteira está no cliente desligado');
       for (const nome of funcoes) await recusa(() => bx[nome](1, 2, 3), 503, 'Bitrix24 não conectado.');
     }

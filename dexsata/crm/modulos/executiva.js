@@ -370,8 +370,9 @@ module.exports = (app) => {
     const hoje = ctx.hoje(), mes = mesPedido(ctx.q.get('mes'), hoje.slice(0, 7)), diaDe = leitorDeDias();
     // A leitura do Bitrix24 fica guardada GUARDA_MS por mês e dia (D.guardado): trocar de período e voltar, ou recarregar, não
     // lê os funis de novo; qualquer gravação do CRM no Bitrix24 a descarta. A produtividade (banco local) é sempre a de agora.
+    // As listas que cabem na consulta do batch saem num só (D.juntos); as com filtro de campo vazio (false) seguem avulsas.
     const lido = await D.guardado(ctx, `executiva:${mes}:${hoje}`, GUARDA_MS,
-      () => ler(ctx, { mes, inicio: `${somaMes(mes, 1 - MESES)}-01`, mesInicio: `${mes}-01`, fim: `${somaMes(mes, 1)}-01`, diaDe }));
+      () => D.juntos(ctx, () => ler(ctx, { mes, inicio: `${somaMes(mes, 1 - MESES)}-01`, mesInicio: `${mes}-01`, fim: `${somaMes(mes, 1)}-01`, diaDe })));
     const aviso = Number(D.param(ctx, 'fatura_aviso_dias'));
     return {
       ...calcular({ hoje, mes, aviso: Number.isFinite(aviso) && aviso >= 0 ? aviso : 0, diaDe, ...lido }),

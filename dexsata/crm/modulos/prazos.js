@@ -277,14 +277,18 @@ async function painel(ctx) {
   const bx = ctx.bx, ler = leitorDeCasos(ctx, alvo), temIndicacoes = !!ctx.nivel('indicacoes');
   const doFunil = (funil) => [...new Set(linhas.filter((p) => !p.processo).concat(parados).filter((p) => (p.funil || 'Indicações') === funil).map((p) => Number(p.caso_id)).filter(Boolean))];
   const [etapaInd, etapaTrab] = await Promise.all([bx.etapa('Indicações', CONFERENCIA['Indicações']), bx.etapa('Trabalhista', CONFERENCIA['Trabalhista'])]);
-  const [confInd, confTrab, audInd, audTrab, dosPrazosInd, dosPrazosTrab, diligencias] = await Promise.all([
+  // As diligências têm a cadeia delas (diligências → casos → contexto): seguem por fora, esperadas junto com o contexto dos
+  // casos, em vez de segurá-lo. Os usuários do contexto vêm junto com as listas.
+  const diligenciasP = temIndicacoes ? D.diligencias.listar(ctx, { etapas: [...COM_A_PARCEIRA, VALIDANDO] }) : Promise.resolve([]);
+  diligenciasP.catch(() => {});                   // a recusa é tratada no await de baixo; aqui só não fica solta
+  const [confInd, confTrab, audInd, audTrab, dosPrazosInd, dosPrazosTrab] = await Promise.all([
     ler('Indicações', { STAGE_ID: etapaInd }), ler('Trabalhista', { STAGE_ID: etapaTrab }),
     ...audienciasEm(ler, janela.de, janela.ate),
     ler('Indicações', { ID: doFunil('Indicações') }), ler('Trabalhista', { ID: doFunil('Trabalhista') }),
-    temIndicacoes ? D.diligencias.listar(ctx, { etapas: [...COM_A_PARCEIRA, VALIDANDO] }) : [],
+    bx.usuarios(),
   ]);
   const brutos = semRepetir([confInd, confTrab, audInd, audTrab, dosPrazosInd, dosPrazosTrab]);
-  const c = await D.contexto(ctx, brutos);
+  const [c, diligencias] = await Promise.all([D.contexto(ctx, brutos), diligenciasP]);
   const casos = new Map(brutos.map((d) => [Number(d.ID), D.caso(c, d)]));
   const casoDe = (d) => casos.get(Number(d.ID));
 
@@ -441,11 +445,12 @@ async function calendario(ctx) {
   const { alvo } = alvoDe(ctx, ctx.q.get('advogado'));
   const ate = R.somaDias(hoje, SEMANAS_DO_ICS * 7 - 1), ler = leitorDeCasos(ctx, alvo);
   const prazos = D.prazos.listar(ctx, { status: EM_CURSO, de: hoje, ate, ...(alvo ? { advogadoId: alvo } : {}) });
-  const [audInd, audTrab, diligencias] = await Promise.all([
-    ...audienciasEm(ler, hoje, ate),
-    ctx.nivel('indicacoes') ? D.diligencias.listar(ctx, { etapas: COM_A_PARCEIRA }) : [],
-  ]);
-  const brutos = semRepetir([audInd, audTrab]), c = await D.contexto(ctx, brutos);
+  // Como no painel: as diligências (com a cadeia delas) por fora, esperadas junto com o contexto das audiências.
+  const diligenciasP = ctx.nivel('indicacoes') ? D.diligencias.listar(ctx, { etapas: COM_A_PARCEIRA }) : Promise.resolve([]);
+  diligenciasP.catch(() => {});                   // a recusa é tratada no await de baixo; aqui só não fica solta
+  const [audInd, audTrab] = await Promise.all([...audienciasEm(ler, hoje, ate), ctx.bx.usuarios()]);
+  const brutos = semRepetir([audInd, audTrab]);
+  const [c, diligencias] = await Promise.all([D.contexto(ctx, brutos), diligenciasP]);
   const audiencias = brutos.map((d) => audienciaDe(D.caso(c, d))).filter((a) => a && a.dia >= hoje && a.dia <= ate);
   const marcados = agendaDe(ctx, ctx.nivel('prazos') === 'total' && alvo ? alvo : eu, hoje, ate);
   const lancadas = new Set(marcados.filter((l) => l.tipo === 'audiencia' && l.caso_id).map((l) => `${l.caso_id}/${l.data}`));
@@ -482,7 +487,8 @@ async function casoDoUsuario(ctx, id) {
 }
 
 module.exports = (app) => {
-  app.get('/api/prazos/painel', { modulo: 'prazos' }, painel);
+  // As leituras de cada rodada saem num batch só (D.juntos).
+  app.get('/api/prazos/painel', { modulo: 'prazos' }, (ctx) => D.juntos(ctx, () => painel(ctx)));
 
   // Selo do menu: prazos em curso com data interna até hoje (os dele; de todos, para quem vê todos).
   app.selo('prazos', { modulo: 'prazos' }, async (ctx) => D.prazos.listar(ctx, { status: EM_CURSO, ate: ctx.hoje() }).length);
@@ -659,5 +665,5 @@ module.exports = (app) => {
   });
 
   // "Baixar agenda (.ics)": prazos, audiências, vencimentos das parceiras e compromissos das próximas quatro semanas.
-  app.get('/api/prazos/agenda-ics', { modulo: 'prazos' }, calendario);
+  app.get('/api/prazos/agenda-ics', { modulo: 'prazos' }, (ctx) => D.juntos(ctx, () => calendario(ctx)));
 };

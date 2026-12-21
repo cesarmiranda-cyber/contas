@@ -519,7 +519,8 @@ test('desempenho: uma lista filtrada por conta (período ou etapa), nunca uma po
     }
   };
   // a frio: a leitura do painel fica guardada até a próxima gravação (a.f.mexeu() faz as vezes dela)
-  const chamadas = async () => { a.f.mexeu(); const de = a.f.chamadas.length; await painel(a); return a.f.chamadas.slice(de).map((c) => c.metodo).sort(); };
+  // (as leituras que saem juntas num batch contam uma a uma: f.comandos abre o batch)
+  const chamadas = async () => { a.f.mexeu(); const de = a.f.chamadas.length; await painel(a); return a.f.comandos(de).map((c) => c.metodo).sort(); };
   encher(12);
   await painel(a);                                   // a primeira leitura também busca etapas, listas e usuários, que ficam guardados
   const com12 = await chamadas();
@@ -649,7 +650,7 @@ test('rápida: só os campos que as contas usam, o mesmo painel que com o negóc
   lead(a, { contratoEm: '2026-12-09' }); lead(a, { origem: 'Indicação' });
   fatura(a, { valor: 1500, pagoEm: '2026-12-05' }); fatura(a, { valor: 900, vence: '2026-12-01' }); fatura(a, { tipo: ACORDO, valor: 3000, honorarios: 900, vence: '2027-01-10', empresa: null });
   despesa(a, { categoria: 'Tráfego pago', valor: 400, pagoEm: '2026-12-02' }); despesa(a, { agendadaPara: '2026-12-20', valor: 250 });
-  const leituras = (de) => a.f.chamadas.slice(de).filter((c) => c.metodo === 'crm.deal.list');
+  const leituras = (de) => a.f.comandos(de).filter((c) => c.metodo === 'crm.deal.list');
   let de = a.f.chamadas.length;
   const enxuto = await painel(a);
   const selects = leituras(de).map((c) => c.params.select);

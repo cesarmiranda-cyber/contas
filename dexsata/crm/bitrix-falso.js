@@ -813,9 +813,17 @@ function criar({ relogio = () => new Date() } = {}) {
   // Sem limitador de taxa: este Bitrix24 é memória, não rede. mudancas: o que os ajudantes (novo, arquivo…) mexem por fora do
   // cliente também invalida o que ele guarda.
   const bx = Bitrix.criar(BASE, buscar, { agora: agoraMs, ritmo: 0, mudancas: () => mexidas });
+  // comandos(desde): os pedidos de f.chamadas a partir de `desde`, com os comandos de cada batch abertos um a um (as listas que
+  // bx.juntos e as páginas seguintes de todos() mandam juntas): { metodo, params (como o Bitrix24 lê a consulta: tudo texto),
+  // lote: true }. Para o teste que confere o que foi lido, e não em quantos pedidos.
+  const comandos = (desde = 0) => chamadas.slice(desde).flatMap((c) => (c.metodo !== 'batch' ? [c]
+    : Object.values(objeto(c.params) && objeto(c.params.cmd) ? c.params.cmd : {}).map((x) => {
+      const t = String(x), i = t.indexOf('?');
+      return { metodo: i < 0 ? t : t.slice(0, i), params: lerConsulta(i < 0 ? '' : t.slice(i + 1)), lote: true };
+    })));
   // mexeu(): o teste que muda um registro direto na memória (f.negocios.get(id)…) avisa, para o que o CRM guardou valer de novo.
   const mexeu = () => { mexidas++; };
-  return { buscar, bx, usuario, empresa, contato, novo, pasta, arquivo, comentario, falhar, etapa, lista, mexeu,
+  return { buscar, bx, usuario, empresa, contato, novo, pasta, arquivo, comentario, falhar, etapa, lista, mexeu, comandos,
     negocios, contatos, empresas, pastas, arquivos, tarefas, comentarios, usuarios, chamadas };
 }
 

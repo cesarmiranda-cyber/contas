@@ -135,6 +135,7 @@ O banco e o Bitrix de exemplo são refeitos quando o dia muda (datas do exemplo 
 - `GET /api/eu` → `{ versao, id, nome, admin, perfil, perfilNome, perfilReal, niveis: { indicacoes:'total', … }, gestao, podeDemo, demo, como, persona, personas (no modo de exemplo: [{id, nome, perfil, perfilNome}]), perfis: [{id,nome}], inicio: '#executiva', vazio: bool, conexoes: { bitrix: bool, whatsapp:false, asaas:false, diarios:false, agenda:false, ia:false } }`
   - `inicio` por perfil: diretor `#executiva`, coord_tecnico `#publicacoes`, coord_adm `#anuencias`, financeiro `#faturas`, advogado `#prazos`, comercial `#followup`.
   - `vazio`: no modo real, não há nenhum negócio nos funis Indicações e Trabalhista (conta guardada por 5 min; falha do Bitrix24 → false). A casca usa para oferecer os dados de exemplo à diretoria.
+  - As duas consultas (o dicionário, para `conexoes.bitrix`, e os dois funis, para `vazio`) saem ao mesmo tempo, cada uma num batch só (`bx.juntos`): a primeira `/api/eu` depois de o servidor acordar custa uma rodada de pedidos, não seis.
 - `GET /api/selos` → números dos selos do menu registrados com `app.selo`: `{ prazos: 12, publicacoes: 9, followup: 3 }`.
 - `POST /api/demo/restaurar` (gestão, só no modo de exemplo) → refaz os dados de exemplo.
 
@@ -165,6 +166,13 @@ await bx.todos(metodo, params, max=3000, quieto=false)  // todas as páginas (st
                                           // A 1ª página vem sozinha; pelo total dela, as outras vêm em batch (até `lote` páginas por pedido, os batches em
                                           // paralelo), na ordem. Filtro com true/false/null não cabe na consulta do batch (viraria "" e a condição sumiria):
                                           // essas listas seguem página a página. Erro de uma página dentro do batch → a lista inteira falha (502).
+await bx.juntos(fn)                       // roda fn; dentro dela, as 1ªs páginas de bx.todos (negocios, empresas, contatos, usuários, dic…) que o mesmo pedido
+                                          // pede na mesma volta do laço de eventos (os ramos de um Promise.all) saem num batch só (até `lote` por batch),
+                                          // cada uma com o mesmo envelope (result, next, total) da chamada avulsa; o resto da lista segue como acima.
+                                          // Uma sozinha na volta sai avulsa; filtro com true/false/null sai avulso, depois do batch. Comando recusado com
+                                          // QUERY_LIMIT_EXCEEDED é repetido sozinho (novas tentativas de sempre); outro erro recusa só aquela lista (502);
+                                          // o batch que falha recusa todas as dele. Fora de juntos nada muda (o roteiro crm/testes/real.js não usa batch).
+                                          // Sem conexão, só roda fn. Nos módulos: D.juntos(ctx, fn) (seção 5).
 await bx.contar(funil, filtro={})         // quantos negócios: o total da 1ª página, pedida só com o ID (selos, contagens)
 bx.gravacoes()                            // número que sobe a cada gravação feita por este cliente (D.guardado descarta o que guardou quando muda)
 await bx.dic()                            // { etapas:{[funil]:[{id,nome,tipo}]}, listas:{[CAMPO]:[{id,nome}]}, listasEmpresa:{…} } — guardado 10 min
@@ -316,6 +324,9 @@ await D.umPorVez(chave, fazer) → o que fazer() devolver   // a trava do CRM in
     // 'fatura:<id>', 'diligencia:<id>', 'gerar:<AAAA-MM>'…). Vale dentro deste processo. Quem já está dentro de uma chave não pede a mesma de novo.
 D.REPETIDO_MS (10 min)   D.recente(ctx, quando) → boolean   // a mesma mensagem sobre o mesmo item a menos disto da anterior é o pedido repetido (409)
 await D.historico.repetido(ctx, casoId, titulo, texto) → boolean   // a mesma mensagem já está no histórico do caso há menos de D.REPETIDO_MS
+await D.juntos(ctx, fn) → o que fn devolveu; as leituras de listas que fn faz ao mesmo tempo saem num batch só (bx.juntos, seção 3). As telas
+  que leem muito (painéis de dre, publicações, prazos e agenda .ics, anuências, funil, faturas, executiva) rodam inteiras dentro dele, com as
+  leituras independentes num Promise.all e as que têm cadeia própria (chamados, diligências) correndo por fora, esperadas só onde o resultado entra.
 await D.guardado(ctx, chave, ms, carregar, { gravacoes = true }) → o que carregar() devolveu, guardado `ms` (relógio do app) por cliente do Bitrix24.
     // gravacoes: qualquer gravação deste cliente (bx.gravacoes) descarta na próxima leitura. A carga é um pedido à parte: quem desiste sai com o motivo do
     // seu sinal e a carga só é cancelada quando ninguém espera por ela; falha não fica guardada. Só o que não depende de quem pede (a permissão vem antes).
