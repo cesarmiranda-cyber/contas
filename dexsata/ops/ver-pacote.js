@@ -74,7 +74,7 @@ const GATEWAY = { 'x-vibe-user-id': '1', 'x-vibe-user-name-encoded': encodeURICo
     const eu = await pedir('/api/eu', GATEWAY);
     confere(eu.status === 200, `/api/eu administrador → ${eu.status} ${eu.texto.slice(0, 200)}`);
     const pagina = await pedir('/', GATEWAY);
-    confere(pagina.status === 200 && /<script src="\/telas\//.test(pagina.texto), `/ 200 com as telas (${(pagina.texto.match(/\/telas\/[\w-]+\.js/g) || []).length})`);
+    confere(pagina.status === 200 && /\/telas\/[\w-]+\.js/.test(pagina.texto), `/ 200 com as telas (${new Set(pagina.texto.match(/\/telas\/[\w-]+\.js/g) || []).size}, sob demanda em data-telas)`);
     const demoSem = await pedir('/api/eu', { ...GATEWAY, 'x-dx-demo': '1' });
     confere(demoSem.status === 200 && /"demo":true/.test(demoSem.texto), `/api/eu em modo de exemplo → ${demoSem.status}`);
     const euObj = JSON.parse(eu.texto);
