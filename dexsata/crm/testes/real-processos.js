@@ -3,7 +3,7 @@
 // Não entra no `node --test` (não termina em .test.js): roda só à mão.
 //
 //   node crm/testes/real-processos.js --so-falso [--saida arq.json]     ensaio sem rede: os dois apps sobre o MESMO Bitrix24 de mentira
-//   DX_BITRIX_WEBHOOK=… node crm/testes/real-processos.js [--saida arq.json] [--responsaveis 11[,12]] [--com-barrados]
+//   DX_BITRIX_WEBHOOK=… node crm/testes/real-processos.js [--saida arq.json] [--responsaveis 11[,12]] [--chefe <id>] [--com-barrados]
 //   DX_BITRIX_WEBHOOK=… node crm/testes/real-processos.js --limpar      só procura sobras com a marca e apaga
 //   --portal <dir>   pasta do Portal publicado (padrão: o 0.2.0 extraído no scratchpad); usa <dir>/server.js
 //   --verbose        mostra no stderr os avisos que os apps escrevem (sempre sem endereço)
@@ -94,7 +94,8 @@ const tem = (nome) => process.argv.includes(nome);
 const SO_FALSO = tem('--so-falso'), LIMPAR = tem('--limpar'), COM_BARRADOS = tem('--com-barrados'), VERBOSO = tem('--verbose');
 const PORTAL_DIR = path.resolve(arg('--portal') || '/tmp/claude-0/s/111833730562/scratchpad/portal-0.2.0/portal');
 const INTERVALO = 600;
-const CHEFE = '1';
+// Quem opera o CRM (perfil trocado no banco temporário). --chefe <id> quando o usuário 1 também é um dos --responsaveis.
+const CHEFE = (() => { const i = process.argv.indexOf('--chefe'); return i > 0 && process.argv[i + 1] ? String(process.argv[i + 1]) : '1'; })();
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
 
 // ---------- nada de endereço na saída ----------
@@ -296,6 +297,7 @@ async function principal() {
 
   const ADV = String(amb.responsaveis[0]);
   const ADV2 = amb.responsaveis[1] ? String(amb.responsaveis[1]) : '';
+  if (ADV === CHEFE || ADV2 === CHEFE) throw new Error(`O usuário ${CHEFE} não pode ser ao mesmo tempo quem opera o CRM (perfil trocado a cada passo) e advogado: use --chefe <outro id>.`);
   const quando = new Date().toISOString();
   const colab = (id, nome, perfil) => crmApp.db.run('INSERT OR REPLACE INTO colaboradores (bitrix_id, nome, perfil, ativo, criado_em, criado_por) VALUES (?, ?, ?, 1, ?, ?)', id, nome, perfil, quando, 'banca');
   colab(CHEFE, nomeTeste('Chefe'), 'diretor');
