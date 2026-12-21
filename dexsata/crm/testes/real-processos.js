@@ -212,7 +212,9 @@ function ambiente() {
   if (!m) throw new Error('Defina DX_BITRIX_WEBHOOK no formato https://<portal>/rest/<usuário>/<chave>/ (ou use --so-falso).');
   const base = `${m[1]}${m[2].replace(/\/?$/, '/')}`, u = new URL(base);
   const responsaveis = (arg('--responsaveis') || '11').split(',').map((x) => x.trim()).filter(Boolean);
-  const g = criarGuarda({ buscar: ritmo((url, o) => fetchOriginal(url, o), INTERVALO), host: u.host, prefixo: u.pathname, responsaveis, raizes, ...OPCOES_GENTE });
+  // Quem opera o CRM é gravado pelo app em campos de funcionário (comercial, respondido por): a trava aceita esse id também,
+  // mas ele não vira advogado da banca.
+  const g = criarGuarda({ buscar: ritmo((url, o) => fetchOriginal(url, o), INTERVALO), host: u.host, prefixo: u.pathname, responsaveis: [...new Set([...responsaveis, CHEFE])], raizes, ...OPCOES_GENTE });
   fecharFetch(g, u.host);
   return { nome: 'real', base, g, f: null, responsaveis, alheia: 0 };
 }
