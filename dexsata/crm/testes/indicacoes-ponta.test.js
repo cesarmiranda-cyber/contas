@@ -89,7 +89,7 @@ test('ponta a ponta: o que a parceira faz no Portal aparece no Funil de indicaç
   assert.equal(achar(outra).origem, 'manual');
   const ind = Object.fromEntries(p.indicadores.map((i) => [i.id, i.valor]));
   assert.equal(ind.anuencia, 1); assert.equal(ind.total, 4); assert.equal(ind.parados, 0, 'rascunho recém-criado não está parado');
-  assert.deepEqual(p.abas.map((a) => [a.id, a.selo]), [['casos', 4], ['chamados', 1], ['diligencias', 1]]);
+  assert.deepEqual(p.abas.map((a) => [a.id, a.selo]), [['casos', 4], ['chamados', 1], ['diligencias', 1], ['monitorados', 0]]);
   // o Portal diz a mesma etapa e o mesmo número
   const doPortal = ok(await portal.pedir('/api/casos'), 'casos no Portal');
   for (const k of [kr, ke, kd]) {
@@ -139,4 +139,25 @@ test('ponta a ponta: o que a parceira faz no Portal aparece no Funil de indicaç
   const p2 = ok(await crm.get('/api/indicacoes/painel', { usuario: 901 }), 'depois');
   const cancelada = p2.colunas.find((c) => c.etapa === 'Cancelada');
   assert.equal(cancelada.recolhida, true); assert.equal(cancelada.total, 1);
+
+  // documentos monitorados: antes de a parceira incluir, ela aparece "sem monitoramento" no CRM
+  const semMonit = ok(await crm.get(`/api/indicacoes/painel?aba=monitorados&parceira=${revisa}`, { usuario: 903 }), 'monitorados antes');
+  assert.deepEqual(semMonit.monitorados.parceiras.map((x) => [x.id, x.total]), [[revisa, 0]]);
+  // a parceira inclui o CNPJ da empresa e o CPF do sócio no Portal
+  ok(await portal.pedir('/api/monitorados', { documento: '11.222.333/0001-81', nome: 'Revisa Mais Consultoria', papel: 'Empresa' }), 'monitorar CNPJ');
+  ok(await portal.pedir('/api/monitorados', { documento: '390.533.447-05', nome: 'Marcelo Sócio Ritter', papel: 'Sócio administrador' }), 'monitorar CPF');
+  const noPortal = ok(await portal.pedir('/api/monitorados'), 'monitorados no Portal');
+  // a captação acha um processo contra o sócio (gravado direto no Bitrix24, como a captação faz)
+  const captada = crm.f.novo('Indicações', 'Captado · novo', { TITLE: 'Defesa captada', COMPANY_ID: revisa, TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', CAPTFORMA: 'IA', AUTOR: 'Banco Gama S.A.', NUMERO: 'SOL-2026-7777', DOCMONIT: '390.533.447-05' });
+  const pm = ok(await crm.get('/api/indicacoes/painel?aba=monitorados', { usuario: 903 }), 'monitorados no CRM');
+  const rm = pm.monitorados.parceiras.find((x) => x.id === revisa), cj = pm.monitorados.parceiras.find((x) => x.id === credito);
+  assert.deepEqual(rm.itens.map((i) => [i.tipo, i.documento, i.nome, i.papel]), [['CNPJ', '11.222.333/0001-81', 'Revisa Mais Consultoria', 'Empresa'], ['CPF', '***.533.447-**', 'Marcelo Sócio Ritter', 'Sócio administrador']]);
+  assert.deepEqual(rm.itens.map((i) => i.documento), noPortal.itens.map((i) => i.documento), 'a mesma máscara do Portal');
+  assert.equal(rm.total, 2); assert.equal(rm.invalidos, 0);
+  assert.deepEqual(rm.itens[1].captadas, { total: 1, casos: [{ id: captada, numero: 'SOL-2026-7777', autor: 'Banco Gama S.A.', etapa: 'Captado · novo', criadoEm: rm.itens[1].captadas.casos[0].criadoEm }] });
+  assert.equal(rm.itens[0].captadas.total, 0);
+  assert.deepEqual([cj.total, cj.itens], [0, []], 'a outra parceira segue sem monitoramento');
+  assert.ok(!JSON.stringify(pm).includes('39053344705'), 'o CPF inteiro do sócio não sai do servidor do CRM');
+  assert.equal(pm.abas.find((x) => x.id === 'monitorados').selo, 2);
+  assert.equal(ok(await crm.get(`/api/indicacoes/caso?id=${captada}`, { usuario: 903 }), 'caso captado').caso.origem, 'captada');
 });

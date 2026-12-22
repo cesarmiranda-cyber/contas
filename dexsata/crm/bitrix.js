@@ -709,11 +709,14 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     sitPortal: ((m.listasEmpresa.SITPORTAL || []).find((x) => x.id === String(d[dx('SITPORTAL')] ?? '')) || { nome: '' }).nome,
     termosEm: d[dx('TERMOSEM')] || '', termosVenc: dia(d[dx('TERMOSVENC')]),
   });
-  async function empresas(filtro = {}, { ordem, max = 3000 } = {}) {
+  // monitorados: true junta os itens brutos de DOCSMONIT ("tipo|documento|nome|papel", gravados pelo Portal), que já vêm na mesma
+  // leitura. Só a pedido: trazem CPF inteiro, e quem pede (#indicacoes) mascara antes de responder.
+  async function empresas(filtro = {}, { ordem, max = 3000, monitorados = false } = {}) {
     const seguro = filtroSeguro(filtro, 'empresas', 'empresa');
     if (!seguro) return [];
     const [m, l] = await Promise.all([dic(), todos('crm.company.list', { filter: seguro, select: SEL_EMPRESA, order: ordem || { TITLE: 'ASC' } }, max)]);
-    return l.map((d) => empresaDe(m, d));
+    if (monitorados !== true) return l.map((d) => empresaDe(m, d));
+    return l.map((d) => ({ ...empresaDe(m, d), monitorados: [].concat(d[dx('DOCSMONIT')] ?? []).filter((x) => x !== null && x !== undefined && x !== '') }));
   }
   async function empresa(id) {
     const n = idDe(id);

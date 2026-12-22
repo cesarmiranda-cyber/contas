@@ -10,7 +10,7 @@ const { soDigitos, docValido } = require('../lib/regras');
 const Bitrix = require('./bitrix');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.2';
+const VERSAO = '0.3.3';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;

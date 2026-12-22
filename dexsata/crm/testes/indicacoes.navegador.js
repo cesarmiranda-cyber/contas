@@ -44,7 +44,7 @@ async function diretoria() {
     c.igual(await p.locator('.dx-cab-acoes a', { hasText: '+ Cadastro manual' }).getAttribute('href'), '#cadastro', '"+ Cadastro manual" leva ao cadastro');
     c.igual(await p.locator('.dx-cab-acoes a', { hasText: 'Pastas dos clientes' }).getAttribute('href'), '#pastas', '"Pastas dos clientes" leva às pastas');
     const abas = await p.locator('main#tela .dx-abas a').allInnerTexts();
-    c.ok(abas.length === 3 && abas[0].startsWith('Indicações e defesas') && abas[1].startsWith('Chamados das parceiras') && abas[2].startsWith('Diligências da parceira'), `as três abas (${abas.join(' / ')})`);
+    c.ok(abas.length === 4 && abas[0].startsWith('Indicações e defesas') && abas[1].startsWith('Chamados das parceiras') && abas[2].startsWith('Diligências da parceira') && abas[3].startsWith('Documentos monitorados'), `as quatro abas (${abas.join(' / ')})`);
     c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Total no funil', 'Aguardando anuência', 'Respondeu NÃO', 'Em precificação ou orçamento', 'Rascunhos parados há +24h'], 'os cinco indicadores');
     const titulos = (await p.locator('.indicacoes-quadro .dx-qcol h3').allInnerTexts()).map((t) => t.replace(/\s·\s\d+$/, '').trim());
     c.igual(titulos, ETAPAS['Indicações'].map((e) => e.nome), 'todas as etapas do funil Indicações, na ordem do Bitrix24');
@@ -128,6 +128,30 @@ async function diretoria() {
     await p.click('.dx-modal .dx-modal-x');
     await semModal(n);
 
+    // documentos monitorados
+    await n.ir('#indicacoes?aba=monitorados');
+    c.igual(await p.locator('main#tela .dx-abas [aria-current], main#tela .dx-abas .ativa, main#tela .dx-abas a.on').first().innerText().then((t) => t.split('\n')[0].trim()).catch(() => ''), 'Documentos monitorados', 'monitorados: a aba fica marcada');
+    c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Parceiras com monitoramento', 'Documentos monitorados', 'Defesas captadas no período'], 'monitorados: os três indicadores');
+    c.igual(await quantos(n, '.indicacoes-quadro'), 0, 'monitorados: lista por parceira, sem quadro de etapas');
+    const cartoesM = await p.locator('#indicacoes-monitorados .indicacoes-monit').allInnerTexts();
+    c.ok(cartoesM.length >= 6, `monitorados: um cartão por parceira (${cartoesM.length})`);
+    c.ok(cartoesM.some((t) => /sem monitoramento/i.test(t) && t.includes('Portal do Parceiro')), 'monitorados: a parceira sem documentos aparece como "sem monitoramento"');
+    c.ok(cartoesM.some((t) => /\d+ de 20 documentos/i.test(t)), 'monitorados: "x de 20" no cartão');
+    const tudoM = await texto(n, '#indicacoes-monitorados');
+    c.ok(/\*\*\*\.\d{3}\.\d{3}-\*\*/.test(tudoM) && !/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/.test(tudoM), 'monitorados: CPF sempre mascarado');
+    c.ok(/Sócio administrador/.test(tudoM) && /defesas? captadas?/.test(tudoM), 'monitorados: nome, papel e as defesas captadas');
+    c.ok(await semLixo(n), 'monitorados: nenhum "undefined" ou "NaN"');
+    await imagem(n, 'indicacoes-monitorados-901.png');
+    await p.locator('#indicacoes-monitorados .indicacoes-mcasos button').first().click();
+    c.ok(await comTexto(n, '.dx-modal', 'Abrir no Bitrix24'), 'monitorados: a defesa ligada abre o painel do caso');
+    c.ok((await texto(n, '.dx-modal')).includes('defesa captada'), 'monitorados: o painel é o da defesa captada');
+    await p.click('.dx-modal .dx-modal-x');
+    await semModal(n);
+    await p.fill('[data-f="indicacoes.filtrar"] [name="busca"]', 'ritter');
+    await eRedesenha(n, () => p.click('[data-f="indicacoes.filtrar"] button[type="submit"]'));
+    c.ok(await esperar(n, () => location.hash.includes('aba=monitorados') && location.hash.includes('busca=ritter')), 'monitorados: a busca fica na aba');
+    c.igual(await quantos(n, '#indicacoes-monitorados .indicacoes-mdocs > li'), 1, 'monitorados: a busca pelo nome do sócio deixa só o documento dele');
+
     c.igual(escritas(n.f), antes, 'a tela não gravou nada no Bitrix24');
     const problemas = await n.problemas();
     c.ok(!problemas.length, `diretoria: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
@@ -161,6 +185,8 @@ async function semExemplo() {
     antes: async (_p, t) => {
       const empresa = t.empresas['Revisa Mais Consultoria'];
       t.f.novo('Indicações', 'Rascunho', { TITLE: 'x', COMPANY_ID: empresa, CONTACT_ID: t.f.contato({ nome: `Zé ${XSS}`, cpf: '52998224725' }), TESE: 'Agronegócio', ORIGEM: 'Indicação', RESUMO: XSS, ENVPOR: `Camila ${XSS} <c@x.test>`, NUMERO: 'SOL-2026-0042' });
+      const xss = t.f.empresa({ nome: `Parceira ${XSS}`, cnpj: '11444777000161', monitorados: [`CPF|39053344705|Sócio ${XSS}|Papel ${XSS}`, 'item quebrado'] });
+      t.f.novo('Indicações', 'Captado · novo', { TITLE: 'Defesa', COMPANY_ID: xss, TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', AUTOR: `Autor ${XSS}`, NUMERO: 'SOL-2026-0043', DOCMONIT: '390.533.447-05' });
     },
   });
   try {
@@ -175,6 +201,12 @@ async function semExemplo() {
     await p.click('.dx-modal .dx-modal-x');
     await semModal(n);
     c.igual(dialogos, 0, 'HTML no dado: nenhum diálogo disparou');
+    await n.ir('#indicacoes?aba=monitorados');
+    const monit = await texto(n, '#indicacoes-monitorados');
+    c.ok(monit.includes(`Parceira ${XSS}`) && monit.includes(`Sócio ${XSS}`) && monit.includes(`Autor ${XSS}`), 'HTML no dado: nome da parceira, do sócio e o autor aparecem como texto na aba de monitorados');
+    c.ok(monit.includes('***.533.447-**') && !monit.includes('390.533.447-05') && !monit.includes('39053344705'), 'monitorados: o CPF do sócio sai mascarado');
+    c.ok(monit.includes('1 item inválido') && !monit.includes('item quebrado'), 'monitorados: o item malformado é contado e não mostrado');
+    c.igual(await quantos(n, 'main#tela img[src="x"]'), 0, 'HTML no dado: nenhuma imagem criada na aba de monitorados');
     await n.ir('#indicacoes?aba=chamados');
     c.ok((await texto(n, 'main#tela')).includes('Os chamados que as parceiras abrem no Portal'), 'chamados vazio: diz o que apareceria');
     await n.ir('#indicacoes?aba=diligencias');
@@ -196,7 +228,11 @@ async function semExemplo() {
   try {
     const cel = await abrirExemplo({ persona: 901, rota: '#indicacoes', largura: 390, altura: 844 });
     try {
-      c.igual(await cel.rolagemDeLado(['#indicacoes', '#indicacoes?aba=chamados', '#indicacoes?aba=diligencias']), [], 'celular 390 × 844: nenhuma aba da tela rola de lado');
+      c.igual(await cel.rolagemDeLado(['#indicacoes', '#indicacoes?aba=chamados', '#indicacoes?aba=diligencias', '#indicacoes?aba=monitorados']), [], 'celular 390 × 844: nenhuma aba da tela rola de lado');
+      await cel.ir('#indicacoes?aba=monitorados');
+      const largoM = await cel.pagina.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      c.ok(largoM <= 1 && (await cel.pagina.locator('#indicacoes-monitorados .indicacoes-monit').count()) >= 6, `celular: a aba de monitorados cabe na largura (+${largoM}px)`);
+      await imagem(cel, 'indicacoes-monitorados-celular.png');
       await cel.ir('#indicacoes');
       await cel.pagina.locator('.indicacoes-quadro .dx-ficha').first().click();
       c.ok(await comTexto(cel, '.dx-modal', 'Abrir no Bitrix24'), 'celular: o painel do caso abre');

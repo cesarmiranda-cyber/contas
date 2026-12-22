@@ -1,7 +1,8 @@
 /*
  * CRM DEXSATA — módulo "indicacoes": #indicacoes (Funil de indicações).
  * Tudo o que as parceiras enviam pelo Portal do Parceiro, no Bitrix24, no padrão do Funil trabalhista: colunas por etapa,
- * cartões e indicadores no topo. Três abas: indicações e defesas (funil Indicações, com os rascunhos), chamados e diligências.
+ * cartões e indicadores no topo. Quatro abas: indicações e defesas (funil Indicações, com os rascunhos), chamados, diligências e
+ * documentos monitorados (o que cada parceira monitora para a captação de defesas, mascarado, com as defesas captadas de cada um).
  * Só fala com /api/indicacoes/…. Nada anda de etapa aqui: cada caso abre um painel com os atalhos para a tela que age.
  */
 (function () {
@@ -30,12 +31,32 @@ DX.css(`
 .indicacoes-docs small { grid-column: 1 / -1; color: var(--mt); }
 .indicacoes-docs button { border: 0; background: none; padding: 0; color: var(--az, #2453c6); font: inherit; text-decoration: underline; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
 .indicacoes-atalhos { display: flex; flex-wrap: wrap; gap: 6px; }
+.indicacoes-monit .dx-cartao-cab h2 { overflow-wrap: anywhere; }
+.indicacoes-mdocs { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.indicacoes-mdocs > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding-top: 10px; border-top: 1px solid var(--ln, #e3e7ef); min-width: 0; }
+.indicacoes-mdocs > li:first-child { padding-top: 0; border-top: 0; }
+.indicacoes-mdoc { display: grid; gap: 2px; min-width: 0; color: var(--nv); font-size: 13px; }
+.indicacoes-mtit { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.indicacoes-mdoc b { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.indicacoes-mdoc span, .indicacoes-mdoc small { color: var(--mt); overflow-wrap: anywhere; }
+.indicacoes-mqt { color: var(--nv); font-size: 12px; text-align: right; white-space: nowrap; }
+.indicacoes-mqt b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+.indicacoes-mcasos { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; min-width: 0; }
+.indicacoes-mcasos button { border: 0; background: none; padding: 0; color: var(--az, #2453c6); font: inherit; text-decoration: underline; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+@container tela (max-width: 480px) {
+  .indicacoes-mdocs > li { grid-template-columns: minmax(0, 1fr); }
+  .indicacoes-mqt { text-align: left; white-space: normal; }
+  .indicacoes-mqt b { display: inline; font-size: 14px; margin-right: 4px; }
+}
+.indicacoes-msem { margin-top: 10px; display: grid; gap: 6px; }
+.indicacoes-mcasos small { color: var(--mt); }
 `);
 
 const ABA_VAZIA = {
   casos: 'Quando a parceira começar uma indicação ou defesa no Portal do Parceiro (ou alguém fizer o cadastro manual), ela aparece aqui já no rascunho.',
   chamados: 'Os chamados que as parceiras abrem no Portal do Parceiro aparecem aqui, da abertura à resolução.',
   diligencias: 'As diligências pedidas às parceiras (na Pasta do cliente) aparecem aqui, com a resposta que elas dão no Portal.',
+  monitorados: 'As parceiras cadastradas no Bitrix24 aparecem aqui, com os CPFs e CNPJs que cada uma monitora no Portal do Parceiro.',
 };
 const ORIGEM = { portal: ['veio do Portal', 'azul'], manual: ['cadastro manual', 'cinza'], captada: ['defesa captada', 'roxo'], crm: ['pedida pelo CRM', 'cinza'] };
 const PERIODOS = [{ valor: 'tudo', rotulo: 'Todo o período' }, { valor: '30', rotulo: 'Últimos 30 dias' }, { valor: '90', rotulo: 'Últimos 90 dias' }, { valor: '365', rotulo: 'Últimos 12 meses' }];
@@ -88,18 +109,51 @@ function coluna(aba, c) {
 }
 const quadro = (d) => H`<div class="dx-quadro indicacoes-quadro" id="indicacoes-quadro">${d.colunas.map((c) => coluna(d.aba, c))}</div>`;
 
+/* ───────────── documentos monitorados ───────────── */
+
+// As defesas ligadas a um documento: cada uma abre o mesmo painel do caso que o cartão do quadro abre.
+function defesasLigadas(c, rotulo) {
+  if (!c.total) return '';
+  const fora = c.total - c.casos.length;
+  return H`<div class="indicacoes-mcasos">${rotulo ? H`<small>${rotulo}</small>` : ''}${c.casos.map((k) => H`<button type="button" data-a="indicacoes.abrir" data-aba="casos" data-id="${k.id}" title="${DX.juntarTexto([k.etapa, k.criadoEm && fmt.data(k.criadoEm)], ' · ')}">${DX.juntarTexto([k.numero, k.autor], ' · ')}</button>`)}${fora > 0 ? H`<small>+ ${fmt.plural(fora, 'outra')}</small>` : ''}</div>`;
+}
+function docMonitorado(i) {
+  const n = i.captadas.total;
+  return H`<li><div class="indicacoes-mdoc"><p class="indicacoes-mtit">${ui.chip(i.tipo, i.tipo === 'CPF' ? 'roxo' : 'azul')}<b>${i.documento}</b></p><span>${DX.juntarTexto([i.nome, i.papel], ' · ') || 'sem nome'}</span></div>
+    <div class="indicacoes-mqt"><b>${n}</b>${n === 1 ? 'defesa captada' : 'defesas captadas'}</div>${defesasLigadas(i.captadas)}</li>`;
+}
+function cartaoMonitorados(p, limite, busca) {
+  const sem = !p.total;
+  const etiqueta = sem ? 'sem monitoramento' : `${p.total} de ${limite} documentos monitorados`;
+  const corpo = sem
+    ? ui.nota('Esta parceira ainda não cadastrou nenhum documento para monitorar: sem eles, a captação de defesas não acha os processos contra ela. A inclusão é feita por ela, no Portal do Parceiro.', 'laranja')
+    : H`<ul class="indicacoes-mdocs">${p.itens.map(docMonitorado)}</ul>${busca && p.itens.length < p.total ? H`<p class="indicacoes-mais">A busca mostra ${p.itens.length} de ${p.total}.</p>` : ''}`;
+  const extra = H`${p.invalidos ? ui.nota(`${fmt.plural(p.invalidos, 'item inválido', 'itens inválidos')} no campo do Bitrix24 (ignorado${p.invalidos === 1 ? '' : 's'}).`, 'cinza') : ''}${p.semVinculo.total ? H`<div class="indicacoes-msem">${ui.nota(`${fmt.plural(p.semVinculo.total, 'defesa captada', 'defesas captadas')} sem documento correspondente na lista de hoje.`, 'cinza')}${defesasLigadas(p.semVinculo)}</div>` : ''}`;
+  return ui.cartao({
+    classe: 'indicacoes-monit', etiqueta, titulo: p.nome, tom: sem ? 'laranja' : null,
+    sub: sem ? '' : `${fmt.plural(p.captadas, 'defesa captada', 'defesas captadas')} no período`,
+    corpo: H`${corpo}${extra}`,
+  });
+}
+function telaMonitorados(d) {
+  const m = d.monitorados;
+  if (!m.parceiras.length) return ui.cartao({ corpo: ui.vazio(d.busca || d.parceira ? 'Nada com estes filtros. Mude a parceira ou a busca.' : ABA_VAZIA.monitorados, { icone: 'escudo' }) });
+  return H`<div id="indicacoes-monitorados">${ui.grade(m.parceiras.map((p) => cartaoMonitorados(p, m.limite, d.busca)), { min: 300 })}</div>`;
+}
+
 /* ───────────── tela ───────────── */
 
 function formFiltros(d) {
   return H`<form data-f="indicacoes.filtrar" class="indicacoes-filtros" novalidate>
     ${ui.campo({ rotulo: 'Parceira', nome: 'parceira', tipo: 'selecao', valor: d.parceira ? String(d.parceira) : '', vazio: 'Todas as parceiras', opcoes: d.parceiras.map((p) => ({ valor: String(p.id), rotulo: p.nome })) })}
     ${ui.campo({ rotulo: 'Período (criados)', nome: 'periodo', tipo: 'selecao', valor: d.periodo, vazio: false, opcoes: PERIODOS })}
-    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: d.busca, max: 80, dica: d.aba === 'casos' ? 'Cliente, CPF ou nº SOL-…' : d.aba === 'chamados' ? 'Assunto, nº CH-… ou cliente' : 'Pedido, nº do caso ou cliente' })}
+    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: d.busca, max: 80, dica: d.aba === 'casos' ? 'Cliente, CPF ou nº SOL-…' : d.aba === 'chamados' ? 'Assunto, nº CH-… ou cliente' : d.aba === 'monitorados' ? 'Parceira, nome ou documento' : 'Pedido, nº do caso ou cliente' })}
     <div class="indicacoes-bts">${ui.botao({ rotulo: 'Filtrar', tipo: 'primario', enviar: true, icone: 'filtro' })}${d.parceira || d.busca || d.periodo !== 'tudo' ? ui.botao({ rotulo: 'Limpar', tipo: 'texto', href: DX.rota('indicacoes', filtros(d, { parceira: '', periodo: '', busca: '' })) }) : ''}</div>
   </form>`;
 }
 
 function telaDoPainel(d) {
+  const monit = d.aba === 'monitorados';
   const temCartao = d.colunas.some((c) => c.total);
   const cadastro = ['diretor', 'coord_tecnico', 'coord_adm'].includes(DX.eu.perfil) && d.aba === 'casos' ? ui.botao({ rotulo: '+ Cadastro manual', href: DX.rota('cadastro') }) : '';
   return H`${ui.cabecalho({
@@ -111,8 +165,9 @@ function telaDoPainel(d) {
   ${ui.kpis(d.indicadores.map((i) => ({ rotulo: i.rotulo, valor: i.valor, sub: i.sub, tom: i.tom || null, realce: !!i.tom && i.valor > 0 })))}
   ${d.cortado ? ui.nota(`Leitura parcial: com mais de ${fmt.numero(d.corte)} registros, o quadro conta os ${fmt.numero(d.corte)} mais recentes.`, 'cinza') : ''}
   ${d.busca && d.aba === 'casos' ? ui.nota('Nas etapas encerradas a busca alcança os 300 casos encerrados mais recentes.', 'cinza') : ''}
-  ${temCartao ? quadro(d) : ui.cartao({ corpo: ui.vazio(d.busca || d.parceira || d.periodo !== 'tudo' ? 'Nada com estes filtros. Mude a parceira, o período ou a busca.' : ABA_VAZIA[d.aba], { icone: 'caixa' }) })}
-  ${ui.nota('Esta tela só mostra: a etapa anda na tela que age em cada passo (Anuências, Publicações e distribuição, Pasta do cliente) ou no Portal, quando o passo é da parceira. Clique no cartão para ver o caso e os atalhos.', 'azul')}`;
+  ${monit ? telaMonitorados(d) : temCartao ? quadro(d) : ui.cartao({ corpo: ui.vazio(d.busca || d.parceira || d.periodo !== 'tudo' ? 'Nada com estes filtros. Mude a parceira, o período ou a busca.' : ABA_VAZIA[d.aba], { icone: 'caixa' }) })}
+  ${monit ? ui.nota('Só leitura: quem inclui os documentos é a parceira, no Portal do Parceiro (até 20 por empresa). O documento aparece mascarado; o período vale para as defesas captadas. Clique numa defesa para ver o caso.', 'azul')
+    : ui.nota('Esta tela só mostra: a etapa anda na tela que age em cada passo (Anuências, Publicações e distribuição, Pasta do cliente) ou no Portal, quando o passo é da parceira. Clique no cartão para ver o caso e os atalhos.', 'azul')}`;
 }
 
 DX.tela('indicacoes', {

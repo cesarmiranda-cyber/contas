@@ -6,6 +6,8 @@
 //                na ordem do Bitrix24; as encerradas (menos "Cliente respondeu NÃO", que fica pendente) vêm recolhidas, com a contagem.
 //   chamados     funil Chamados (25): o que a parceira abre no Portal ("Chamados").
 //   diligencias  funil Diligências da parceira (23): o que a DEXSATA pede e a parceira responde no Portal ("Prazos e diligências").
+//   monitorados  documentos que cada parceira monitora (campo da empresa DOCSMONIT, que ela inclui no Portal: "Documentos monitorados")
+//                e as defesas captadas ligadas a cada um (casos do funil 17 com DOCMONIT). Documento sempre mascarado (R.mascara).
 // Só leitura: nenhuma etapa anda daqui. Cada cartão leva aos atalhos da tela que age naquela etapa (Anuências, Publicações,
 // Pasta do cliente…), onde as regras de cada ação são conferidas.
 //
@@ -14,9 +16,13 @@
 // casos dele em Pastas e Prazos; o comercial não alcança o funil Indicações (regra do domínio: `leads` sim, `indicacoes` não).
 // A rota recusa quem está fora da lista; o filtro de dono não se aplica a nenhum dos três (nenhum é `proprios`).
 //
-// GET /api/indicacoes/painel?aba=casos|chamados|diligencias&parceira=<id>&periodo=30|90|365|tudo&busca=<texto>
+// GET /api/indicacoes/painel?aba=casos|chamados|diligencias|monitorados&parceira=<id>&periodo=30|90|365|tudo&busca=<texto>
 //   → { aba, abas: [{ id, rotulo, selo }], periodo, parceira, busca, parceiras: [{ id, nome }], indicadores: [{ id, rotulo, valor, sub, tom }],
-//       colunas: [{ etapa, tipo, recolhida, total, cartoes: [cartão], foraDaLista }], cortado, corte, hoje }
+//       colunas: [{ etapa, tipo, recolhida, total, cartoes: [cartão], foraDaLista }], cortado, corte, hoje,
+//       monitorados (só na aba monitorados; colunas vem []): { limite: 20, parceiras: [parceira monitorada] } }
+//   parceira monitorada: { id, nome, total (itens válidos), invalidos, captadas (no período), itens: [{ tipo: 'CPF'|'CNPJ', documento (mascarado),
+//     nome, papel, captadas: { total, casos: [{ id, numero, autor, etapa, criadoEm }] } }], semVinculo: { total, casos } }
+//   (semVinculo: defesas captadas da parceira cujo DOCMONIT não corresponde a nenhum documento da lista de hoje)
 //   cartão de caso: { id, numero, cliente, cpfMascarado, empresaId, empresa, tipo, defesa, autor, responsavel, desde, criadoEm, etapa,
 //     origem: 'portal' | 'manual' | 'captada', origemNome, enviadoPor, urgente, alerta, docs: { total, resolvidos }, bitrix }
 //   cartão de chamado: { id, numero, assunto, cliente, numeroCaso, casoId, empresaId, empresa, tipo (destino), responsavel, desde, criadoEm,
@@ -29,6 +35,7 @@
 // GET /api/indicacoes/diligencia?id=  → { diligencia, conversa, atalhos, bitrix }
 // GET /api/indicacoes/arquivo?id=&arquivo=   arquivo da pasta do caso (só o que está debaixo dela: D.arquivos.baixar)
 const IDS = require('../../bitrix/ids.json');
+const R = require('../../lib/regras');
 const D = require('../dominio');
 const { Erro } = D;
 
@@ -39,7 +46,11 @@ const ABAS = [
   { id: 'casos', rotulo: 'Indicações e defesas' },
   { id: 'chamados', rotulo: 'Chamados das parceiras' },
   { id: 'diligencias', rotulo: 'Diligências da parceira' },
+  { id: 'monitorados', rotulo: 'Documentos monitorados' },
 ];
+const ABAS_IDS = ABAS.map((a) => a.id);
+const LIMITE_MONIT = 20;       // o Portal aceita até 20 documentos por parceira (portal/bitrix.js incluirMonitorado)
+const MAX_CASOS_DOC = 10;      // defesas listadas em cada documento (a contagem é a de todas)
 const PERIODOS = { 30: 30, 90: 90, 365: 365, tudo: 0 };
 // "Cliente respondeu NÃO" é de perda no Bitrix24, mas não encerra o pedido (página 24 do layout): fica aberta, como as em andamento.
 const NAO = 'Cliente respondeu NÃO', RASCUNHO = 'Rascunho', ANUENCIA = 'Aguardando anuência do cliente';
@@ -64,7 +75,7 @@ const vazio = (v) => v === null || v === undefined || v === '';
 function filtrosDe(ctx) {
   const q = ctx.q;
   const aba = vazio(q.get('aba')) ? 'casos' : q.get('aba');
-  if (!Object.hasOwn(FUNIS, aba)) throw new Erro(400, 'Aba: escolha uma das opções.');
+  if (!ABAS_IDS.includes(aba)) throw new Erro(400, 'Aba: escolha uma das opções.');
   const periodo = vazio(q.get('periodo')) ? 'tudo' : q.get('periodo');
   if (!Object.hasOwn(PERIODOS, periodo)) throw new Erro(400, 'Período: escolha uma das opções.');
   const parceira = vazio(q.get('parceira')) ? 0 : idDe(q.get('parceira'), 'Parceira');
@@ -100,22 +111,25 @@ function origemDoCaso(k) {
 const horasDesde = (agoraMs, iso) => { const t = ms(iso); return t === null ? 0 : (agoraMs - t) / HORA; };
 
 // ---------- os três funis ----------
+// As parceiras com os itens brutos de DOCSMONIT, que vêm na mesma leitura (a lista do filtro e a aba "Documentos monitorados").
+// Os itens brutos ficam no servidor: só saem por monitoradosDe, mascarados.
 async function parceirasDe(ctx) {
-  const l = await ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira });
-  return l.map((e) => ({ id: e.id, nome: e.nome })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const l = await ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }, { monitorados: true });
+  return l.map((e) => ({ id: e.id, nome: e.nome, _monit: e.monitorados || [] })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 }
 async function etapasDe(ctx, funil) {
   return ((await ctx.bx.dic()).etapas[funil] || []).map((e) => ({ id: e.id, nome: e.nome, tipo: e.tipo }));
 }
 const aberta = (e) => e.tipo === 'A' || e.nome === NAO;
 // Selo de cada aba: os registros em aberto (uma contagem por funil, só com o ID).
-async function selos(ctx, f) {
+async function selos(ctx, f, pParceiras) {
   const filtro = (funil, etapas) => ({ STAGE_ID: etapas.filter(aberta).map((e) => e.id), ...(f.parceira ? { COMPANY_ID: f.parceira } : {}) });
   const [ec, eh, ed] = await Promise.all(Object.values(FUNIS).map((funil) => etapasDe(ctx, funil)));
   const [casos, chamados, diligencias] = await Promise.all([
     ctx.bx.contar(FUNIS.casos, filtro(FUNIS.casos, ec)), ctx.bx.contar(FUNIS.chamados, filtro(FUNIS.chamados, eh)), ctx.bx.contar(FUNIS.diligencias, filtro(FUNIS.diligencias, ed)),
   ]);
-  return { casos, chamados, diligencias };
+  const monitorados = (await pParceiras).filter((p) => !f.parceira || p.id === f.parceira).reduce((n, p) => n + monitoradosDe(p._monit).itens.length, 0);
+  return { casos, chamados, diligencias, monitorados };
 }
 
 function cartaoDoCaso(k, agoraMs) {
@@ -242,6 +256,94 @@ async function painelDiligencias(ctx, f) {
   return { colunas: montarColunas(etapas, cartoes), indicadores, cortado: lista.length >= CORTE };
 }
 
+// ---------- documentos monitorados ----------
+// Cada item de DOCSMONIT é "tipo|documento|nome|papel" (portal/bitrix.js incluirMonitorado). Item que não segue o formato (sem o
+// documento, documento que não é CPF nem CNPJ, partes a mais, repetido) é ignorado e contado como inválido: nunca quebra a tela
+// e nunca é mostrado cru. O tipo sai do tamanho do documento (11 dígitos CPF, 14 CNPJ).
+const SO_DOC = /^[\d.\-\/\s]+$/;
+function monitoradoDe(t) {
+  if (typeof t !== 'string') return null;
+  const partes = t.split('|');
+  if (partes.length < 2 || partes.length > 4 || !SO_DOC.test(partes[1].trim())) return null;
+  const doc = digitos(partes[1]);
+  if ((doc.length !== 11 && doc.length !== 14) || !R.docValido(doc)) return null;
+  const tipo = doc.length === 11 ? 'CPF' : 'CNPJ', declarado = partes[0].trim().toUpperCase();
+  if (declarado && declarado !== tipo) return null;
+  return { tipo, doc, nome: R.txt(partes[2] || '', 120), papel: R.txt(partes[3] || '', 40) };
+}
+function monitoradosDe(brutos) {
+  const itens = [], vistos = new Set();
+  let invalidos = 0;
+  for (const t of [].concat(brutos || [])) {
+    const m = monitoradoDe(t);
+    if (!m || vistos.has(m.doc)) { invalidos += 1; continue; }
+    vistos.add(m.doc);
+    itens.push(m);
+  }
+  return { itens, invalidos };
+}
+// O que o DOCMONIT do caso diz: os dígitos de um CPF ou CNPJ (com ou sem pontuação), ou o CPF já mascarado (***.ddd.ddd-**),
+// que casa pelos 6 dígitos do meio. Texto sem documento ("CPF do sócio") não casa com nenhum.
+function chaveDoCaso(texto) {
+  const s = String(texto ?? ''), d = digitos(s);
+  if (d.length === 11 || d.length === 14) return { doc: d };
+  const m = /\*{3}\.(\d{3})\.(\d{3})-\*{2}/.exec(s);
+  return m ? { meio: m[1] + m[2] } : null;
+}
+const casaDoc = (chave, item) => !!chave && (chave.doc ? chave.doc === item.doc : item.tipo === 'CPF' && item.doc.slice(3, 9) === chave.meio);
+const casosPublicos = (l) => ({ total: l.length, casos: l.slice(0, MAX_CASOS_DOC).map(({ _doc, empresaId, ...k }) => k) });
+
+async function painelMonitorados(ctx, f, pParceiras) {
+  const [etapas, parceiras] = await Promise.all([etapasDe(ctx, FUNIS.casos), pParceiras]), nomeDe = new Map(etapas.map((e) => [e.id, e.nome])), dx = ctx.bx.dx;
+  const noEscopo = parceiras.filter((p) => !f.parceira || p.id === f.parceira);
+  // As defesas captadas: só os negócios do funil Indicações com DOCMONIT preenchido, e só os campos que a aba mostra.
+  const brutos = noEscopo.length ? await ctx.bx.negocios(FUNIS.casos, {
+    [`!${dx('DOCMONIT')}`]: false, COMPANY_ID: noEscopo.map((p) => p.id), ...(f.desde ? { '>=DATE_CREATE': f.desde } : {}),
+  }, { select: ['COMPANY_ID', 'DATE_CREATE', 'TITLE', dx('DOCMONIT'), dx('NUMERO'), dx('AUTOR')], max: CORTE, quieto: true }) : [];
+  const porEmpresa = new Map();
+  for (const d of brutos) {
+    const empresaId = Number(d.COMPANY_ID) || 0, doc = d[dx('DOCMONIT')];
+    if (typeof doc !== 'string' || !doc.trim()) continue;
+    const k = { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, autor: R.txt(d[dx('AUTOR')] || d.TITLE || '', 160), etapa: nomeDe.get(d.STAGE_ID) || '',
+      criadoEm: typeof d.DATE_CREATE === 'string' && ms(d.DATE_CREATE) !== null ? new Date(ms(d.DATE_CREATE)).toISOString() : '', empresaId, _doc: chaveDoCaso(doc) };
+    if (!porEmpresa.has(empresaId)) porEmpresa.set(empresaId, []);
+    porEmpresa.get(empresaId).push(k);
+  }
+  const b = semAcento(f.busca), dig = digitos(f.busca);
+  const lista = [];
+  let invalidosTotal = 0;
+  for (const p of noEscopo) {
+    const { itens, invalidos } = monitoradosDe(p._monit);
+    const casos = (porEmpresa.get(p.id) || []).sort((x, y) => (ms(y.criadoEm) || 0) - (ms(x.criadoEm) || 0) || y.id - x.id);
+    const ligados = new Set();
+    const mostrados = itens.map((i) => {
+      const deste = casos.filter((k) => casaDoc(k._doc, i));
+      for (const k of deste) ligados.add(k.id);
+      return { tipo: i.tipo, documento: R.mascara(i.doc), nome: i.nome, papel: i.papel, captadas: casosPublicos(deste), _doc: i.doc };
+    });
+    const semVinculo = casos.filter((k) => !ligados.has(k.id));
+    // a busca: o nome da parceira traz a parceira inteira; senão, só os documentos que casam (nome, papel, tipo ou os dígitos,
+    // que são conferidos aqui, sem sair do servidor)
+    let visiveis = mostrados;
+    if (f.busca && !semAcento(p.nome).includes(b)) {
+      visiveis = mostrados.filter((i) => [i.nome, i.papel, i.tipo].some((c) => semAcento(c).includes(b)) || (dig.length >= 3 && i._doc.includes(dig)));
+      if (!visiveis.length) continue;
+    }
+    invalidosTotal += invalidos;
+    lista.push({ id: p.id, nome: p.nome, total: itens.length, invalidos, captadas: casos.length,
+      itens: visiveis.map(({ _doc, ...i }) => i), semVinculo: casosPublicos(semVinculo) });
+  }
+  const comMonit = lista.filter((p) => p.total).length, semMonit = lista.length - comMonit;
+  const docs = lista.reduce((n, p) => n + p.total, 0), captadas = lista.reduce((n, p) => n + p.captadas, 0);
+  const semDoc = lista.reduce((n, p) => n + p.semVinculo.total, 0);
+  const indicadores = [
+    { id: 'parceiras', rotulo: 'Parceiras com monitoramento', valor: comMonit, tom: semMonit ? 'laranja' : null, sub: semMonit ? `${semMonit} sem monitoramento` : 'todas monitoram' },
+    { id: 'documentos', rotulo: 'Documentos monitorados', valor: docs, sub: invalidosTotal ? `${invalidosTotal} ${invalidosTotal === 1 ? 'item inválido ignorado' : 'itens inválidos ignorados'}` : `até ${LIMITE_MONIT} por parceira` },
+    { id: 'captadas', rotulo: 'Defesas captadas no período', valor: captadas, sub: semDoc ? `${semDoc} sem documento correspondente` : f.desde ? 'criadas no período' : 'desde o começo' },
+  ];
+  return { colunas: [], indicadores, cortado: brutos.length >= CORTE, monitorados: { limite: LIMITE_MONIT, parceiras: lista } };
+}
+
 // ---------- atalhos para a tela que age ----------
 // Cada atalho é um endereço de outra tela (nunca a API dela) e só aparece para quem vê aquela tela no menu.
 const VE = {
@@ -314,13 +416,16 @@ module.exports = (app) => {
   app.get('/api/indicacoes/painel', QUEM, async (ctx) => {
     const f = filtrosDe(ctx);
     return D.juntos(ctx, async () => {
+      // a lista de parceiras sai junto com as outras leituras: os selos e a aba de monitorados esperam por ela
+      const pParceiras = parceirasDe(ctx);
       const [parceiras, contagens, r] = await Promise.all([
-        parceirasDe(ctx), selos(ctx, f),
-        f.aba === 'casos' ? painelCasos(ctx, f) : f.aba === 'chamados' ? painelChamados(ctx, f) : painelDiligencias(ctx, f),
+        pParceiras, selos(ctx, f, pParceiras),
+        f.aba === 'casos' ? painelCasos(ctx, f) : f.aba === 'chamados' ? painelChamados(ctx, f) : f.aba === 'diligencias' ? painelDiligencias(ctx, f) : painelMonitorados(ctx, f, pParceiras),
       ]);
       return {
         aba: f.aba, abas: ABAS.map((a) => ({ ...a, selo: contagens[a.id] })), periodo: f.periodo, parceira: f.parceira, busca: f.busca, hoje: ctx.hoje(),
-        parceiras, indicadores: r.indicadores, colunas: r.colunas, cortado: r.cortado, corte: CORTE,
+        parceiras: parceiras.map((p) => ({ id: p.id, nome: p.nome })), indicadores: r.indicadores, colunas: r.colunas, cortado: r.cortado, corte: CORTE,
+        ...(r.monitorados ? { monitorados: r.monitorados } : {}),
       };
     });
   });
@@ -345,4 +450,5 @@ module.exports = (app) => {
     return { arquivo: { nome: a.nome, bytes: a.bytes } };
   });
 };
-module.exports.REGRAS = { ABAS, FUNIS, ORIGEM_PORTAL, CORTE, MAX_FINAIS, MAX_CARTOES, MAX_BUSCA };
+module.exports.REGRAS = { ABAS, FUNIS, ORIGEM_PORTAL, CORTE, MAX_FINAIS, MAX_CARTOES, MAX_BUSCA, LIMITE_MONIT, MAX_CASOS_DOC };
+module.exports.monitoradosDe = monitoradosDe;

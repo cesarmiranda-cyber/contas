@@ -435,7 +435,8 @@ function defesa(s, etapa, parceira, idade, o = {}) {
   const ar = antes(d0, 3), captada = passo === 0 || !!o.captada, criado = em(d0, captada ? hm(7, min) : hm(13, min));
   const c = {
     ORIGEM: captada ? 'Defesa captada' : 'Defesa manual', CAPTFORMA: captada ? 'IA' : 'Pedido manual', CAPTEM: captada ? criado : undefined, CONTRA: o.contra || 'CNPJ da empresa',
-    DOCMONIT: captada ? (o.contra === 'Sócio' ? 'CPF do sócio administrador' : R.fmtDoc(s.cnpjs[parceira])) : undefined,
+    // o documento que gerou a captação: o CNPJ da parceira ou o CPF do sócio, já mascarado (como a captação grava)
+    DOCMONIT: captada ? (o.contra === 'Sócio' && s.pacotes[parceira].socio ? R.mascara(cpfDe(s.pacotes[parceira].socio)) : R.fmtDoc(s.cnpjs[parceira])) : undefined,
     PROCESSO: cnj(o.seq, antes(d0, 8).slice(0, 4), 8, 21, foro[0]), TRIBUNAL: `TJRS · ${vara}ª Vara Cível de ${foro[1]}`, AUTOR: o.autor, TIPOACAO: o.acao, URGENTE: passo >= 1 ? true : undefined,
   };
   const dias = { d0 };
@@ -546,10 +547,10 @@ function pessoasEParceiras(s) {
   // Termos de conformidade: em dia (RM, CJ, NR), vencendo em 2 dias (AD), vencidos (PR: valeram até o dia útil anterior, o da última
   // indicação dela — termo vencido bloqueia novas indicações) e nunca aceitos (BC: a parceira nova ainda não assinou o termo da empresa).
   const parceiras = [
-    { nome: RM, codigo: 'RM', cnpj: '11222333000181', pacote: 45700, diaVenc: 10, fin: 'revisamais', termosEm: as(dia(-95), '10:14'), termosVenc: dia(270), socio: '318204977' },
-    { nome: CJ, codigo: 'CJ', cnpj: '12345678000195', pacote: 38850, diaVenc: 21, fin: 'creditojusto', termosEm: as(dia(-160), '15:02'), termosVenc: dia(205), socio: '402915683' },
+    { nome: RM, codigo: 'RM', cnpj: '11222333000181', pacote: 45700, diaVenc: 10, fin: 'revisamais', termosEm: as(dia(-95), '10:14'), termosVenc: dia(270), socio: '318204977', socioNome: 'Marcelo A. Ritter' },
+    { nome: CJ, codigo: 'CJ', cnpj: '12345678000195', pacote: 38850, diaVenc: 21, fin: 'creditojusto', termosEm: as(dia(-160), '15:02'), termosVenc: dia(205), socio: '402915683', socioNome: 'Juliana P. Castro' },
     { nome: AD, codigo: 'AD', cnpj: cnpjDe('274019850001'), pacote: 29700, diaVenc: 5, fin: 'agrodireito', termosEm: as(dia(-363), '11:30'), termosVenc: dia(2) },
-    { nome: PR, codigo: 'PR', cnpj: cnpjDe('318847260001'), pacote: 20700, diaVenc: 1, fin: 'ponterevisional', termosEm: as(R.somaDias(util(-1), -365), '09:48'), termosVenc: util(-1), socio: '275530846' },
+    { nome: PR, codigo: 'PR', cnpj: cnpjDe('318847260001'), pacote: 20700, diaVenc: 1, fin: 'ponterevisional', termosEm: as(R.somaDias(util(-1), -365), '09:48'), termosVenc: util(-1), socio: '275530846', socioNome: 'Fernando L. Ponte' },
     { nome: NR, codigo: 'NR', cnpj: cnpjDe('406215730001'), pacote: 9800, diaVenc: 15, fin: 'novarevisao', termosEm: as(dia(-212), '16:40'), termosVenc: dia(153) },
     { nome: BC, codigo: 'BC', cnpj: cnpjDe('523390180001'), pacote: 4170, diaVenc: 10, fin: 'bomcredito' },
   ];
@@ -557,7 +558,8 @@ function pessoasEParceiras(s) {
     s.cnpjs[p.nome] = p.cnpj;
     s.empresas[p.nome] = f.empresa({ nome: p.nome, cnpj: p.cnpj, codigo: p.codigo, pacote: p.pacote, diaVenc: p.diaVenc, sitPortal: 'Ativa',
       finEmail: `financeiro@${p.fin}.example`, finWhats: `55519${String(96100000 + i * 11317)}`, termosEm: p.termosEm, termosVenc: p.termosVenc,
-      monitorados: p.socio ? [R.fmtDoc(p.cnpj), R.fmtDoc(cpfDe(p.socio))] : [R.fmtDoc(p.cnpj)] });
+      // Documentos monitorados como o Portal grava ("tipo|documento|nome|papel"); a Bom Crédito, nova, ainda não cadastrou nenhum.
+      monitorados: p.nome === BC ? [] : [`CNPJ|${p.cnpj}|${p.nome}|Empresa`, ...(p.socio ? [`CPF|${cpfDe(p.socio)}|${p.socioNome}|Sócio administrador`] : [])] });
   });
   s.pacotes = Object.fromEntries(parceiras.map((p) => [p.nome, p]));
 }

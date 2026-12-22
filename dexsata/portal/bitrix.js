@@ -193,7 +193,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       fase: nomeDe(m, 'FASE', d[dx('FASE')]), faseDetalhe: d[dx('FASEDET')] || '', faseEm: d[dx('FASEEM')] || '', ultimaMovimentacao: d[dx('ULTMOVEM')] || '',
       advogado: nomeEm(nm, d[dx('ADVOGADO')]), resultado: nomeDe(m, 'RESULTADO', d[dx('RESULTADO')]), motivoEncerramento: d[dx('MOTENC')] || '',
       orcamentoValor: Number(String(d[dx('ORCVALOR')] || '').split('|')[0]) || 0, orcamentoSituacao: nomeDe(m, 'ORCSIT', d[dx('ORCSIT')]), orcamentoEm: d[dx('ORCEM')] || '',
-      contra: nomeDe(m, 'CONTRA', d[dx('CONTRA')]), documentoMonitorado: d[dx('DOCMONIT')] || '', autor: d[dx('AUTOR')] || '', tipoAcao: d[dx('TIPOACAO')] || '', captadoEm: d[dx('CAPTEM')] || '',
+      contra: nomeDe(m, 'CONTRA', d[dx('CONTRA')]), documentoMonitorado: R.mascara(d[dx('DOCMONIT')] || ''), autor: d[dx('AUTOR')] || '', tipoAcao: d[dx('TIPOACAO')] || '', captadoEm: d[dx('CAPTEM')] || '',
       arEm: d[dx('AREM')] || '', prazoDefesa: d[dx('PRZDEFESA')] || '', audiencia: sim(d[dx('AUDIENCIA')]), casoOrigem: Number(d[dx('CASOORIG')]) || 0,
       docs: { total: ck.length, resolvidos: ck.filter((i) => i.situacao !== 'pendente').length },
     };

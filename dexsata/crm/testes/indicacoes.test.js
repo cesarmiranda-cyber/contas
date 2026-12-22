@@ -76,7 +76,7 @@ test('quadro de indicações: todas as etapas na ordem do Bitrix24, encerradas r
   const recolhidas = vazio.colunas.filter((c) => c.recolhida).map((c) => c.etapa);
   assert.deepEqual(recolhidas, ['Encerrada com êxito', 'Encerrada sem êxito', 'Orçamento recusado', 'Reprovada', 'Cancelada', 'Não reconheço', 'Arquivado']);
   assert.ok(!recolhidas.includes('Cliente respondeu NÃO'), 'o NÃO não encerra: a coluna fica aberta');
-  assert.deepEqual(vazio.abas.map((x) => [x.id, x.selo]), [['casos', 0], ['chamados', 0], ['diligencias', 0]]);
+  assert.deepEqual(vazio.abas.map((x) => [x.id, x.selo]), [['casos', 0], ['chamados', 0], ['diligencias', 0], ['monitorados', 0]]);
 
   const parado = caso(a, 'Rascunho', { cliente: 'Rui Parado', URGENTE: true, MOVED_TIME: ha(30) });
   const novo = caso(a, 'Rascunho', { cliente: 'Rita Nova', cpf: '11144477735', DATE_CREATE: ha(2), MOVED_TIME: ha(2) });
@@ -197,6 +197,84 @@ test('painel do caso: dados, procedimento, origem incidental, documentos, conver
   assert.deepEqual(cartoes(ok(await a.get(`/api/indicacoes/painel?aba=diligencias&parceira=${a.empresas['Crédito Justo Assessoria']}`))), []);
 });
 
+test('documentos monitorados: por parceira, mascarados, "x de 20", defesas captadas ligadas, sem monitoramento, item inválido, filtros', async (t) => {
+  const a = await cena(t);
+  const CNPJ = '11444777000161', CPF = '52998224725', CPF2 = '11144477735';
+  const parceira = a.f.empresa({ nome: 'Monitora <b>Bem</b> Ltda', cnpj: CNPJ, monitorados: [
+    `CNPJ|${CNPJ}|Monitora Bem Ltda|Empresa`, `CPF|${CPF}|Marcelo <img src=x> Ritter|Sócio administrador`, `CPF|${CPF2}|Lia Sócia|Sócia`,
+    // malformados: ignorados e contados como inválidos, nunca mostrados
+    'lixo sem separador', 'CPF|123|Curto|Sócio', `CNPJ|${CPF}|Tipo trocado|Sócio`, `CPF|${CPF}|Repetido|Sócio`, `CPF|${CPF2}|a|b|parte a mais`, 'CPF|52998224700|Dígito errado|Sócio', `CPF|abc${CPF}|Letras|Sócio`,
+  ] });
+  const revisa = a.empresas['Revisa Mais Consultoria'], credito = a.empresas['Crédito Justo Assessoria'];
+  const captada = (doc, o = {}) => a.f.novo('Indicações', o.etapa || 'Captado · novo', { TITLE: o.titulo || 'Defesa', COMPANY_ID: o.empresa || parceira, TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', CAPTFORMA: 'IA',
+    AUTOR: o.autor || 'Autor Qualquer', TIPOACAO: 'Cobrança', NUMERO: o.numero, DOCMONIT: doc, DATE_CREATE: o.criado || ha(48) });
+  const peloCnpj = captada('11.444.777/0001-61', { autor: 'Banco Alfa S.A.', numero: 'SOL-2026-0501' });
+  const peloCnpj2 = captada(CNPJ, { autor: 'Loja Beta', numero: 'SOL-2026-0502', etapa: 'Arquivado', criado: ha(24) });
+  const peloCpf = captada('***.982.247-**', { autor: 'Rogério Dutra', numero: 'SOL-2026-0503' });
+  const semDoc = captada('CPF do sócio administrador', { autor: 'Sem Documento', numero: 'SOL-2026-0504' });
+  const antiga = captada(CNPJ, { autor: 'Antigo', numero: 'SOL-2026-0100', criado: '2025-01-10T12:00:00Z' });
+  captada('11.222.333/0001-81', { empresa: revisa, numero: 'SOL-2026-0505' });     // da Revisa Mais, que não monitora nada
+  a.f.novo('Indicações', 'Aguardando precificação', { TITLE: 'Manual', COMPANY_ID: parceira, TESE: 'Defesa da empresa', ORIGEM: 'Defesa manual', NUMERO: 'SOL-2026-0506' });
+
+  const antes = escritas(a.f), leituras = a.f.chamadas.length;
+  const p = ok(await a.get('/api/indicacoes/painel?aba=monitorados', { usuario: COORD_ADM }));
+  assert.equal(escritas(a.f), antes, 'a aba só lê');
+  assert.ok(a.f.chamadas.length - leituras <= 12, `poucas leituras (${a.f.chamadas.length - leituras})`);
+  assert.equal(p.aba, 'monitorados'); assert.deepEqual(p.colunas, []);
+  assert.equal(p.abas.find((x) => x.id === 'monitorados').selo, 3, 'o selo conta os documentos válidos');
+  assert.equal(p.monitorados.limite, 20);
+  const json = JSON.stringify(p);
+  for (const inteiro of [CPF, CPF2, '529.982.247-25', '111.444.777-35']) assert.ok(!json.includes(inteiro), `o CPF inteiro não sai do servidor (${inteiro})`);
+  assert.ok(!/lixo sem separador|Tipo trocado|Repetido|Dígito errado|Letras|parte a mais/.test(json), 'item inválido não é mostrado');
+  assert.deepEqual(p.monitorados.parceiras.map((x) => [x.nome, x.total]), [['Crédito Justo Assessoria', 0], ['Monitora <b>Bem</b> Ltda', 3], ['Revisa Mais Consultoria', 0]]);
+  const m = p.monitorados.parceiras.find((x) => x.id === parceira);
+  assert.equal(m.invalidos, 7); assert.equal(m.captadas, 5, 'todas as captadas da parceira (com DOCMONIT), no período "tudo"');
+  assert.deepEqual(m.itens.map((i) => [i.tipo, i.documento, i.nome, i.papel]), [
+    ['CNPJ', R.mascara(CNPJ), 'Monitora Bem Ltda', 'Empresa'], ['CPF', '***.982.247-**', 'Marcelo <img src=x> Ritter', 'Sócio administrador'], ['CPF', '***.444.777-**', 'Lia Sócia', 'Sócia']]);
+  assert.equal(m.itens[0].captadas.total, 3);
+  assert.deepEqual(m.itens[0].captadas.casos.map((k) => k.id), [peloCnpj2, peloCnpj, antiga], 'as mais recentes primeiro');
+  assert.deepEqual(m.itens[0].captadas.casos[0], { id: peloCnpj2, numero: 'SOL-2026-0502', autor: 'Loja Beta', etapa: 'Arquivado', criadoEm: ha(24) });
+  assert.deepEqual(m.itens[1].captadas.casos.map((k) => k.id), [peloCpf], 'o DOCMONIT com CPF mascarado casa pelos dígitos do meio');
+  assert.equal(m.itens[2].captadas.total, 0);
+  assert.deepEqual([m.semVinculo.total, m.semVinculo.casos.map((k) => k.id)], [1, [semDoc]]);
+  const revisaM = p.monitorados.parceiras.find((x) => x.id === revisa);
+  assert.deepEqual([revisaM.itens, revisaM.captadas, revisaM.semVinculo.total], [[], 1, 1], 'sem monitoramento, mas com a captada (sem documento correspondente)');
+  assert.deepEqual(Object.fromEntries(p.indicadores.map((i) => [i.id, i.valor])), { parceiras: 1, documentos: 3, captadas: 6 });
+  assert.match(p.indicadores[0].sub, /2 sem monitoramento/); assert.equal(p.indicadores[0].tom, 'laranja');
+  assert.match(p.indicadores[1].sub, /7 itens inválidos/);
+  assert.match(p.indicadores[2].sub, /2 sem documento/);
+  // a defesa ligada abre o mesmo painel do caso
+  assert.equal(ok(await a.get(`/api/indicacoes/caso?id=${peloCpf}`)).caso.numero, 'SOL-2026-0503');
+
+  // filtros: parceira, período, busca (nome da parceira, nome do sócio, dígitos do documento — conferidos no servidor)
+  const soCredito = ok(await a.get(`/api/indicacoes/painel?aba=monitorados&parceira=${credito}`));
+  assert.deepEqual(soCredito.monitorados.parceiras.map((x) => [x.id, x.total]), [[credito, 0]]);
+  assert.deepEqual(Object.fromEntries(soCredito.indicadores.map((i) => [i.id, i.valor])), { parceiras: 0, documentos: 0, captadas: 0 });
+  assert.equal(soCredito.abas.find((x) => x.id === 'monitorados').selo, 0);
+  const periodo = ok(await a.get(`/api/indicacoes/painel?aba=monitorados&periodo=30&parceira=${parceira}`));
+  assert.equal(periodo.monitorados.parceiras[0].itens[0].captadas.total, 2, 'a antiga fica fora do período');
+  assert.equal(periodo.indicadores.find((i) => i.id === 'captadas').valor, 4);
+  const porNome = ok(await a.get('/api/indicacoes/painel?aba=monitorados&busca=ritter'));
+  assert.deepEqual(porNome.monitorados.parceiras.map((x) => [x.id, x.itens.map((i) => i.nome)]), [[parceira, ['Marcelo <img src=x> Ritter']]]);
+  const porDigitos = ok(await a.get('/api/indicacoes/painel?aba=monitorados&busca=444777'));
+  assert.deepEqual(porDigitos.monitorados.parceiras[0].itens.map((i) => i.documento), [R.mascara(CNPJ), '***.444.777-**']);
+  assert.ok(!JSON.stringify(porDigitos).includes(CPF2));
+  const porParceira = ok(await a.get('/api/indicacoes/painel?aba=monitorados&busca=cr%C3%A9dito'));
+  assert.deepEqual(porParceira.monitorados.parceiras.map((x) => x.id), [credito], 'o nome da parceira traz a parceira, mesmo sem monitoramento');
+  assert.deepEqual(ok(await a.get('/api/indicacoes/painel?aba=monitorados&busca=ninguem')).monitorados.parceiras, []);
+  // quem não vê o funil não vê a aba
+  for (const u of [BEATRIZ, COMERCIAL, FINANCEIRO]) assert.equal((await a.get('/api/indicacoes/painel?aba=monitorados', { usuario: u })).status, 403);
+  assert.equal(escritas(a.f), antes);
+});
+
+test('documentos monitorados: campo vazio e valor que não é texto não quebram', () => {
+  const { monitoradosDe } = require('../modulos/indicacoes');
+  assert.deepEqual(monitoradosDe(undefined), { itens: [], invalidos: 0 });
+  assert.deepEqual(monitoradosDe([null, 7, {}, '', '|||']).invalidos, 5);
+  assert.deepEqual(monitoradosDe(['CNPJ|11.444.777/0001-61|Com pontuação|Empresa']).itens.map((i) => [i.tipo, i.doc]), [['CNPJ', '11444777000161']]);
+  assert.deepEqual(monitoradosDe(['|52998224725']).itens.map((i) => [i.tipo, i.nome, i.papel]), [['CPF', '', '']], 'sem tipo, nome e papel: o tipo sai do tamanho');
+});
+
 test('Bitrix24 fora do ar: 502 sem detalhe interno, e nada gravado', async (t) => {
   const a = await cena(t);
   caso(a, 'Rascunho');
@@ -213,6 +291,11 @@ test('modo de exemplo: os três funis com os dados do exemplo, um rascunho parad
   assert.ok(p.colunas.every((c) => c.total >= 2), 'toda etapa tem exemplo');
   assert.ok(p.indicadores.find((i) => i.id === 'parados').valor >= 1, 'um rascunho parado há mais de 24h');
   assert.ok(p.parceiras.length >= 6);
+  const m = ok(await a.get('/api/indicacoes/painel?aba=monitorados', { demo: true }));
+  assert.ok(m.monitorados.parceiras.some((x) => x.total === 0), 'uma parceira sem monitoramento');
+  assert.ok(m.monitorados.parceiras.some((x) => x.itens.some((i) => i.tipo === 'CPF' && /^\*{3}\.\d{3}\.\d{3}-\*{2}$/.test(i.documento) && i.captadas.total >= 1)), 'um CPF de sócio, mascarado, com defesa captada');
+  assert.ok(m.indicadores.find((i) => i.id === 'captadas').valor >= 3);
+  assert.equal(m.monitorados.parceiras.reduce((n, x) => n + x.semVinculo.total, 0), 0, 'toda captada do exemplo tem o documento na lista');
   const um = cartoes(p).find((k) => k.coluna === 'Aguardando anuência do cliente');
   ok(await a.get(`/api/indicacoes/caso?id=${um.id}`, { demo: true }));
   for (const aba of ['chamados', 'diligencias']) {
