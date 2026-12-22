@@ -34,7 +34,7 @@ function exec(comando) {
 const G = { 'x-vibe-user-id': '1', 'x-vibe-user-name-encoded': 'Lucas%20Rosa', 'x-vibe-user-role': 'ADMIN' };
 const pede = async (c) => { const t = Date.now(); const r = await fetch('http://127.0.0.1:3000' + c, { headers: G }); await r.text(); return [r.status, Date.now() - t]; };
 const dorme = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const rotas = ['/api/eu','/api/executiva/painel','/api/publicacoes/painel','/api/dre/painel','/api/prazos/painel','/api/anuencias/painel','/api/funil/painel','/api/faturas/painel','/api/selos'];
+const rotas = ['/api/eu','/api/executiva/painel','/api/publicacoes/painel','/api/dre/painel','/api/prazos/painel','/api/anuencias/painel','/api/funil/painel','/api/faturas/painel','/api/indicacoes/painel','/api/selos'];
 (async () => { const o = []; for (const volta of [1, 2]) for (const c of rotas) { await dorme(3000); o.push([volta, c, ...(await pede(c))]); } console.log(JSON.stringify(o)); })();`;
   const b64 = Buffer.from(programa).toString('base64');
   const r = exec(`echo ${b64} | base64 -d > /tmp/dx-med.js && node /tmp/dx-med.js; rm -f /tmp/dx-med.js`);

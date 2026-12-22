@@ -600,6 +600,7 @@ O menu é o das páginas 11 a 25 do PDF com um item a mais: "Jurisprudências e 
 |---|---|---|---|
 | OPERAÇÃO | Meus prazos (selo) | `#prazos` | quem tem o módulo `prazos`, cada um nos funis do perfil (o comercial vê só os prazos do trabalhista: o domínio fecha os de Indicações) |
 | | Pastas dos clientes | `#pastas` | `indicacoes` (o comercial tem `prazos` mas não as pastas de Indicações: as rotas exigem `indicacoes`) |
+| | Funil de indicações | `#indicacoes` | diretor, coord_tecnico, coord_adm (o advogado tem `indicacoes: proprios` e vê os casos dele nas Pastas e nos Prazos; o comercial não tem `indicacoes` nem os chamados das parceiras). Não está no menu do PDF |
 | | Jurisprudências e modelos | `#acervo` | módulo `acervo` (diretor, coord_tecnico, advogado). Não está no menu do PDF; quem não vê o item não abre a tela |
 | | Publicações e distribuição (selo) | `#publicacoes` | diretor, coord_tecnico |
 | | Anuências e documentos | `#anuencias` | diretor, coord_adm |
@@ -649,6 +650,7 @@ Cada módulo é dono de `crm/modulos/<m>.js`, `crm/public/telas/<m>.js`, `crm/te
 | `prazos` | 11 | `#prazos` Meus prazos |
 | `prazo` e `acervo` | 12 | `#prazo/<id>/<aba>` prazo aberto; `#acervo/<classe>` (jurisprudencias, modelos) |
 | `pastas` | 13 | `#pastas` lista; `#pasta/<casoId>/<seção>` pasta do cliente (funil Indicações), conferência e distribuição |
+| `indicacoes` | — (fora do PDF) | `#indicacoes` Funil de indicações: abas casos (funil Indicações, com os rascunhos), `?aba=chamados`, `?aba=diligencias`; filtros `parceira`, `periodo` (30, 90, 365), `busca` |
 | `publicacoes` | 14 | `#publicacoes` |
 | `anuencias` | 15 | `#anuencias` |
 | `cadastro` | 16 | `#cadastro` |
@@ -698,6 +700,14 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `GET /api/pastas/abrir`: com a ação `aceitar-pasta` possível, `apoio` traz a prévia do aceite — `diasProtocolo` (null sem valor), `diasDefinido` (a diretoria gravou `dias_protocolo` em Parâmetros), `limitePrevisto`, `pelaDefesa` (o prazo da defesa vence antes e passa a ser o limite) e `prazoDoAceite`. A tela mostra `[DIAS]` sem valor e o número entre colchetes enquanto ele é só o padrão (princípio 5).
 - `POST /api/pastas/ia-responder` devolve `enviada: false` (a resposta fica no banco e no histórico); a tela só diz "Resposta enviada." com `enviada === true`.
 - A busca de `GET /api/pastas/lista` precisa de 2 caracteres que se leem (`D.oQueSeLe`); senão 400 "Busca: escreva pelo menos 2 caracteres.".
+
+**indicacoes** (`#indicacoes`, Funil de indicações)
+- Só lê: tudo o que as parceiras mandam pelo Portal do Parceiro (`portal/bitrix.js`) e vira negócio no Bitrix24 — funil Indicações (17) em todas as etapas, inclusive Rascunho, "Captado · novo", "Cliente respondeu NÃO", "Não reconheço" e "Arquivado"; Chamados (25); Diligências da parceira (23). Nenhuma rota grava, e a etapa não anda aqui: cada painel traz os atalhos para a tela que age naquele passo (Anuências, IA Caroline, Publicações e distribuição, as seções da Pasta do cliente) e "Abrir no Bitrix24" (`https://dexsata.bitrix24.com.br/crm/deal/details/<id>/`, outra aba, `rel="noopener noreferrer"`).
+- Regra de acesso de todas as rotas: `{ perfis: ['diretor', 'coord_tecnico', 'coord_adm'] }` (o perfil em uso: "ver como" advogado ou comercial → 403). Por quê: o advogado tem `indicacoes: proprios` (o quadro de todas as parceiras não é dele); o comercial não alcança Indicações nem os chamados (`D.chamados.listar` → 403); mudar isso é mudar o `MAPA` de `lib/regras.js`.
+- `GET /api/indicacoes/painel?aba=casos|chamados|diligencias&parceira=<id>&periodo=30|90|365|tudo&busca=` → `{ aba, abas: [{ id, rotulo, selo }], periodo, parceira, busca, hoje, parceiras, indicadores, colunas: [{ etapa, tipo, recolhida, total, foraDaLista, cartoes }], cortado, corte }`. Colunas na ordem de `bitrix/etapas.json`; as encerradas (`tipo` G/P, menos "Cliente respondeu NÃO") vêm `recolhida` com a contagem e só os 12 cartões mais recentes. Abertas: até 3.000 (`cortado`). Busca (2 caracteres que se leem, até 80) em cliente, CPF (só dígitos), número SOL-/CH-, autor, assunto; nos encerrados alcança os 300 mais recentes. Período = data de criação (dia de Brasília). Leituras em lote (`D.juntos`).
+- Cartão de caso: `numero`, `cliente`, `cpfMascarado` (o CPF inteiro nunca sai), `empresa`, `tipo`, `responsavel`, `desde` (entrada na etapa), `origem` (`portal`: ORIGEM Indicação, Indicação incidental ou Defesa manual; `captada`: Defesa captada; `manual`: o resto), `enviadoPor` (só o nome do `ENVPOR`, sem o e-mail), `urgente`, `parado` (rascunho há mais de 24 h), `docs`.
+- `GET /api/indicacoes/caso?id=` (o caso, o procedimento `PROCED`, a captação `CAPTFORMA`, o caso de origem `CASOORIG`, a data dos aceites `ACEITESEM`, checklist com os arquivos, pastas do Drive, histórico com a conversa do Portal, diligências e chamados do caso, `proximo`, `atalhos`, `bitrix`); `GET /api/indicacoes/chamado?id=` e `/diligencia?id=` (só a contagem das tentativas de contato, nunca os dados delas); `GET /api/indicacoes/arquivo?id=&arquivo=` (`D.arquivos.baixar`: só arquivo debaixo da pasta do caso, senão 404).
+- O caminho Portal → Bitrix24 → CRM é conferido em `crm/testes/indicacoes-ponta.test.js` (o Portal de verdade com o cliente dele no mesmo Bitrix24 de mentira do CRM).
 
 **publicacoes**
 - `POST /api/publicacoes/registrar`: uma de cada vez por processo (os dígitos) e data; a mesma publicação (mesmo processo, mesma data e mesmo texto) → 409.

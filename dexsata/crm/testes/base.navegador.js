@@ -30,6 +30,7 @@ const SO = argumento('so');
 const TABELA_7 = [
   ['OPERAÇÃO', 'prazos', 'Meus prazos', { modulos: ['prazos'] }],
   ['OPERAÇÃO', 'pastas', 'Pastas dos clientes', { modulos: ['indicacoes'] }],
+  ['OPERAÇÃO', 'indicacoes', 'Funil de indicações', { perfis: ['diretor', 'coord_tecnico', 'coord_adm'] }],
   ['OPERAÇÃO', 'acervo', 'Jurisprudências e modelos', { modulos: ['acervo'] }],
   ['OPERAÇÃO', 'publicacoes', 'Publicações e distribuição', { perfis: ['diretor', 'coord_tecnico'] }],
   ['OPERAÇÃO', 'anuencias', 'Anuências e documentos', { perfis: ['diretor', 'coord_adm'] }],
@@ -47,9 +48,9 @@ const TABELA_7 = [
 ];
 // O que cada perfil tem de ver, escrito à mão a partir da tabela (o teste também confere esta lista contra as regras).
 const MENU_ESPERADO = {
-  diretor: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo', 'publicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['executiva', 'dre', 'faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['CONFIGURAÇÕES', ['perfis']]],
-  coord_tecnico: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo', 'publicacoes', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
-  coord_adm: [['OPERAÇÃO', ['prazos', 'pastas', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
+  diretor: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'acervo', 'publicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['executiva', 'dre', 'faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['CONFIGURAÇÕES', ['perfis']]],
+  coord_tecnico: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'acervo', 'publicacoes', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
+  coord_adm: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
   financeiro: [['TESE TRABALHISTA', ['acordos']], ['GESTÃO', ['dre', 'faturas']], ['AUTOMAÇÃO', ['simulacao']]],
   advogado: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
   comercial: [['OPERAÇÃO', ['prazos', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['simulacao']]],
@@ -475,7 +476,7 @@ function telasDoRoteiro() {
   DX.tela('executiva', { titulo: 'Visão executiva', abrir: async () => telaExecutiva() });
   DX.tela('dre', { titulo: 'Receitas e despesas', abrir: async () => telaDre() });
   // as outras rotas do menu ganham uma tela mínima, para o menu inteiro abrir alguma coisa
-  for (const [rota, titulo] of [['pastas', 'Pastas dos clientes'], ['anuencias', 'Anuências e documentos'], ['cadastro', 'Cadastro manual'], ['followup', 'Agenda de follow-up'], ['trabalhista', 'Pasta trabalhista'], ['acordos', 'Acordos e repasses'], ['faturas', 'Faturas e cobrança'], ['ia', 'IA Caroline · WhatsApp'], ['simulacao', 'Simulação de conversa'], ['perfis', 'Perfis e permissões']]) {
+  for (const [rota, titulo] of [['pastas', 'Pastas dos clientes'], ['indicacoes', 'Funil de indicações'], ['anuencias', 'Anuências e documentos'], ['cadastro', 'Cadastro manual'], ['followup', 'Agenda de follow-up'], ['trabalhista', 'Pasta trabalhista'], ['acordos', 'Acordos e repasses'], ['faturas', 'Faturas e cobrança'], ['ia', 'IA Caroline · WhatsApp'], ['simulacao', 'Simulação de conversa'], ['perfis', 'Perfis e permissões']]) {
     DX.tela(rota, { titulo, abrir: async () => H`${ui.cabecalho({ titulo })}${ui.cartao({ corpo: ui.vazio('Tela de apoio do roteiro: ' + titulo + '.') })}<p id="t-rota">${rota}</p>` });
   }
   // como a tela de verdade (telas/acervo.js), que nasceu acesa em "Meus prazos": agora que é item do menu, acende o próprio item

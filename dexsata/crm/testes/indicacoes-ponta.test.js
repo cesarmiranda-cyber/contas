@@ -1,0 +1,142 @@
+'use strict';
+// De ponta a ponta, sem rede de fora: Portal do Parceiro ↔ Bitrix24 ↔ CRM no MESMO Bitrix24 de mentira.
+// O Portal de verdade (portal/server.js) sobe com o cliente dele (portal/bitrix.js) apontado para o Bitrix24 de mentira do CRM
+// (crm/bitrix-falso.js, o mais estrito: recusa campo desconhecido, item fora da lista, filtro vazio…). Uma parceira entra pelo
+// convite e, pela API do Portal, cria: um rascunho de indicação, uma indicação enviada (checklist resolvido e os quatro aceites),
+// uma defesa e um chamado; dá ciência e pede mais prazo numa diligência que a DEXSATA pediu; escreve no caso. Depois o CRM
+// (GET /api/indicacoes/…), lendo o mesmo Bitrix24, tem de mostrar cada um na etapa certa, com a parceira e o cliente certos.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { montar } = require('./apoio');
+const Portal = require('../../portal/server');
+const PortalBitrix = require('../../portal/bitrix');
+const R = require('../../lib/regras');
+
+const SEGREDO = 'segredo-de-ponta-a-ponta-do-funil-de-indicacoes-com-folga';
+const SENHA = 'SenhaForte123';
+
+async function subirPortal(t, f) {
+  const bx = PortalBitrix.criar('https://falso.invalid/rest/1/x/', f.buscar, { esperas: [1, 1, 1] });
+  const app = Portal.criarApp({ banco: ':memory:', bitrix: bx, tokenInterno: SEGREDO, cookieSeguro: false });
+  await new Promise((ok) => app.servidor.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${app.servidor.address().port}`;
+  t.after(() => new Promise((ok) => { app.servidor.closeAllConnections?.(); app.servidor.close(() => { app.db.close(); ok(); }); }));
+  let cookie = '';
+  const pedir = async (caminho, corpo) => {
+    const r = await fetch(base + caminho, { method: corpo ? 'POST' : 'GET', headers: { ...(corpo ? { 'Content-Type': 'application/json', 'X-DX': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
+    const saida = { status: r.status, corpo: await r.json().catch(() => null), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+    return saida;
+  };
+  const entrar = async (empresaId, nome, email) => {
+    const c = await fetch(`${base}/interno/parceira`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX-Interno': SEGREDO }, body: JSON.stringify({ empresaId, nome, email }) }).then((r) => r.json());
+    assert.ok(c.convite, `convite: ${JSON.stringify(c)}`);
+    assert.equal((await pedir('/api/convite', { token: c.convite, senha: SENHA })).status, 200);
+    const e = await pedir('/api/entrar', { email, senha: SENHA });
+    assert.equal(e.status, 200);
+    cookie = e.cookie;
+  };
+  return { app, base, pedir, entrar };
+}
+const ok = (r, oque) => { assert.equal(r.status, 200, `${oque}: ${JSON.stringify(r.corpo)}`); return r.corpo; };
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+const cartoes = (painel) => painel.colunas.flatMap((c) => c.cartoes.map((k) => ({ ...k, coluna: c.etapa })));
+
+test('ponta a ponta: o que a parceira faz no Portal aparece no Funil de indicações do CRM, na etapa certa', async (t) => {
+  const crm = await montar({ modulos: ['indicacoes'] });
+  t.after(() => crm.fechar());
+  const revisa = crm.empresas['Revisa Mais Consultoria'], credito = crm.empresas['Crédito Justo Assessoria'];
+  const portal = await subirPortal(t, crm.f);
+  await portal.entrar(revisa, 'Camila Duarte', 'camila@revisa.test');
+
+  // 1) rascunho: a parceira começa a indicação e não envia
+  const rascunho = ok(await portal.pedir('/api/indicacoes', { nome: 'Ana Rascunho Lima', cpf: '529.982.247-25', telefone: '51999990000', tese: 'Revisão de veículos', procedimento: 'Financiamento veicular', resumo: 'Veículo com juros acima da média.', urgente: true, chave: 'ponta-rascunho-01' }), 'rascunho');
+  assert.match(rascunho.numero, /^SOL-\d{4}-\d{4}$/);
+  // 2) indicação enviada: checklist resolvido (um PDF e o resto "não se aplica") e os quatro aceites
+  const enviada = ok(await portal.pedir('/api/indicacoes', { nome: 'Bruno Enviado Souza', cpf: '111.444.777-35', telefone: '51988887777', tese: 'Revisão de empréstimos', procedimento: 'Empréstimo', resumo: 'Empréstimo consignado com juros abusivos.', chave: 'ponta-enviada-001' }), 'indicação');
+  const itens = R.checklist('revisional');
+  ok(await portal.pedir('/api/caso/anexar', { id: enviada.id, item: itens[0].item, nome: 'procuracao.pdf', conteudo: PDF }), 'anexo');
+  for (const i of itens.slice(1)) ok(await portal.pedir('/api/caso/nao-se-aplica', { id: enviada.id, item: i.item, justificativa: 'Não se aplica a este cliente, conferido.' }), `não se aplica ${i.item}`);
+  ok(await portal.pedir('/api/indicacao/enviar', { id: enviada.id, aceites: ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'] }), 'enviar');
+  ok(await portal.pedir('/api/caso/observacao', { id: enviada.id, texto: 'Cliente prefere contato à tarde.' }), 'observação');
+  // 3) defesa da própria empresa (fica em rascunho até ela enviar)
+  const defesa = ok(await portal.pedir('/api/defesas', { processo: '5001234-56.2026.8.21.0001', tribunal: 'TJRS · 1ª Vara Cível de Porto Alegre', autor: 'Carlos Autor Ramos', tipoAcao: 'Indenização por danos morais', resumo: 'Cliente da parceira processou a empresa.', contra: 'CNPJ da empresa', chave: 'ponta-defesa-0001' }), 'defesa');
+  // 4) chamado ligado ao caso enviado
+  const chamado = ok(await portal.pedir('/api/chamados', { destino: 'Dúvida técnica', casoId: enviada.id, assunto: 'Dúvida sobre a anuência', mensagem: 'O cliente pode responder por e-mail em vez do WhatsApp?', chave: 'ponta-chamado-01' }), 'chamado');
+  assert.match(chamado.numero, /^CH-\d{4}$/);
+  // 5) diligência: a DEXSATA pede (no CRM ela nasce em "Novo · dar ciência"); a parceira dá ciência e pede mais prazo no Portal
+  const vence = R.hojeBR(new Date(Date.now() + 5 * 86400000));
+  const diligencia = crm.f.novo('Diligências da parceira', 'Novo · dar ciência', { TITLE: 'Comprovante de renda atualizado', COMPANY_ID: revisa, CASO: enviada.id, PEDIDO: 'Envie o comprovante de renda dos últimos 3 meses.', ITENS: ['Comprovante de renda'], VENCE: vence });
+  const prazos = ok(await portal.pedir('/api/prazos'), 'prazos do Portal');
+  assert.ok(prazos.some((p) => p.id === diligencia && p.etapa === 'Novo · dar ciência'), 'o Portal vê a diligência pedida pelo CRM');
+  ok(await portal.pedir('/api/prazo/ciencia', { id: diligencia }), 'ciência');
+  ok(await portal.pedir('/api/prazo/mais-prazo', { id: diligencia, texto: 'O cliente está viajando até sexta-feira.' }), 'mais prazo');
+  // uma indicação de outra parceira, feita direto no Bitrix24 (cadastro manual): não pode aparecer com o filtro da Revisa Mais
+  const outra = crm.f.novo('Indicações', 'Aguardando distribuição', { TITLE: 'Outra', COMPANY_ID: credito, TESE: 'Agronegócio', ORIGEM: 'Cadastro manual', NUMERO: 'SOL-2026-9999' });
+
+  // ---------- o CRM, lendo o mesmo Bitrix24 ----------
+  const p = ok(await crm.get('/api/indicacoes/painel', { usuario: 902 }), 'painel do CRM');
+  const ks = cartoes(p), achar = (id) => ks.find((k) => k.id === id);
+  const kr = achar(rascunho.id), ke = achar(enviada.id), kd = achar(defesa.id);
+  assert.ok(kr && ke && kd && achar(outra), 'os três casos do Portal e o do cadastro manual aparecem no quadro');
+  assert.equal(kr.coluna, 'Rascunho'); assert.equal(kr.etapa, 'Rascunho');
+  assert.equal(kr.numero, rascunho.numero); assert.equal(kr.empresa, 'Revisa Mais Consultoria'); assert.equal(kr.cliente, 'Ana Rascunho Lima');
+  assert.equal(kr.cpfMascarado, R.mascara('52998224725')); assert.equal(kr.tipo, 'Revisão de veículos');
+  assert.equal(kr.origem, 'portal'); assert.equal(kr.origemNome, 'Indicação'); assert.equal(kr.urgente, true); assert.equal(kr.enviadoPor, 'Camila Duarte');
+  assert.equal(ke.coluna, 'Aguardando anuência do cliente'); assert.equal(ke.cliente, 'Bruno Enviado Souza'); assert.equal(ke.cpfMascarado, R.mascara('11144477735'));
+  assert.deepEqual(ke.docs, { total: itens.length, resolvidos: itens.length });
+  assert.equal(kd.coluna, 'Rascunho'); assert.equal(kd.defesa, true); assert.equal(kd.tipo, 'Defesa · Indenização por danos morais'); assert.equal(kd.cliente, 'Carlos Autor Ramos');
+  assert.equal(kd.origemNome, 'Defesa manual'); assert.equal(kd.origem, 'portal'); assert.equal(kd.urgente, true);
+  assert.equal(achar(outra).origem, 'manual');
+  const ind = Object.fromEntries(p.indicadores.map((i) => [i.id, i.valor]));
+  assert.equal(ind.anuencia, 1); assert.equal(ind.total, 4); assert.equal(ind.parados, 0, 'rascunho recém-criado não está parado');
+  assert.deepEqual(p.abas.map((a) => [a.id, a.selo]), [['casos', 4], ['chamados', 1], ['diligencias', 1]]);
+  // o Portal diz a mesma etapa e o mesmo número
+  const doPortal = ok(await portal.pedir('/api/casos'), 'casos no Portal');
+  for (const k of [kr, ke, kd]) {
+    const x = doPortal.find((c) => c.id === k.id);
+    assert.equal(x.etapa, k.etapa, `etapa do ${k.numero} igual nos dois apps`); assert.equal(x.numero, k.numero); assert.equal(x.cliente, k.cliente === 'Carlos Autor Ramos' ? '' : k.cliente);
+  }
+  // filtro da parceira: só a Revisa Mais
+  const soRevisa = cartoes(ok(await crm.get(`/api/indicacoes/painel?parceira=${revisa}`, { usuario: 902 }), 'filtro'));
+  assert.deepEqual(soRevisa.map((k) => k.id).sort((a, b) => a - b), [rascunho.id, enviada.id, defesa.id].sort((a, b) => a - b));
+  // busca por CPF (só os dígitos do meio, nunca o CPF inteiro na resposta)
+  const porCpf = ok(await crm.get('/api/indicacoes/painel?busca=982247', { usuario: 902 }), 'busca');
+  assert.deepEqual(cartoes(porCpf).map((k) => k.id), [rascunho.id]);
+  assert.ok(!JSON.stringify(porCpf).includes('52998224725'), 'o CPF inteiro não sai do servidor');
+
+  // o painel do caso enviado: procedimento, aceites, documentos e a conversa que veio do Portal
+  const det = ok(await crm.get(`/api/indicacoes/caso?id=${enviada.id}`, { usuario: 903 }), 'caso');
+  assert.equal(det.procedimento, 'Empréstimo'); assert.ok(det.aceitesEm, 'os aceites do Portal aparecem');
+  assert.equal(det.checklist[0].situacao, 'enviado'); assert.equal(det.checklist[0].arquivos.length, 1);
+  assert.ok(det.historico.some((h) => h.origem === 'parceira' && h.texto.includes('contato à tarde')), 'a observação da parceira está no histórico');
+  assert.deepEqual(det.chamados.map((c) => c.numero), [chamado.numero]);
+  assert.deepEqual(det.diligencias.map((d) => [d.id, d.etapa]), [[diligencia, 'Em andamento']]);
+  assert.ok(det.atalhos.some((a) => a.rota === 'anuencias'), 'coord_adm: atalho para Anuências');
+  assert.equal(det.bitrix, `https://dexsata.bitrix24.com.br/crm/deal/details/${enviada.id}/`);
+  const arq = await crm.get(`/api/indicacoes/arquivo?id=${enviada.id}&arquivo=${det.checklist[0].arquivos[0].id}`, { usuario: 903 });
+  assert.equal(arq.status, 200); assert.ok(arq.bytes.toString('latin1').startsWith('%PDF'), 'o PDF que a parceira mandou baixa pelo CRM');
+  const rasc = ok(await crm.get(`/api/indicacoes/caso?id=${rascunho.id}`, { usuario: 901 }), 'rascunho');
+  assert.equal(rasc.procedimento, 'Financiamento veicular'); assert.match(rasc.proximo, /parceira/);
+
+  // chamados e diligências
+  const ch = cartoes(ok(await crm.get('/api/indicacoes/painel?aba=chamados', { usuario: 901 }), 'chamados'));
+  const kc = ch.find((k) => k.id === chamado.id);
+  assert.equal(kc.coluna, 'Aberto'); assert.equal(kc.numero, chamado.numero); assert.equal(kc.empresa, 'Revisa Mais Consultoria');
+  assert.equal(kc.numeroCaso, enviada.numero); assert.equal(kc.cliente, 'Bruno Enviado Souza'); assert.equal(kc.tipo, 'Dúvida técnica'); assert.equal(kc.abertoPor, 'Camila Duarte');
+  const dc = ok(await crm.get(`/api/indicacoes/chamado?id=${chamado.id}`, { usuario: 901 }), 'chamado');
+  assert.equal(dc.conversa[0].de, 'parceira'); assert.match(dc.conversa[0].texto, /e-mail em vez do WhatsApp/);
+  const dl = cartoes(ok(await crm.get('/api/indicacoes/painel?aba=diligencias', { usuario: 901 }), 'diligências'));
+  const kg = dl.find((k) => k.id === diligencia);
+  assert.equal(kg.coluna, 'Em andamento'); assert.equal(kg.empresa, 'Revisa Mais Consultoria'); assert.equal(kg.numeroCaso, enviada.numero);
+  assert.equal(kg.cliente, 'Bruno Enviado Souza'); assert.equal(kg.maisPrazo, true); assert.equal(kg.alerta, 'laranja');
+  const dd = ok(await crm.get(`/api/indicacoes/diligencia?id=${diligencia}`, { usuario: 901 }), 'diligência');
+  assert.equal(dd.diligencia.cienciaPor, 'Camila Duarte'); assert.match(dd.diligencia.maisPrazo, /viajando/);
+
+  // a parceira envia a defesa e cancela o rascunho no Portal: o CRM acompanha
+  ok(await portal.pedir('/api/caso/acao', { id: rascunho.id, acao: 'cancelar' }), 'cancelar rascunho');
+  const depois = cartoes(ok(await crm.get('/api/indicacoes/painel', { usuario: 901 }), 'depois'));
+  assert.equal(depois.find((k) => k.id === rascunho.id).coluna, 'Cancelada');
+  const p2 = ok(await crm.get('/api/indicacoes/painel', { usuario: 901 }), 'depois');
+  const cancelada = p2.colunas.find((c) => c.etapa === 'Cancelada');
+  assert.equal(cancelada.recolhida, true); assert.equal(cancelada.total, 1);
+});

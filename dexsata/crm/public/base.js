@@ -1633,6 +1633,7 @@ const MENU = [
   { grupo: 'OPERAÇÃO', itens: [
     { rota: 'prazos', rotulo: 'Meus prazos', icone: 'relogio', modulos: ['prazos'] },
     { rota: 'pastas', rotulo: 'Pastas dos clientes', icone: 'pessoas', modulos: ['indicacoes'] },
+    { rota: 'indicacoes', rotulo: 'Funil de indicações', icone: 'grafico', perfis: ['diretor', 'coord_tecnico', 'coord_adm'] },
     { rota: 'acervo', rotulo: 'Jurisprudências e modelos', icone: 'documento', modulos: ['acervo'] },
     { rota: 'publicacoes', rotulo: 'Publicações e distribuição', icone: 'caixa', perfis: ['diretor', 'coord_tecnico'] },
     { rota: 'anuencias', rotulo: 'Anuências e documentos', icone: 'documento', perfis: ['diretor', 'coord_adm'] },
