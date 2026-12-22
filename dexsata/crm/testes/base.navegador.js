@@ -1684,7 +1684,7 @@ async function rodar() {
       const modo = (p) => [p.cab['x-dx-demo'] || null, p.cab['x-dx-persona'] || null, p.cab['x-dx-como'] || null];
       const faixa = () => page.evaluate(() => { const f = document.getElementById('dx-faixa'); return f.hidden ? null : { texto: f.querySelector('strong').textContent, classe: f.className, botoes: Array.from(f.querySelectorAll('button')).map((b) => b.textContent) }; });
       igual(await page.evaluate(() => ({ chave: document.querySelector('.dx-chave input').checked, chaveTexto: document.querySelector('.dx-chave').textContent.trim(), selects: Array.from(document.querySelectorAll('.dx-msel')).map((x) => x.options[0].textContent), como: Array.from(document.querySelectorAll('[data-a="dx.modo.como"] option')).map((o) => o.value) })),
-        { chave: false, chaveTexto: 'Dados de exemplo', selects: ['Ver como…'], como: ['', 'coord_tecnico', 'coord_adm', 'financeiro', 'advogado', 'comercial'] }, 'diretoria: chave "Dados de exemplo" desligada e "Ver como…" com os outros perfis');
+        { chave: false, chaveTexto: 'Dados de exemplo', selects: ['Diretoria (meu perfil)'], como: ['', 'coord_tecnico', 'coord_adm', 'financeiro', 'advogado', 'comercial'] }, 'diretoria: chave "Dados de exemplo" desligada e "Ver como…" com os outros perfis');
       igual([await faixa(), await chaves()], [null, [null, null, null]], 'sem modo ligado: sem faixa e sem chaves');
       // liga o exemplo clicando direto na caixa da chave: o desenho fica por cima dela e deixa o clique passar
       igual(await page.evaluate(() => { const c = document.querySelector('.dx-chave input'), r = c.getBoundingClientRect(); return [document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === c, getComputedStyle(document.querySelector('.dx-chave-t')).pointerEvents]; }), [true, 'none'], 'no meio da chave quem pega o clique é a caixa de marcar, não o desenho');
@@ -1884,7 +1884,7 @@ async function rodar() {
 
     await secao('CRM vazio sem direito ao exemplo', async (s) => {
       const { page } = s;
-      igual(await page.evaluate(() => [document.getElementById('dx-barra').hidden, !!document.querySelector('.dx-chave'), Array.from(document.querySelectorAll('.dx-modo .dx-msel')).map((x) => x.options[0].textContent)]), [true, false, ['Ver como…']], 'diretoria sem exemplo disponível (podeDemo falso): sem barra e sem a chave do exemplo; o "Ver como…" continua, porque não depende do exemplo');
+      igual(await page.evaluate(() => [document.getElementById('dx-barra').hidden, !!document.querySelector('.dx-chave'), Array.from(document.querySelectorAll('.dx-modo .dx-msel')).map((x) => x.options[0].textContent)]), [true, false, ['Diretoria (meu perfil)']], 'diretoria sem exemplo disponível (podeDemo falso): sem barra e sem a chave do exemplo; o "Ver como…" continua, porque não depende do exemplo');
       await page.selectOption('[data-a="dx.modo.como"]', 'financeiro');
       await page.waitForFunction(() => DX.eu.como === true && document.body.dataset.pronto === '1');
       igual(await page.evaluate(() => [DX.eu.perfil, sessionStorage.getItem('dx.como'), document.getElementById('dx-faixa').querySelector('strong').textContent, !!document.querySelector('.dx-chave'), document.querySelector('[data-a="dx.modo.como"]').value, document.getElementById('dx-barra').hidden]), ['financeiro', 'financeiro', 'VENDO COMO FINANCEIRO', false, 'financeiro', true], 'e funciona sem o exemplo: troca o perfil, mostra a faixa e segue sem a chave');

@@ -1691,7 +1691,7 @@ function controlesDoModo() {
   return H`<div class="dx-modo" role="group" aria-label="Modo de exibição">
     ${comExemplo ? H`<label class="dx-chave"><input type="checkbox" role="switch" data-a="dx.modo.demo"${attrs({ checked: !!eu.demo })}><span class="dx-chave-t" aria-hidden="true"></span><span>Dados de exemplo</span></label>` : ''}
     ${personas.length ? H`<select class="dx-msel" data-a="dx.modo.persona" aria-label="Ver o exemplo como uma pessoa da equipe"><option value="">Como você (diretoria)</option>${personas.map((p) => H`<option${attrs({ value: p.id, selected: String(p.id) === persona })}>${p.nome}${outroPerfil(p.nome, p.perfilNome) ? H` · ${p.perfilNome}` : ''}</option>`)}</select>` : ''}
-    <select class="dx-msel" data-a="dx.modo.como" aria-label="Ver como outro perfil"><option value="">Ver como…</option>${perfis.map((p) => H`<option${attrs({ value: p.id, selected: p.id === como })}>${p.nome}</option>`)}</select>
+    <select class="dx-msel" data-a="dx.modo.como" aria-label="Ver como outro perfil"><option value="">Diretoria (meu perfil)</option>${perfis.map((p) => H`<option${attrs({ value: p.id, selected: p.id === como })}>${p.nome}</option>`)}</select>
   </div>`;
 }
 function desenharMenu() {
