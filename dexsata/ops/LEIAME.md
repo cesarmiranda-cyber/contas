@@ -30,10 +30,12 @@ nova, copie-os para a pasta de rascunho da sessão e ajuste esse caminho. Recrie
 
 - `k_crm`: o cabeçalho com a chave da API do Vibe do app do CRM (usado com `curl -H @k_crm`);
 - `wh`: o endereço do webhook de entrada do Bitrix24 (troque o webhook antes, ele foi exposto numa conversa);
-- `dexsata/crm/.env` (já ignorado pelo git): `VIBE_APP_KEY=...`.
+- `dexsata/crm/.env` (já ignorado pelo git): `VIBE_APP_KEY=...` e, para a aba "Acesso ao Portal", `DX_PORTAL_URL=https://<endereço do Portal>`;
+- `dexsata/portal/.env`: `DX_INTERNO_TOKEN=...` (32 caracteres ou mais; o mesmo segredo vai para o CRM na publicação).
 
 O ambiente do servidor não é guardado entre publicações: `publicar-crm.sh` manda sempre o ambiente completo
-(`VIBE_APP_KEY`, `DX_BITRIX_WEBHOOK`, `DX_DATA_DIR=/opt/data/dexsata`, `NODE_ENV=production`, `TZ=UTC`).
+(`VIBE_APP_KEY`, `DX_BITRIX_WEBHOOK`, `DX_DATA_DIR=/opt/data/dexsata`, `NODE_ENV=production`, `TZ=UTC` e, quando houver,
+`DX_PORTAL_URL` e `DX_INTERNO_TOKEN`).
 Nunca ligue `DX_DEV` em produção. Não mude a política de acesso do servidor (hoje OWNER_ONLY) sem a confirmação do dono.
 
 ## O que falta (13/12/2026)

@@ -35,6 +35,7 @@ dexsata/
     dominio/servicos.js    prazos, histórico, tempo, arquivos do caso, acervo, parâmetros
     dominio/casos.js       mapeadores, contexto de nomes, lista de casos com `proprios`, transições de etapa
     dominio/operacoes.js   operações usadas por mais de uma tela: diligências, chamados, consultas, revisão, follow-ups, faturas, despesas, IAs
+    dominio/portal.js      ligação com o Portal do Parceiro (rotas /interno/* do Portal) e o Portal de mentira do modo de exemplo (seção 5)
     demo.js                dados de exemplo do PDF (personas, parceiras, casos, prazos…), com datas relativas a hoje
     demo/<m>.js            (opcional) dados de exemplo a mais de um módulo: `module.exports = async (s) => {…}` (seção 10)
     modulos/<m>.js         rotas de cada módulo — carregados sozinhos, em ordem alfabética
@@ -47,6 +48,7 @@ dexsata/
     testes/relogio.js      relógio falso dos roteiros (DX_RELOGIO), carregado no topo de navegador.js e de base.navegador.js
     testes/real.js         conferência manual contra o Bitrix24 de verdade (registros temporários, apagados no fim)
     testes/<m>.test.js     testes de cada módulo (node --test)
+    testes/portal.test.js  "Acesso ao Portal" com a rede simulada; testes/portal-ponta.test.js sobe o Portal de verdade e o CRM apontando para ele
 ```
 
 ## 2. Núcleo do servidor (`crm/server.js`)
@@ -63,6 +65,7 @@ app.servidor   // http.Server ainda sem escutar
 app.db         // banco real
 app.fechar()
 ```
+Variáveis de ambiente do servidor: `PORT`, `DX_DATA_DIR`, `DX_BITRIX_WEBHOOK`, `DX_DEV` e, para a ligação com o Portal do Parceiro (aba "Acesso ao Portal", seção 9, **perfis**), `DX_PORTAL_URL` (endereço do Portal, `https://…`; `http://` só para 127.0.0.1/localhost) e `DX_INTERNO_TOKEN` (o segredo combinado, 32 caracteres ou mais, **o mesmo no servidor do Portal**). Sem as duas, a aba mostra "Ligação com o Portal não configurada" (as rotas respondem 503) e o resto do CRM segue igual.
 `node crm/server.js` escuta em `PORT` (padrão 3000). `/saude` → `{ ok: true, versao }` sem identidade e **em qualquer método** (GET, POST, HEAD, PUT, DELETE, OPTIONS…), como na v0.1.0 e no Portal: é por ele que a hospedagem confere se o app está de pé, e a conferência não pode receber 405. Vale só o caminho exato, com ou sem consulta (`/saude?de=monitor`); `/saude/`, `/Saude` e afins são endereços comuns (404 no GET; 405 fora de GET e POST).
 
 ### Rotas dos módulos
@@ -374,6 +377,20 @@ await D.acervo.baixar(ctx, classe, id) → { nome, bytes }      await D.acervo.e
 
 // parâmetros do escritório (tabela config). Sem valor definido → null
 D.param(ctx, chave)     D.definirParam(ctx, chave, valor)     D.PARAMS  // { chave: { rotulo, tipo:'inteiro'|'percentual'|'sim_nao', padrao } }
+
+// ligação com o Portal do Parceiro (crm/dominio/portal.js) — só o módulo perfis usa
+const cli = D.portal.cliente(ctx)   // no modo de exemplo, o Portal de mentira (em memória, por banco de exemplo, sem rede); senão o de verdade,
+                                    // ou Erro 503 "Ligação com o Portal não configurada." sem DX_PORTAL_URL/DX_INTERNO_TOKEN válidos
+await cli.chamar('/interno/usuarios', corpo, { idempotente })   // POST com o segredo SÓ no cabeçalho X-DX-Interno; tempo-limite por pedido
+    // (rede.tempoMs, 15 s) e total (rede.totalMs, 22 s: abaixo dos 30 s em que a casca desiste). Portal dormindo — 502/503/504 do gateway
+    // sem o JSON { erro } do Portal, ou página/JSON "waking"/BH_SERVER_WAKING, com ou sem Retry-After — é repetido com espera em qualquer
+    // operação (o pedido não chegou ao Portal); sem acordar no total → 503 "O Portal está acordando, tente de novo em 1 minuto.".
+    // Tempo esgotado e queda de conexão no meio só se repetem com idempotente (listar, mudar situação); na liberação e no convite → 504
+    // "…Atualize a lista antes de tentar de novo…" ou 502 (conexão recusada antes de enviar repete sempre). Resposta do Portal com { erro }:
+    // 4xx repassado com a mensagem dele; 404 "Endereço não encontrado." (segredo ou endereço errado) → 502 "…Confira DX_PORTAL_URL e
+    // DX_INTERNO_TOKEN…"; 429 → 503; 5xx → 502/503 com a mensagem. O segredo nunca entra em registro, erro, auditoria ou resposta.
+cli.link(token) → '<DX_PORTAL_URL>/#convite=<token>'   // o formato que portal/public/index.html abre; token fora do formato → 502
+D.portal.configurado()   D.portal.rede (os testes trocam buscar, esperas, tempoMs, totalMs)   D.portal.TEXTOS
 D.paramDefinido(ctx, chave) → true quando há valor gravado que vale (o que D.param devolve é ele); false quando D.param cai no padrão. Chave desconhecida = Error
 ```
 Parâmetros: `dias_protocolo` (padrão 5), `dias_protocolo_trab`, `dias_andamento`, `parado_dias` (60), `anuencia_aviso_h` (72), `fatura_aviso_dias` (3), `multa_pct`, `juros_dia_pct`, `aliquota_pct`, `honorarios_pct` (30), `rem_advogada_pct` (20), `rem_comercial_pct` (10), `repasse_dias` (5), e as automações `auto_distribuir`, `auto_andamento` (só o prazo "Dar andamento" dos processos parados: rotina `publicacoes.andamento`, de hora em hora, que só age com `dias_andamento` e `parado_dias` definidos), `auto_faturas_etapa` e `auto_followups` (a agenda dos follow-ups do funil trabalhista).
@@ -642,7 +659,7 @@ Cada módulo é dono de `crm/modulos/<m>.js`, `crm/public/telas/<m>.js`, `crm/te
 | `executiva` | 21 | `#executiva` |
 | `dre` | 22 | `#dre` |
 | `faturas` | 23 | `#faturas` |
-| `perfis` | 25 | `#perfis/<aba>`: permissoes, colaboradores, termos, parametros, auditoria, estrutura, consultas (CNPJ e CEP), conexoes |
+| `perfis` | 25 | `#perfis/<aba>`: permissoes, colaboradores, termos, parametros, auditoria, estrutura, consultas (CNPJ e CEP), conexoes, portal (Acesso ao Portal, só diretoria) |
 
 Uma tela só chama a API do próprio módulo (`/api/<módulo>/…`). Para ir a outra tela, usa o endereço dela (tabela acima), nunca a API dela.
 Cada módulo tem também `crm/testes/<m>.navegador.js`: roteiro no navegador que abre a tela no modo de exemplo e exercita cada botão.
@@ -656,6 +673,14 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `POST /api/perfis/bloquear` de quem não tem linha: a pessoa tem de estar entre os usuários ativos do Bitrix24 (senão 404); a linha nasce com `perfil: ''`, `ativo: 0` e o nome do Bitrix24 (auditoria `perfis.bloquear` com `perfil: null`). É assim que a diretoria tira o acesso do administrador do Bitrix24 sem perfil. `POST /api/perfis/desbloquear` devolve essa linha a "sem perfil".
 - `GET /api/perfis/painel?aba=colaboradores` traz `diretoria` (quem pede é diretor de verdade), e a tela esconde o que o servidor recusaria. A `situacao` de cada pessoa é `bloqueado` (linha com `ativo = 0`, com ou sem perfil) antes de `sem_perfil` e de `ativo`.
 - Aba `parametros`: cada automação traz `aviso` com o que a impede de gravar mesmo ligada, lido dos mesmos parâmetros que a rotina confere. Hoje só `auto_andamento` tem: `dias_andamento` ou `parado_dias` sem um inteiro maior que zero, ou `dias_andamento` que leva a data interna a mais de um ano — os motivos `sem dias_andamento`, `sem parado_dias` e `dias_andamento passa de um ano` da rotina `publicacoes.andamento`.
+
+- **Acesso ao Portal** (`#perfis/portal`, aba "Acesso ao Portal", só aparece para quem está com o perfil `diretor` em uso): libera o acesso de uma empresa parceira ao Portal do Parceiro, que tem login próprio (e-mail e senha; usuário do Bitrix24 não entra no Portal). Rotas com a regra `{ perfis: ['diretor'] }` (quem "vê como" outro perfil, a persona de outro perfil e o administrador do Bitrix24 com outro perfil → 403), cada uma pelo cliente `D.portal` (seção 5):
+  - `GET /api/perfis/portal` → `{ exemplo, portal, bitrix: { ok, erro }, empresas: [{ id, nome, parceiro, liberada, situacao, usuarios }], usuarios: [{ id, empresaId, empresa, empresaSituacao, nome, email, paraEmail, papel, ativo, comSenha, criadoEm, ultimoAcesso, convitePendente, conviteValidoAte, situacao: 'ativo'|'aguardando'|'bloqueado' }], resumo }`. Do Bitrix24 só sai id e nome das empresas `COMPANY_TYPE = PARTNER` (`bx.empresas`); empresa liberada no Portal que deixou de ser Parceiro aparece com `parceiro: false`. Bitrix24 fora do ar: a lista do Portal aparece, com `bitrix.ok: false`. Cada campo vindo do Portal é conferido (formato, tamanho); `paraEmail` só com o padrão estrito do princípio 6.
+  - `POST /api/perfis/portal/liberar { empresaId, nome, email }` → `{ ok, usuarioId, link, validoAte, nome, email, paraEmail, empresa }`: nome com sobrenome, e-mail no padrão estrito (minúsculo), empresa do tipo Parceiro no Bitrix24 (senão 400 "… não é do tipo Parceiro no Bitrix24…"); uma liberação de cada vez por empresa (`D.umPorVez('portal:empresa:<id>')`: o clique dobrado recebe 409 "Já existe um usuário com este e-mail.").
+  - `POST /api/perfis/portal/convite { usuarioId }` → `{ ok, link, validoAte }` (o convite anterior deixa de valer; só usuário ativo de empresa ativa, senão 409 do Portal).
+  - `POST /api/perfis/portal/usuario { usuarioId, acao: 'bloquear'|'reativar' }` e `POST /api/perfis/portal/empresa { empresaId, acao: 'suspender'|'reativar' }` → `{ ok, mudou }`.
+  - O link (`<DX_PORTAL_URL>/#convite=<token>`, uso único, 72 h) sai só na resposta: não fica no banco nem na auditoria (`portal.liberar`, `portal.convite`, `portal.bloquear`, `portal.reativar`, `portal.suspender-empresa`, `portal.reativar-empresa`). A tela o mostra uma vez num modal com "Copiar link", "Enviar por WhatsApp" (`https://wa.me/?text=…`, mensagem pronta) e "Enviar por e-mail" (`mailto:` com assunto e texto; no exemplo, sem destinatário). Na resposta "acordando" a tela tenta mais duas vezes sozinha (cerca de 1 minuto): ela garante que nada chegou ao Portal.
+  - **Regra de segurança no Portal** (`portal/server.js`, rotas `/interno/*`): aceitas só com o segredo `DX_INTERNO_TOKEN` no cabeçalho `X-DX-Interno` (ou `Authorization: Bearer`, o canal "external API" do Vibe, que deixou de ser obrigatório), comparado pelo SHA-256 em tempo constante. Segredo do servidor vazio ou com menos de 32 caracteres = as rotas não existem. Qualquer falha (sem segredo, segredo errado, rota inexistente, método errado) → 404 "Endereço não encontrado.", antes de ler o corpo; mais de 20 recusas por minuto do mesmo endereço → 429 em todo `/interno/*` (até com o segredo certo) até a janela virar; a primeira recusa da janela e a que atinge o limite vão à auditoria do Portal (`interno.recusado`, `interno.limite`). `/interno/parceira` confere no Bitrix24 que a empresa é `PARTNER` (senão 400) e recusa empresa suspensa (409), tudo ou nada; `/interno/usuarios` nunca devolve senha, resumo ou código de convite; `/interno/usuario/situacao` com `bloquear` derruba as sessões e invalida o convite pendente.
 
 **prazo**
 - `GET /api/prazo/abrir?aba=jurisprudencias` (ou com `busca`) lê o acervo de jurisprudências; nas outras abas vai o que já está guardado (`D.acervo.listar` com `soGuardado`) e, sem nada guardado, `jurisprudencias.carregar: true` (a tela mostra o atalho para a aba, sem número). Os modelos de peça vêm sempre (guardados 10 min).

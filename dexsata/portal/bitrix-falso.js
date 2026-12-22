@@ -21,8 +21,9 @@ function criar(opcoes = {}) {
   const m = {
     'crm.status.list': (p) => { const cat = Number(p.filter.ENTITY_ID.split('_').pop()), nome = Object.keys(IDS.funis).find((k) => IDS.funis[k] === cat), f = FUNIS.find((x) => x.nome === nome); return { result: f.etapas.map((e, i) => ({ STATUS_ID: `C${cat}:E${i}`, NAME: e.nome, SEMANTICS: e.tipo === 'G' ? 'S' : e.tipo === 'P' ? 'F' : null })) }; },
     'crm.deal.userfield.list': () => ({ result: Object.entries(LISTAS).map(([k, v]) => ({ FIELD_NAME: `UF_CRM_DX_${k}`, LIST: v.map((x, i) => ({ ID: `${k}-${i}`, VALUE: x })) })) }),
-    'crm.company.get': (p) => ({ result: empresas.get(Number(p.id)) || { ID: p.id, TITLE: `Parceira ${p.id}` } }),
-    'crm.company.update': (p) => { empresas.set(Number(p.id), { ID: p.id, TITLE: `Parceira ${p.id}`, ...(empresas.get(Number(p.id)) || {}), ...p.fields }); return { result: true }; },
+    // Empresa que o teste não cadastrou existe como parceira (COMPANY_TYPE PARTNER); empresas.set(id, {…}) troca o tipo.
+    'crm.company.get': (p) => ({ result: empresas.get(Number(p.id)) || { ID: p.id, TITLE: `Parceira ${p.id}`, COMPANY_TYPE: 'PARTNER' } }),
+    'crm.company.update': (p) => { empresas.set(Number(p.id), { ID: p.id, TITLE: `Parceira ${p.id}`, COMPANY_TYPE: 'PARTNER', ...(empresas.get(Number(p.id)) || {}), ...p.fields }); return { result: true }; },
     'crm.deal.list': (p) => ({ result: [...negocios.values()].filter((d) => Object.entries(p.filter).every(([k, v]) => igual(d[k], v))).sort((a, b) => b.ID - a.ID) }),
     'crm.deal.get': (p) => { const d = negocios.get(Number(p.id)); return d ? { result: d } : { error: 'NOT_FOUND' }; },
     'crm.deal.add': (p) => { const id = ++seq; negocios.set(id, { ID: id, DATE_CREATE: new Date().toISOString(), ...p.fields }); return { result: id }; },

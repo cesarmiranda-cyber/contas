@@ -1,7 +1,7 @@
 /*
  * CRM DEXSATA — módulo "perfis": #perfis/<aba> (Perfis e permissões, página 25 do layout).
- * A aba Permissões é a página 25 como está no documento; as outras sete (colaboradores, termos, parâmetros, auditoria,
- * estrutura, CNPJ e CEP, conexões) não têm desenho próprio e seguem o padrão das demais telas.
+ * A aba Permissões é a página 25 como está no documento; as outras (colaboradores, termos, parâmetros, auditoria,
+ * estrutura, CNPJ e CEP, conexões e, só para a diretoria, Acesso ao Portal) não têm desenho próprio e seguem o padrão das demais telas.
  * Só fala com /api/perfis/….
  */
 (function () {
@@ -48,6 +48,10 @@ DX.css(`
 .perfis-ok > .dx-ic { flex: none; width: 34px; height: 34px; padding: 7px; border-radius: 50%; background: var(--vd2); color: var(--vd); }
 .perfis-ok p { margin: 0; color: #566074; }
 .perfis-ok p:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 2px; color: var(--nv); }
+.perfis-link { display: grid; gap: 12px; }
+.perfis-link input { width: 100%; font: inherit; font-size: 13px; padding: 9px 10px; border: 1px solid var(--ln); border-radius: 8px; background: #f7f9fc; color: var(--nv); overflow-wrap: anywhere; }
+.perfis-link p { margin: 0; color: #475467; }
+.perfis-portal-cel { overflow-wrap: anywhere; }
 /* área estreita (moldura do Bitrix24): a matriz inteira cabe sem rolagem lateral */
 @container tela (max-width: 1000px) {
   .perfis-mapa td:first-child { min-width: 140px; }
@@ -61,7 +65,11 @@ DX.css(`
 const ABAS = [
   { id: 'permissoes', rotulo: 'Permissões' }, { id: 'colaboradores', rotulo: 'Colaboradores' }, { id: 'termos', rotulo: 'Termos' }, { id: 'parametros', rotulo: 'Parâmetros' },
   { id: 'auditoria', rotulo: 'Auditoria' }, { id: 'estrutura', rotulo: 'Estrutura' }, { id: 'consultas', rotulo: 'CNPJ e CEP' }, { id: 'conexoes', rotulo: 'Conexões' },
+  { id: 'portal', rotulo: 'Acesso ao Portal', diretoria: true },
 ];
+// "Acesso ao Portal" é só da diretoria (o perfil em uso: quem "vê como" outro perfil não tem a aba; o servidor responde 403).
+const daDiretoriaAgora = () => !!(DX.eu && DX.eu.perfil === 'diretor');
+const abasVisiveis = () => ABAS.filter((a) => !a.diretoria || daDiretoriaAgora());
 const CABECALHOS = {
   permissoes: { sobre: 'Configurações · controle de acesso por perfil', titulo: 'Mapa de perfis e permissões' },
   colaboradores: { sobre: 'Configurações · quem entra no CRM', titulo: 'Colaboradores' },
@@ -71,6 +79,7 @@ const CABECALHOS = {
   estrutura: { sobre: 'Configurações · conferência com o Bitrix24', titulo: 'Estrutura no Bitrix24' },
   consultas: { sobre: 'Configurações · dados públicos', titulo: 'Consulta de CNPJ e CEP' },
   conexoes: { sobre: 'Configurações · integrações', titulo: 'Conexões' },
+  portal: { sobre: 'Configurações · Portal do Parceiro', titulo: 'Acesso ao Portal' },
 };
 // Os nomes de coluna da página 25 (o nome inteiro do perfil fica na dica).
 const COLUNA = { diretor: 'Diretor', coord_tecnico: 'Coord. técnico', coord_adm: 'Coord. adm.', financeiro: 'Financeiro', advogado: 'Advogado(a)', comercial: 'Comercial', parceira: 'Parceira' };
@@ -500,20 +509,207 @@ function telaConexoes(d) {
   ];
 }
 
+/* ───────────── Acesso ao Portal do Parceiro (só a diretoria) ───────────── */
+
+// O endereço entra no mailto: codificado: "?", "&", "#", "," e "%" nele virariam assunto, cópia oculta ou outro destinatário.
+const paraMailto = (email) => encodeURIComponent(String(email || '')).replace(/%40/g, '@');
+const SITUACAO_USUARIO = { ativo: ['Ativo', 'verde'], aguardando: ['Aguardando senha', 'laranja'], bloqueado: ['Bloqueado', 'vermelho'] };
+const acordando = (e) => e && e.status === 503 && /acordando/i.test(e.message || '');
+// O Portal dormindo: a resposta "acordando" do CRM garante que nada chegou a ele (portanto nada foi gravado). A tela tenta
+// mais duas vezes sozinha (cada pedido do CRM espera até ~22 s), cerca de um minuto no total.
+async function comPortal(fazer, { avisar = true } = {}) {
+  for (let i = 0; ; i++) {
+    try { return await fazer(); } catch (e) {
+      if (!acordando(e) || i >= 2) throw e;
+      if (avisar) DX.aviso('O Portal está acordando. Tentando de novo…');
+    }
+  }
+}
+const papelDe = (u) => (u.papel === 'admin' ? 'Administrador da empresa' : 'Usuário');
+
+function telaPortal(d) {
+  const r = d.resumo;
+  const opcoes = d.empresas.filter((e) => e.parceiro !== false && e.situacao !== 'suspensa' && e.situacao !== 'encerrada')
+    .map((e) => ({ valor: String(e.id), rotulo: e.liberada ? `${e.nome} · já liberada (${fmt.plural(e.usuarios, 'usuário')})` : e.nome }));
+  const suspensas = d.empresas.filter((e) => e.liberada && e.situacao !== 'ativa');
+  const formulario = H`<form data-f="perfis.portal.liberar" class="dx-pilha">
+    ${ui.campos([
+      { rotulo: 'Empresa parceira', nome: 'empresaId', tipo: 'selecao', opcoes, vazio: opcoes.length ? 'Escolha a empresa' : 'Nenhuma empresa parceira para liberar', obrigatorio: true,
+        ajuda: 'Só empresas do tipo Parceiro no Bitrix24.' },
+      { rotulo: 'Nome completo', nome: 'nome', obrigatorio: true, min: 3, max: 120, ajuda: 'Quem vai administrar o acesso da empresa no Portal.' },
+      { rotulo: 'E-mail', nome: 'email', tipo: 'email', obrigatorio: true, max: 254, ajuda: 'É o login dele no Portal.' },
+    ])}
+    ${ui.fila([ui.botao({ rotulo: 'Liberar acesso', tipo: 'primario', icone: 'cadeado', enviar: true, desabilitado: !opcoes.length })])}
+  </form>`;
+  const empresaUsuario = (u) => H`${u.empresa}${u.empresaSituacao !== 'ativa' ? H` ${ui.chip('empresa suspensa', 'vermelho')}` : ''}`;
+  const subSituacao = (u) => (u.situacao === 'aguardando' ? (u.convitePendente ? `convite válido até ${fmt.dataHora(u.conviteValidoAte)}` : 'sem convite válido: gere um novo')
+    : u.ultimoAcesso ? `último acesso ${fmt.ha(u.ultimoAcesso)}` : u.situacao === 'ativo' ? 'ainda não entrou' : '');
+  const acoesUsuario = (u) => {
+    const empresaAtiva = u.empresaSituacao === 'ativa';
+    return H`<div class="perfis-acoes">
+      ${u.ativo && empresaAtiva ? ui.botao({ rotulo: 'Novo convite', acao: 'perfis.portal.convite', dados: { id: u.id }, icone: 'enviar', pequeno: true, titulo: 'Gera um novo link de criação de senha; o anterior deixa de valer' }) : ''}
+      ${u.ativo ? ui.botao({ rotulo: 'Bloquear', acao: 'perfis.portal.usuario', dados: { id: u.id, op: 'bloquear' }, tipo: 'perigo', pequeno: true })
+        : ui.botao({ rotulo: 'Reativar', acao: 'perfis.portal.usuario', dados: { id: u.id, op: 'reativar' }, pequeno: true })}
+    </div>`;
+  };
+  return [
+    ui.kpis([
+      { rotulo: 'Empresas no Portal', valor: r.liberadas, sub: r.suspensas ? `${fmt.plural(r.suspensas, 'suspensa')}` : 'nenhuma suspensa' },
+      { rotulo: 'Usuários ativos', valor: r.ativos, tom: r.ativos ? 'verde' : null },
+      { rotulo: 'Aguardando senha', valor: r.aguardando, tom: r.aguardando ? 'laranja' : null, sub: 'receberam o link e ainda não criaram a senha' },
+      { rotulo: 'Bloqueados', valor: r.bloqueados, tom: r.bloqueados ? 'vermelho' : null },
+    ]),
+    d.exemplo ? ui.nota('Modo de exemplo: este é um Portal de mentira, só na memória do CRM. Os links gerados aqui não abrem nada.', 'laranja') : null,
+    d.bitrix.ok ? null : ui.nota(`O Bitrix24 não respondeu (${d.bitrix.erro}): a lista de empresas parceiras para liberar não pôde ser lida agora. Quem já tem acesso aparece abaixo.`, 'laranja'),
+    ui.cartao({
+      titulo: 'Liberar acesso',
+      sub: 'Cria o acesso da pessoa no Portal do Parceiro, com login próprio (e-mail e senha, sem usuário do Bitrix24), e gera o link para ela criar a senha. O link vale 72 horas, uma vez só, e aparece só agora: copie ou envie na hora.',
+      corpo: H`${formulario}${suspensas.length ? H`<p class="dx-mt dx-pq">Empresa suspensa não recebe novos usuários: ${suspensas.map((e) => e.nome).join(', ')}. Reative em "Empresas no Portal".</p>` : ''}`,
+    }),
+    ui.cartao({
+      titulo: 'Quem tem acesso',
+      sub: 'Bloquear tira o acesso da pessoa na hora (as sessões abertas caem). "Novo convite" gera outro link de criação de senha e o anterior deixa de valer: serve também para quem esqueceu a senha.',
+      corpo: ui.tabela({
+        colunas: [
+          { rotulo: 'Empresa', celula: empresaUsuario },
+          { rotulo: 'Nome', forte: true, chave: 'nome', sub: papelDe },
+          { rotulo: 'E-mail', celula: (u) => H`<span class="perfis-portal-cel">${u.email}</span>` },
+          { rotulo: 'Situação', celula: (u) => ui.chip(SITUACAO_USUARIO[u.situacao][0], SITUACAO_USUARIO[u.situacao][1]), sub: subSituacao },
+          { rotulo: 'Ações', alinhar: 'direita', celula: acoesUsuario },
+        ],
+        linhas: d.usuarios, altura: false,
+        vazio: 'Ninguém tem acesso ao Portal ainda. Libere o acesso de uma empresa parceira acima: a pessoa recebe o link e cria a própria senha.',
+      }),
+    }),
+    ui.cartao({
+      titulo: 'Empresas no Portal',
+      sub: 'Suspender tira o acesso de todos os usuários da empresa de uma vez, sem apagar nada; reativar devolve.',
+      corpo: ui.tabela({
+        colunas: [
+          { rotulo: 'Empresa', forte: true, chave: 'nome', sub: (e) => (e.parceiro === false ? 'não é mais do tipo Parceiro no Bitrix24' : '') },
+          { rotulo: 'Situação', celula: (e) => (e.situacao === 'ativa' ? ui.chip('Ativa', 'verde') : ui.chip('Suspensa', 'vermelho')) },
+          { rotulo: 'Usuários', celula: (e) => fmt.numero(e.usuarios) },
+          { rotulo: 'Ações', alinhar: 'direita', celula: (e) => (e.situacao === 'ativa'
+            ? ui.botao({ rotulo: 'Suspender', acao: 'perfis.portal.empresa', dados: { id: e.id, op: 'suspender' }, tipo: 'perigo', pequeno: true })
+            : ui.botao({ rotulo: 'Reativar', acao: 'perfis.portal.empresa', dados: { id: e.id, op: 'reativar' }, pequeno: true })) },
+        ],
+        linhas: d.empresas.filter((e) => e.liberada), altura: false,
+        vazio: 'Nenhuma empresa liberada no Portal ainda.',
+      }),
+    }),
+  ];
+}
+function telaPortalSemConfig() {
+  return [ui.cartao({
+    titulo: 'Ligação com o Portal não configurada',
+    corpo: ui.naoConectado('Portal do Parceiro', H`<b>O que falta:</b> no servidor do CRM, as variáveis DX_PORTAL_URL (o endereço do Portal) e DX_INTERNO_TOKEN (um segredo com 32 caracteres ou mais); no servidor do Portal, o mesmo DX_INTERNO_TOKEN. ${DX.cru('<br>')}<b>Enquanto isso:</b> o resto do CRM funciona normalmente; só a liberação de acesso ao Portal fica parada.`,
+      { acoes: ui.botao({ rotulo: 'Testar de novo', acao: 'dx.recarregar', icone: 'atualizar', pequeno: true }) }),
+  })];
+}
+
+// O link aparece uma vez, num modal, com as três formas de mandar. Nada dele fica guardado na tela depois de fechar.
+function mostrarLink({ link, validoAte, nome, email, paraEmail, empresa }, titulo) {
+  const primeiro = String(nome || '').split(' ')[0];
+  const validade = validoAte ? `vale até ${fmt.dataHora(validoAte)}, uma vez só` : 'vale 72 horas, uma vez só';
+  const msg = `Olá, ${primeiro}! A DEXSATA liberou o seu acesso ao Portal do Parceiro${empresa ? ` (${empresa})` : ''}.\n\nPara criar a sua senha, abra este link (${validade}):\n${link}\n\nDepois, entre no Portal com o e-mail ${email} e a senha que você criou.`;
+  const assunto = 'Acesso ao Portal do Parceiro DEXSATA';
+  const para = DX.eu.demo ? '' : paraMailto(paraEmail);
+  DX.modal(titulo, H`<div class="perfis-link">
+    <p>Link de criação de senha de <b>${nome}</b> (${email}): ${validade}. Ele não fica guardado no CRM: copie ou envie agora. Se perder, gere um novo convite.</p>
+    <input type="text" id="perfis-portal-link" readonly value="${link}" aria-label="Link de criação de senha">
+    ${ui.fila([
+      ui.botao({ rotulo: 'Copiar link', icone: 'copiar', acao: 'perfis.portal.copiar', tipo: 'primario' }),
+      H`<a class="dx-bt verde" href="${`https://wa.me/?text=${encodeURIComponent(msg)}`}" target="_blank" rel="noopener noreferrer">${ui.icone('externo')}<span>Enviar por WhatsApp</span></a>`,
+      H`<a class="dx-bt" href="${`mailto:${para}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(msg)}`}">${ui.icone('enviar')}<span>Enviar por e-mail</span></a>`,
+    ])}
+  </div>`, { largura: 'media' });
+}
+// Dentro da moldura do Bitrix24 a área de transferência pode estar bloqueada: tenta também pelo campo selecionado.
+DX.acao('perfis.portal.copiar', async () => {
+  const el = document.getElementById('perfis-portal-link');
+  if (!el) return;
+  let copiou = false;
+  try { await navigator.clipboard.writeText(el.value); copiou = true; } catch (e) { copiou = false; }
+  if (!copiou) { el.focus(); el.select(); try { copiou = document.execCommand('copy'); } catch (e) { copiou = false; } }
+  if (copiou) DX.aviso('Link copiado.');
+  else DX.aviso('Não deu para copiar sozinho: o link está selecionado, copie com Ctrl+C.', true);
+});
+DX.form('perfis.portal.liberar', async (c, form) => {
+  if (!c.empresaId) return DX.erroCampo(form, 'empresaId', 'Escolha a empresa parceira.');
+  const nome = String(c.nome || '').trim().replace(/\s+/g, ' ');
+  if (nome.split(' ').length < 2) return DX.erroCampo(form, 'nome', 'Informe nome e sobrenome.');
+  let r;
+  try {
+    r = await comPortal(() => DX.api('/api/perfis/portal/liberar', { empresaId: c.empresaId, nome, email: String(c.email || '').trim() }));
+  } catch (e) {
+    if (e.status === 409 && /e-mail/i.test(e.message)) return DX.erroCampo(form, 'email', `${e.message} Use outro e-mail ou, na tabela, gere um novo convite para essa pessoa.`);
+    if (e.status === 400 && /^E-mail/.test(e.message)) return DX.erroCampo(form, 'email', e.message);
+    if (e.status === 400 && /^Nome/.test(e.message)) return DX.erroCampo(form, 'nome', e.message);
+    if (e.status === 400 && /Parceiro/.test(e.message)) return DX.erroCampo(form, 'empresaId', e.message);
+    throw e;
+  }
+  form.reset();
+  await DX.recarregar();
+  DX.aviso(`Acesso liberado para ${r.nome}.`);
+  mostrarLink(r, `Acesso liberado · ${r.empresa}`);
+});
+DX.acao('perfis.portal.convite', async ({ id }) => {
+  const u = achar(dados.usuarios, id);
+  if (!u) return;
+  const texto = u.comSenha ? `Gerar um novo link para ${u.nome}? Com ele a pessoa cria uma senha nova (serve para quem esqueceu a senha). O link anterior, se houver, deixa de valer.`
+    : `Gerar um novo link para ${u.nome} criar a senha? O link anterior deixa de valer.`;
+  if (!(await DX.confirmar(texto, { titulo: 'Novo convite', botao: 'Gerar link' }))) return;
+  const r = await comPortal(() => DX.api('/api/perfis/portal/convite', { usuarioId: u.id }));
+  await DX.recarregar();
+  mostrarLink({ ...r, nome: u.nome, email: u.email, paraEmail: u.paraEmail, empresa: u.empresa }, `Novo convite · ${u.nome}`);
+});
+DX.acao('perfis.portal.usuario', async ({ id, op }) => {
+  const u = achar(dados.usuarios, id);
+  if (!u || (op !== 'bloquear' && op !== 'reativar')) return;
+  const bloquear = op === 'bloquear';
+  const texto = bloquear ? `Bloquear o acesso de ${u.nome} (${u.empresa}) ao Portal? A pessoa sai na hora e não entra até ser reativada. O que ela já fez continua registrado.`
+    : `Reativar o acesso de ${u.nome} ao Portal? ${u.comSenha ? 'A pessoa volta a entrar com a senha que tinha.' : 'Ela ainda não criou a senha: depois de reativar, gere um novo convite.'}`;
+  if (!(await DX.confirmar(texto, { perigo: bloquear, titulo: bloquear ? 'Bloquear no Portal' : 'Reativar no Portal', botao: bloquear ? 'Bloquear' : 'Reativar' }))) return;
+  await comPortal(() => DX.api('/api/perfis/portal/usuario', { usuarioId: u.id, acao: op }));
+  DX.aviso(bloquear ? `${u.nome} não entra mais no Portal.` : `${u.nome} voltou a ter acesso ao Portal.`);
+  await DX.recarregar();
+});
+DX.acao('perfis.portal.empresa', async ({ id, op }) => {
+  const e = achar(dados.empresas, id);
+  if (!e || (op !== 'suspender' && op !== 'reativar')) return;
+  const suspender = op === 'suspender';
+  const texto = suspender ? `Suspender o acesso de ${e.nome} ao Portal? Os ${fmt.plural(e.usuarios, 'usuário')} da empresa saem na hora e ninguém dela entra até a reativação. Nada é apagado.`
+    : `Reativar o acesso de ${e.nome} ao Portal? Os usuários ativos da empresa voltam a entrar.`;
+  if (!(await DX.confirmar(texto, { perigo: suspender, titulo: suspender ? 'Suspender empresa' : 'Reativar empresa', botao: suspender ? 'Suspender' : 'Reativar' }))) return;
+  await comPortal(() => DX.api('/api/perfis/portal/empresa', { empresaId: e.id, acao: op }));
+  DX.aviso(suspender ? `${e.nome}: acesso ao Portal suspenso.` : `${e.nome}: acesso ao Portal reativado.`);
+  await DX.recarregar();
+});
+
 /* ───────────── A tela ───────────── */
 
-const TELAS = { permissoes: telaPermissoes, colaboradores: telaColaboradores, termos: telaTermos, parametros: telaParametros, auditoria: telaAuditoria, estrutura: telaEstrutura, consultas: telaConsultas, conexoes: telaConexoes };
+const TELAS = { permissoes: telaPermissoes, colaboradores: telaColaboradores, termos: telaTermos, parametros: telaParametros, auditoria: telaAuditoria, estrutura: telaEstrutura, consultas: telaConsultas, conexoes: telaConexoes, portal: telaPortal };
 
 DX.tela('perfis', {
   titulo: 'Perfis e permissões', menu: 'perfis',
   abrir: async ({ args, q }) => {
-    const aba = ABAS.some((a) => a.id === args[0]) ? args[0] : 'permissoes';
+    const abas = abasVisiveis();
+    const aba = abas.some((a) => a.id === args[0]) ? args[0] : 'permissoes';
     const moldura = (corpo) => ui.pilha([
       ui.cabecalho(CABECALHOS[aba]),
-      ui.abas(ABAS.map((a) => ({ id: a.id, rotulo: a.rotulo, href: DX.rota('perfis', a.id === 'permissoes' ? '' : a.id) })), aba, null, { rotulo: 'Seções de Perfis e permissões' }),
+      ui.abas(abas.map((a) => ({ id: a.id, rotulo: a.rotulo, href: DX.rota('perfis', a.id === 'permissoes' ? '' : a.id) })), aba, null, { rotulo: 'Seções de Perfis e permissões' }),
       corpo,
     ]);
     let d;
+    if (aba === 'portal') {
+      try { d = await comPortal(() => DX.api('/api/perfis/portal'), { avisar: false }); } catch (e) {
+        if (typeof e.status !== 'number') throw e;
+        if (e.status === 503 && /não configurada/.test(e.message)) return moldura(telaPortalSemConfig());
+        return moldura([ui.erro(e.message, { titulo: acordando(e) ? 'O Portal está acordando' : 'O Portal não respondeu' })]);
+      }
+      dados = d;
+      return moldura(telaPortal(d));
+    }
     try {
       d = await DX.api(DX.url('/api/perfis/painel', aba === 'auditoria' ? { aba, ...filtrosDe(q), pagina: q.pagina } : { aba }));
     } catch (e) {

@@ -66,7 +66,7 @@ const primeira = (s) => String(s || '').split('\n')[0].trim();
 const ABAS = [
   ['permissoes', 'Permissões', 'Mapa de perfis e permissões'], ['colaboradores', 'Colaboradores', 'Colaboradores'], ['termos', 'Termos', 'Termos de conformidade'],
   ['parametros', 'Parâmetros', 'Parâmetros do escritório'], ['auditoria', 'Auditoria', 'Auditoria'], ['estrutura', 'Estrutura', 'Estrutura no Bitrix24'],
-  ['consultas', 'CNPJ e CEP', 'Consulta de CNPJ e CEP'], ['conexoes', 'Conexões', 'Conexões'],
+  ['consultas', 'CNPJ e CEP', 'Consulta de CNPJ e CEP'], ['conexoes', 'Conexões', 'Conexões'], ['portal', 'Acesso ao Portal', 'Acesso ao Portal'],
 ];
 const ROTULO_NIVEL = { total: 'Total', editar: 'Editar', ver: 'Ver', proprios: 'Próprios', '': '—' };
 const hojeBR = () => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
@@ -86,7 +86,7 @@ async function permissoes(n) {
   const p = n.pagina, m = n.exemplo;
   c.igual(await titulo(n), 'Mapa de perfis e permissões', '#perfis: título da página 25');
   c.ok((await texto(n, 'main#tela')).includes('Configurações · controle de acesso por perfil'), '#perfis: a linha de cima da página 25');
-  c.igual(await p.$$eval('main#tela .dx-abas a', (l) => l.map((a) => a.textContent.trim())), ABAS.map((a) => a[1]), '#perfis: as oito abas, na ordem');
+  c.igual(await p.$$eval('main#tela .dx-abas a', (l) => l.map((a) => a.textContent.trim())), ABAS.map((a) => a[1]), '#perfis: as nove abas, na ordem (a última, Acesso ao Portal, só para a diretoria)');
   c.igual(await p.$$eval('main#tela .dx-abas a[aria-current="page"]', (l) => l.map((a) => a.textContent.trim())), ['Permissões'], '#perfis: a aba Permissões fica marcada');
   c.igual((await texto(n, '.perfis-legenda')).replace(/\s+/g, ' '), 'Total cria, edita e exclui Editar altera sem excluir Ver somente leitura Próprios só o que é seu ou da sua empresa', '#perfis: legenda dos níveis, como na página 25');
   c.igual(await p.$$eval('.perfis-mapa thead th', (l) => l.map((th) => th.textContent.trim())), ['Módulo', 'Diretor', 'Coord. técnico', 'Coord. adm.', 'Financeiro', 'Advogado(a)', 'Comercial', 'Parceira'], '#perfis: colunas da matriz, como na página 25');
@@ -568,6 +568,120 @@ async function conexoes(n) {
   c.igual(await endereco(n), '#perfis/estrutura', '#perfis/conexoes: o link leva à conferência da estrutura');
 }
 
+// ───────────── Acesso ao Portal (modo de exemplo: o Portal de mentira, em memória) ─────────────
+const erroDoCampo = (n, nome) => n.pagina.evaluate((x) => { const e = document.querySelector(`form[data-f="perfis.portal.liberar"] [data-campo="${x}"] .dx-erro`); return e && !e.hidden ? e.textContent : ''; }, nome);
+const esperarErroDoCampo = (n, nome, trecho) => esperar(n, ([x, t]) => { const e = document.querySelector(`form[data-f="perfis.portal.liberar"] [data-campo="${x}"] .dx-erro`); return !!e && !e.hidden && e.textContent.includes(t); }, [nome, trecho]);
+const listaDoPortal = (n) => n.pagina.evaluate(() => DX.api('/api/perfis/portal'));
+async function preencherLiberar(n, { empresa, nome, email }) {
+  const p = n.pagina, f = 'form[data-f="perfis.portal.liberar"]';
+  if (empresa !== undefined) await p.locator(`${f} select[name="empresaId"]`).selectOption(String(empresa));
+  await p.locator(`${f} input[name="nome"]`).fill(nome);
+  await p.locator(`${f} input[name="email"]`).fill(email);
+}
+async function portal(n) {
+  const p = n.pagina, m = n.exemplo;
+  await n.ir('#perfis/portal');
+  c.igual(await titulo(n), 'Acesso ao Portal', '#perfis/portal: abre');
+  c.ok((await texto(n, 'main#tela')).includes('Modo de exemplo: este é um Portal de mentira'), '#perfis/portal: diz que é o Portal de mentira do exemplo');
+  const k = await kpis(n);
+  c.igual(k['Empresas no Portal'], '3', '#perfis/portal: três empresas do exemplo no Portal');
+  const quem = await linhas(n, 'Quem tem acesso');
+  c.ok(quem.length === 4 && quem.some((l) => l.celulas[3].startsWith('Ativo')) && quem.some((l) => l.celulas[3].startsWith('Aguardando senha')) && quem.some((l) => l.celulas[0].includes('empresa suspensa')),
+    `#perfis/portal: "Quem tem acesso" com ativos, aguardando senha e empresa suspensa (${JSON.stringify(quem.map((l) => l.celulas[3]))})`);
+  const emp = await linhas(n, 'Empresas no Portal');
+  c.ok(emp.length === 3 && emp.filter((l) => l.celulas[1] === 'Suspensa').length === 1 && emp.filter((l) => l.acoes.some((a) => a.startsWith('perfis.portal.empresa'))).length === 3, '#perfis/portal: "Empresas no Portal" com Suspender/Reativar em cada uma');
+  c.ok(!(await vazou(n)) && await semTransbordo(n), '#perfis/portal: sem "undefined" e nada transborda');
+  await imagem(n, 'perfis-portal-1500.png');
+
+  // a lista de empresas para liberar só tem parceiras (a suspensa não entra)
+  const d0 = await listaDoPortal(n);
+  const livre = d0.empresas.find((e) => !e.liberada && e.parceiro);
+  const opcoes = await p.$$eval('form[data-f="perfis.portal.liberar"] select[name="empresaId"] option', (l) => l.map((o) => o.value).filter(Boolean));
+  const suspensa = d0.empresas.find((e) => e.situacao === 'suspensa');
+  c.ok(opcoes.includes(String(livre.id)) && !opcoes.includes(String(suspensa.id)), '#perfis/portal: a lista de empresas traz as parceiras e deixa a suspensa de fora');
+
+  // nome sem sobrenome: erro no campo, nada enviado
+  await preencherLiberar(n, { empresa: livre.id, nome: 'Fulano', email: 'fulano@exemplo.test' });
+  await p.locator('form[data-f="perfis.portal.liberar"] button[type=submit]').click();
+  c.ok(await esperarErroDoCampo(n, 'nome', 'Informe nome e sobrenome.'), '#perfis/portal: nome sem sobrenome avisa no campo');
+
+  // clique duplo em "Liberar acesso": um usuário só, e o link aparece uma vez, com as três formas de mandar
+  await preencherLiberar(n, { empresa: livre.id, nome: 'Teste Navegador', email: 'teste@navegador.test' });
+  await p.locator('form[data-f="perfis.portal.liberar"] button[type=submit]').dblclick();
+  c.ok(await esperar(n, () => !!document.querySelector('.dx-modal #perfis-portal-link')), '#perfis/portal: depois de liberar, o modal com o link');
+  const link = await p.inputValue('.dx-modal #perfis-portal-link');
+  c.ok(/^https:\/\/portal-do-parceiro\.exemplo\.invalid\/#convite=[A-Za-z0-9_-]{40,}$/.test(link), `#perfis/portal: o link do convite no formato do Portal (${link})`);
+  const hrefs = await p.$$eval('.dx-modal a.dx-bt', (l) => l.map((a) => a.getAttribute('href')));
+  const whats = hrefs.find((h) => h.startsWith('https://wa.me/?text=')), mail = hrefs.find((h) => h.startsWith('mailto:'));
+  c.ok(!!whats && decodeURIComponent(whats.slice(20)).includes(link) && decodeURIComponent(whats).includes('Olá, Teste!'), '#perfis/portal: "Enviar por WhatsApp" leva a mensagem pronta com o link');
+  c.ok(!!mail && mail.startsWith('mailto:?subject=Acesso%20ao%20Portal%20do%20Parceiro%20DEXSATA&body=') && decodeURIComponent(mail).includes(link), '#perfis/portal: "Enviar por e-mail" com assunto e texto (no exemplo, sem destinatário)');
+  c.ok((await noModal(n)).includes('Ele não fica guardado no CRM'), '#perfis/portal: o modal avisa que o link não fica guardado');
+  await p.locator('.dx-modal [data-a="perfis.portal.copiar"]').click();
+  c.ok(await esperar(n, () => Array.from(document.querySelectorAll('#dx-avisos .dx-aviso')).some((a) => /Link copiado|copie com Ctrl\+C/.test(a.textContent))), '#perfis/portal: "Copiar link" copia (ou deixa selecionado)');
+  await p.locator('.dx-modal .dx-modal-x').click();
+  await semModal(n);
+  const d1 = await listaDoPortal(n);
+  c.igual(d1.usuarios.filter((u) => u.email === 'teste@navegador.test').length, 1, '#perfis/portal: o clique duplo não criou dois usuários');
+  c.ok(!(await p.content()).includes(link.split('#convite=')[1]), '#perfis/portal: fechado o modal, o link não fica na tela');
+  const aud = ultimaAuditoria(m);
+  c.ok(aud.acao === 'portal.liberar' && aud.detalhe.email === 'teste@navegador.test' && !JSON.stringify(aud.detalhe).includes(link.split('#convite=')[1]), '#perfis/portal: auditado no CRM, sem o link');
+  const novo = (await linhas(n, 'Quem tem acesso')).find((l) => l.celulas[2] === 'teste@navegador.test');
+  c.ok(!!novo && novo.celulas[3].startsWith('Aguardando senha') && novo.celulas[3].includes('convite válido até'), '#perfis/portal: a pessoa aparece "Aguardando senha", com a validade do convite');
+
+  // e-mail que já existe: erro no campo do e-mail
+  await preencherLiberar(n, { empresa: livre.id, nome: 'Outra Pessoa', email: 'teste@navegador.test' });
+  await p.locator('form[data-f="perfis.portal.liberar"] button[type=submit]').click();
+  c.ok(await esperarErroDoCampo(n, 'email', 'Já existe um usuário com este e-mail.'), '#perfis/portal: e-mail repetido avisa no campo');
+  // empresa que não é Parceiro (opção trocada à mão): a recusa do servidor aparece no campo da empresa
+  const fornecedor = m.f.empresa({ nome: 'Fornecedor Qualquer', tipo: 'SUPPLIER' });
+  await p.evaluate((id) => { const s = document.querySelector('form[data-f="perfis.portal.liberar"] select[name="empresaId"]'); const o = document.createElement('option'); o.value = String(id); o.textContent = 'Fornecedor'; s.append(o); s.value = String(id); }, fornecedor);
+  await preencherLiberar(n, { nome: 'Ana Souza', email: 'ana@fornecedor.test' });
+  await p.locator('form[data-f="perfis.portal.liberar"] button[type=submit]').click();
+  c.ok(await esperarErroDoCampo(n, 'empresaId', 'não é do tipo Parceiro no Bitrix24'), '#perfis/portal: empresa que não é Parceiro avisa no campo da empresa');
+
+  // novo convite
+  await eRefaz(n, () => n.ir('#perfis/portal'));
+  const alvo = d1.usuarios.find((u) => u.email === 'teste@navegador.test');
+  await p.click(`[data-a="perfis.portal.convite"][data-id="${alvo.id}"]`);
+  c.ok((await noModal(n)).includes('O link anterior deixa de valer'), '#perfis/portal: "Novo convite" pede confirmação');
+  await sim(n);
+  c.ok(await esperar(n, () => !!document.querySelector('.dx-modal #perfis-portal-link')), '#perfis/portal: o novo link aparece');
+  const link2 = await p.inputValue('.dx-modal #perfis-portal-link');
+  c.ok(link2 !== link && /#convite=/.test(link2), '#perfis/portal: é outro link');
+  await p.locator('.dx-modal .dx-modal-x').click();
+  await semModal(n);
+
+  // bloquear e reativar
+  await p.click(`[data-a="perfis.portal.usuario"][data-id="${alvo.id}"][data-op="bloquear"]`);
+  c.ok((await noModal(n)).includes('Bloquear o acesso de Teste Navegador'), '#perfis/portal: "Bloquear" confirma');
+  await eRefaz(n, () => sim(n));
+  let l = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === 'teste@navegador.test');
+  c.ok(l && l.celulas[3].startsWith('Bloqueado') && l.acoes.includes(`perfis.portal.usuario:${alvo.id}`) && !l.acoes.includes(`perfis.portal.convite:${alvo.id}`), '#perfis/portal: bloqueado, com "Reativar" e sem "Novo convite"');
+  await p.click(`[data-a="perfis.portal.usuario"][data-id="${alvo.id}"][data-op="reativar"]`);
+  await eRefaz(n, () => sim(n));
+  l = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === 'teste@navegador.test');
+  c.ok(l && l.celulas[3].startsWith('Aguardando senha'), '#perfis/portal: reativado');
+
+  // suspender e reativar a empresa, com confirmação
+  await p.click(`[data-a="perfis.portal.empresa"][data-id="${livre.id}"][data-op="suspender"]`);
+  c.ok((await noModal(n)).includes('Suspender o acesso de'), '#perfis/portal: "Suspender" confirma');
+  await nao(n);
+  c.ok((await listaDoPortal(n)).empresas.find((e) => e.id === livre.id).situacao === 'ativa', '#perfis/portal: cancelar a confirmação não suspende');
+  await p.click(`[data-a="perfis.portal.empresa"][data-id="${livre.id}"][data-op="suspender"]`);
+  await eRefaz(n, () => sim(n));
+  c.ok((await linhas(n, 'Empresas no Portal')).some((x) => x.acoes.includes(`perfis.portal.empresa:${livre.id}`) && x.celulas[1] === 'Suspensa'), '#perfis/portal: empresa suspensa');
+  c.ok((await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === 'teste@navegador.test').celulas[0].includes('empresa suspensa'), '#perfis/portal: os usuários dela mostram "empresa suspensa"');
+  await p.click(`[data-a="perfis.portal.empresa"][data-id="${livre.id}"][data-op="reativar"]`);
+  await eRefaz(n, () => sim(n));
+  c.ok((await listaDoPortal(n)).empresas.find((e) => e.id === livre.id).situacao === 'ativa', '#perfis/portal: empresa reativada');
+
+  await n.largura(1070);
+  await n.ir('#perfis/portal');
+  c.ok(await semTransbordo(n), '#perfis/portal (1070): nada transborda');
+  await imagem(n, 'perfis-portal-1070.png');
+  await n.largura(1500);
+}
+
 async function diretoria() {
   const n = await comExemplo({ persona: 901, rota: '#perfis' });
   try {
@@ -580,10 +694,11 @@ async function diretoria() {
     await estrutura(n);
     await consultas(n);
     await conexoes(n);
+    await portal(n);
     // As recusas provocadas acima: 400 (último diretor bloqueado e rebaixado, vencimento antes do aceite, data impossível no
     // filtro, CNPJ com dígito errado), 404 (CEP que não existe) e 502 (BrasilAPI fora do ar), e a consulta de CEP cortada de
     // propósito (sem conexão com o servidor do CRM). O navegador registra cada uma.
-    const problemas = await n.problemas([/the server responded with a status of (400|404|502)\b/, /pedido falhou: GET \/api\/perfis\/cep$/, /console: Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/]);
+    const problemas = await n.problemas([/the server responded with a status of (400|404|409|502)\b/, /pedido falhou: GET \/api\/perfis\/cep$/, /console: Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/]);
     c.ok(!problemas.length, `exemplo: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }
@@ -601,6 +716,10 @@ async function vazio() {
       c.ok(!(await vazou(n)), `real #perfis/${id}: nenhum "undefined", "NaN" ou "null" na tela`);
       await imagem(n, `perfis-real-${id}-1500.png`);
     }
+    await n.ir('#perfis/portal');
+    const semConfig = await texto(n, 'main#tela');
+    c.ok(semConfig.includes('Ligação com o Portal não configurada') && semConfig.includes('DX_PORTAL_URL') && semConfig.includes('DX_INTERNO_TOKEN') && semConfig.includes('o resto do CRM funciona normalmente'),
+      'real #perfis/portal: sem DX_PORTAL_URL e DX_INTERNO_TOKEN, diz "Ligação com o Portal não configurada" e o que falta');
     await n.ir('#perfis/auditoria');
     c.ok((await texto(n, 'main#tela')).includes('Nenhuma ação registrada ainda. Tudo o que alguém (ou uma automação) fizer no CRM aparece aqui'), 'real #perfis/auditoria: vazia, explica o que vai aparecer');
     c.ok(await p.locator('[data-a="perfis.exportar"]').isDisabled(), 'real #perfis/auditoria: sem registro, "Exportar planilha" fica desligado');
@@ -619,7 +738,8 @@ async function vazio() {
       c.ok(await semTransbordo(n), `real #perfis/${id} (1070): nada transborda`);
       await imagem(n, `perfis-real-${id}-1070.png`);
     }
-    const problemas = await n.problemas();
+    // o 503 de "Acesso ao Portal" sem configuração é esperado (o servidor responde assim e a tela explica)
+    const problemas = await n.problemas([/status of 503\b/]);
     c.ok(!problemas.length, `real: sem erro de JavaScript, pedido falho nem violação de CSP — ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }
@@ -660,6 +780,8 @@ async function adminComOutroPerfil() {
   try {
     const p = n.pagina;
     c.igual(await titulo(n), 'Colaboradores', 'administrador advogado (905): a gestão abre #perfis/colaboradores');
+    c.ok(!(await p.$$eval('main#tela .dx-abas a', (l) => l.map((a) => a.textContent.trim()))).includes('Acesso ao Portal'), 'administrador advogado: sem a aba "Acesso ao Portal" (é só da diretoria)');
+    c.igual(await p.evaluate(() => fetch('/api/perfis/portal').then((r) => r.status)), 403, 'administrador advogado: /api/perfis/portal responde 403');
     const com = await linhas(n, 'Quem tem acesso');
     const dir = com.find((l) => l.celulas[0].startsWith('Diretoria')), eu = com.find((l) => l.celulas[0].includes('você'));
     c.ok(dir && !dir.acoes.length && dir.celulas[4].includes('Só a diretoria muda o acesso de quem é da diretoria ou não tem perfil.'), 'administrador advogado: na linha da diretoria, nenhum botão, só a explicação');
@@ -853,7 +975,7 @@ async function semAcesso(usuario, perfil) {
   try {
     const cel = await abrir({ persona: 901, rota: '#perfis/permissoes', modulos: MODULOS, largura: 390, altura: 844 });
     try {
-      c.igual(await cel.rolagemDeLado(['#perfis/permissoes', '#perfis/colaboradores', '#perfis/termos', '#perfis/parametros', '#perfis/auditoria', '#perfis/estrutura', '#perfis/consultas', '#perfis/conexoes']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
+      c.igual(await cel.rolagemDeLado(['#perfis/permissoes', '#perfis/colaboradores', '#perfis/termos', '#perfis/parametros', '#perfis/auditoria', '#perfis/estrutura', '#perfis/consultas', '#perfis/conexoes', '#perfis/portal']), [], 'celular 390 × 844: nenhuma rota da tela rola de lado');
       c.ok(cel.semErros(), 'celular 390 × 844: sem erro de JavaScript: ' + cel.erros.join(' | '));
     } finally { await cel.fechar(); }
   } catch (e) { c.ok(false, `celular: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }

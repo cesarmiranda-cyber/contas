@@ -10,6 +10,7 @@
 //   node portal/portal.navegador.js --so-velocidade    só a medição de velocidade
 //   PORTAL_DIR=/outra/copia/portal node portal/portal.navegador.js --so-velocidade   mede outra cópia do portal (antes/depois)
 //   PORTAL_IMAGENS=/pasta  guarda imagens das telas em 390 e 1366
+const SEGREDO = 'segredo-interno-de-teste-com-mais-de-32-caracteres';
 const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
@@ -38,11 +39,11 @@ async function subir({ atraso = 0 } = {}) {
   const f = Falso.criar(), conta = {};
   const buscar = async (url, o) => { const m = String(url).split('/').pop(); conta[m] = (conta[m] || 0) + 1; if (atraso) await dormir(atraso); return f.buscar(url, o); };
   const bx = Bitrix.criar('https://falso/rest/1/x/', buscar, { esperas: [5, 5, 5] });
-  const app = criarApp({ banco: ':memory:', bitrix: bx, tokenInterno: 'segredo', cookieSeguro: false });
+  const app = criarApp({ banco: ':memory:', bitrix: bx, tokenInterno: SEGREDO, cookieSeguro: false });
   await new Promise((r) => app.servidor.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.servidor.address().port}`;
   const interno = async (caminho, corpo) => {
-    const r = await fetch(base + caminho, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer segredo', 'X-Vibe-Caller-Kind': 'external-api' }, body: JSON.stringify(corpo) });
+    const r = await fetch(base + caminho, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX-Interno': SEGREDO }, body: JSON.stringify(corpo) });
     return r.json();
   };
   return { f, bx, conta, app, base, interno, fechar: () => new Promise((r) => { app.servidor.closeAllConnections?.(); app.servidor.close(() => { app.db.close(); r(); }); }) };
@@ -51,7 +52,7 @@ async function subir({ atraso = 0 } = {}) {
 // Carteira de exemplo da parceira 7: casos em várias etapas, defesas captadas, prazos, faturas, chamado, material e conversa.
 function semear(t) {
   const { f } = t, E = EMPRESA, S = {};
-  f.empresas.set(E, { ID: E, TITLE: 'Auto Center Prado Ltda', [dx('CODIGO')]: 'PAR-007', UF_CRM_CNPJ: '11222333000181', [dx('DOCSMONIT')]: [] });
+  f.empresas.set(E, { ID: E, TITLE: 'Auto Center Prado Ltda', COMPANY_TYPE: 'PARTNER', [dx('CODIGO')]: 'PAR-007', UF_CRM_CNPJ: '11222333000181', [dx('DOCSMONIT')]: [] });
   const contato = (nome, sobre, cpf) => { const id = f.seq(); f.contatos.set(id, { ID: id, NAME: nome, LAST_NAME: sobre, [IDS.camposReaproveitados.contatoCpf]: cpf }); return id; };
   const ana = contato('Ana', 'Souza Prado', '52998224725'), bruno = contato('Bruno', 'Lima', '11144477735'), carla = contato('Carla', 'Dias', '39053344705');
   const caso = (etapa, campos) => f.novo('Indicações', etapa, E, campos);

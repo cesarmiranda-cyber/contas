@@ -10,6 +10,7 @@ const Bitrix = require('./bitrix');
 const IDS = require('../bitrix/ids.json');
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+const SEGREDO = 'segredo-interno-de-teste-com-mais-de-32-caracteres';
 const RAPIDO = { esperas: [1, 1, 1] };
 const metodoDe = (url) => String(url).split('/').pop();
 const resposta = (status, corpo) => ({ ok: status < 300, status, json: async () => corpo });
@@ -39,7 +40,7 @@ function bancada(opcoes = RAPIDO) {
 const casoRascunho = (f, empresa, campos = {}) => f.novo('Indicações', 'Rascunho', empresa, { TITLE: 'Caso', UF_CRM_DX_TESE: f.lista('TESE', 'Agronegócio'), UF_CRM_DX_NUMERO: 'SOL-2026-0001', ...campos });
 
 async function subir(bx) {
-  const app = criarApp({ banco: ':memory:', bitrix: bx, tokenInterno: 'segredo', cookieSeguro: false });
+  const app = criarApp({ banco: ':memory:', bitrix: bx, tokenInterno: SEGREDO, cookieSeguro: false });
   await new Promise((ok) => app.servidor.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${app.servidor.address().port}`;
   const chamar = async (caminho, corpo, cabecalhos = {}) => {
@@ -47,7 +48,7 @@ async function subir(bx) {
     return { status: r.status, corpo: await r.json().catch(() => null), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
   };
   const entrar = async (empresaId, email) => {
-    const c = await chamar('/interno/parceira', { empresaId, nome: `Admin ${empresaId}`, email }, { Authorization: 'Bearer segredo', 'X-Vibe-Caller-Kind': 'external-api' });
+    const c = await chamar('/interno/parceira', { empresaId, nome: `Admin ${empresaId}`, email }, { 'X-DX-Interno': SEGREDO });
     await chamar('/api/convite', { token: c.corpo.convite, senha: 'SenhaForte123' });
     return (await chamar('/api/entrar', { email, senha: 'SenhaForte123' })).cookie;
   };
@@ -390,4 +391,144 @@ test('F5: na tela, leitura repete em queda de rede/503, envio não; rede caída 
   assert.doesNotMatch(pagina, /aviso\(e\.message/, 'nenhum aviso mostra a mensagem crua do navegador');
   assert.match(pagina, /lerPdf\(\)\.then\(\(a\) => executar\(/, 'a escolha do arquivo fica fora da trava de um envio por vez');
   assert.match(pagina, /data-a="baixar"/, 'downloads passam pela página');
+});
+
+// ───────────── rotas internas: o CRM DEXSATA libera, lista, gera convite, bloqueia e suspende ─────────────
+const INTERNO = { 'X-DX-Interno': SEGREDO };
+async function subirInterno(opcoes = {}) {
+  const f = Falso.criar();
+  const app = criarApp({ banco: ':memory:', bitrix: f.bx, tokenInterno: SEGREDO, cookieSeguro: false, ...opcoes });
+  await new Promise((ok) => app.servidor.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${app.servidor.address().port}`;
+  const chamar = async (caminho, corpo, cabecalhos = {}, metodo = 'POST') => {
+    const r = await fetch(base + caminho, { method: metodo, headers: { ...(metodo === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...cabecalhos }, body: metodo === 'POST' ? JSON.stringify(corpo || {}) : undefined });
+    return { status: r.status, corpo: await r.json().catch(() => null), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  const publico = (caminho, corpo) => chamar(caminho, corpo, { 'X-DX': '1' });
+  return { f, app, base, chamar, publico, interno: (c, corpo) => chamar(c, corpo, INTERNO), fechar: () => new Promise((ok) => app.servidor.close(() => { app.db.close(); ok(); })) };
+}
+const auditoriaDe = (app) => app.db.prepare('SELECT acao, alvo, detalhe, ip FROM auditoria ORDER BY id').all();
+
+test('interno: sem segredo, segredo errado, segredo curto ou vazio no servidor = 404 (como endereço que não existe)', async (t) => {
+  const s = await subirInterno(); t.after(s.fechar);
+  const corpo = { empresaId: 7, nome: 'Paula Prado', email: 'paula@prado.test' };
+  assert.equal((await s.chamar('/interno/parceira', corpo)).status, 404, 'sem segredo');
+  assert.equal((await s.chamar('/interno/parceira', corpo, { 'X-DX-Interno': `${SEGREDO}x` })).status, 404, 'segredo errado');
+  assert.equal((await s.chamar('/interno/parceira', corpo, { 'X-DX-Interno': SEGREDO.slice(0, 31) })).status, 404, 'segredo cortado');
+  assert.equal((await s.chamar('/interno/parceira', corpo, { Authorization: SEGREDO })).status, 404, 'sem "Bearer "');
+  assert.equal((await s.chamar('/interno/nao-existe', corpo, INTERNO)).status, 404, 'rota que não existe, mesmo com o segredo');
+  assert.equal((await s.chamar('/interno/usuarios', null, INTERNO, 'GET')).status, 404, 'GET numa rota interna');
+  const r404 = await s.chamar('/interno/parceira', corpo);
+  assert.deepEqual(r404.corpo, { erro: 'Endereço não encontrado.' }, 'a recusa é igual à de um endereço qualquer');
+  assert.equal(s.app.db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n, 0, 'nada gravado');
+  // os dois caminhos do segredo: cabeçalho próprio, ou Bearer (com ou sem o cabeçalho do canal do Vibe)
+  assert.equal((await s.chamar('/interno/usuarios', {}, INTERNO)).status, 200);
+  assert.equal((await s.chamar('/interno/usuarios', {}, { Authorization: `Bearer ${SEGREDO}` })).status, 200);
+  assert.equal((await s.chamar('/interno/usuarios', {}, { Authorization: `Bearer ${SEGREDO}`, 'X-Vibe-Caller-Kind': 'external-api' })).status, 200);
+  const recusas = auditoriaDe(s.app).filter((l) => l.acao === 'interno.recusado');
+  assert.equal(recusas.length, 1, 'a primeira recusa da janela vai à auditoria (as seguintes não enchem a tabela)');
+  assert.equal(recusas[0].alvo, '/interno/parceira');
+
+  for (const token of ['', 'curto', 'x'.repeat(31)]) {
+    const c = await subirInterno({ tokenInterno: token });
+    try {
+      for (const h of [{}, { 'X-DX-Interno': token }, { Authorization: `Bearer ${token}` }]) {
+        assert.equal((await c.chamar('/interno/usuarios', {}, h)).status, 404, `segredo do servidor "${token}" (${token.length}): a rota não existe`);
+      }
+    } finally { await c.fechar(); }
+  }
+});
+
+test('interno: mais de 20 tentativas recusadas por minuto, do mesmo endereço, viram 429 — inclusive com o segredo certo', async (t) => {
+  const s = await subirInterno({ limiteInterno: { max: 20, janelaMs: 400 } }); t.after(s.fechar);
+  for (let i = 0; i < 20; i++) assert.equal((await s.chamar('/interno/usuarios', {}, { 'X-DX-Interno': `errado-${i}-${'y'.repeat(40)}` })).status, 404, `tentativa ${i + 1}`);
+  const preso = await s.chamar('/interno/usuarios', {}, INTERNO);
+  assert.equal(preso.status, 429, 'passou do limite: nem o segredo certo entra');
+  assert.equal(preso.corpo.erro, 'Muitas tentativas. Tente de novo em instantes.');
+  assert.equal((await s.chamar('/interno/qualquer-coisa', {})).status, 429, 'endereço inventado também recebe 429: a resposta não diz quais rotas existem');
+  assert.equal((await s.publico('/api/convite', { token: 'x' })).status, 400, 'as rotas da parceira não são afetadas');
+  assert.deepEqual(auditoriaDe(s.app).filter((l) => l.acao.startsWith('interno.')).map((l) => l.acao), ['interno.recusado', 'interno.limite']);
+  await new Promise((ok) => setTimeout(ok, 450));
+  assert.equal((await s.chamar('/interno/usuarios', {}, INTERNO)).status, 200, 'a janela virou: volta a valer');
+});
+
+test('interno/parceira: só empresa do tipo Parceiro no Bitrix24; empresa suspensa não ganha usuário; e-mail repetido é 409', async (t) => {
+  const s = await subirInterno(); t.after(s.fechar);
+  s.f.empresas.set(30, { ID: 30, TITLE: 'Cliente Comum Ltda', COMPANY_TYPE: 'CUSTOMER' });
+  const r = await s.interno('/interno/parceira', { empresaId: 30, nome: 'Fulano de Tal', email: 'f@cliente.test' });
+  assert.equal(r.status, 400);
+  assert.match(r.corpo.erro, /não é do tipo Parceiro/);
+  assert.equal(s.app.db.prepare('SELECT COUNT(*) AS n FROM parceiras').get().n, 0, 'empresa recusada não vira parceira');
+  assert.equal((await s.interno('/interno/parceira', { empresaId: 'x', nome: 'Fulano de Tal', email: 'f@x.test' })).status, 400);
+
+  s.f.empresas.set(31, { ID: 31, TITLE: 'Prado Ltda', COMPANY_TYPE: 'PARTNER' });
+  // e-mail inválido: nada gravado, nem a parceira (tudo ou nada)
+  assert.equal((await s.interno('/interno/parceira', { empresaId: 31, nome: 'Paula Prado', email: 'sem-arroba' })).status, 400);
+  assert.equal(s.app.db.prepare('SELECT COUNT(*) AS n FROM parceiras').get().n, 0, 'e-mail recusado: a parceira não fica sem usuário');
+  const ok = await s.interno('/interno/parceira', { empresaId: 31, nome: 'Paula Prado', email: 'Paula@Prado.test' });
+  assert.equal(ok.status, 200);
+  assert.ok(Number.isInteger(ok.corpo.id) && /^[A-Za-z0-9_-]{40,}$/.test(ok.corpo.convite) && ok.corpo.validoAte > new Date().toISOString());
+  const dup = await s.interno('/interno/parceira', { empresaId: 31, nome: 'Outra Pessoa', email: 'paula@prado.test' });
+  assert.equal(dup.status, 409); assert.equal(dup.corpo.erro, 'Já existe um usuário com este e-mail.');
+  assert.equal((await s.interno('/interno/parceira', { empresaId: 31, nome: 'Segundo Admin', email: 'dois@prado.test' })).status, 200, 'segundo usuário da mesma empresa');
+
+  assert.equal((await s.interno('/interno/situacao', { empresaId: 31, situacao: 'suspensa' })).status, 200);
+  const susp = await s.interno('/interno/parceira', { empresaId: 31, nome: 'Terceiro Admin', email: 'tres@prado.test' });
+  assert.equal(susp.status, 409); assert.match(susp.corpo.erro, /acesso desta empresa ao Portal está suspenso/);
+  assert.equal(s.app.db.prepare("SELECT COUNT(*) AS n FROM usuarios WHERE email = 'tres@prado.test'").get().n, 0);
+  assert.deepEqual((await s.interno('/interno/situacao', { empresaId: 31, situacao: 'suspensa' })).corpo, { ok: true, mudou: false });
+  assert.equal((await s.interno('/interno/situacao', { empresaId: 999, situacao: 'ativa' })).status, 404);
+  const acoes = auditoriaDe(s.app).map((l) => l.acao);
+  assert.deepEqual(acoes, ['parceira.liberada', 'usuario.criado', 'usuario.criado', 'parceira.suspensa']);
+});
+
+test('interno/usuarios, interno/convite e interno/usuario/situacao', async (t) => {
+  const s = await subirInterno(); t.after(s.fechar);
+  const a = (await s.interno('/interno/parceira', { empresaId: 41, nome: 'Ana Admin', email: 'ana@a.test' })).corpo;
+  const b = (await s.interno('/interno/parceira', { empresaId: 42, nome: 'Bia Admin', email: 'bia@b.test' })).corpo;
+  // Ana cria a senha e entra; Bia ainda não
+  assert.equal((await s.publico('/api/convite', { token: a.convite, senha: 'SenhaForte123' })).status, 200);
+  const sessao = (await s.publico('/api/entrar', { email: 'ana@a.test', senha: 'SenhaForte123' })).cookie;
+  assert.ok(sessao);
+
+  const l = (await s.interno('/interno/usuarios', {})).corpo;
+  assert.deepEqual(l.parceiras.map((p) => [p.empresaId, p.nome, p.situacao]), [[41, 'Parceira 41', 'ativa'], [42, 'Parceira 42', 'ativa']]);
+  const ana = l.usuarios.find((u) => u.email === 'ana@a.test'), bia = l.usuarios.find((u) => u.email === 'bia@b.test');
+  assert.deepEqual(Object.keys(ana).sort(), ['ativo', 'comSenha', 'conviteValidoAte', 'convitePendente', 'criadoEm', 'email', 'empresaId', 'id', 'nome', 'papel', 'ultimoAcesso'].sort(), 'sem senha, resumo ou código de convite');
+  assert.ok(!JSON.stringify(l).includes(a.convite) && !/scrypt|:[0-9a-f]{64,}/.test(JSON.stringify(l)));
+  assert.equal(ana.comSenha, true); assert.equal(ana.convitePendente, false); assert.ok(ana.ultimoAcesso);
+  assert.equal(bia.comSenha, false); assert.equal(bia.convitePendente, true); assert.equal(bia.conviteValidoAte, b.validoAte); assert.equal(bia.ultimoAcesso, '');
+  assert.equal(ana.papel, 'admin'); assert.equal(ana.ativo, true);
+  const so42 = (await s.interno('/interno/usuarios', { empresaId: 42 })).corpo;
+  assert.deepEqual([so42.parceiras.length, so42.usuarios.map((u) => u.email)], [1, ['bia@b.test']], 'filtro por empresa');
+
+  // novo convite: o anterior deixa de valer
+  const novo = await s.interno('/interno/convite', { usuarioId: bia.id });
+  assert.equal(novo.status, 200); assert.notEqual(novo.corpo.convite, b.convite);
+  assert.equal((await s.publico('/api/convite', { token: b.convite })).status, 400, 'o convite anterior não vale mais');
+  assert.equal((await s.publico('/api/convite', { token: novo.corpo.convite })).status, 200, 'o novo vale');
+  assert.equal((await s.interno('/interno/convite', { usuarioId: 9999 })).status, 404);
+  assert.equal((await s.interno('/interno/convite', { usuarioId: 'abc' })).status, 400);
+
+  // bloquear: derruba a sessão aberta e o convite pendente; reativar devolve o acesso
+  const pend = (await s.interno('/interno/convite', { usuarioId: ana.id })).corpo.convite;
+  assert.equal((await s.chamar('/api/eu', null, { Cookie: sessao }, 'GET')).status, 200);
+  assert.deepEqual((await s.interno('/interno/usuario/situacao', { usuarioId: ana.id, acao: 'bloquear' })).corpo, { ok: true, mudou: true });
+  assert.equal((await s.chamar('/api/eu', null, { Cookie: sessao }, 'GET')).status, 401, 'sessão derrubada');
+  assert.equal((await s.publico('/api/convite', { token: pend })).status, 400, 'convite pendente invalidado');
+  assert.equal((await s.publico('/api/entrar', { email: 'ana@a.test', senha: 'SenhaForte123' })).status, 401, 'bloqueado não entra');
+  const bloq = await s.interno('/interno/convite', { usuarioId: ana.id });
+  assert.equal(bloq.status, 409); assert.match(bloq.corpo.erro, /bloqueado/);
+  assert.deepEqual((await s.interno('/interno/usuario/situacao', { usuarioId: ana.id, acao: 'bloquear' })).corpo, { ok: true, mudou: false });
+  assert.equal((await s.interno('/interno/usuario/situacao', { usuarioId: ana.id, acao: 'apagar' })).status, 400);
+  assert.equal((await s.interno('/interno/usuarios', {})).corpo.usuarios.find((u) => u.id === ana.id).ativo, false);
+  assert.deepEqual((await s.interno('/interno/usuario/situacao', { usuarioId: ana.id, acao: 'reativar' })).corpo, { ok: true, mudou: true });
+  assert.equal((await s.publico('/api/entrar', { email: 'ana@a.test', senha: 'SenhaForte123' })).status, 200, 'reativada, entra com a senha de antes');
+
+  // empresa suspensa: sem convite novo
+  await s.interno('/interno/situacao', { empresaId: 42, situacao: 'suspensa' });
+  const susp = await s.interno('/interno/convite', { usuarioId: bia.id });
+  assert.equal(susp.status, 409); assert.match(susp.corpo.erro, /suspenso/);
+  const acoes = auditoriaDe(s.app).filter((x) => /^usuario\.(novo-link|bloquear|reativar)$/.test(x.acao)).map((x) => `${x.acao} ${x.alvo}`);
+  assert.deepEqual(acoes, [`usuario.novo-link usuario:${bia.id}`, `usuario.novo-link usuario:${ana.id}`, `usuario.bloquear usuario:${ana.id}`, `usuario.reativar usuario:${ana.id}`]);
 });

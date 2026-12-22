@@ -270,7 +270,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
 
     async empresa(id) {
       const d = (await chamar('crm.company.get', { id: Number(id) })).result;
-      return { id: Number(d.ID), nome: d.TITLE || '', codigo: d[dx('CODIGO')] || '', cnpj: R.mascara(String(d.UF_CRM_CNPJ || '').replace(/\D/g, '')),
+      return { id: Number(d.ID), nome: d.TITLE || '', tipo: String(d.COMPANY_TYPE || ''), codigo: d[dx('CODIGO')] || '', cnpj: R.mascara(String(d.UF_CRM_CNPJ || '').replace(/\D/g, '')),
         monitorados: [].concat(d[dx('DOCSMONIT')] || []).filter(Boolean).map((t) => { const [tipo, doc, nome, papel] = String(t).split('|'); return { tipo, documento: R.mascara(doc || ''), nome: nome || '', papel: papel || '' }; }) };
     },
     async incluirMonitorado(empresaId, m) {

@@ -6,4 +6,5 @@ module.exports = {
   ...require('./dominio/servicos'),
   ...require('./dominio/casos'),
   ...require('./dominio/operacoes'),
+  ...require('./dominio/portal'),
 };

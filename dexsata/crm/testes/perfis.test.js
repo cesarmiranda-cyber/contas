@@ -56,14 +56,16 @@ const POSTS = [
 ];
 
 // ---------- quem entra ----------
-test('as rotas do módulo são só estas, todas da gestão; a auditoria não tem rota que altere ou apague', async (t) => {
+test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da diretoria); a auditoria não tem rota que altere ou apague', async (t) => {
   const a = await cena(t);
   const rotas = a.app.rotas.filter((r) => r.modulo === 'perfis');
   assert.deepEqual(rotas.map((r) => `${r.metodo} ${r.caminho}`).sort(), [
-    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel',
-    'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro', 'POST /api/perfis/termos-vencimento',
+    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel', 'GET /api/perfis/portal',
+    'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
+    'POST /api/perfis/portal/convite', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
   ]);
-  for (const r of rotas) assert.deepEqual(r.regra, { gestao: true }, r.caminho);
+  // Acesso ao Portal (crm/testes/portal.test.js): o perfil diretor em uso, não a gestão
+  for (const r of rotas) assert.deepEqual(r.regra, r.caminho.startsWith('/api/perfis/portal') ? { perfis: ['diretor'] } : { gestao: true }, r.caminho);
   assert.deepEqual(a.app.rotinas.filter((r) => r.nome.startsWith('perfis')), [], 'o módulo não grava nada sozinho');
 });
 

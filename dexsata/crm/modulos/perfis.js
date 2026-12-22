@@ -3,6 +3,7 @@
 // Só a diretoria (ou o administrador do Bitrix24) entra: toda rota é { gestao: true }, que olha quem a pessoa é de verdade.
 // Dar ou tirar a diretoria e mexer no acesso de quem é (ou pode ser) dela é só de quem é diretor de verdade (ctx.u.perfilReal).
 // Abas: permissoes (o mapa que o servidor aplica), colaboradores, termos, parametros, auditoria, estrutura, consultas, conexoes.
+// A aba "Acesso ao Portal" (#perfis/portal) tem rotas próprias, só da diretoria (perfil diretor em uso): /api/perfis/portal…
 const R = require('../../lib/regras');
 const D = require('../dominio');
 const Estrutura = require('../estrutura');
@@ -212,7 +213,7 @@ function parametros(ctx) {
 const MODULO_DA_ACAO = {
   casos: 'Casos', prazos: 'Prazos', tempo: 'Tempo', parametros: 'Parâmetros', historico: 'Histórico', arquivos: 'Arquivos', acervo: 'Acervo', ia: 'IA',
   diligencias: 'Diligências', chamados: 'Chamados', faturas: 'Faturas', despesas: 'Despesas', consultas: 'Consultas', revisao: 'Revisão', followups: 'Follow-up',
-  perfis: 'Perfis', perfil: 'Perfis', termos: 'Termos',
+  perfis: 'Perfis', perfil: 'Perfis', termos: 'Termos', portal: 'Portal',
 };
 // "prazos.criar" → "Prazos · criar"; "faturas.sincronizarEtapas" → "Faturas · sincronizar etapas". Ação fora do padrão sai como está.
 function rotuloDaAcao(acao) {
@@ -343,6 +344,72 @@ async function conexoes(ctx) {
   };
 }
 
+
+// ---------- acesso ao Portal do Parceiro ----------
+// Quem libera, convida, bloqueia e suspende é a diretoria (o perfil diretor em uso: quem "vê como" outro perfil recebe 403).
+// O CRM fala com as rotas internas do Portal (D.portal); o link do convite sai na resposta uma vez e não fica guardado no CRM
+// (nem na auditoria). Sem DX_PORTAL_URL e DX_INTERNO_TOKEN: 503 "Ligação com o Portal não configurada.", e o resto do CRM segue.
+const DIRETORIA = { perfis: ['diretor'] };
+const EMAIL = /^[\p{L}\p{N}._+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}\p{N}-]{2,}$/u;
+const emailEstrito = (v) => typeof v === 'string' && v.length <= 254 && v.split('@')[0].length <= 64 && EMAIL.test(v);
+function emailDe(v) {
+  const e = typeof v === 'string' ? D.texto(v, 'E-mail', { max: 254, linha: true }).toLowerCase() : '';
+  if (!e) throw new Erro(400, 'E-mail: preencha.');
+  if (!emailEstrito(e)) throw new Erro(400, 'E-mail: confira o endereço.');
+  return e;
+}
+const SITUACOES_PORTAL = ['ativa', 'suspensa', 'encerrada'];
+const textoDoPortal = (v, max) => (typeof v === 'string' ? D.texto(v.slice(0, max * 2), 'Texto', { max: max * 2, linha: true }).slice(0, max) : '');
+const instanteDoPortal = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) ? v : '');
+// A lista vem de outro servidor: só passa o que tem o formato esperado, cada campo conferido.
+function listaDoPortal(r) {
+  if (!objeto(r) || !Array.isArray(r.parceiras) || !Array.isArray(r.usuarios)) throw new Erro(502, D.portal.TEXTOS.resposta);
+  const parceiras = r.parceiras.filter((p) => objeto(p) && Number.isSafeInteger(p.empresaId) && p.empresaId > 0).map((p) => ({
+    empresaId: p.empresaId, nome: textoDoPortal(p.nome, 160), situacao: SITUACOES_PORTAL.includes(p.situacao) ? p.situacao : 'suspensa',
+  }));
+  const usuarios = r.usuarios.filter((u) => objeto(u) && Number.isSafeInteger(u.id) && u.id > 0 && Number.isSafeInteger(u.empresaId)).map((u) => {
+    const email = textoDoPortal(u.email, 254).toLowerCase();
+    return {
+      id: u.id, empresaId: u.empresaId, nome: textoDoPortal(u.nome, 120), email, paraEmail: emailEstrito(email) ? email : '',
+      papel: u.papel === 'admin' ? 'admin' : 'usuario', ativo: u.ativo === true, comSenha: u.comSenha === true,
+      criadoEm: instanteDoPortal(u.criadoEm), ultimoAcesso: instanteDoPortal(u.ultimoAcesso),
+      convitePendente: u.convitePendente === true, conviteValidoAte: instanteDoPortal(u.conviteValidoAte),
+    };
+  });
+  return { parceiras, usuarios };
+}
+async function acessoPortal(ctx) {
+  const cli = D.portal.cliente(ctx);
+  // as empresas do tipo Parceiro no Bitrix24 (só id e nome saem daqui) e a lista do Portal, ao mesmo tempo
+  const [bitrix, bruto] = await Promise.all([
+    doBitrix(async () => (await ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira })).map((e) => ({ id: Number(e.id), nome: String(e.nome || '') }))),
+    cli.chamar('/interno/usuarios', {}, { idempotente: true }),
+  ]);
+  const { parceiras, usuarios } = listaDoPortal(bruto);
+  const noPortal = new Map(parceiras.map((p) => [p.empresaId, p]));
+  const doBitrixPorId = new Map((bitrix.ok ? bitrix.dados : []).map((e) => [e.id, e]));
+  const empresas = (bitrix.ok ? bitrix.dados : []).map((e) => ({ id: e.id, nome: e.nome, parceiro: true }));
+  // empresa liberada no Portal que não está (mais) entre as parceiras do Bitrix24 continua na lista, marcada
+  for (const p of parceiras) if (!doBitrixPorId.has(p.empresaId)) empresas.push({ id: p.empresaId, nome: p.nome || `Empresa ${p.empresaId}`, parceiro: bitrix.ok ? false : null });
+  for (const e of empresas) {
+    const p = noPortal.get(e.id);
+    Object.assign(e, { liberada: !!p, situacao: p ? p.situacao : '', usuarios: usuarios.filter((u) => u.empresaId === e.id).length });
+  }
+  empresas.sort((a, b) => Number(b.liberada) - Number(a.liberada) || a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
+  const nomeDe = (id) => { const e = empresas.find((x) => x.id === id); return e ? e.nome : `Empresa ${id}`; };
+  const lista = usuarios.map((u) => {
+    const p = noPortal.get(u.empresaId);
+    return { ...u, empresa: nomeDe(u.empresaId), empresaSituacao: p ? p.situacao : 'suspensa', situacao: !u.ativo ? 'bloqueado' : !u.comSenha ? 'aguardando' : 'ativo' };
+  }).sort((a, b) => a.empresa.localeCompare(b.empresa, 'pt-BR') || a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
+  const conta = (s) => lista.filter((u) => u.situacao === s).length;
+  return {
+    exemplo: cli.exemplo, portal: cli.url, bitrix: bitrix.ok ? { ok: true } : { ok: false, erro: bitrix.erro },
+    empresas, usuarios: lista,
+    resumo: { liberadas: parceiras.length, suspensas: parceiras.filter((p) => p.situacao !== 'ativa').length, ativos: conta('ativo'), aguardando: conta('aguardando'), bloqueados: conta('bloqueado') },
+  };
+}
+const validoAteDe = (r) => instanteDoPortal(objeto(r) ? r.validoAte : '');
+
 module.exports = (app) => {
   // Tudo o que a aba aberta mostra, numa chamada só.
   app.get('/api/perfis/painel', GESTAO, async (ctx) => {
@@ -365,6 +432,59 @@ module.exports = (app) => {
     if (aba === 'auditoria') return { aba, ...auditoria(ctx) };
     if (aba === 'conexoes') return { aba, ...(await conexoes(ctx)) };
     return { aba };
+  });
+
+  // ---------- Acesso ao Portal do Parceiro (só a diretoria) ----------
+  app.get('/api/perfis/portal', DIRETORIA, async (ctx) => acessoPortal(ctx));
+
+  // Libera a empresa parceira no Portal e cria o administrador dela, com o convite de criação de senha (72 h, uso único).
+  // Uma liberação de cada vez por empresa: o clique dobrado espera a primeira e recebe "Já existe um usuário com este e-mail.".
+  app.post('/api/perfis/portal/liberar', DIRETORIA, async (ctx) => {
+    const empresaId = Number(idDe(ctx.corpo.empresaId, 'Empresa parceira'));
+    const nome = D.texto(ctx.corpo.nome, 'Nome completo', { min: 3, max: 120, linha: true }).replace(/\s+/g, ' ');
+    if (nome.split(' ').filter((p) => D.oQueSeLe(p)).length < 2) throw new Erro(400, 'Nome completo: informe nome e sobrenome.');
+    const email = emailDe(ctx.corpo.email);
+    const cli = D.portal.cliente(ctx);
+    const e = await ctx.bx.empresa(empresaId);
+    if (!e) throw new Erro(404, 'Empresa não encontrada no Bitrix24.');
+    if (e.tipo !== IDS.tipoEmpresaParceira) throw new Erro(400, `${e.nome || 'Esta empresa'} não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro no Bitrix24 e tente de novo.`);
+    return D.umPorVez(`portal:empresa:${empresaId}`, async () => {
+      const r = await cli.chamar('/interno/parceira', { empresaId, nome, email });
+      if (!objeto(r) || !Number.isSafeInteger(r.id)) throw new Erro(502, D.portal.TEXTOS.resposta);
+      const link = cli.link(r.convite);
+      ctx.auditar('portal.liberar', `empresa:${empresaId}`, { empresa: e.nome, nome, email, usuarioId: r.id, exemplo: cli.exemplo || undefined });
+      return { ok: true, usuarioId: r.id, link, validoAte: validoAteDe(r), nome, email, paraEmail: email, empresa: e.nome };
+    });
+  });
+
+  // Novo link de criação de senha (o anterior deixa de valer). O link sai só nesta resposta.
+  app.post('/api/perfis/portal/convite', DIRETORIA, async (ctx) => {
+    const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário'));
+    const cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/convite', { usuarioId }));
+    const link = cli.link(objeto(r) ? r.convite : '');
+    ctx.auditar('portal.convite', `portal-usuario:${usuarioId}`, { validoAte: validoAteDe(r) });
+    return { ok: true, link, validoAte: validoAteDe(r) };
+  });
+
+  // Bloquear (derruba as sessões abertas no Portal) ou reativar um usuário da parceira.
+  app.post('/api/perfis/portal/usuario', DIRETORIA, async (ctx) => {
+    const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário')), acao = umDe(ctx.corpo.acao, ['bloquear', 'reativar'], 'Ação');
+    const cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/situacao', { usuarioId, acao }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar(`portal.${acao}`, `portal-usuario:${usuarioId}`, null);
+    return { ok: true, mudou };
+  });
+
+  // Suspender (ninguém da empresa entra; sessões derrubadas) ou reativar o acesso da empresa inteira.
+  app.post('/api/perfis/portal/empresa', DIRETORIA, async (ctx) => {
+    const empresaId = Number(idDe(ctx.corpo.empresaId, 'Empresa')), acao = umDe(ctx.corpo.acao, ['suspender', 'reativar'], 'Ação');
+    const cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:empresa:${empresaId}`, () => cli.chamar('/interno/situacao', { empresaId, situacao: acao === 'suspender' ? 'suspensa' : 'ativa' }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar(acao === 'suspender' ? 'portal.suspender-empresa' : 'portal.reativar-empresa', `empresa:${empresaId}`, null);
+    return { ok: true, mudou };
   });
 
   // Dar ou trocar o perfil de um usuário ativo do Bitrix24. O nome vem do Bitrix24, nunca do navegador; quem está bloqueado

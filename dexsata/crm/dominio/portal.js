@@ -1,0 +1,244 @@
+'use strict';
+// Ligação do CRM com o Portal do Parceiro: as rotas internas do Portal (/interno/*, portal/server.js), que só aceitam o
+// segredo combinado. É o que deixa a diretoria liberar o acesso de uma parceira, gerar convite, bloquear e suspender sem
+// usar o Bitrix24 para o login da parceira (o Portal tem login próprio: e-mail e senha).
+//
+//   const P = require('./portal');                  // no domínio: D.portal
+//   const cli = D.portal.cliente(ctx);              // o do Portal de verdade, ou o de mentira no modo de exemplo
+//   await cli.chamar('/interno/usuarios', {}, { idempotente: true })
+//   cli.link(token) → '<DX_PORTAL_URL>/#convite=<token>'   (o formato que portal/public/index.html abre)
+//   D.portal.configurado() → boolean
+//
+// Configuração (variáveis de ambiente do servidor do CRM; o Portal tem o mesmo DX_INTERNO_TOKEN):
+//   DX_PORTAL_URL      endereço do Portal, https (http só para 127.0.0.1/localhost, nos testes)
+//   DX_INTERNO_TOKEN   o segredo, com 32 caracteres ou mais (menos que isso o Portal trata como "sem segredo")
+// Sem as duas: Erro 503 "Ligação com o Portal não configurada." O segredo vai só no cabeçalho X-DX-Interno e nunca entra
+// em registro, auditoria, erro ou resposta ao navegador.
+//
+// O servidor do Portal pode estar DORMINDO (hospedagem do Vibe): o primeiro pedido volta 502/503 do gateway, com uma página
+// ou um JSON "waking"/BH_SERVER_WAKING, às vezes com Retry-After. Nesses casos o pedido não chegou ao Portal (nada foi
+// gravado) e é repetido com espera, até `rede.totalMs` no total; depois, 503 "O Portal está acordando…". A queda de rede e o
+// tempo esgotado só se repetem em operação idempotente (ler a lista, mudar uma situação): numa liberação ou num convite o
+// pedido pode ter chegado, e repetir poderia gravar duas vezes. O total fica abaixo dos 30 s em que a casca desiste.
+const crypto = require('node:crypto');
+const { Erro } = require('./base');
+
+const MIN_SEGREDO = 32;
+const T = {
+  semConfig: 'Ligação com o Portal não configurada.',
+  acordando: 'O Portal está acordando, tente de novo em 1 minuto.',
+  recusou: 'O Portal recusou a ligação do CRM. Confira DX_PORTAL_URL e DX_INTERNO_TOKEN (o mesmo segredo nos dois servidores).',
+  fora: 'O Portal não respondeu. Tente de novo em instantes.',
+  incerto: 'O Portal não respondeu a tempo. Atualize a lista antes de tentar de novo: o pedido pode ter sido gravado.',
+  limite: 'O Portal recusou por excesso de tentativas. Tente de novo em 1 minuto.',
+  resposta: 'O Portal respondeu algo que o CRM não entendeu. Tente de novo em instantes.',
+};
+// Por onde o CRM sai para o Portal; os testes trocam buscar, esperas e prazos (sem rede e sem esperar de verdade).
+const rede = {
+  buscar: (url, opcoes) => fetch(url, opcoes),
+  dormir: (ms) => new Promise((ok) => setTimeout(ok, ms)),
+  tempoMs: 15000,                              // cada pedido
+  totalMs: 22000,                              // a soma das tentativas e esperas (a casca desiste aos 30 s)
+  esperas: [1000, 2000, 3000, 4000, 5000],     // entre as tentativas; Retry-After maior vale, até 5 s
+};
+// Erro de conexão em que o pedido nem saiu: repetir é seguro mesmo numa gravação.
+const ANTES_DE_ENVIAR = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'EHOSTUNREACH', 'ENETUNREACH']);
+const ACORDANDO = /waking|BH_SERVER_WAKING|starting up|acordando/i;
+
+function config() {
+  const token = String(process.env.DX_INTERNO_TOKEN || '');
+  let url = String(process.env.DX_PORTAL_URL || '').trim().replace(/\/+$/, '');
+  if (!url || token.length < MIN_SEGREDO) return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local)) || u.username || u.password || u.search || u.hash) return null;
+  url = `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+  return { url, token };
+}
+const configurado = () => !!config();
+
+const erroDe = (status, mensagem, detalhe) => Object.assign(new Erro(status, mensagem), detalhe ? { detalhe } : {});
+const esperaDe = (r, i) => {
+  const ra = r && r.headers && typeof r.headers.get === 'function' ? Number(r.headers.get('retry-after')) : NaN;
+  const base = rede.esperas[Math.min(i, rede.esperas.length - 1)] || 1000;
+  return Math.min(5000, Math.max(base, Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0));
+};
+
+// Um pedido ao Portal, com as novas tentativas descritas no topo. sinal: o do GET (desiste junto com quem pediu).
+async function pedir(cfg, rota, corpo, { idempotente = false, sinal = null } = {}) {
+  const inicio = Date.now();
+  let viuAcordando = false, ultimo = 'fora';
+  for (let i = 0; ; i++) {
+    const resta = rede.totalMs - (Date.now() - inicio);
+    let r = null, texto = '', falha = null;
+    try {
+      const sinais = [AbortSignal.timeout(Math.max(1000, Math.min(rede.tempoMs, resta)))];
+      if (sinal) sinais.push(sinal);
+      r = await rede.buscar(cfg.url + rota, {
+        method: 'POST', redirect: 'manual', signal: AbortSignal.any(sinais),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-DX-Interno': cfg.token },
+        body: JSON.stringify(corpo || {}),
+      });
+      texto = String(await r.text()).slice(0, 2_000_000);
+    } catch (e) {
+      if (sinal && sinal.aborted) throw sinal.reason;
+      falha = e;
+    }
+    let repetir = false;
+    if (falha) {
+      const codigo = falha.cause && falha.cause.code;
+      const tempo = falha.name === 'TimeoutError' || falha.name === 'AbortError';
+      ultimo = tempo ? 'incerto' : 'fora';
+      // Sem resposta: só repete o que é seguro repetir. Na gravação que pode ter chegado, para aqui.
+      if (!idempotente && !ANTES_DE_ENVIAR.has(codigo)) throw erroDe(tempo ? 504 : 502, tempo ? T.incerto : T.fora, `portal ${rota}: ${tempo ? 'tempo esgotado' : codigo || falha.name}`);
+      repetir = true;
+    } else {
+      let d = null;
+      try { d = JSON.parse(texto); } catch { d = null; }
+      const doPortal = d && typeof d === 'object' && !Array.isArray(d) && typeof d.erro === 'string';
+      if (r.status >= 200 && r.status < 300 && d && typeof d === 'object' && !ACORDANDO.test(d.error || '')) return d;
+      if (doPortal) {
+        // Chegou ao Portal e ele respondeu: nada de nova tentativa; a mensagem dele vai para a pessoa.
+        if (r.status === 404 && d.erro === 'Endereço não encontrado.') throw erroDe(502, T.recusou, `portal ${rota}: 404`);
+        if (r.status === 429) throw erroDe(503, T.limite, `portal ${rota}: 429`);
+        if (r.status >= 400 && r.status < 500) throw new Erro(r.status, d.erro.slice(0, 300));
+        throw erroDe(r.status === 503 ? 503 : 502, d.erro.slice(0, 300) || T.fora, `portal ${rota}: ${r.status}`);
+      }
+      if ([502, 503, 504].includes(r.status) || ACORDANDO.test(texto.slice(0, 4000))) {
+        // O gateway respondeu no lugar do Portal (dormindo, acordando ou fora): o pedido não chegou a ele.
+        viuAcordando = true; ultimo = 'acordando'; repetir = true;
+      } else if (r.status >= 200 && r.status < 300) throw erroDe(502, T.resposta, `portal ${rota}: resposta sem JSON`);
+      else throw erroDe(502, T.recusou, `portal ${rota}: HTTP ${r.status} sem JSON`);
+    }
+    const espera = esperaDe(r, i);
+    if (!repetir || Date.now() - inicio + espera >= rede.totalMs) {
+      if (viuAcordando || ultimo === 'acordando') throw erroDe(503, T.acordando, `portal ${rota}: acordando`);
+      throw erroDe(ultimo === 'incerto' ? 504 : 502, ultimo === 'incerto' ? T.incerto : T.fora, `portal ${rota}: ${ultimo}`);
+    }
+    if (sinal) {
+      await Promise.race([rede.dormir(espera), new Promise((_, nao) => { if (sinal.aborted) nao(sinal.reason); sinal.addEventListener('abort', () => nao(sinal.reason), { once: true }); })]);
+    } else await rede.dormir(espera);
+  }
+}
+
+// ---------- o Portal de mentira do modo de exemplo (em memória, sem rede) ----------
+// Mesmas regras das rotas internas do Portal: empresa do tipo Parceiro no Bitrix24 (o de exemplo), e-mail único,
+// empresa suspensa não ganha usuário nem convite, usuário bloqueado não ganha convite, convite novo invalida o anterior.
+const DEMO_URL = 'https://portal-do-parceiro.exemplo.invalid';
+const falsos = new WeakMap();
+function falso(ctx) {
+  let f = falsos.get(ctx.db);
+  if (!f) { f = criarFalso(() => ctx.agora()); falsos.set(ctx.db, f); }
+  return f;
+}
+function criarFalso(agora) {
+  const parceiras = new Map(), usuarios = new Map(), convites = new Map();   // convites: usuarioId → { token, expira }
+  let seq = 0, semeado = false;
+  const emHoras = (h) => new Date(Date.parse(agora()) + h * 3600000).toISOString();
+  const emailOk = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
+  const novoConvite = (id) => { const token = crypto.randomBytes(32).toString('base64url'); convites.set(id, { token, expira: emHoras(72) }); return token; };
+  function criarUsuario(empresaId, nome, email, extra = {}) {
+    nome = String(nome || '').trim().slice(0, 120); email = String(email || '').trim().toLowerCase();
+    if (nome.length < 3) throw new Erro(400, 'Informe o nome completo.');
+    if (!emailOk(email)) throw new Erro(400, 'E-mail inválido.');
+    if ([...usuarios.values()].some((u) => u.email === email)) throw new Erro(409, 'Já existe um usuário com este e-mail.');
+    const u = { id: ++seq, empresaId, nome, email, papel: 'admin', ativo: true, criadoEm: agora(), comSenha: false, ultimoAcesso: '', ...extra };
+    usuarios.set(u.id, u);
+    return u;
+  }
+  const usuario = (id) => { const u = usuarios.get(Number(id)); if (!u) throw new Erro(404, 'Usuário não encontrado no Portal.'); return u; };
+  const pendente = (u) => { const c = convites.get(u.id); return c && c.expira > agora() ? c : null; };
+  const SUSPENSA = 'O acesso desta empresa ao Portal está suspenso.';
+  async function semear(ctx) {
+    if (semeado) return;
+    semeado = true;
+    // As três primeiras parceiras do exemplo já têm gente no Portal: uma em dia, uma com convite esperando e uma suspensa.
+    const lista = (await ctx.bx.empresas({ COMPANY_TYPE: require('../../bitrix/ids.json').tipoEmpresaParceira })).slice(0, 3);
+    const pessoas = [['Renato Albuquerque', 'Camila Ferraz'], ['Joana Martins'], ['Sérgio Nunes']];
+    lista.forEach((e, i) => {
+      const dominio = `${String(e.nome).normalize('NFD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase().slice(0, 20) || `parceira${e.id}`}.exemplo`;
+      parceiras.set(e.id, { empresaId: e.id, nome: e.nome, situacao: i === 2 ? 'suspensa' : 'ativa', criadaEm: emHoras(-24 * (40 - i * 10)) });
+      pessoas[i].forEach((nome, j) => {
+        const email = `${nome.split(' ')[0].normalize('NFD').replace(/[^\p{L}]/gu, '').toLowerCase()}@${dominio}`;
+        const u = criarUsuario(e.id, nome, email, { papel: j ? 'usuario' : 'admin', criadoEm: emHoras(-24 * (30 - i * 5 - j)) });
+        if (i === 1) novoConvite(u.id);
+        else { u.comSenha = true; u.ultimoAcesso = emHoras(-(3 + i * 20 + j * 7)); }
+      });
+    });
+  }
+  const rotas = {
+    '/interno/usuarios': async (c) => {
+      const id = Number(c.empresaId) || 0;
+      return {
+        parceiras: [...parceiras.values()].filter((p) => !id || p.empresaId === id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((p) => ({ ...p })),
+        usuarios: [...usuarios.values()].filter((u) => !id || u.empresaId === id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id)
+          .map((u) => { const p = pendente(u); return { ...u, convitePendente: !!p, conviteValidoAte: p ? p.expira : '' }; }),
+      };
+    },
+    '/interno/parceira': async (c, ctx) => {
+      const empresaId = Number(c.empresaId);
+      const ja = parceiras.get(empresaId);
+      if (ja && ja.situacao !== 'ativa') throw new Erro(409, `${SUSPENSA} Reative a empresa antes de liberar novos usuários.`);
+      const e = await ctx.bx.empresa(empresaId);
+      if (!e) throw new Erro(400, 'Esta empresa não existe no Bitrix24.');
+      if (e.tipo !== require('../../bitrix/ids.json').tipoEmpresaParceira) throw new Erro(400, 'Esta empresa não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro e tente de novo.');
+      const u = criarUsuario(empresaId, c.nome, c.email);
+      if (!ja) parceiras.set(empresaId, { empresaId, nome: e.nome, situacao: 'ativa', criadaEm: agora() });
+      const convite = novoConvite(u.id);
+      return { id: u.id, convite, validoAte: convites.get(u.id).expira };
+    },
+    '/interno/convite': async (c) => {
+      const u = usuario(c.usuarioId);
+      if (parceiras.get(u.empresaId).situacao !== 'ativa') throw new Erro(409, `${SUSPENSA} Reative a empresa antes de gerar um convite.`);
+      if (!u.ativo) throw new Erro(409, 'Este usuário está bloqueado. Reative o usuário antes de gerar um convite.');
+      const convite = novoConvite(u.id);
+      return { id: u.id, convite, validoAte: convites.get(u.id).expira };
+    },
+    '/interno/usuario/situacao': async (c) => {
+      const u = usuario(c.usuarioId);
+      if (c.acao !== 'bloquear' && c.acao !== 'reativar') throw new Erro(400, 'Ação inválida.');
+      const ativo = c.acao === 'reativar';
+      if (u.ativo === ativo) return { ok: true, mudou: false };
+      u.ativo = ativo;
+      if (!ativo) convites.delete(u.id);
+      return { ok: true, mudou: true };
+    },
+    '/interno/situacao': async (c) => {
+      const p = parceiras.get(Number(c.empresaId));
+      if (!p) throw new Erro(404, 'Esta empresa ainda não tem acesso ao Portal.');
+      if (!['ativa', 'suspensa'].includes(c.situacao)) throw new Erro(400, 'Situação inválida.');
+      if (p.situacao === c.situacao) return { ok: true, mudou: false };
+      p.situacao = c.situacao;
+      return { ok: true, mudou: true };
+    },
+  };
+  return {
+    async chamar(ctx, rota, corpo) {
+      await semear(ctx);
+      if (!rotas[rota]) throw new Erro(502, T.recusou);
+      // a resposta sai como sairia pela rede: cópia, sem referência ao que está guardado aqui
+      return JSON.parse(JSON.stringify(await rotas[rota](corpo || {}, ctx)));
+    },
+  };
+}
+
+// O cliente que a rota do módulo usa: o de mentira no modo de exemplo; senão, o Portal de verdade (ou 503 sem configuração).
+function cliente(ctx) {
+  if (ctx.u && ctx.u.demo) {
+    const f = falso(ctx);
+    return { exemplo: true, url: DEMO_URL, chamar: (rota, corpo) => f.chamar(ctx, rota, corpo), link: (token) => `${DEMO_URL}/#convite=${token}` };
+  }
+  const cfg = config();
+  if (!cfg) throw new Erro(503, T.semConfig);
+  return {
+    exemplo: false, url: cfg.url,
+    chamar: (rota, corpo, op = {}) => pedir(cfg, rota, corpo, { ...op, sinal: op.idempotente ? ctx.sinal : null }),
+    link: (token) => {
+      if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(token)) throw erroDe(502, T.resposta, 'portal: convite em formato inesperado');
+      return `${cfg.url}/#convite=${token}`;
+    },
+  };
+}
+
+module.exports = { portal: { cliente, configurado, rede, TEXTOS: T, MIN_SEGREDO } };

@@ -8,17 +8,18 @@ const Falso = require('./bitrix-falso');
 const Bitrix = require('./bitrix');
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+const SEGREDO = 'segredo-interno-de-teste-com-mais-de-32-caracteres';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 
 test('portal do parceiro', async (t) => {
   const f = Falso.criar();
-  const { servidor, db } = criarApp({ banco: ':memory:', bitrix: f.bx, tokenInterno: 'segredo-de-teste', cookieSeguro: false });
+  const { servidor, db } = criarApp({ banco: ':memory:', bitrix: f.bx, tokenInterno: SEGREDO, cookieSeguro: false });
   await new Promise((ok) => servidor.listen(0, ok));
   const base = `http://127.0.0.1:${servidor.address().port}`;
   t.after(() => { servidor.close(); db.close(); });
 
   const chamar = async (caminho, { corpo, cookie, interno, cabecalhos, cru } = {}) => {
-    const h = { ...(corpo ? { 'Content-Type': 'application/json', 'X-DX': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(interno ? { Authorization: 'Bearer segredo-de-teste', 'X-Vibe-Caller-Kind': 'external-api' } : {}), ...cabecalhos };
+    const h = { ...(corpo ? { 'Content-Type': 'application/json', 'X-DX': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(interno ? { Authorization: `Bearer ${SEGREDO}`, 'X-Vibe-Caller-Kind': 'external-api' } : {}), ...cabecalhos };
     const r = await fetch(base + caminho, { method: corpo ? 'POST' : 'GET', headers: h, body: corpo ? JSON.stringify(corpo) : undefined });
     if (cru) return { status: r.status, tipo: r.headers.get('content-type'), bytes: Buffer.from(await r.arrayBuffer()) };
     return { status: r.status, corpo: await r.json(), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
@@ -232,11 +233,15 @@ test('portal do parceiro', async (t) => {
     const l = (await chamar('/api/atividade', { cookie: B })).corpo;
     assert.ok(l.length > 0 && !l.some((x) => String(x.alvo || '').includes(`negocio:${idA}`)));
   });
-  await t.test('rotas internas exigem o segredo e a origem certa', async () => {
+  await t.test('rotas internas exigem o segredo', async () => {
     assert.equal((await chamar('/interno/auditoria', { corpo: {} })).status, 404);
     assert.equal((await chamar('/interno/auditoria', { corpo: {}, cookie: A })).status, 404);
-    assert.equal((await chamar('/interno/auditoria', { corpo: {}, cabecalhos: { Authorization: 'Bearer segredo-de-teste' } })).status, 404);
+    assert.equal((await chamar('/interno/auditoria', { corpo: {}, cabecalhos: { Authorization: 'Bearer outro-segredo-qualquer-com-mais-de-32-letras' } })).status, 404);
+    assert.equal((await chamar('/interno/auditoria', { corpo: {}, cabecalhos: { 'X-DX-Interno': SEGREDO.slice(0, -1) } })).status, 404);
     assert.equal((await chamar('/interno/auditoria', { corpo: {}, interno: true })).status, 200);
+    // sem o cabeçalho do canal "external API" do Vibe também vale: o segredo é o que decide (Bearer ou X-DX-Interno)
+    assert.equal((await chamar('/interno/auditoria', { corpo: {}, cabecalhos: { Authorization: `Bearer ${SEGREDO}` } })).status, 200);
+    assert.equal((await chamar('/interno/auditoria', { corpo: {}, cabecalhos: { 'X-DX-Interno': SEGREDO } })).status, 200);
   });
   await t.test('convite não vale duas vezes, senha fraca é recusada, troca de senha confere a atual', async () => {
     const u = await P('/api/equipe', { nome: 'Convite Teste', email: 'x@a.test' }, A);
@@ -253,13 +258,18 @@ test('portal do parceiro', async (t) => {
     assert.equal((await chamar('/api/entrar', { corpo: { email: 'ninguem@x.test', senha: 'qualquer' } })).status, 401);
   });
   await t.test('Bitrix24 fora do ar vira erro limpo, sem vazar detalhe', async () => {
-    const quebrado = criarApp({ banco: ':memory:', bitrix: Bitrix.criar('https://falso/rest/1/x/', async () => ({ ok: false, status: 500, json: async () => ({ error: 'INTERNAL', error_description: 'segredo interno' }) })), tokenInterno: 'k', cookieSeguro: false });
+    // O Bitrix24 só responde à conferência do tipo da empresa na liberação; depois, tudo falha.
+    let liberando = true;
+    const buscarQuebrado = async (url) => (liberando && String(url).endsWith('crm.company.get') ? { ok: true, status: 200, json: async () => ({ result: { ID: 1, TITLE: 'P', COMPANY_TYPE: 'PARTNER' } }) }
+      : { ok: false, status: 500, json: async () => ({ error: 'INTERNAL', error_description: 'segredo interno' }) });
+    const quebrado = criarApp({ banco: ':memory:', bitrix: Bitrix.criar('https://falso/rest/1/x/', buscarQuebrado), tokenInterno: SEGREDO, cookieSeguro: false });
     quebrado.db.exec("INSERT INTO parceiras VALUES (1,'P','ativa','x')"); 
     await new Promise((ok) => quebrado.servidor.listen(0, ok));
     const b2 = `http://127.0.0.1:${quebrado.servidor.address().port}`;
     const { senha } = { senha: 'SenhaForte123' };
-    const r0 = await fetch(b2 + '/interno/parceira', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer k', 'X-Vibe-Caller-Kind': 'external-api' }, body: JSON.stringify({ empresaId: 1, nome: 'Admin Um', email: 'q@q.test' }) });
+    const r0 = await fetch(b2 + '/interno/parceira', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX-Interno': SEGREDO }, body: JSON.stringify({ empresaId: 1, nome: 'Admin Um', email: 'q@q.test' }) });
     const conv = (await r0.json()).convite;
+    liberando = false;
     await fetch(b2 + '/api/convite', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify({ token: conv, senha }) });
     const e = await fetch(b2 + '/api/entrar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify({ email: 'q@q.test', senha }) });
     const ck = e.headers.get('set-cookie').split(';')[0];
@@ -270,12 +280,12 @@ test('portal do parceiro', async (t) => {
   });
   await t.test('publicado, o cookie de sessão leva o prefixo __Host- e um cookie plantado com o nome simples não vale', async () => {
     // O Portal divide o domínio com outros aplicativos: qualquer um deles consegue gravar no navegador um cookie "dx_sessao" para o domínio inteiro.
-    const seguro = criarApp({ banco: ':memory:', bitrix: Falso.criar().bx, tokenInterno: 'k2', cookieSeguro: true });
+    const seguro = criarApp({ banco: ':memory:', bitrix: Falso.criar().bx, tokenInterno: SEGREDO, cookieSeguro: true });
     await new Promise((ok) => seguro.servidor.listen(0, ok));
     const b3 = `http://127.0.0.1:${seguro.servidor.address().port}`;
     const post = (c, corpo, h = {}) => fetch(b3 + c, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1', ...h }, body: JSON.stringify(corpo) });
     const entrar = async (empresaId, email) => {
-      const conv = (await (await post('/interno/parceira', { empresaId, nome: `Admin ${empresaId}`, email }, { Authorization: 'Bearer k2', 'X-Vibe-Caller-Kind': 'external-api' })).json()).convite;
+      const conv = (await (await post('/interno/parceira', { empresaId, nome: `Admin ${empresaId}`, email }, { Authorization: `Bearer ${SEGREDO}` })).json()).convite;
       assert.equal((await post('/api/convite', { token: conv, senha: 'SenhaForte123' })).status, 200);
       return (await post('/api/entrar', { email, senha: 'SenhaForte123' })).headers.get('set-cookie');
     };

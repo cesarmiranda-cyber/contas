@@ -8,12 +8,16 @@ const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { soDigitos, docValido } = require('../lib/regras');
 const Bitrix = require('./bitrix');
+const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.1';
+const VERSAO = '0.3.2';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;
 const SESSAO_HORAS = 12, CONVITE_HORAS = 72, MAX_FALHAS = 5, BLOQUEIO_MIN = 15;
+// Rotas internas (/interno/*): só com o segredo combinado com o CRM. Segredo vazio ou com menos de 32 caracteres = as rotas
+// não existem. Por endereço de origem, no máximo 20 tentativas recusadas por minuto; passou disso, 429 até a janela virar.
+const INTERNO_MIN = 32, INTERNO_MAX_FALHAS = 20, INTERNO_JANELA_MS = 60000;
 
 class Erro extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const agora = () => new Date().toISOString();
@@ -42,7 +46,10 @@ function criarApp(opcoes = {}) {
   if (arquivo !== ':memory:') fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   const db = new DatabaseSync(arquivo);
   const bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK);
-  const TOKEN_INTERNO = opcoes.tokenInterno || process.env.DX_INTERNO_TOKEN || '';
+  const TOKEN_INTERNO = String(opcoes.tokenInterno || process.env.DX_INTERNO_TOKEN || '');
+  // O segredo é comparado pelo resumo SHA-256 (mesmo tamanho dos dois lados) em tempo constante: nem o conteúdo nem o tamanho vazam.
+  const RESUMO_INTERNO = TOKEN_INTERNO.length >= INTERNO_MIN ? crypto.createHash('sha256').update(TOKEN_INTERNO).digest() : null;
+  const LIMITE_INTERNO = { max: INTERNO_MAX_FALHAS, janelaMs: INTERNO_JANELA_MS, ...(opcoes.limiteInterno || {}) };
   const SEGURO = opcoes.cookieSeguro ?? process.env.DX_DEV !== '1';
   // O Portal divide o domínio com outros aplicativos (…vibecode.bitrix24.com). Com o prefixo __Host- o navegador só aceita
   // este cookie se ele vier deste endereço exato: outro endereço do mesmo domínio não consegue plantar uma sessão aqui.
@@ -315,32 +322,122 @@ function criarApp(opcoes = {}) {
     'GET /api/atividade': async (u) => { exigeAdmin(u); return q('SELECT quando, quem, acao, alvo FROM auditoria WHERE empresa_id = ? ORDER BY id DESC LIMIT 200').all(u.empresaId); },
   };
 
-  // ---------- rotas internas: só o CRM DEXSATA, pela API externa do Vibe, com o segredo combinado ----------
+  // ---------- rotas internas: só o CRM DEXSATA, com o segredo combinado (DX_INTERNO_TOKEN nos dois servidores) ----------
+  // O segredo vem no cabeçalho X-DX-Interno (o que o CRM usa) ou como "Authorization: Bearer" (o canal "external API" do Vibe).
+  // Qualquer falha (sem segredo, segredo errado, segredo do servidor vazio ou curto, rota que não existe) responde 404, igual a um
+  // endereço que não existe. Nada aqui devolve senha, resumo de senha ou código de convite guardado (só o convite novo, uma vez).
+  const CRM = { nome: 'CRM DEXSATA' };
+  const idPositivo = (v, rotulo) => { const n = Number(v); if (!Number.isSafeInteger(n) || n <= 0) throw new Erro(400, `${rotulo} inválido.`); return n; };
+  // Grava tudo ou nada: a parceira nova não fica sem o usuário quando o e-mail é recusado.
+  const emTransacao = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  const usuarioDoCrm = (id) => {
+    const u = q('SELECT u.id, u.nome, u.email, u.ativo, u.empresa_id, p.situacao FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE u.id = ?').get(id);
+    if (!u) throw new Erro(404, 'Usuário não encontrado no Portal.');
+    return u;
+  };
   const internas = {
-    'POST /interno/parceira': async (corpo) => {
-      const empresaId = Number(corpo.empresaId);
-      if (!Number.isInteger(empresaId) || empresaId <= 0) throw new Erro(400, 'empresaId inválido.');
-      let p = q('SELECT * FROM parceiras WHERE empresa_id = ?').get(empresaId);
-      if (!p) {
-        const e = await bx.empresa(empresaId);
-        q('INSERT INTO parceiras (empresa_id, nome, criada_em) VALUES (?,?,?)').run(empresaId, e.nome || `Empresa ${empresaId}`, agora());
-        auditar({ empresaId, nome: 'CRM DEXSATA' }, 'parceira.liberada', `empresa:${empresaId}`);
-      }
-      const r = criarUsuario(empresaId, corpo.nome, corpo.email, 'admin', 'CRM DEXSATA');
-      auditar({ empresaId, nome: 'CRM DEXSATA' }, 'usuario.criado', `usuario:${r.id}`, { email: String(corpo.email).toLowerCase(), papel: 'admin' });
-      return r;
+    'POST /interno/parceira': async (corpo, ctx) => {
+      const empresaId = idPositivo(corpo.empresaId, 'empresaId');
+      const ja = q('SELECT situacao FROM parceiras WHERE empresa_id = ?').get(empresaId);
+      if (ja && ja.situacao !== 'ativa') throw new Erro(409, 'O acesso desta empresa ao Portal está suspenso. Reative a empresa antes de liberar novos usuários.');
+      let e;
+      try { e = await bx.empresa(empresaId); } catch (erro) { if (erro.naoExiste) throw new Erro(400, 'Esta empresa não existe no Bitrix24.'); throw erro; }
+      // Só empresa do tipo Parceiro entra no Portal: o tipo é o do Bitrix24 agora, não o que o CRM achava antes.
+      if (e.tipo !== IDS.tipoEmpresaParceira) throw new Erro(400, 'Esta empresa não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro e tente de novo.');
+      return emTransacao(() => {
+        const p = q('SELECT situacao FROM parceiras WHERE empresa_id = ?').get(empresaId);
+        if (p && p.situacao !== 'ativa') throw new Erro(409, 'O acesso desta empresa ao Portal está suspenso. Reative a empresa antes de liberar novos usuários.');
+        if (!p) q('INSERT INTO parceiras (empresa_id, nome, criada_em) VALUES (?,?,?)').run(empresaId, e.nome || `Empresa ${empresaId}`, agora());
+        const r = criarUsuario(empresaId, corpo.nome, corpo.email, 'admin', CRM.nome);
+        if (!p) auditar({ empresaId, ...CRM }, 'parceira.liberada', `empresa:${empresaId}`, null, ctx.ip);
+        auditar({ empresaId, ...CRM }, 'usuario.criado', `usuario:${r.id}`, { email: String(corpo.email).trim().toLowerCase(), papel: 'admin' }, ctx.ip);
+        return { ...r, validoAte: q('SELECT expira_em FROM convites WHERE token = ?').get(hash(r.convite)).expira_em };
+      });
     },
-    'POST /interno/situacao': async (corpo) => {
+    'POST /interno/situacao': async (corpo, ctx) => {
       const situacao = String(corpo.situacao || '');
       if (!['ativa', 'suspensa', 'encerrada'].includes(situacao)) throw new Erro(400, 'Situação inválida.');
-      const r = q('UPDATE parceiras SET situacao = ? WHERE empresa_id = ?').run(situacao, Number(corpo.empresaId) || 0);
-      if (!r.changes) throw new Erro(404, 'Parceira não encontrada.');
-      if (situacao !== 'ativa') q('DELETE FROM sessoes WHERE usuario_id IN (SELECT id FROM usuarios WHERE empresa_id = ?)').run(Number(corpo.empresaId));
-      auditar({ empresaId: Number(corpo.empresaId), nome: 'CRM DEXSATA' }, `parceira.${situacao}`, `empresa:${corpo.empresaId}`);
-      return { ok: true };
+      const empresaId = idPositivo(corpo.empresaId, 'empresaId');
+      const antes = q('SELECT situacao FROM parceiras WHERE empresa_id = ?').get(empresaId);
+      if (!antes) throw new Erro(404, 'Esta empresa ainda não tem acesso ao Portal.');
+      if (antes.situacao === situacao) return { ok: true, mudou: false };
+      q('UPDATE parceiras SET situacao = ? WHERE empresa_id = ?').run(situacao, empresaId);
+      if (situacao !== 'ativa') q('DELETE FROM sessoes WHERE usuario_id IN (SELECT id FROM usuarios WHERE empresa_id = ?)').run(empresaId);
+      auditar({ empresaId, ...CRM }, `parceira.${situacao}`, `empresa:${empresaId}`, { de: antes.situacao }, ctx.ip);
+      return { ok: true, mudou: true };
     },
     'POST /interno/auditoria': async (corpo) => q('SELECT id, quando, empresa_id AS empresaId, quem, acao, alvo, detalhe, ip FROM auditoria WHERE (? = 0 OR empresa_id = ?) ORDER BY id DESC LIMIT 500').all(Number(corpo.empresaId) || 0, Number(corpo.empresaId) || 0),
+    // Quem tem acesso: as empresas liberadas e os usuários delas. Sem senha, sem resumo, sem código de convite.
+    'POST /interno/usuarios': async (corpo) => {
+      const empresaId = corpo.empresaId === undefined || corpo.empresaId === null || corpo.empresaId === '' ? 0 : idPositivo(corpo.empresaId, 'empresaId');
+      const parceiras = q('SELECT empresa_id AS empresaId, nome, situacao, criada_em AS criadaEm FROM parceiras WHERE (? = 0 OR empresa_id = ?) ORDER BY nome').all(empresaId, empresaId);
+      const agoraIso = agora();
+      const usuarios = q(`SELECT u.id, u.empresa_id AS empresaId, u.nome, u.email, u.papel, u.ativo, u.criado_em AS criadoEm, u.senha IS NOT NULL AS comSenha,
+          (SELECT MAX(a.quando) FROM auditoria a WHERE a.usuario_id = u.id AND a.acao = 'login.ok') AS ultimoAcesso,
+          (SELECT MAX(c.expira_em) FROM convites c WHERE c.usuario_id = u.id AND c.usado_em IS NULL AND c.expira_em > ?) AS conviteAte
+        FROM usuarios u WHERE (? = 0 OR u.empresa_id = ?) ORDER BY u.nome, u.id`).all(agoraIso, empresaId, empresaId)
+        .map((u) => ({ id: u.id, empresaId: u.empresaId, nome: u.nome, email: u.email, papel: u.papel, ativo: !!u.ativo, criadoEm: u.criadoEm, comSenha: !!u.comSenha,
+          ultimoAcesso: u.ultimoAcesso || '', convitePendente: !!u.conviteAte, conviteValidoAte: u.conviteAte || '' }));
+      return { parceiras, usuarios };
+    },
+    // Novo link de criação de senha: o anterior deixa de valer. Só para usuário ativo de empresa ativa.
+    'POST /interno/convite': async (corpo, ctx) => {
+      const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId'));
+      if (u.situacao !== 'ativa') throw new Erro(409, 'O acesso desta empresa ao Portal está suspenso. Reative a empresa antes de gerar um convite.');
+      if (!u.ativo) throw new Erro(409, 'Este usuário está bloqueado. Reative o usuário antes de gerar um convite.');
+      const convite = novoConvite(u.id);
+      auditar({ empresaId: u.empresa_id, ...CRM }, 'usuario.novo-link', `usuario:${u.id}`, null, ctx.ip);
+      return { id: u.id, convite, validoAte: q('SELECT expira_em FROM convites WHERE token = ?').get(hash(convite)).expira_em };
+    },
+    // Bloquear derruba as sessões abertas e invalida o convite pendente; reativar não cria senha nem convite.
+    'POST /interno/usuario/situacao': async (corpo, ctx) => {
+      const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId'));
+      const acao = String(corpo.acao || '');
+      if (acao !== 'bloquear' && acao !== 'reativar') throw new Erro(400, 'Ação inválida.');
+      const ativo = acao === 'reativar' ? 1 : 0;
+      if (u.ativo === ativo) return { ok: true, mudou: false };
+      emTransacao(() => {
+        q('UPDATE usuarios SET ativo = ? WHERE id = ?').run(ativo, u.id);
+        if (!ativo) {
+          q('DELETE FROM sessoes WHERE usuario_id = ?').run(u.id);
+          q('UPDATE convites SET usado_em = ? WHERE usuario_id = ? AND usado_em IS NULL').run(agora(), u.id);
+        }
+        auditar({ empresaId: u.empresa_id, ...CRM }, `usuario.${acao}`, `usuario:${u.id}`, null, ctx.ip);
+      });
+      return { ok: true, mudou: true };
+    },
   };
+  // Tentativas recusadas por endereço de origem, numa janela de um minuto. A tabela não cresce sem fim: as janelas vencidas saem.
+  const recusasInternas = new Map();
+  function janelaInterna(ip) {
+    const agoraMs = Date.now();
+    let j = recusasInternas.get(ip);
+    if (!j || agoraMs - j.inicio >= LIMITE_INTERNO.janelaMs) {
+      if (recusasInternas.size >= 5000) for (const [k, v] of recusasInternas) if (agoraMs - v.inicio >= LIMITE_INTERNO.janelaMs) recusasInternas.delete(k);
+      j = { inicio: agoraMs, falhas: 0 };
+      recusasInternas.set(ip, j);
+    }
+    return j;
+  }
+  function segredoInterno(req) {
+    if (!RESUMO_INTERNO) return false;
+    const proprio = req.headers['x-dx-interno'], auth = String(req.headers.authorization || '');
+    const enviado = typeof proprio === 'string' && proprio ? proprio : auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    if (!enviado || enviado.length > 1024) return false;
+    return crypto.timingSafeEqual(crypto.createHash('sha256').update(enviado).digest(), RESUMO_INTERNO);
+  }
+  // Antes de ler o corpo: quem não tem o segredo não manda nem 64 KB. A recusa vai à auditoria (a primeira da janela e a que
+  // passa do limite, para um ataque não encher a tabela), com o endereço de origem e o caminho.
+  function porteiroInterno(req, url, chave, ctx) {
+    const j = janelaInterna(ctx.ip || '?');
+    if (j.falhas >= LIMITE_INTERNO.max) throw new Erro(429, 'Muitas tentativas. Tente de novo em instantes.');
+    if (internas[chave] && segredoInterno(req)) return;
+    j.falhas++;
+    if (j.falhas === 1 || j.falhas === LIMITE_INTERNO.max) {
+      auditar({ nome: 'desconhecido' }, j.falhas === 1 ? 'interno.recusado' : 'interno.limite', url.pathname.slice(0, 80), { metodo: String(req.method).slice(0, 10) }, ctx.ip);
+    }
+    throw new Erro(404, 'Endereço não encontrado.');
+  }
 
   // A página vai comprimida (brotli ou gzip, feitos uma vez ao subir) e com ETag: na reabertura o navegador só confere (304)
   // e não baixa de novo. "no-cache" = sempre confere com o servidor, então uma versão nova do portal chega na hora.
@@ -394,17 +491,16 @@ function criarApp(opcoes = {}) {
       chave = `${req.method} ${url.pathname}`;
       if (url.pathname === '/saude') return json(res, 200, { ok: true, versao: VERSAO });
       if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html')) return pagina(req, res);
+      const interna = url.pathname.startsWith('/interno/');
+      if (interna) porteiroInterno(req, url, chave, ctx);
       let corpo = {};
       if (req.method === 'POST') {
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new Erro(415, 'Formato não aceito.');
         corpo = await lerCorpo(req, /\/anexar$/.test(url.pathname) ? MAX_PDF * 1.4 + 4096 : 65536);
       }
       let resultado;
-      if (internas[chave]) {
-        const enviado = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /, ''));
-        const esperado = Buffer.from(TOKEN_INTERNO);
-        if (!TOKEN_INTERNO || req.headers['x-vibe-caller-kind'] !== 'external-api' || enviado.length !== esperado.length || !crypto.timingSafeEqual(enviado, esperado)) throw new Erro(404, 'Endereço não encontrado.');
-        resultado = await internas[chave](corpo);
+      if (interna) {
+        resultado = await internas[chave](corpo, ctx);
       } else if (publicas[chave]) {
         if (req.headers['x-dx'] !== '1') throw new Erro(400, 'Requisição inválida.');
         resultado = await publicas[chave](corpo, ctx);
