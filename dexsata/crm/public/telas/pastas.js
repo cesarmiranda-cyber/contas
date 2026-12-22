@@ -263,6 +263,26 @@ function cartaoDoHistorico() {
   });
 }
 
+/* ───── Conversa com a parceira (a do Portal, no caso) ───── */
+
+function cartaoDaParceira() {
+  const cp = p.conversaParceira;
+  if (!cp || !cp.comParceira) return '';
+  const u = cp.ultima;
+  const situacao = cp.aguarda && u
+    ? ui.nota(H`<b>${u.quem}</b> escreveu ${fmt.ha(u.quando)} e espera resposta: “${u.texto}”`, 'laranja')
+    : u ? H`<p class="dx-pq" style="margin:0">Última mensagem: ${u.daParceira ? u.quem : 'DEXSATA'}, ${fmt.ha(u.quando)}.</p>` : H`<p class="dx-pq" style="margin:0">Nenhuma mensagem trocada com a parceira neste caso ainda.</p>`;
+  const form = p.pode.mensagem ? H`<form data-f="pastas.mensagem-parceira" class="dx-pilha">
+    ${ui.campo({ rotulo: 'Mensagem para a parceira', nome: 'texto', tipo: 'area', obrigatorio: true, min: 2, max: 4000, linhas: 3, dica: 'Ela lê no Portal, na conversa deste caso, e pode responder por lá.' })}
+    ${ui.fila([ui.botao({ rotulo: 'Enviar à parceira', tipo: 'primario', icone: 'enviar', enviar: true })], { fim: true })}
+  </form>` : '';
+  return ui.cartao({
+    titulo: 'Conversa com a parceira', tom: cp.aguarda ? 'laranja' : null,
+    sub: `${caso().parceira || 'A parceira'} vê esta conversa no Portal do Parceiro. As mensagens ficam também no histórico abaixo.`,
+    corpo: ui.pilha([situacao, form]),
+  });
+}
+
 /* ───── IA Caroline ───── */
 
 function cartaoDaConversa(a) {
@@ -566,7 +586,7 @@ function secaoAnotacoes() {
 }
 
 const SECAO = {
-  resumo: secaoResumo, prazos: secaoPrazos, documentos: secaoDocumentos, historico: () => H`<div id="pastas-hist">${cartaoDoHistorico()}</div>`, ia: secaoIa,
+  resumo: secaoResumo, prazos: secaoPrazos, documentos: secaoDocumentos, historico: () => H`${cartaoDaParceira()}<div id="pastas-hist">${cartaoDoHistorico()}</div>`, ia: secaoIa,
   jurisprudencias: secaoJurisprudencias, processo: secaoProcesso, chamados: secaoChamados, anotacoes: secaoAnotacoes, conferir: secaoConferir,
 };
 
@@ -814,6 +834,12 @@ DX.form('pastas.chamado-responder', async (c) => {
 DX.acao('pastas.chamado-resolver', async ({ chamado }) => {
   await DX.api('/api/pastas/chamado-resolver', { id: p.id, chamado });
   DX.aviso('Chamado resolvido.');
+  await recarregar();
+});
+
+DX.form('pastas.mensagem-parceira', async (c) => {
+  await DX.api('/api/pastas/mensagem-parceira', { id: p.id, texto: c.texto });
+  DX.aviso('Mensagem enviada à parceira pelo Portal.');
   await recarregar();
 });
 

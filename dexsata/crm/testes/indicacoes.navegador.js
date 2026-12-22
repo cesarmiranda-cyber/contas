@@ -44,7 +44,8 @@ async function diretoria() {
     c.igual(await p.locator('.dx-cab-acoes a', { hasText: '+ Cadastro manual' }).getAttribute('href'), '#cadastro', '"+ Cadastro manual" leva ao cadastro');
     c.igual(await p.locator('.dx-cab-acoes a', { hasText: 'Pastas dos clientes' }).getAttribute('href'), '#pastas', '"Pastas dos clientes" leva às pastas');
     const abas = await p.locator('main#tela .dx-abas a').allInnerTexts();
-    c.ok(abas.length === 4 && abas[0].startsWith('Indicações e defesas') && abas[1].startsWith('Chamados das parceiras') && abas[2].startsWith('Diligências da parceira') && abas[3].startsWith('Documentos monitorados'), `as quatro abas (${abas.join(' / ')})`);
+    c.ok(abas.length === 5 && abas[0].startsWith('Indicações e defesas') && abas[1].startsWith('Chamados das parceiras') && abas[2].startsWith('Diligências da parceira') && abas[3].startsWith('Documentos monitorados') && abas[4].startsWith('Atividade no Portal'), `as cinco abas (${abas.join(' / ')})`);
+    c.ok(/\d/.test(await p.locator('#dx-menu a[href="#indicacoes"], nav a[href="#indicacoes"]').first().innerText()), 'o menu mostra o selo do Funil (o que espera a DEXSATA)');
     c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Total no funil', 'Aguardando anuência', 'Respondeu NÃO', 'Em precificação ou orçamento', 'Rascunhos parados há +24h'], 'os cinco indicadores');
     const titulos = (await p.locator('.indicacoes-quadro .dx-qcol h3').allInnerTexts()).map((t) => t.replace(/\s·\s\d+$/, '').trim());
     c.igual(titulos, ETAPAS['Indicações'].map((e) => e.nome), 'todas as etapas do funil Indicações, na ordem do Bitrix24');
@@ -152,6 +153,20 @@ async function diretoria() {
     c.ok(await esperar(n, () => location.hash.includes('aba=monitorados') && location.hash.includes('busca=ritter')), 'monitorados: a busca fica na aba');
     c.igual(await quantos(n, '#indicacoes-monitorados .indicacoes-mdocs > li'), 1, 'monitorados: a busca pelo nome do sócio deixa só o documento dele');
 
+    // atividade no Portal (o Portal de mentira do exemplo)
+    await n.ir('#indicacoes?aba=atividade');
+    c.ok((await texto(n, 'main#tela')).includes('Modo de exemplo: a atividade vem do Portal de mentira'), 'atividade: avisa que é exemplo');
+    const linhasA = await p.locator('main#tela .indicacoes-ativ tbody tr').allInnerTexts();
+    c.ok(linhasA.length >= 10, `atividade: uma linha por ação das parceiras (${linhasA.length})`);
+    c.ok(linhasA.some((t) => t.includes('espera a DEXSATA')), 'atividade: o que espera a DEXSATA tem o selo');
+    c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Ações das parceiras', 'Pedem ação da DEXSATA', 'Mensagens da parceira', 'Parceiras ativas'], 'atividade: os quatro indicadores');
+    c.ok(await semLixo(n), 'atividade: nenhum "undefined" ou "NaN"');
+    await imagem(n, 'indicacoes-atividade-901.png');
+    await p.locator('main#tela .indicacoes-ativ tbody button[data-a="indicacoes.abrir"]').first().click();
+    c.ok(await comTexto(n, '.dx-modal', 'Abrir no Bitrix24'), 'atividade: o registro abre o painel');
+    await p.click('.dx-modal .dx-modal-x');
+    await semModal(n);
+
     c.igual(escritas(n.f), antes, 'a tela não gravou nada no Bitrix24');
     const problemas = await n.problemas();
     c.ok(!problemas.length, `diretoria: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
@@ -211,6 +226,8 @@ async function semExemplo() {
     c.ok((await texto(n, 'main#tela')).includes('Os chamados que as parceiras abrem no Portal'), 'chamados vazio: diz o que apareceria');
     await n.ir('#indicacoes?aba=diligencias');
     c.ok((await texto(n, 'main#tela')).includes('As diligências pedidas às parceiras'), 'diligências vazio: diz o que apareceria');
+    await n.ir('#indicacoes?aba=atividade');
+    c.ok((await texto(n, 'main#tela')).includes('Ligação com o Portal não configurada'), 'atividade sem DX_PORTAL_URL: diz o que falta');
     c.ok(await semLixo(n), 'sem dados: nenhum "undefined" ou "NaN"');
     n.f.falhar(/crm\.deal\.list|batch/, 20, 'erro');
     await calado(() => n.ir('#indicacoes'));
@@ -228,7 +245,7 @@ async function semExemplo() {
   try {
     const cel = await abrirExemplo({ persona: 901, rota: '#indicacoes', largura: 390, altura: 844 });
     try {
-      c.igual(await cel.rolagemDeLado(['#indicacoes', '#indicacoes?aba=chamados', '#indicacoes?aba=diligencias', '#indicacoes?aba=monitorados']), [], 'celular 390 × 844: nenhuma aba da tela rola de lado');
+      c.igual(await cel.rolagemDeLado(['#indicacoes', '#indicacoes?aba=chamados', '#indicacoes?aba=diligencias', '#indicacoes?aba=monitorados', '#indicacoes?aba=atividade']), [], 'celular 390 × 844: nenhuma aba da tela rola de lado');
       await cel.ir('#indicacoes?aba=monitorados');
       const largoM = await cel.pagina.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       c.ok(largoM <= 1 && (await cel.pagina.locator('#indicacoes-monitorados .indicacoes-monit').count()) >= 6, `celular: a aba de monitorados cabe na largura (+${largoM}px)`);

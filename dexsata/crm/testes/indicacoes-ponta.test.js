@@ -11,6 +11,7 @@ const { montar } = require('./apoio');
 const Portal = require('../../portal/server');
 const PortalBitrix = require('../../portal/bitrix');
 const R = require('../../lib/regras');
+const D = require('../dominio');
 
 const SEGREDO = 'segredo-de-ponta-a-ponta-do-funil-de-indicacoes-com-folga';
 const SENHA = 'SenhaForte123';
@@ -35,7 +36,7 @@ async function subirPortal(t, f) {
     assert.equal(e.status, 200);
     cookie = e.cookie;
   };
-  return { app, base, pedir, entrar };
+  return { app, base, pedir, entrar, cookie: () => cookie };
 }
 const ok = (r, oque) => { assert.equal(r.status, 200, `${oque}: ${JSON.stringify(r.corpo)}`); return r.corpo; };
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
@@ -89,7 +90,7 @@ test('ponta a ponta: o que a parceira faz no Portal aparece no Funil de indicaç
   assert.equal(achar(outra).origem, 'manual');
   const ind = Object.fromEntries(p.indicadores.map((i) => [i.id, i.valor]));
   assert.equal(ind.anuencia, 1); assert.equal(ind.total, 4); assert.equal(ind.parados, 0, 'rascunho recém-criado não está parado');
-  assert.deepEqual(p.abas.map((a) => [a.id, a.selo]), [['casos', 4], ['chamados', 1], ['diligencias', 1], ['monitorados', 0]]);
+  assert.deepEqual(p.abas.map((a) => [a.id, a.selo]), [['casos', 4], ['chamados', 1], ['diligencias', 1], ['monitorados', 0], ['atividade', undefined]]);
   // o Portal diz a mesma etapa e o mesmo número
   const doPortal = ok(await portal.pedir('/api/casos'), 'casos no Portal');
   for (const k of [kr, ke, kd]) {
@@ -160,4 +161,120 @@ test('ponta a ponta: o que a parceira faz no Portal aparece no Funil de indicaç
   assert.ok(!JSON.stringify(pm).includes('39053344705'), 'o CPF inteiro do sócio não sai do servidor do CRM');
   assert.equal(pm.abas.find((x) => x.id === 'monitorados').selo, 2);
   assert.equal(ok(await crm.get(`/api/indicacoes/caso?id=${captada}`, { usuario: 903 }), 'caso captado').caso.origem, 'captada');
+});
+
+// ---------- ida e volta: o que a parceira faz no Portal chega a quem age no CRM, e a resposta do CRM volta ao Portal ----------
+// O CRM aqui tem a ligação com o Portal configurada (DX_PORTAL_URL e DX_INTERNO_TOKEN apontando para o Portal de verdade, que
+// lê o mesmo Bitrix24 de mentira): a aba "Atividade no Portal" lê a auditoria do Portal por /interno/auditoria.
+function ligar(t, base) {
+  const env = { url: process.env.DX_PORTAL_URL, token: process.env.DX_INTERNO_TOKEN }, rede = { ...D.portal.rede };
+  process.env.DX_PORTAL_URL = base; process.env.DX_INTERNO_TOKEN = SEGREDO;
+  Object.assign(D.portal.rede, { esperas: [20, 20, 20], totalMs: 3000, tempoMs: 2000 });
+  t.after(() => {
+    Object.assign(D.portal.rede, rede);
+    for (const [k, v] of [['DX_PORTAL_URL', env.url], ['DX_INTERNO_TOKEN', env.token]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+}
+const selo = async (crm, usuario = 901) => ok(await crm.get('/api/selos', { usuario }), 'selos').indicacoes;
+const atividade = async (crm, usuario = 903) => ok(await crm.get('/api/indicacoes/painel?aba=atividade&periodo=30', { usuario }), 'atividade').atividade;
+
+test('ida e volta: mensagem no caso, chamado, diligência entregue e defesa — o CRM avisa quem age e a resposta aparece no Portal', async (t) => {
+  const crm = await montar({ modulos: ['indicacoes', 'pastas', 'anuencias', 'publicacoes', 'prazos'] });
+  t.after(() => crm.fechar());
+  const revisa = crm.empresas['Revisa Mais Consultoria'];
+  const portal = await subirPortal(t, crm.f);
+  ligar(t, portal.base);
+  await portal.entrar(revisa, 'Camila Duarte', 'camila@revisa.test');
+  assert.equal(await selo(crm), 0, 'nada esperando a DEXSATA ainda');
+  const BEATRIZ = 905, DIRETOR = 901;
+
+  // um caso dela já com a advogada (feito pela DEXSATA no Bitrix24)
+  const caso = crm.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: 'Bruno Souza — Revisão de veículos', COMPANY_ID: revisa, TESE: 'Revisão de veículos', ORIGEM: 'Indicação', NUMERO: 'SOL-2026-0801', ADVOGADO: String(BEATRIZ), ASSIGNED_BY_ID: BEATRIZ, CONTACT_ID: crm.f.contato({ nome: 'Bruno Souza', cpf: '11144477735' }) });
+
+  // 1) mensagem no caso: aparece na atividade (esperando a DEXSATA) e na pasta da advogada; ela responde pela pasta; o Portal mostra
+  ok(await portal.pedir('/api/caso/observacao', { id: caso, texto: 'O cliente recebeu uma intimação nova, devo mandar?' }), 'observação');
+  let at = await atividade(crm);
+  assert.equal(at.conectado, true, JSON.stringify(at));
+  const msg = at.itens.find((x) => x.acao === 'caso.observacao');
+  assert.deepEqual([msg.negocio, msg.espera, msg.empresa, msg.quem, msg.tipo], [caso, true, 'Revisa Mais Consultoria', 'Camila Duarte', 'caso']);
+  assert.ok(at.itens.some((x) => x.acao === 'login.ok') === false, 'entrar no Portal não é atividade de trabalho');
+  let pasta = ok(await crm.get(`/api/pastas/abrir?id=${caso}&secao=historico`, { usuario: BEATRIZ }), 'pasta');
+  assert.deepEqual([pasta.conversaParceira.aguarda, pasta.conversaParceira.ultima.quem, pasta.pode.mensagem], [true, 'Camila Duarte', true]);
+  ok(await crm.post('/api/pastas/mensagem-parceira', { id: caso, texto: 'Mande sim, pelo Portal, na seção de documentos do caso.' }, { usuario: BEATRIZ }), 'resposta pela pasta');
+  const noPortal = ok(await portal.pedir(`/api/caso?id=${caso}`), 'caso no Portal');
+  const ultima = noPortal.observacoes.at(-1);
+  assert.deepEqual([ultima.de, ultima.texto], ['dexsata', 'Mande sim, pelo Portal, na seção de documentos do caso.']);
+  pasta = ok(await crm.get(`/api/pastas/abrir?id=${caso}&secao=historico`, { usuario: BEATRIZ }), 'pasta depois');
+  assert.equal(pasta.conversaParceira.aguarda, false);
+
+  // 2) chamado: o selo do menu sobe; a coordenação responde em Anuências; a parceira vê a resposta e responde de novo
+  const ch = ok(await portal.pedir('/api/chamados', { destino: 'Dúvida técnica', casoId: caso, assunto: 'Audiência', mensagem: 'Quando é a audiência do Bruno?', chave: 'ida-volta-chamado1' }), 'chamado');
+  assert.equal(await selo(crm), 1, 'chamado aberto no selo');
+  assert.equal(await selo(crm, 903), 1, 'a coordenação administrativa vê o mesmo selo');
+  assert.ok((await atividade(crm)).itens.some((x) => x.acao === 'chamado.aberto' && x.negocio === ch.id && x.numero === ch.numero && x.espera));
+  ok(await crm.post('/api/anuencias/responder-chamado', { id: ch.id, texto: 'A audiência é dia 20, às 14h.' }, { usuario: 903 }), 'resposta ao chamado');
+  assert.equal(await selo(crm), 0, 'respondido: sai do selo');
+  let conversa = ok(await portal.pedir(`/api/chamado?id=${ch.id}`), 'chamado no Portal').mensagens;
+  assert.deepEqual(conversa.map((m) => m.de), ['parceira', 'dexsata']);
+  assert.equal(conversa[1].texto, 'A audiência é dia 20, às 14h.');
+  ok(await portal.pedir('/api/chamado/responder', { id: ch.id, texto: 'Obrigada! E precisa levar o cliente?' }), 'réplica');
+  assert.equal(await selo(crm), 1, 'a réplica dela volta o chamado para "Aberto"');
+  assert.ok((await atividade(crm)).itens.some((x) => x.acao === 'chamado.mensagem' && x.negocio === ch.id));
+
+  // 3) diligência pedida pela advogada na pasta: a parceira vê, dá ciência, anexa e entrega; o selo sobe; a advogada recusa
+  //    com orientação em Prazos; a parceira vê a orientação no Portal
+  const vence = R.hojeBR(new Date(Date.now() + 5 * 86400000));
+  const nova = ok(await crm.post('/api/pastas/diligencia-nova', { id: caso, titulo: 'Intimação nova', pedido: 'Envie a intimação que o cliente recebeu.', itens: ['Intimação'], vence }, { usuario: BEATRIZ }), 'diligência nova');
+  const dil = nova.diligencia;
+  assert.ok(ok(await portal.pedir('/api/prazos'), 'prazos').some((x) => x.id === dil && x.etapa === 'Novo · dar ciência'), 'o Portal vê a diligência');
+  ok(await portal.pedir('/api/prazo/ciencia', { id: dil }), 'ciência');
+  ok(await portal.pedir('/api/prazo/anexar', { id: dil, n: 1, nome: 'intimacao.pdf', conteudo: PDF }), 'anexo');
+  ok(await portal.pedir('/api/prazo/entregar', { id: dil }), 'entregar');
+  assert.equal(await selo(crm), 2, 'chamado aberto + diligência para validar');
+  const ents = (await atividade(crm)).itens.filter((x) => x.negocio === dil).map((x) => x.acao);
+  assert.deepEqual(ents.slice(0, 3), ['prazo.entregue', 'prazo.anexo', 'prazo.ciencia']);
+  ok(await crm.post('/api/prazos/diligencia-decidir', { id: dil, decisao: 'recusar', orientacao: 'A intimação veio cortada: envie todas as páginas.' }, { usuario: BEATRIZ }), 'recusar');
+  assert.equal(await selo(crm), 1, 'decidida: sai do selo');
+  const p = ok(await portal.pedir('/api/prazos'), 'prazos depois').find((x) => x.id === dil);
+  assert.deepEqual([p.etapa, p.orientacao, p.recusas], ['Em andamento', 'A intimação veio cortada: envie todas as páginas.', 1]);
+
+  // 4) defesa captada: a parceira envia para precificar; o selo sobe; a diretoria precifica em Publicações; o Portal mostra o
+  //    orçamento; ela aprova; o caso segue para ela mandar os documentos
+  const defesa = crm.f.novo('Indicações', 'Captado · novo', { TITLE: 'Defesa captada', COMPANY_ID: revisa, TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', CAPTFORMA: 'IA', AUTOR: 'Banco Gama S.A.', NUMERO: 'SOL-2026-0802' });
+  ok(await portal.pedir('/api/caso/acao', { id: defesa, acao: 'enviar-defesa' }), 'enviar a defesa');
+  assert.equal(await selo(crm), 2, 'chamado aberto + defesa aguardando precificação');
+  assert.ok((await atividade(crm)).itens.some((x) => x.acao === 'caso.enviar-defesa' && x.negocio === defesa && x.numero === 'SOL-2026-0802' && x.espera));
+  ok(await crm.post('/api/publicacoes/precificar', { id: defesa, valor: '1500,00' }, { usuario: DIRETOR }), 'precificar');
+  assert.equal(await selo(crm), 1);
+  let d = ok(await portal.pedir(`/api/caso?id=${defesa}`), 'defesa no Portal');
+  assert.deepEqual([d.etapa, d.orcamentoValor, d.orcamentoSituacao], ['Orçamento para aprovar', 1500, 'Enviado']);
+  ok(await portal.pedir('/api/caso/acao', { id: defesa, acao: 'aprovar-orcamento' }), 'aprovar');
+  d = ok(await portal.pedir(`/api/caso?id=${defesa}`), 'defesa aprovada');
+  assert.deepEqual([d.etapa, d.orcamentoSituacao], ['Aprovado · enviar documentos', 'Aprovado']);
+  assert.ok((await atividade(crm)).itens.some((x) => x.acao === 'caso.aprovar-orcamento' && x.negocio === defesa));
+
+  // filtro por parceira: vai ao Portal com o id da empresa, e nada de IP nem e-mail sai para a tela
+  const so = ok(await crm.get(`/api/indicacoes/painel?aba=atividade&parceira=${revisa}`, { usuario: 901 }), 'filtro');
+  assert.deepEqual(so.atividade.itens.map((x) => x.acao), ['caso.aprovar-orcamento', 'caso.enviar-defesa', 'prazo.entregue', 'prazo.anexo', 'prazo.ciencia',
+    'chamado.mensagem', 'chamado.aberto', 'caso.observacao'], 'tudo o que ela fez, do mais novo ao mais antigo');
+  assert.equal(so.indicadores.find((i) => i.id === 'mensagens').valor, 2, 'a mensagem no caso e a réplica no chamado');
+  assert.ok(so.atividade.itens.every((x) => x.empresaId === revisa));
+  assert.ok(!/camila@revisa\.test|127\.0\.0\.1/.test(JSON.stringify(so)), 'sem e-mail nem IP');
+});
+
+test('materiais do Portal: o que a diretoria envia pelo CRM a parceira baixa no Portal; o que apaga some de lá', async (t) => {
+  const crm = await montar({ modulos: ['perfis'] });
+  t.after(() => crm.fechar());
+  const portal = await subirPortal(t, crm.f);
+  await portal.entrar(crm.empresas['Revisa Mais Consultoria'], 'Camila Duarte', 'camila@revisa.test');
+  assert.deepEqual(ok(await portal.pedir('/api/materiais'), 'materiais antes'), []);
+  const env = ok(await crm.post('/api/perfis/portal/material-enviar', { arquivo: { nome: 'Modelo de procuração.pdf', base64: PDF } }), 'enviar');
+  const lista = ok(await portal.pedir('/api/materiais'), 'materiais no Portal');
+  assert.deepEqual(lista.map((m) => [m.id, m.nome]), [[env.arquivo.id, 'Modelo de procuração.pdf']]);
+  const baixado = await fetch(`${portal.base}/api/material?id=${env.arquivo.id}`, { headers: { Cookie: portal.cookie() } });
+  assert.equal(baixado.status, 200);
+  assert.equal(Buffer.from(await baixado.arrayBuffer()).toString('base64'), PDF, 'o mesmo arquivo, byte a byte');
+  ok(await crm.post('/api/perfis/portal/material-apagar', { id: env.arquivo.id }), 'apagar');
+  assert.deepEqual(ok(await portal.pedir('/api/materiais'), 'materiais depois'), []);
+  assert.equal((await portal.pedir(`/api/material?id=${env.arquivo.id}`)).status, 404);
 });

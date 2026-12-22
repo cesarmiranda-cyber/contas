@@ -61,11 +61,16 @@ test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da
   const rotas = a.app.rotas.filter((r) => r.modulo === 'perfis');
   assert.deepEqual(rotas.map((r) => `${r.metodo} ${r.caminho}`).sort(), [
     'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel', 'GET /api/perfis/portal',
+    'GET /api/perfis/portal/materiais', 'GET /api/perfis/portal/material',
     'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
-    'POST /api/perfis/portal/convite', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
+    'POST /api/perfis/portal/convite', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar',
+    'POST /api/perfis/portal/material-apagar', 'POST /api/perfis/portal/material-enviar', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
   ]);
-  // Acesso ao Portal (crm/testes/portal.test.js): o perfil diretor em uso, não a gestão
-  for (const r of rotas) assert.deepEqual(r.regra, r.caminho.startsWith('/api/perfis/portal') ? { perfis: ['diretor'] } : { gestao: true }, r.caminho);
+  // Acesso ao Portal e materiais do Portal (crm/testes/portal.test.js): o perfil diretor em uso, não a gestão
+  for (const r of rotas) {
+    assert.deepEqual(r.regra, r.caminho.startsWith('/api/perfis/portal') ? { perfis: ['diretor'] } : { gestao: true }, r.caminho);
+    if (r.caminho === '/api/perfis/portal/material-enviar') assert.equal(r.corpoMax, 14_500_000, 'material de até 10 MB, em base64');
+  }
   assert.deepEqual(a.app.rotinas.filter((r) => r.nome.startsWith('perfis')), [], 'o módulo não grava nada sozinho');
 });
 

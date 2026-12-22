@@ -675,6 +675,27 @@ async function portal(n) {
   await eRefaz(n, () => sim(n));
   c.ok((await listaDoPortal(n)).empresas.find((e) => e.id === livre.id).situacao === 'ativa', '#perfis/portal: empresa reativada');
 
+  // materiais do Portal: a pasta DEXSATA/Materiais do portal do Drive (o que a parceira baixa em "Materiais", no Portal)
+  c.ok(Array.isArray(await linhas(n, 'Materiais do Portal')), '#perfis/portal: o cartão "Materiais do Portal" aparece');
+  const pdf = path.join(require('node:os').tmpdir(), `material-${process.pid}.pdf`);
+  require('node:fs').writeFileSync(pdf, '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+  try {
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('[data-a="perfis.portal.material-enviar"]')]);
+    await eRefaz(n, () => fc.setFiles(pdf));
+  } finally { require('node:fs').rmSync(pdf, { force: true }); }
+  let mat = (await linhas(n, 'Materiais do Portal')).find((x) => x.celulas[0].startsWith('material-'));
+  c.ok(!!mat && mat.acoes.some((a) => a.startsWith('perfis.portal.material-baixar:')) && mat.acoes.some((a) => a.startsWith('perfis.portal.material-apagar:')), '#perfis/portal: o material enviado aparece com "Baixar" e "Apagar"');
+  c.ok(ultimaAuditoria(m).acao === 'portal.material-enviar', '#perfis/portal: o envio do material é auditado');
+  const idMat = mat.acoes.find((a) => a.startsWith('perfis.portal.material-apagar:')).split(':')[1];
+  await p.click(`[data-a="perfis.portal.material-apagar"][data-id="${idMat}"]`);
+  c.ok((await noModal(n)).includes('Ele some do Portal para todas as parceiras'), '#perfis/portal: "Apagar" confirma e diz o efeito no Portal');
+  await nao(n);
+  c.ok((await linhas(n, 'Materiais do Portal')).some((x) => x.acoes.includes(`perfis.portal.material-apagar:${idMat}`)), '#perfis/portal: cancelar não apaga');
+  await p.click(`[data-a="perfis.portal.material-apagar"][data-id="${idMat}"]`);
+  await eRefaz(n, () => sim(n));
+  mat = await linhas(n, 'Materiais do Portal');
+  c.ok(!mat.some((x) => x.acoes.includes(`perfis.portal.material-apagar:${idMat}`)), '#perfis/portal: o material apagado sai da lista');
+
   await n.largura(1070);
   await n.ir('#perfis/portal');
   c.ok(await semTransbordo(n), '#perfis/portal (1070): nada transborda');
@@ -720,6 +741,8 @@ async function vazio() {
     const semConfig = await texto(n, 'main#tela');
     c.ok(semConfig.includes('Ligação com o Portal não configurada') && semConfig.includes('DX_PORTAL_URL') && semConfig.includes('DX_INTERNO_TOKEN') && semConfig.includes('o resto do CRM funciona normalmente'),
       'real #perfis/portal: sem DX_PORTAL_URL e DX_INTERNO_TOKEN, diz "Ligação com o Portal não configurada" e o que falta');
+    c.ok(semConfig.includes('Materiais do Portal') && semConfig.includes('Nenhum material ainda') && (await quantos(n, '[data-a="perfis.portal.material-enviar"]')) === 1,
+      'real #perfis/portal: sem a ligação, os materiais do Portal (Drive do Bitrix24) continuam na tela, vazios, com "Enviar material"');
     await n.ir('#perfis/auditoria');
     c.ok((await texto(n, 'main#tela')).includes('Nenhuma ação registrada ainda. Tudo o que alguém (ou uma automação) fizer no CRM aparece aqui'), 'real #perfis/auditoria: vazia, explica o que vai aparecer');
     c.ok(await p.locator('[data-a="perfis.exportar"]').isDisabled(), 'real #perfis/auditoria: sem registro, "Exportar planilha" fica desligado');

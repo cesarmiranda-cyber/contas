@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { montar } = require('./apoio');
+const D = require('../dominio');
 const Demo = require('../demo');
 const ETAPAS = require('../../bitrix/etapas.json');
 const R = require('../../lib/regras');
@@ -76,7 +77,7 @@ test('quadro de indicações: todas as etapas na ordem do Bitrix24, encerradas r
   const recolhidas = vazio.colunas.filter((c) => c.recolhida).map((c) => c.etapa);
   assert.deepEqual(recolhidas, ['Encerrada com êxito', 'Encerrada sem êxito', 'Orçamento recusado', 'Reprovada', 'Cancelada', 'Não reconheço', 'Arquivado']);
   assert.ok(!recolhidas.includes('Cliente respondeu NÃO'), 'o NÃO não encerra: a coluna fica aberta');
-  assert.deepEqual(vazio.abas.map((x) => [x.id, x.selo]), [['casos', 0], ['chamados', 0], ['diligencias', 0], ['monitorados', 0]]);
+  assert.deepEqual(vazio.abas.map((x) => [x.id, x.selo]), [['casos', 0], ['chamados', 0], ['diligencias', 0], ['monitorados', 0], ['atividade', undefined]]);
 
   const parado = caso(a, 'Rascunho', { cliente: 'Rui Parado', URGENTE: true, MOVED_TIME: ha(30) });
   const novo = caso(a, 'Rascunho', { cliente: 'Rita Nova', cpf: '11144477735', DATE_CREATE: ha(2), MOVED_TIME: ha(2) });
@@ -304,4 +305,107 @@ test('modo de exemplo: os três funis com os dados do exemplo, um rascunho parad
     const k = cartoes(x)[0];
     ok(await a.get(`/api/indicacoes/${aba === 'chamados' ? 'chamado' : 'diligencia'}?id=${k.id}`, { demo: true }));
   }
+});
+
+// ---------- atividade no Portal e selo do menu ----------
+// A rede até o Portal é simulada (D.portal.rede.buscar), como em portal.test.js; o Portal de verdade está em indicacoes-ponta.test.js.
+const URL_PORTAL = 'https://app-portal.exemplo.test', SEGREDO = 'segredo-do-crm-para-o-portal-com-mais-de-32-letras';
+function comPortal(t, responder) {
+  const rede = D.portal.rede, original = { ...rede }, env = { url: process.env.DX_PORTAL_URL, token: process.env.DX_INTERNO_TOKEN }, pedidos = [];
+  process.env.DX_PORTAL_URL = URL_PORTAL; process.env.DX_INTERNO_TOKEN = SEGREDO;
+  Object.assign(rede, { esperas: [5], totalMs: 400, tempoMs: 200, buscar: async (url, op) => {
+    pedidos.push({ url, corpo: JSON.parse(op.body), segredo: op.headers['X-DX-Interno'] });
+    const [status, corpo] = responder(url, JSON.parse(op.body));
+    return { status, ok: status < 300, headers: new Headers({ 'content-type': 'application/json' }), text: async () => JSON.stringify(corpo) };
+  } });
+  t.after(() => {
+    Object.assign(rede, original);
+    for (const [k, v] of [['DX_PORTAL_URL', env.url], ['DX_INTERNO_TOKEN', env.token]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  return pedidos;
+}
+
+test('atividade no Portal: o que cada parceira fez, sem IP, e-mail nem detalhe cru; o que pede ação da DEXSATA; filtros; sem ligação', async (t) => {
+  const a = await cena(t);
+  const revisa = a.empresas['Revisa Mais Consultoria'], credito = a.empresas['Crédito Justo Assessoria'];
+  // sem DX_PORTAL_URL: a aba diz que não está conectada, e o resto do painel sai igual
+  delete process.env.DX_PORTAL_URL;
+  const sem = ok(await a.get('/api/indicacoes/painel?aba=atividade'));
+  assert.deepEqual([sem.atividade.conectado, sem.atividade.itens, sem.colunas], [false, [], []]);
+  assert.equal(sem.abas.length, 5);
+  const ev = (id, horas, empresaId, acao, alvo, detalhe, quem = 'Camila Duarte') => ({ id, quando: ha(horas), empresaId, quem, acao, alvo, detalhe: detalhe ? JSON.stringify(detalhe) : null, ip: '200.1.2.3' });
+  const AUD = [
+    ev(20, 1, revisa, 'caso.observacao', 'negocio:501', null),
+    ev(19, 2, revisa, 'login.ok', null, null),
+    ev(18, 3, revisa, 'usuario.criado', 'usuario:4', { email: 'novo@revisa.test' }),
+    ev(17, 4, revisa, 'indicacao.enviada', 'negocio:501', { numero: 'SOL-2026-0501' }),
+    ev(16, 5, credito, 'chamado.aberto', 'negocio:777', { numero: 'CH-0777' }, 'Rui Prado'),
+    ev(15, 6, credito, 'prazo.mais-prazo', 'negocio:900', null, 'Rui Prado'),
+    ev(14, 7, revisa, 'monitorado.incluido', null, { documento: '…4725' }),
+    ev(13, 8, revisa, 'caso.recusar-orcamento', 'negocio:502', { numero: 'SOL-2026-0502', etapa: 'Orçamento recusado' }),
+    ev(12, 9, revisa, 'acao.desconhecida', 'negocio:1', null),
+    ev(11, 24 * 40, revisa, 'documento.anexado', 'negocio:501', { item: 'procuracao', arquivo: 'proc.pdf' }),
+    { id: 10, quando: 'ontem', empresaId: revisa, quem: 'X', acao: 'caso.observacao', alvo: 'negocio:1' },
+    ev(9, 10, revisa, 'caso.aprovar-orcamento', 'negocio:<script>', { numero: '<b>x</b>' }),
+    ev(8, 11, 0, 'interno.recusado', '/interno/x', null, 'desconhecido'),
+  ];
+  const pedidos = comPortal(t, (url) => (url.endsWith('/interno/auditoria') ? [200, AUD] : [404, { erro: 'Endereço não encontrado.' }]));
+  const p = ok(await a.get('/api/indicacoes/painel?aba=atividade', { usuario: COORD_ADM }));
+  assert.deepEqual(pedidos.map((x) => [x.url, x.corpo, x.segredo]), [[`${URL_PORTAL}/interno/auditoria`, {}, SEGREDO]]);
+  const at = p.atividade;
+  assert.equal(at.conectado, true);
+  assert.deepEqual(at.itens.map((x) => [x.acao, x.tipo, x.negocio, x.numero, x.espera, x.empresa]), [
+    ['caso.observacao', 'caso', 501, '', true, 'Revisa Mais Consultoria'],
+    ['indicacao.enviada', 'caso', 501, 'SOL-2026-0501', true, 'Revisa Mais Consultoria'],
+    ['chamado.aberto', 'chamado', 777, 'CH-0777', true, 'Crédito Justo Assessoria'],
+    ['prazo.mais-prazo', 'diligencia', 900, '', true, 'Crédito Justo Assessoria'],
+    ['monitorado.incluido', 'monitorado', 0, '', false, 'Revisa Mais Consultoria'],
+    ['caso.recusar-orcamento', 'caso', 502, 'SOL-2026-0502', false, 'Revisa Mais Consultoria'],
+    ['caso.aprovar-orcamento', 'caso', 0, '', true, 'Revisa Mais Consultoria'],
+    ['documento.anexado', 'caso', 501, '', false, 'Revisa Mais Consultoria'],
+  ], 'só as ações de trabalho, da mais nova à mais antiga; login, equipe, recusas internas e o que não tem formato ficam de fora');
+  assert.equal(at.itens[0].rotulo, 'Escreveu uma mensagem no caso');
+  assert.equal(at.itens[2].quem, 'Rui Prado');
+  const texto = JSON.stringify(p);
+  for (const vazado of ['200.1.2.3', 'novo@revisa.test', '4725', 'proc.pdf', '<b>', '<script>']) assert.ok(!texto.includes(vazado), `não sai: ${vazado}`);
+  const ind = Object.fromEntries(p.indicadores.map((i) => [i.id, i.valor]));
+  assert.deepEqual(ind, { eventos: 8, espera: 5, mensagens: 1, parceiras: 2 });
+  // filtros: a parceira vai ao Portal e é conferida aqui; o período; a busca
+  const f = ok(await a.get(`/api/indicacoes/painel?aba=atividade&parceira=${credito}&periodo=30`));
+  assert.deepEqual(pedidos.at(-1).corpo, { empresaId: credito });
+  assert.deepEqual(f.atividade.itens.map((x) => x.acao), ['chamado.aberto', 'prazo.mais-prazo']);
+  const b = ok(await a.get(`/api/indicacoes/painel?aba=atividade&periodo=30&busca=${encodeURIComponent('orçamento')}`));
+  assert.deepEqual(b.atividade.itens.map((x) => x.acao), ['caso.recusar-orcamento', 'caso.aprovar-orcamento']);
+  // o Portal fora do ar: a aba mostra o erro e o painel abre
+  const pedidos2 = comPortal(t, () => [500, { erro: 'Erro interno. Tente de novo.' }]);
+  const erro = console.error; console.error = () => {}; t.after(() => { console.error = erro; });
+  const fora = ok(await a.get('/api/indicacoes/painel?aba=atividade'));
+  assert.ok(pedidos2.length >= 1);
+  assert.equal(fora.atividade.conectado, true); assert.ok(fora.atividade.erro); assert.deepEqual(fora.atividade.itens, []);
+  assert.equal(escritas(a.f), 0, 'nada gravado no Bitrix24');
+});
+
+test('selo do menu: chamados abertos, diligências para validar e pedidos aguardando precificação — só para quem vê o Funil', async (t) => {
+  const a = await cena(t);
+  const revisa = a.empresas['Revisa Mais Consultoria'];
+  caso(a, 'Aguardando precificação', { TESE: 'Agronegócio' });
+  caso(a, 'Aguardando anuência do cliente');
+  a.f.novo('Chamados', 'Aberto', { TITLE: 'Dúvida', COMPANY_ID: revisa, DESTINO: 'Dúvida técnica' });
+  a.f.novo('Chamados', 'Respondido', { TITLE: 'Respondido', COMPANY_ID: revisa, DESTINO: 'Dúvida técnica' });
+  a.f.novo('Diligências da parceira', 'Com o advogado · validando', { TITLE: 'Comprovante', COMPANY_ID: revisa });
+  a.f.novo('Diligências da parceira', 'Em andamento', { TITLE: 'Extrato', COMPANY_ID: revisa });
+  for (const u of [DIRETOR, COORD_TEC, COORD_ADM]) assert.equal(ok(await a.get('/api/selos', { usuario: u })).indicacoes, 3, `selo ${u}`);
+  // sem acesso ao Funil, o selo vale 0 (o núcleo não conta para quem não vê a tela)
+  for (const u of [BEATRIZ, COMERCIAL, FINANCEIRO]) assert.ok(!ok(await a.get('/api/selos', { usuario: u })).indicacoes, `sem selo ${u}`);
+});
+
+test('modo de exemplo: a atividade vem do Portal de mentira, com os envios, chamados e diligências do exemplo', async (t) => {
+  const a = await cena(t, { relogio: () => new Date() });
+  const p = ok(await a.get('/api/indicacoes/painel?aba=atividade', { demo: true }));
+  assert.equal(p.atividade.exemplo, true);
+  assert.ok(p.atividade.itens.length >= 10, String(p.atividade.itens.length));
+  for (const acao of ['indicacao.enviada', 'chamado.aberto', 'prazo.ciencia']) assert.ok(p.atividade.itens.some((x) => x.acao === acao), acao);
+  assert.ok(p.atividade.itens.every((x) => x.empresa && !/^Empresa \d/.test(x.empresa)), 'cada ação com o nome da parceira');
+  const k = p.atividade.itens.find((x) => x.tipo === 'caso' && x.negocio);
+  ok(await a.get(`/api/indicacoes/caso?id=${k.negocio}`, { demo: true }), 'o registro abre o painel do caso');
 });

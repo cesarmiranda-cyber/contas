@@ -607,6 +607,55 @@ function telaPortalSemConfig() {
   })];
 }
 
+// Materiais do Portal: os arquivos da pasta DEXSATA/Materiais do portal do Drive, que a parceira baixa no Portal ("Materiais").
+// Não dependem da ligação com o Portal (é o Drive do Bitrix24): aparecem também quando ela não está configurada.
+let materiais = null;
+function cartaoMateriais(m) {
+  if (!m) return '';
+  const corpo = m.erro ? ui.nota(`Não deu para ler a pasta de materiais no Drive: ${m.erro}`, 'laranja') : ui.tabela({
+    colunas: [
+      { rotulo: 'Arquivo', celula: (f) => H`<span class="perfis-portal-cel">${f.nome}</span>`, forte: true },
+      { rotulo: 'Tamanho', celula: (f) => (f.tamanho ? `${fmt.numero(Math.max(1, Math.round(f.tamanho / 1024)))} KB` : '—') },
+      { rotulo: 'Enviado', celula: (f) => (f.em ? fmt.data(f.em) : '—') },
+      { rotulo: '', celula: (f) => ui.fila([
+        ui.botao({ rotulo: 'Baixar', acao: 'perfis.portal.material-baixar', dados: { id: f.id }, icone: 'baixar', pequeno: true }),
+        ui.botao({ rotulo: 'Apagar', acao: 'perfis.portal.material-apagar', dados: { id: f.id }, tipo: 'perigo', pequeno: true }),
+      ]) },
+    ],
+    linhas: m.itens, altura: false,
+    vazio: 'Nenhum material ainda. O que for enviado aqui aparece para todas as parceiras no Portal, em "Materiais" (modelos de procuração, guias, termos).',
+  });
+  return ui.cartao({
+    titulo: 'Materiais do Portal',
+    sub: 'Modelos e guias que todas as parceiras baixam no Portal do Parceiro. PDF ou Word (.docx), até 10 MB. O que sai daqui some do Portal na hora.',
+    acoes: m.erro ? '' : ui.botao({ rotulo: 'Enviar material', acao: 'perfis.portal.material-enviar', icone: 'anexo', pequeno: true, tipo: 'primario' }),
+    corpo,
+  });
+}
+async function lerMateriais() {
+  try { materiais = await DX.api('/api/perfis/portal/materiais'); } catch (e) {
+    if (typeof e.status !== 'number') throw e;
+    materiais = { erro: e.message, itens: [] };
+  }
+  return materiais;
+}
+DX.acao('perfis.portal.material-baixar', ({ id }) => DX.baixar(DX.url('/api/perfis/portal/material', { id })));
+DX.acao('perfis.portal.material-enviar', async () => {
+  const a = await DX.arquivo({ aceitar: '.pdf,.docx', maxMB: 10 });
+  if (!a) return;
+  await DX.api('/api/perfis/portal/material-enviar', { arquivo: { nome: a.nome, base64: a.base64 } });
+  DX.aviso(`${a.nome}: enviado. Já aparece para as parceiras no Portal.`);
+  DX.recarregar();
+});
+DX.acao('perfis.portal.material-apagar', async ({ id }) => {
+  const f = materiais && materiais.itens.find((x) => String(x.id) === String(id));
+  if (!f) return;
+  if (!(await DX.confirmar(`Apagar "${f.nome}" dos materiais do Portal? Ele some do Portal para todas as parceiras (vai para a lixeira do Drive).`, { perigo: true, titulo: 'Apagar material', botao: 'Apagar' }))) return;
+  await DX.api('/api/perfis/portal/material-apagar', { id: f.id });
+  DX.aviso(`${f.nome}: apagado dos materiais do Portal.`);
+  DX.recarregar();
+});
+
 // O link aparece uma vez, num modal, com as três formas de mandar. Nada dele fica guardado na tela depois de fechar.
 function mostrarLink({ link, validoAte, nome, email, paraEmail, empresa }, titulo) {
   const primeiro = String(nome || '').split(' ')[0];
@@ -702,13 +751,15 @@ DX.tela('perfis', {
     ]);
     let d;
     if (aba === 'portal') {
+      const pMateriais = lerMateriais();
+      pMateriais.catch(() => {});        // a recusa é tratada no await de baixo
       try { d = await comPortal(() => DX.api('/api/perfis/portal'), { avisar: false }); } catch (e) {
         if (typeof e.status !== 'number') throw e;
-        if (e.status === 503 && /não configurada/.test(e.message)) return moldura(telaPortalSemConfig());
-        return moldura([ui.erro(e.message, { titulo: acordando(e) ? 'O Portal está acordando' : 'O Portal não respondeu' })]);
+        if (e.status === 503 && /não configurada/.test(e.message)) return moldura([...telaPortalSemConfig(), cartaoMateriais(await pMateriais)]);
+        return moldura([ui.erro(e.message, { titulo: acordando(e) ? 'O Portal está acordando' : 'O Portal não respondeu' }), cartaoMateriais(await pMateriais)]);
       }
       dados = d;
-      return moldura(telaPortal(d));
+      return moldura([...telaPortal(d), cartaoMateriais(await pMateriais)]);
     }
     try {
       d = await DX.api(DX.url('/api/perfis/painel', aba === 'auditoria' ? { aba, ...filtrosDe(q), pagina: q.pagina } : { aba }));

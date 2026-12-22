@@ -8,6 +8,9 @@
 //   diligencias  funil Diligências da parceira (23): o que a DEXSATA pede e a parceira responde no Portal ("Prazos e diligências").
 //   monitorados  documentos que cada parceira monitora (campo da empresa DOCSMONIT, que ela inclui no Portal: "Documentos monitorados")
 //                e as defesas captadas ligadas a cada um (casos do funil 17 com DOCMONIT). Documento sempre mascarado (R.mascara).
+//   atividade    o que cada pessoa das parceiras FEZ no Portal (envio, mensagem no caso, anexo, ciência, entrega, orçamento aprovado
+//                ou recusado, chamado…), lido da auditoria do Portal (/interno/auditoria, pela ligação D.portal) — inclusive o que não
+//                muda etapa no Bitrix24 (a mensagem no caso, o anexo na diligência). Sem a ligação configurada: "não conectado".
 // Só leitura: nenhuma etapa anda daqui. Cada cartão leva aos atalhos da tela que age naquela etapa (Anuências, Publicações,
 // Pasta do cliente…), onde as regras de cada ação são conferidas.
 //
@@ -29,6 +32,10 @@
 //     etapa, origem: 'portal', abertoPor, urgente, alerta, bitrix }
 //   cartão de diligência: { id, numero (do caso), titulo, cliente, numeroCaso, casoId, empresaId, empresa, tipo: 'Diligência',
 //     responsavel, desde, criadoEm, etapa, origem: 'crm', vence, urgente, alerta, maisPrazo, bitrix }
+//   atividade (só na aba atividade; colunas vem []): { conectado, exemplo, erro, total, limite, itens: [{ id, quando, quem, empresaId, empresa,
+//     acao, rotulo, tipo: 'caso'|'chamado'|'diligencia'|'monitorado', negocio, numero, espera }] } — nunca o IP nem o detalhe cru do Portal
+// Selo do menu (app.selo 'indicacoes'): o que chegou do Portal e espera a DEXSATA — chamados em "Aberto" (novos ou com resposta da
+//   parceira), diligências em "Com o advogado · validando" (a parceira entregou ou pediu baixa) e pedidos em "Aguardando precificação".
 // GET /api/indicacoes/caso?id=        → { caso, procedimento, casoOrigem, aceitesEm, captacao, checklist, arquivos, historico,
 //                                          diligencias, chamados, proximo, atalhos, bitrix }
 // GET /api/indicacoes/chamado?id=     → { chamado, conversa, atalhos, bitrix }
@@ -47,6 +54,7 @@ const ABAS = [
   { id: 'chamados', rotulo: 'Chamados das parceiras' },
   { id: 'diligencias', rotulo: 'Diligências da parceira' },
   { id: 'monitorados', rotulo: 'Documentos monitorados' },
+  { id: 'atividade', rotulo: 'Atividade no Portal' },
 ];
 const ABAS_IDS = ABAS.map((a) => a.id);
 const LIMITE_MONIT = 20;       // o Portal aceita até 20 documentos por parceira (portal/bitrix.js incluirMonitorado)
@@ -63,6 +71,8 @@ const MAX_FINAIS = 12;         // cartões de cada etapa encerrada (a contagem �
 const MAX_BUSCA = 300;         // encerrados que a busca alcança
 const MAX_CARTOES = 80;        // cartões de cada coluna aberta (a contagem é a de todos)
 const HORA = 3600000;
+const SELO_MS = 60000;         // quanto a contagem do selo do menu fica guardada (D.guardado), como a de Publicações
+const MAX_ATIVIDADE = 200;     // eventos mostrados na aba Atividade (o Portal devolve os 500 mais recentes)
 const BITRIX = (id) => `https://${IDS.portal}/crm/deal/details/${Number(id)}/`;
 
 // ---------- entrada do navegador ----------
@@ -129,7 +139,7 @@ async function selos(ctx, f, pParceiras) {
     ctx.bx.contar(FUNIS.casos, filtro(FUNIS.casos, ec)), ctx.bx.contar(FUNIS.chamados, filtro(FUNIS.chamados, eh)), ctx.bx.contar(FUNIS.diligencias, filtro(FUNIS.diligencias, ed)),
   ]);
   const monitorados = (await pParceiras).filter((p) => !f.parceira || p.id === f.parceira).reduce((n, p) => n + monitoradosDe(p._monit).itens.length, 0);
-  return { casos, chamados, diligencias, monitorados };
+  return { casos, chamados, diligencias, monitorados, atividade: undefined };
 }
 
 function cartaoDoCaso(k, agoraMs) {
@@ -344,6 +354,81 @@ async function painelMonitorados(ctx, f, pParceiras) {
   return { colunas: [], indicadores, cortado: brutos.length >= CORTE, monitorados: { limite: LIMITE_MONIT, parceiras: lista } };
 }
 
+// ---------- atividade no Portal ----------
+// A auditoria do Portal (portal/server.js, auditar) guarda cada ação da parceira com quem, quando, a ação e o negócio. Aqui entra
+// só o que é trabalho (o que ela enviou, escreveu, anexou, aprovou…): login, senha, equipe e as recusas das rotas internas ficam de
+// fora (são da segurança do Portal; quem tem acesso aparece em Perfis e permissões › Acesso ao Portal). Do registro sai só o que a
+// tela mostra: nunca o IP, o e-mail ou o detalhe cru. espera: o passo seguinte é da DEXSATA.
+const ATIVIDADE = {
+  'indicacao.criada': ['caso', 'Começou uma indicação (rascunho)'],
+  'indicacao.incidental.criada': ['caso', 'Começou uma indicação incidental (rascunho)'],
+  'indicacao.enviada': ['caso', 'Enviou a indicação (aceites registrados)', true],
+  'defesa.criada': ['caso', 'Começou uma defesa (rascunho)'],
+  'defesa.enviada': ['caso', 'Enviou a defesa para precificação', true],
+  'documento.anexado': ['caso', 'Anexou um documento do checklist'],
+  'documento.nao-se-aplica': ['caso', 'Marcou um documento como "não se aplica"'],
+  'documento.reaberto': ['caso', 'Reabriu um documento do checklist'],
+  'caso.enviar-defesa': ['caso', 'Enviou a defesa captada para precificação', true],
+  'caso.nao-reconheco': ['caso', 'Não reconhece a defesa captada'],
+  'caso.arquivar': ['caso', 'Arquivou a defesa captada'],
+  'caso.reabrir': ['caso', 'Reabriu a defesa captada'],
+  'caso.aprovar-orcamento': ['caso', 'Aprovou o orçamento', true],
+  'caso.recusar-orcamento': ['caso', 'Recusou o orçamento'],
+  'caso.documentos-enviados': ['caso', 'Enviou os documentos pedidos', true],
+  'caso.cancelar': ['caso', 'Cancelou o rascunho'],
+  'caso.observacao': ['caso', 'Escreveu uma mensagem no caso', true],
+  'chamado.aberto': ['chamado', 'Abriu um chamado', true],
+  'chamado.mensagem': ['chamado', 'Respondeu no chamado', true],
+  'prazo.ciencia': ['diligencia', 'Deu ciência da diligência'],
+  'prazo.movimento': ['diligencia', 'Informou um andamento na diligência', true],
+  'prazo.anexo': ['diligencia', 'Anexou um documento na diligência'],
+  'prazo.entregue': ['diligencia', 'Entregou a diligência', true],
+  'prazo.baixa-pedida': ['diligencia', 'Pediu a baixa da diligência (termo de risco)', true],
+  'prazo.mais-prazo': ['diligencia', 'Pediu mais prazo na diligência', true],
+  'monitorado.incluido': ['monitorado', 'Incluiu um documento monitorado'],
+};
+const NUMERO_OK = /^(?:(?:SOL|TRB)-\d{4}-\d{4,12}|CH-\d{4,12}|#\d{1,12})$/;
+const instante = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) && ms(v) !== null ? v : '');
+function eventoDoPortal(e, nomes) {
+  if (!e || typeof e !== 'object' || typeof e.acao !== 'string' || !Object.hasOwn(ATIVIDADE, e.acao)) return null;
+  const quando = instante(e.quando), empresaId = Number.isSafeInteger(e.empresaId) && e.empresaId > 0 ? e.empresaId : 0;
+  if (!quando || !empresaId) return null;
+  const [tipo, rotulo, espera] = ATIVIDADE[e.acao], alvo = /^negocio:([1-9]\d{0,14})$/.exec(typeof e.alvo === 'string' ? e.alvo : '');
+  let numero = '';
+  if (typeof e.detalhe === 'string' && e.detalhe.length <= 2000) { const d = D.ler(e.detalhe, null); if (d && typeof d.numero === 'string' && NUMERO_OK.test(d.numero)) numero = d.numero; }
+  return {
+    id: Number.isSafeInteger(e.id) ? e.id : 0, quando, quem: R.txt(typeof e.quem === 'string' ? e.quem : '', 120) || 'Parceira', empresaId, empresa: nomes.get(empresaId) || `Empresa ${empresaId}`,
+    acao: e.acao, rotulo, tipo, negocio: alvo ? Number(alvo[1]) : 0, numero, espera: !!espera,
+  };
+}
+async function painelAtividade(ctx, f, pParceiras) {
+  const semDados = (extra) => ({ colunas: [], indicadores: [], cortado: false, atividade: { conectado: true, exemplo: false, erro: '', total: 0, limite: MAX_ATIVIDADE, itens: [], ...extra } });
+  let cli, brutos;
+  try {
+    cli = D.portal.cliente(ctx);
+    brutos = await cli.chamar('/interno/auditoria', f.parceira ? { empresaId: f.parceira } : {}, { idempotente: true });
+  } catch (e) {
+    if (ctx.sinal && e === ctx.sinal.reason) throw e;
+    if (!e || typeof e.status !== 'number' || e.status === 499) throw e;
+    // sem a ligação, a aba diz o que falta (princípio 5); o Portal fora do ar não derruba o resto do painel
+    return semDados({ conectado: e.status !== 503 || !/não configurada/.test(e.message), erro: e.message });
+  }
+  if (!Array.isArray(brutos)) return semDados({ exemplo: !!cli.exemplo, erro: D.portal.TEXTOS.resposta });
+  const nomes = new Map((await pParceiras).map((p) => [p.id, p.nome]));
+  const b = semAcento(f.busca);
+  const todos = brutos.map((e) => eventoDoPortal(e, nomes)).filter((x) => x && (!f.parceira || x.empresaId === f.parceira) && noPeriodo(f, x.quando)
+    && (!b || [x.rotulo, x.quem, x.empresa, x.numero].some((c) => semAcento(c).includes(b))));
+  todos.sort((x, y) => (ms(y.quando) || 0) - (ms(x.quando) || 0) || y.id - x.id);
+  const conta = (fn) => todos.filter(fn).length, espera = conta((x) => x.espera);
+  const indicadores = [
+    { id: 'eventos', rotulo: 'Ações das parceiras', valor: todos.length, sub: f.desde ? 'no período' : `as ${brutos.length >= 500 ? '500 mais recentes' : 'registradas'} no Portal` },
+    { id: 'espera', rotulo: 'Pedem ação da DEXSATA', valor: espera, tom: espera ? 'laranja' : null, sub: 'envios, mensagens, entregas, orçamentos aprovados' },
+    { id: 'mensagens', rotulo: 'Mensagens da parceira', valor: conta((x) => ['caso.observacao', 'chamado.mensagem', 'prazo.movimento'].includes(x.acao)), sub: 'no caso, no chamado ou na diligência' },
+    { id: 'parceiras', rotulo: 'Parceiras ativas', valor: new Set(todos.map((x) => x.empresaId)).size, sub: 'com alguma ação na lista' },
+  ];
+  return { colunas: [], indicadores, cortado: brutos.length >= 500, atividade: { conectado: true, exemplo: !!cli.exemplo, erro: '', total: todos.length, limite: MAX_ATIVIDADE, itens: todos.slice(0, MAX_ATIVIDADE) } };
+}
+
 // ---------- atalhos para a tela que age ----------
 // Cada atalho é um endereço de outra tela (nunca a API dela) e só aparece para quem vê aquela tela no menu.
 const VE = {
@@ -420,15 +505,28 @@ module.exports = (app) => {
       const pParceiras = parceirasDe(ctx);
       const [parceiras, contagens, r] = await Promise.all([
         pParceiras, selos(ctx, f, pParceiras),
-        f.aba === 'casos' ? painelCasos(ctx, f) : f.aba === 'chamados' ? painelChamados(ctx, f) : f.aba === 'diligencias' ? painelDiligencias(ctx, f) : painelMonitorados(ctx, f, pParceiras),
+        f.aba === 'casos' ? painelCasos(ctx, f) : f.aba === 'chamados' ? painelChamados(ctx, f) : f.aba === 'diligencias' ? painelDiligencias(ctx, f)
+          : f.aba === 'atividade' ? painelAtividade(ctx, f, pParceiras) : painelMonitorados(ctx, f, pParceiras),
       ]);
       return {
         aba: f.aba, abas: ABAS.map((a) => ({ ...a, selo: contagens[a.id] })), periodo: f.periodo, parceira: f.parceira, busca: f.busca, hoje: ctx.hoje(),
         parceiras: parceiras.map((p) => ({ id: p.id, nome: p.nome })), indicadores: r.indicadores, colunas: r.colunas, cortado: r.cortado, corte: CORTE,
-        ...(r.monitorados ? { monitorados: r.monitorados } : {}),
+        ...(r.monitorados ? { monitorados: r.monitorados } : {}), ...(r.atividade ? { atividade: r.atividade } : {}),
       };
     });
   });
+
+  // Selo do menu: o que chegou do Portal e espera a DEXSATA (só contagens, guardadas SELO_MS para todos e descartadas quando o
+  // CRM grava; o que a parceira grava pelo Portal aparece em até SELO_MS).
+  app.selo('indicacoes', QUEM, async (ctx) => D.guardado(ctx, 'selo:indicacoes', SELO_MS, async () => {
+    const bx = ctx.bx;
+    const [chamados, diligencias, precificar] = await Promise.all([
+      bx.etapa(FUNIS.chamados, 'Aberto').then((id) => bx.contar(FUNIS.chamados, { STAGE_ID: id })),
+      bx.etapa(FUNIS.diligencias, 'Com o advogado · validando').then((id) => bx.contar(FUNIS.diligencias, { STAGE_ID: id })),
+      bx.etapa(FUNIS.casos, PRECIFICACAO[0]).then((id) => bx.contar(FUNIS.casos, { STAGE_ID: id })),
+    ]);
+    return chamados + diligencias + precificar;
+  }));
 
   app.get('/api/indicacoes/caso', QUEM, async (ctx) => detalheDoCaso(ctx, idDe(ctx.q.get('id'), 'Caso')));
 
@@ -450,5 +548,5 @@ module.exports = (app) => {
     return { arquivo: { nome: a.nome, bytes: a.bytes } };
   });
 };
-module.exports.REGRAS = { ABAS, FUNIS, ORIGEM_PORTAL, CORTE, MAX_FINAIS, MAX_CARTOES, MAX_BUSCA, LIMITE_MONIT, MAX_CASOS_DOC };
+module.exports.REGRAS = { ABAS, FUNIS, ORIGEM_PORTAL, CORTE, MAX_FINAIS, MAX_CARTOES, MAX_BUSCA, LIMITE_MONIT, MAX_CASOS_DOC, ATIVIDADE, MAX_ATIVIDADE };
 module.exports.monitoradosDe = monitoradosDe;

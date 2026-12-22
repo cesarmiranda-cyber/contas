@@ -1,8 +1,9 @@
 /*
  * CRM DEXSATA — módulo "indicacoes": #indicacoes (Funil de indicações).
  * Tudo o que as parceiras enviam pelo Portal do Parceiro, no Bitrix24, no padrão do Funil trabalhista: colunas por etapa,
- * cartões e indicadores no topo. Quatro abas: indicações e defesas (funil Indicações, com os rascunhos), chamados, diligências e
- * documentos monitorados (o que cada parceira monitora para a captação de defesas, mascarado, com as defesas captadas de cada um).
+ * cartões e indicadores no topo. Cinco abas: indicações e defesas (funil Indicações, com os rascunhos), chamados, diligências,
+ * documentos monitorados (o que cada parceira monitora para a captação de defesas, mascarado, com as defesas captadas de cada um)
+ * e a atividade no Portal (cada ação das pessoas das parceiras, da auditoria do Portal, com o que pede ação da DEXSATA).
  * Só fala com /api/indicacoes/…. Nada anda de etapa aqui: cada caso abre um painel com os atalhos para a tela que age.
  */
 (function () {
@@ -50,6 +51,8 @@ DX.css(`
 }
 .indicacoes-msem { margin-top: 10px; display: grid; gap: 6px; }
 .indicacoes-mcasos small { color: var(--mt); }
+.indicacoes-ativ button { border: 0; background: none; padding: 0; color: var(--az, #2453c6); font: inherit; text-decoration: underline; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.indicacoes-ativ .dx-chip { font-size: 11px; margin-left: 6px; }
 `);
 
 const ABA_VAZIA = {
@@ -57,6 +60,7 @@ const ABA_VAZIA = {
   chamados: 'Os chamados que as parceiras abrem no Portal do Parceiro aparecem aqui, da abertura à resolução.',
   diligencias: 'As diligências pedidas às parceiras (na Pasta do cliente) aparecem aqui, com a resposta que elas dão no Portal.',
   monitorados: 'As parceiras cadastradas no Bitrix24 aparecem aqui, com os CPFs e CNPJs que cada uma monitora no Portal do Parceiro.',
+  atividade: 'Cada ação das pessoas das parceiras no Portal do Parceiro aparece aqui: envio de indicação ou defesa, mensagem no caso, documento anexado, orçamento aprovado ou recusado, chamado, ciência e entrega de diligência.',
 };
 const ORIGEM = { portal: ['veio do Portal', 'azul'], manual: ['cadastro manual', 'cinza'], captada: ['defesa captada', 'roxo'], crm: ['pedida pelo CRM', 'cinza'] };
 const PERIODOS = [{ valor: 'tudo', rotulo: 'Todo o período' }, { valor: '30', rotulo: 'Últimos 30 dias' }, { valor: '90', rotulo: 'Últimos 90 dias' }, { valor: '365', rotulo: 'Últimos 12 meses' }];
@@ -141,19 +145,50 @@ function telaMonitorados(d) {
   return H`<div id="indicacoes-monitorados">${ui.grade(m.parceiras.map((p) => cartaoMonitorados(p, m.limite, d.busca)), { min: 300 })}</div>`;
 }
 
+/* ───────────── atividade no Portal ───────────── */
+
+const ABA_DO_TIPO = { caso: 'casos', chamado: 'chamados', diligencia: 'diligencias' };
+function registroDaAtividade(x, d) {
+  if (x.tipo === 'monitorado') return H`<a href="${DX.rota('indicacoes', filtros(d, { aba: 'monitorados', parceira: x.empresaId, busca: '' }))}">Documentos monitorados</a>`;
+  if (!x.negocio) return '—';
+  return H`<button type="button" data-a="indicacoes.abrir" data-aba="${ABA_DO_TIPO[x.tipo]}" data-id="${x.negocio}">${x.numero || `#${x.negocio}`}</button>`;
+}
+function telaAtividade(d) {
+  const a = d.atividade || { conectado: false, itens: [] };
+  if (!a.conectado) {
+    return ui.cartao({
+      titulo: 'Ligação com o Portal não configurada',
+      corpo: ui.naoConectado('Portal do Parceiro', H`<b>O que falta:</b> no servidor do CRM, DX_PORTAL_URL e DX_INTERNO_TOKEN (o mesmo segredo do Portal). ${DX.cru('<br>')}<b>Enquanto isso:</b> o que muda etapa no Bitrix24 aparece nas outras abas; mensagens no caso e anexos aparecem no histórico de cada caso.`),
+    });
+  }
+  if (a.erro) return ui.erro(a.erro, { titulo: 'O Portal não respondeu' });
+  const tabela = ui.tabela({
+    colunas: [
+      { rotulo: 'Quando', celula: (x) => H`${fmt.dataHora(x.quando)}<br><small class="dx-pq">${fmt.ha(x.quando)}</small>` },
+      { rotulo: 'Parceira', chave: 'empresa', sub: 'quem', forte: true },
+      { rotulo: 'O que fez', celula: (x) => H`${x.rotulo}${x.espera ? ui.chip('espera a DEXSATA', 'laranja') : ''}` },
+      { rotulo: 'Registro', celula: (x) => registroDaAtividade(x, d) },
+    ],
+    linhas: a.itens,
+    vazio: d.busca || d.parceira || d.periodo !== 'tudo' ? 'Nada com estes filtros. Mude a parceira, o período ou a busca.' : ABA_VAZIA.atividade,
+  });
+  return H`${a.exemplo ? ui.nota('Modo de exemplo: a atividade vem do Portal de mentira, montada com os pedidos, chamados e diligências do exemplo.', 'laranja') : ''}
+  ${ui.cartao({ classe: 'indicacoes-ativ', titulo: 'Atividade das parceiras no Portal', sub: a.total > a.itens.length ? `Mostrando as ${a.itens.length} mais recentes de ${a.total}.` : '', corpo: tabela })}`;
+}
+
 /* ───────────── tela ───────────── */
 
 function formFiltros(d) {
   return H`<form data-f="indicacoes.filtrar" class="indicacoes-filtros" novalidate>
     ${ui.campo({ rotulo: 'Parceira', nome: 'parceira', tipo: 'selecao', valor: d.parceira ? String(d.parceira) : '', vazio: 'Todas as parceiras', opcoes: d.parceiras.map((p) => ({ valor: String(p.id), rotulo: p.nome })) })}
-    ${ui.campo({ rotulo: 'Período (criados)', nome: 'periodo', tipo: 'selecao', valor: d.periodo, vazio: false, opcoes: PERIODOS })}
-    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: d.busca, max: 80, dica: d.aba === 'casos' ? 'Cliente, CPF ou nº SOL-…' : d.aba === 'chamados' ? 'Assunto, nº CH-… ou cliente' : d.aba === 'monitorados' ? 'Parceira, nome ou documento' : 'Pedido, nº do caso ou cliente' })}
+    ${ui.campo({ rotulo: d.aba === 'atividade' ? 'Período' : 'Período (criados)', nome: 'periodo', tipo: 'selecao', valor: d.periodo, vazio: false, opcoes: PERIODOS })}
+    ${ui.campo({ rotulo: 'Buscar', nome: 'busca', tipo: 'busca', valor: d.busca, max: 80, dica: d.aba === 'casos' ? 'Cliente, CPF ou nº SOL-…' : d.aba === 'chamados' ? 'Assunto, nº CH-… ou cliente' : d.aba === 'monitorados' ? 'Parceira, nome ou documento' : d.aba === 'atividade' ? 'Ação, pessoa ou nº do caso' : 'Pedido, nº do caso ou cliente' })}
     <div class="indicacoes-bts">${ui.botao({ rotulo: 'Filtrar', tipo: 'primario', enviar: true, icone: 'filtro' })}${d.parceira || d.busca || d.periodo !== 'tudo' ? ui.botao({ rotulo: 'Limpar', tipo: 'texto', href: DX.rota('indicacoes', filtros(d, { parceira: '', periodo: '', busca: '' })) }) : ''}</div>
   </form>`;
 }
 
 function telaDoPainel(d) {
-  const monit = d.aba === 'monitorados';
+  const monit = d.aba === 'monitorados', ativ = d.aba === 'atividade';
   const temCartao = d.colunas.some((c) => c.total);
   const cadastro = ['diretor', 'coord_tecnico', 'coord_adm'].includes(DX.eu.perfil) && d.aba === 'casos' ? ui.botao({ rotulo: '+ Cadastro manual', href: DX.rota('cadastro') }) : '';
   return H`${ui.cabecalho({
@@ -165,8 +200,9 @@ function telaDoPainel(d) {
   ${ui.kpis(d.indicadores.map((i) => ({ rotulo: i.rotulo, valor: i.valor, sub: i.sub, tom: i.tom || null, realce: !!i.tom && i.valor > 0 })))}
   ${d.cortado ? ui.nota(`Leitura parcial: com mais de ${fmt.numero(d.corte)} registros, o quadro conta os ${fmt.numero(d.corte)} mais recentes.`, 'cinza') : ''}
   ${d.busca && d.aba === 'casos' ? ui.nota('Nas etapas encerradas a busca alcança os 300 casos encerrados mais recentes.', 'cinza') : ''}
-  ${monit ? telaMonitorados(d) : temCartao ? quadro(d) : ui.cartao({ corpo: ui.vazio(d.busca || d.parceira || d.periodo !== 'tudo' ? 'Nada com estes filtros. Mude a parceira, o período ou a busca.' : ABA_VAZIA[d.aba], { icone: 'caixa' }) })}
-  ${monit ? ui.nota('Só leitura: quem inclui os documentos é a parceira, no Portal do Parceiro (até 20 por empresa). O documento aparece mascarado; o período vale para as defesas captadas. Clique numa defesa para ver o caso.', 'azul')
+  ${ativ ? telaAtividade(d) : monit ? telaMonitorados(d) : temCartao ? quadro(d) : ui.cartao({ corpo: ui.vazio(d.busca || d.parceira || d.periodo !== 'tudo' ? 'Nada com estes filtros. Mude a parceira, o período ou a busca.' : ABA_VAZIA[d.aba], { icone: 'caixa' }) })}
+  ${ativ ? ui.nota('Só leitura: é o registro do Portal (quem fez, o quê e quando). Clique no número para ver o caso, o chamado ou a diligência e o atalho da tela que age. A mensagem para a parceira sai na Pasta do cliente (Histórico) ou no chamado.', 'azul')
+    : monit ? ui.nota('Só leitura: quem inclui os documentos é a parceira, no Portal do Parceiro (até 20 por empresa). O documento aparece mascarado; o período vale para as defesas captadas. Clique numa defesa para ver o caso.', 'azul')
     : ui.nota('Esta tela só mostra: a etapa anda na tela que age em cada passo (Anuências, Publicações e distribuição, Pasta do cliente) ou no Portal, quando o passo é da parceira. Clique no cartão para ver o caso e os atalhos.', 'azul')}`;
 }
 
@@ -224,7 +260,7 @@ function modalDoCaso(r) {
     ${k.resumo ? H`<div><h3>Resumo enviado</h3><p class="dx-pq" style="margin:0;white-space:pre-line">${k.resumo}</p></div>` : ''}
     ${blocoDocs(r)}
     ${ligados.length ? H`<div><h3>Diligências e chamados deste caso</h3>${ui.lista(ligados, { linhas: true })}</div>` : ''}
-    <div><h3>Conversa com a parceira</h3>${ui.conversa(conversa, { altura: 260, vazio: 'Nenhuma mensagem trocada com a parceira neste caso.' })}</div>
+    <div><h3>Conversa com a parceira</h3>${ui.conversa(conversa, { altura: 260, vazio: 'Nenhuma mensagem trocada com a parceira neste caso.' })}<p class="dx-pq" style="margin:6px 0 0">A resposta à parceira sai na Pasta do cliente (seção Histórico, "Mensagem para a parceira") e aparece para ela no Portal, na conversa do caso.</p></div>
     <div><h3>Histórico de etapas e eventos</h3>${ui.linhaTempo(historico, { vazio: 'Nenhum registro no histórico ainda.' })}</div>
   </div>`, { largura: 'grande' });
 }

@@ -143,6 +143,19 @@ async function advogada() {
     await p.click('#pastas-hist [data-a="pastas.historico"][data-id=""]');
     c.ok(await esperar(n, () => document.querySelectorAll('#pastas-hist .dx-tempo li').length === 10), '#pasta: "Tudo" volta aos 10 mais recentes');
 
+    // ----- conversa com a parceira (a mensagem vai ao Portal, na conversa do caso) -----
+    const conv = p.locator('main#tela section.dx-cartao', { has: p.locator('h2', { hasText: 'Conversa com a parceira' }) });
+    c.igual(await conv.count(), 1, '#pasta: o cartão "Conversa com a parceira" no Histórico');
+    c.ok((await conv.innerText()).includes('vê esta conversa no Portal do Parceiro'), '#pasta: o cartão diz que a parceira vê no Portal');
+    const msgParceira = 'A audiência foi marcada para o dia 20, às 14h.';
+    await p.fill('form[data-f="pastas.mensagem-parceira"] textarea[name="texto"]', msgParceira);
+    await acionar(n, 'form[data-f="pastas.mensagem-parceira"] button[type=submit]');
+    await feito(n, 'Mensagem enviada à parceira', 'Mensagem para a parceira');
+    const enviadas = [...m.f.comentarios.values()].filter((x) => Number(x.ENTITY_ID) === Number(id) && x.COMMENT === `[Para a parceira] ${msgParceira}`);
+    c.igual(enviadas.length, 1, 'Mensagem para a parceira: vai ao Bitrix24 com a marca que o Portal mostra');
+    c.ok(await comTexto(n, '#pastas-hist', msgParceira), 'Mensagem para a parceira: aparece no histórico');
+    c.ok((await texto(n, 'main#tela')).includes('Última mensagem: DEXSATA'), 'Mensagem para a parceira: o cartão diz que a última mensagem é da DEXSATA');
+
     // ----- IA Caroline · conversa (pé da página 13) -----
     c.igual(await texto(n, '#pastas-ia h2'), 'IA Caroline · conversa', '#pasta: cartão da conversa da IA no pé da pasta');
     // "aguardando agora": logo depois da meia-noite o exemplo espreme o dia em poucos segundos e a espera tem menos de um minuto.

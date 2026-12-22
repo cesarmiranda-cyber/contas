@@ -167,6 +167,36 @@ function criarFalso(agora) {
       });
     });
   }
+  // A auditoria do Portal de exemplo: o que as parceiras do exemplo fizeram, tirado do Bitrix24 de exemplo (o envio de cada pedido
+  // e defesa que veio do Portal, os chamados, a ciência e a entrega das diligências). Só no modo de exemplo: no real, quem
+  // responde é o Portal de verdade, com o que foi feito nele.
+  async function atividade(ctx) {
+    const bx = ctx.bx, dx = bx.dx, dic = await bx.dic();
+    const tese = (id) => ((dic.listas.TESE || []).find((i) => String(i.id) === String(id)) || {}).nome || '';
+    const etapa = (funil, id) => ((dic.etapas[funil] || []).find((e) => e.id === id) || {}).nome || '';
+    const iso = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) && t <= Date.parse(agora()) ? new Date(t).toISOString() : ''; };
+    const quem = (v) => String(v || '').replace(/\s*<[^>]*>\s*$/, '').trim() || 'Parceira';
+    const [casos, chamados, diligencias] = await Promise.all(['Indicações', 'Chamados', 'Diligências da parceira'].map((f) => bx.negocios(f, {}, { max: 3000, quieto: true })));
+    const numeroDe = new Map(casos.map((d) => [Number(d.ID), d[dx('NUMERO')] || `#${d.ID}`]));
+    const l = [];
+    const ev = (d, quando, acao, por, numero) => { const q = iso(quando); if (q && Number(d.COMPANY_ID)) l.push({ quando: q, empresaId: Number(d.COMPANY_ID), quem: quem(por), acao, alvo: `negocio:${d.ID}`, detalhe: JSON.stringify({ numero: numero || d[dx('NUMERO')] || `#${d.ID}` }), ip: null }); };
+    for (const d of casos) {
+      if (!d[dx('ENVPOR')] || !Number(d.COMPANY_ID)) continue;
+      const defesa = tese(d[dx('TESE')]) === 'Defesa da empresa';
+      ev(d, d.DATE_CREATE, defesa ? 'defesa.criada' : 'indicacao.criada', d[dx('ENVPOR')]);
+      if (d[dx('ENVEM')]) ev(d, d[dx('ENVEM')], defesa ? 'defesa.enviada' : 'indicacao.enviada', d[dx('ENVPOR')]);
+    }
+    for (const d of chamados) ev(d, d.DATE_CREATE, 'chamado.aberto', d[dx('ABERTOPOR')]);
+    for (const d of diligencias) {
+      const numero = numeroDe.get(Number(d[dx('CASO')])) || '';
+      if (d[dx('CIENCIAEM')]) ev(d, d[dx('CIENCIAEM')], 'prazo.ciencia', d[dx('CIENCIAPOR')], numero);
+      if (etapa('Diligências da parceira', d.STAGE_ID) === 'Com o advogado · validando') {
+        ev(d, d[dx('RISCOEM')] || d.MOVED_TIME, d[dx('RISCOEM')] ? 'prazo.baixa-pedida' : 'prazo.entregue', d[dx('RISCOPOR')] || d[dx('CIENCIAPOR')], numero);
+      }
+    }
+    l.sort((a, b) => b.quando.localeCompare(a.quando));
+    return l.slice(0, 500).map((e, i) => ({ id: 500 - i, ...e }));
+  }
   const rotas = {
     '/interno/usuarios': async (c) => {
       const id = Number(c.empresaId) || 0;
@@ -203,6 +233,10 @@ function criarFalso(agora) {
       u.ativo = ativo;
       if (!ativo) convites.delete(u.id);
       return { ok: true, mudou: true };
+    },
+    '/interno/auditoria': async (c, ctx) => {
+      const id = Number(c.empresaId) || 0;
+      return (await atividade(ctx)).filter((e) => !id || e.empresaId === id);
     },
     '/interno/situacao': async (c) => {
       const p = parceiras.get(Number(c.empresaId));

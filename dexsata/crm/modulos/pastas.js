@@ -24,6 +24,8 @@ const PRIORIDADES = ['P1', 'P2', 'P3'];
 // "Documentos do cliente" é a categoria das pastas trabalhistas.
 const ENVIO = D.CATEGORIAS_DRIVE.filter((c) => c !== 'Indicação e termos aceitos' && c !== 'Documentos do cliente');
 const MAX_LISTA = 200, MAX_OUTROS = 50, MAX_ANOTACOES = 500;
+// A mensagem da equipe para a parceira na conversa do caso (a que ela lê no Portal, em "Conversa", e responde por lá).
+const TITULO_MSG = 'Mensagem para a parceira';
 
 // ---------- entrada do navegador ----------
 function idDe(v, rotulo = 'Identificador') {
@@ -213,7 +215,24 @@ async function documentosDe(x) {
 
 // O que cada seção busca além do que toda abertura da pasta traz.
 const SECAO = {
-  historico: async (x) => ({ historico: await eventosDe(x.ctx, x.id, x.d) }),
+  async historico(x) {
+    const historico = await eventosDe(x.ctx, x.id, x.d);
+    // a conversa do caso com a parceira: as mensagens que ela escreveu no Portal e as que a DEXSATA marcou para ela. Se a última é
+    // dela, a parceira está esperando resposta (a tela mostra o aviso junto do formulário "Mensagem para a parceira").
+    // O histórico ordena pelo segundo (o Bitrix24 grava o comentário sem os milésimos) e, no mesmo segundo, põe o evento do CRM
+    // antes da conversa. Aqui vale a hora inteira: a resposta gravada pelo CRM no mesmo segundo da mensagem dela vem depois.
+    const ms = (e) => Date.parse(e.quando) || 0;
+    const conversa = historico.filter((e) => e.origem === 'parceira' || e.paraParceira).map((e, i) => [e, i])
+      .sort((a, b) => ms(a[0]) - ms(b[0]) || a[1] - b[1]).map(([e]) => e);
+    const ultima = conversa[conversa.length - 1] || null;
+    return {
+      historico,
+      conversaParceira: {
+        comParceira: !!x.caso.empresaId, total: conversa.length, aguarda: !!ultima && ultima.origem === 'parceira',
+        ultima: ultima ? { quem: ultima.quem, quando: ultima.quando, texto: String(ultima.texto || ultima.titulo || '').slice(0, 300), daParceira: ultima.origem === 'parceira' } : null,
+      },
+    };
+  },
   resumo: async (x) => ({ outros: await outrosCasos(x.ctx, x.caso) }),
   prazos: async (x) => ({ diligencias: (await D.diligencias.listar(x.ctx, { casoId: x.id })).map(daDiligencia), tiposPrazo: x.pode.prazo ? Object.keys(R.TIPOS_PRAZO) : [] }),
   documentos: documentosDe,
@@ -312,6 +331,7 @@ module.exports = (app) => {
       editar: R.pode(perfil, 'indicacoes', 'editar'),
       prazo: R.pode(perfil, 'prazos', 'editar') && (!ctx.proprios('prazos') || caso.advogadoId === String(ctx.u.id)),
       diligencia: R.pode(perfil, 'indicacoes', 'editar') && !!caso.empresaId,
+      mensagem: ATENDE.includes(perfil) && !!caso.empresaId,
     };
     const arquivos = comBase || secao === 'documentos' || secao === 'conferir' ? D.arquivos.listar(ctx, d) : null;
     const [lista, jurisprudencias, apoio, parte] = await Promise.all([
@@ -419,6 +439,22 @@ module.exports = (app) => {
     conversaDestaPasta(ctx, id, d, conversa);
     // enviada: false — a resposta fica no banco e no histórico; nada chega ao cliente sem o WhatsApp ligado ao CRM
     return { ok: true, mensagem: D.ia.responder(ctx, conversa, texto, { caso: d }), enviada: false };
+  });
+
+  // Mensagem para a parceira na conversa do caso: é como a equipe responde ao que ela escreveu no caso pelo Portal ("Conversa"),
+  // ou avisa algo do caso. Vai com a marca que o Portal mostra (D.historico.registrar com paraParceira), entra no histórico e na
+  // auditoria. Uma de cada vez por caso, com a mesma trava do aviso à parceira de #anuencias e de #ia; a mesma mensagem de novo
+  // em menos de D.REPETIDO_MS é o clique repetido (409).
+  app.post('/api/pastas/mensagem-parceira', { perfis: ATENDE }, async (ctx) => {
+    const id = idDe(ctx.corpo.id), texto = D.texto(ctx.corpo.texto, 'Mensagem para a parceira', { min: 2, max: 4000 });
+    return D.umPorVez(`parceira:${id}`, async () => {
+      const { caso } = await naPasta(ctx, id);
+      if (!caso.empresaId) throw new Erro(409, 'Este caso não tem empresa parceira: não há para quem enviar a mensagem pelo Portal.');
+      if (D.historico.repetido(ctx, id, TITULO_MSG, texto)) throw new Erro(409, 'Esta mensagem já foi enviada à parceira há instantes. Atualize a tela.');
+      const evento = await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'parceira', titulo: TITULO_MSG, texto, paraParceira: true });
+      ctx.auditar('pastas.mensagem-parceira', `caso:${id}`, { evento });
+      return { ok: true };
+    });
   });
 
   // Chamados que a parceira abriu sobre este caso: a resposta vai para ela, no Portal.

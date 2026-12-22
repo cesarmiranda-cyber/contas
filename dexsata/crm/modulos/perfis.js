@@ -410,6 +410,28 @@ async function acessoPortal(ctx) {
 }
 const validoAteDe = (r) => instanteDoPortal(objeto(r) ? r.validoAte : '');
 
+// ---------- materiais do Portal (modelos e guias que a parceira baixa no Portal, em "Materiais") ----------
+// O Portal lista os arquivos soltos na pasta DEXSATA/Materiais do portal do Drive (portal/bitrix.js, materiais) e só deixa
+// baixar o que está nela. Aqui a diretoria vê, envia (PDF ou Word .docx, até 10 MB) e apaga esses arquivos. Não depende da
+// ligação com o Portal: é o Drive do Bitrix24. Arquivo de outra pasta (ou de uma subpasta) não é baixado nem apagado daqui (404).
+const PASTA_MATERIAIS = IDS.drive['Materiais do portal'];
+async function materiais(ctx) {
+  return (await ctx.bx.filhos(PASTA_MATERIAIS)).filter((f) => f.tipo === 'arquivo')
+    .map((f) => ({ id: Number(f.id), nome: String(f.nome || ''), tamanho: Number(f.tamanho) || 0, em: f.em || '' }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
+}
+async function materialDaPasta(ctx, id) {
+  const m = (await materiais(ctx)).find((f) => f.id === id);
+  if (!m) throw new Erro(404, 'Este material não está mais na pasta do Portal. Atualize a tela.');
+  return m;
+}
+function arquivoDoMaterial(a) {
+  if (!objeto(a) || typeof a.nome !== 'string' || typeof a.base64 !== 'string') throw new Erro(400, 'Arquivo: anexe o arquivo.');
+  if (/\.pdf$/i.test(a.nome.trim())) return D.pdf(a.nome, a.base64);
+  if (/\.docx$/i.test(a.nome.trim())) return D.word(a.nome, a.base64);
+  throw new Erro(400, 'Envie o material em PDF ou Word (.docx).');
+}
+
 module.exports = (app) => {
   // Tudo o que a aba aberta mostra, numa chamada só.
   app.get('/api/perfis/painel', GESTAO, async (ctx) => {
@@ -485,6 +507,29 @@ module.exports = (app) => {
     const mudou = !!(objeto(r) && r.mudou);
     if (mudou) ctx.auditar(acao === 'suspender' ? 'portal.suspender-empresa' : 'portal.reativar-empresa', `empresa:${empresaId}`, null);
     return { ok: true, mudou };
+  });
+
+  // Materiais do Portal: a lista, o download, o envio e a exclusão (só a diretoria). O Portal mostra a mudança na hora.
+  app.get('/api/perfis/portal/materiais', DIRETORIA, async (ctx) => ({ itens: await materiais(ctx), pasta: 'DEXSATA/Materiais do portal' }));
+  app.get('/api/perfis/portal/material', DIRETORIA, async (ctx) => {
+    const m = await materialDaPasta(ctx, Number(idDe(ctx.q.get('id'), 'Material')));
+    const a = await ctx.bx.baixar(m.id);
+    return { arquivo: { nome: a.nome || m.nome, bytes: a.bytes } };
+  });
+  app.post('/api/perfis/portal/material-enviar', { ...DIRETORIA, corpoMax: 14_500_000 }, async (ctx) => {
+    const a = arquivoDoMaterial(ctx.corpo.arquivo);
+    const f = await ctx.bx.enviar(PASTA_MATERIAIS, a.nome, a.base64);
+    ctx.auditar('portal.material-enviar', `drive:${f.id}`, { nome: f.nome, tamanho: f.tamanho });
+    return { ok: true, arquivo: { id: f.id, nome: f.nome, tamanho: f.tamanho } };
+  });
+  app.post('/api/perfis/portal/material-apagar', DIRETORIA, async (ctx) => {
+    const id = Number(idDe(ctx.corpo.id, 'Material'));
+    return D.umPorVez(`portal:material:${id}`, async () => {
+      const m = await materialDaPasta(ctx, id);
+      await ctx.bx.apagarArquivo(m.id);
+      ctx.auditar('portal.material-apagar', `drive:${m.id}`, { nome: m.nome });
+      return { ok: true, nome: m.nome };
+    });
   });
 
   // Dar ou trocar o perfil de um usuário ativo do Bitrix24. O nome vem do Bitrix24, nunca do navegador; quem está bloqueado

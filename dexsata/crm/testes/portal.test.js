@@ -328,3 +328,54 @@ test('modo de exemplo: Portal de mentira em memória, sem rede, com as mesmas re
   // no exemplo, persona que não é diretoria não entra
   assert.equal((await a.get('/api/perfis/portal', { ...o, persona: '905' })).status, 403);
 });
+
+// ---------- materiais do Portal (a pasta DEXSATA/Materiais do portal do Drive) ----------
+const IDS = require('../../bitrix/ids.json');
+const PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF', 'latin1');
+const DOCX_BYTES = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('modelo em Word')]);
+
+test('materiais do Portal: a diretoria lista, envia (PDF ou Word), baixa e apaga — só o que está solto na pasta, e sem depender da ligação', async (t) => {
+  const a = await cena(t, { config: false });
+  const PASTA = IDS.drive['Materiais do portal'];
+  const antigo = a.f.arquivo(PASTA, 'Guia da parceira.pdf', PDF_BYTES);
+  const sub = a.f.pasta(PASTA, 'Rascunhos');
+  const escondido = a.f.arquivo(sub, 'rascunho.pdf', PDF_BYTES);
+  const deFora = a.f.arquivo(IDS.drive.Clientes, 'contrato de cliente.pdf', PDF_BYTES);
+  const lista = async () => { const r = await a.get('/api/perfis/portal/materiais'); assert.equal(r.status, 200, JSON.stringify(r.corpo)); return r.corpo.itens; };
+  assert.deepEqual((await lista()).map((m) => [m.id, m.nome, m.tamanho]), [[antigo, 'Guia da parceira.pdf', PDF_BYTES.length]], 'a subpasta e o que está nela ficam de fora');
+
+  // quem não é a diretoria (nem "vendo como") não entra
+  for (const usuario of [902, 903, 904, 905, 906, 999]) {
+    assert.equal((await a.get('/api/perfis/portal/materiais', { usuario })).status, 403, String(usuario));
+    assert.equal((await a.post('/api/perfis/portal/material-apagar', { id: antigo }, { usuario })).status, 403, String(usuario));
+  }
+  assert.equal((await a.get('/api/perfis/portal/materiais', { como: 'coord_tecnico' })).status, 403);
+
+  // envio: PDF e Word conferidos pelo conteúdo; outra extensão, PDF falso e arquivo ausente → 400
+  const enviar = (nome, bytes) => a.post('/api/perfis/portal/material-enviar', { arquivo: { nome, base64: bytes.toString('base64') } });
+  for (const [nome, bytes] of [['planilha.xlsx', DOCX_BYTES], ['falso.pdf', Buffer.from('não é PDF')], ['modelo.docx', PDF_BYTES]]) assert.equal((await enviar(nome, bytes)).status, 400, nome);
+  assert.equal((await a.post('/api/perfis/portal/material-enviar', {})).status, 400);
+  const r1 = await enviar('Modelo de procuração.docx', DOCX_BYTES);
+  assert.equal(r1.status, 200, JSON.stringify(r1.corpo));
+  const r2 = await enviar('Guia da parceira.pdf', PDF_BYTES);
+  assert.equal(r2.status, 200);
+  assert.notEqual(r2.corpo.arquivo.nome, 'Guia da parceira.pdf', 'nome repetido: o Drive dá outro nome, não sobrescreve');
+  assert.equal((await lista()).length, 3);
+  const baixado = await a.get(`/api/perfis/portal/material?id=${r1.corpo.arquivo.id}`);
+  assert.equal(baixado.status, 200);
+  assert.ok(baixado.bytes.equals(DOCX_BYTES), 'o arquivo inteiro');
+
+  // fora da pasta (subpasta ou outra pasta do Drive): nem baixa nem apaga
+  for (const id of [escondido, deFora, 99999]) {
+    assert.equal((await a.get(`/api/perfis/portal/material?id=${id}`)).status, 404, String(id));
+    assert.equal((await a.post('/api/perfis/portal/material-apagar', { id })).status, 404, String(id));
+  }
+  for (const id of ['abc', 0, -1, [antigo]]) assert.equal((await a.post('/api/perfis/portal/material-apagar', { id })).status, 400, JSON.stringify(id));
+  const apagado = await a.post('/api/perfis/portal/material-apagar', { id: antigo });
+  assert.equal(apagado.status, 200);
+  assert.deepEqual((await lista()).map((m) => m.id).includes(antigo), false);
+  assert.equal((await a.post('/api/perfis/portal/material-apagar', { id: antigo })).status, 404, 'apagar de novo');
+  const aud = a.db.all("SELECT acao, alvo FROM auditoria WHERE acao LIKE 'portal.material%' ORDER BY id");
+  assert.deepEqual(aud.map((l) => l.acao), ['portal.material-enviar', 'portal.material-enviar', 'portal.material-apagar']);
+  assert.equal(aud[2].alvo, `drive:${antigo}`);
+});

@@ -128,6 +128,7 @@ const POSTS = (id = 1, o = {}) => [
   ['/api/pastas/anotar', { id, texto: 'Cliente prefere contato à tarde.' }],
   ['/api/pastas/ia-assumir', { id, conversa: o.conversa || 1 }], ['/api/pastas/ia-devolver', { id, conversa: o.conversa || 1 }], ['/api/pastas/ia-responder', { id, conversa: o.conversa || 1, texto: 'Bom dia!' }],
   ['/api/pastas/chamado-responder', { id, chamado: o.chamado || 1, texto: 'Resposta ao chamado.' }], ['/api/pastas/chamado-resolver', { id, chamado: o.chamado || 1 }],
+  ['/api/pastas/mensagem-parceira', { id, texto: 'O cliente assinou a procuração ontem.' }],
 ];
 
 // ---------- quem entra ----------
@@ -144,7 +145,7 @@ test('as rotas do módulo declaram quem entra: leitura por "indicacoes", ações
   const daTabela = [...new Set(Object.values(D.TRANSICOES[FUNIL]).flatMap((x) => x.quem).map((q) => (q === 'advogado_do_caso' ? 'advogado' : q)))].sort();
   assert.deepEqual([...regras['POST /api/pastas/transicao'].perfis].sort(), daTabela);
   assert.deepEqual(daTabela, ['advogado', 'coord_adm', 'coord_tecnico', 'diretor']);
-  for (const caminho of ['ia-assumir', 'ia-devolver', 'ia-responder', 'chamado-responder', 'chamado-resolver']) {
+  for (const caminho of ['ia-assumir', 'ia-devolver', 'ia-responder', 'chamado-responder', 'chamado-resolver', 'mensagem-parceira']) {
     assert.deepEqual([...regras[`POST /api/pastas/${caminho}`].perfis].sort(), ['advogado', 'coord_adm', 'coord_tecnico', 'diretor'], caminho);
   }
 });
@@ -169,7 +170,7 @@ test('coordenação administrativa só lê a pasta: não anota, não anexa, não
   const id = pasta(a), ch = chamado(a, id), aguardando = pasta(a, { etapa: 'Aguardando anuência do cliente', advogado: 0, ANURESP: 'Sem resposta' });
   const precificar = pasta(a, { etapa: 'Aguardando precificação', advogado: 0, tese: 'Agronegócio' });
   const p = await aberta(a, id, COORD_ADM, 'resumo');
-  assert.deepEqual(p.pode, { editar: false, prazo: false, diligencia: false });
+  assert.deepEqual(p.pode, { editar: false, prazo: false, diligencia: false, mensagem: true });
   assert.deepEqual(p.acoes, []);
   assert.deepEqual((await aberta(a, id, COORD_ADM, 'documentos')).envio, []);
   for (const [caminho, corpo] of POSTS(id).filter(([c]) => /prazo-novo|diligencia-nova|enviar|anotar/.test(c))) await recusa(a, 403, () => a.post(caminho, corpo, { usuario: COORD_ADM }), caminho);
@@ -352,7 +353,7 @@ test('abrir: o caso, as ações desta pessoa, os prazos, a contagem dos document
   assert.equal(p.caso.valorCausa, 48600);
   assert.equal(p.caso.comOrcamento, false);
   assert.deepEqual(p.acoes, ['movimentar', 'encerrar']);
-  assert.deepEqual(p.pode, { editar: true, prazo: true, diligencia: true });
+  assert.deepEqual(p.pode, { editar: true, prazo: true, diligencia: true, mensagem: true });
   assert.deepEqual(p.apoio.fases, ['Distribuído', 'Citação', 'Contestação e réplica', 'Instrução e provas', 'Julgado procedente', 'Julgado improcedente', 'Em recurso', 'Acordo homologado', 'Arquivado']);
   assert.ok(!Object.hasOwn(p.apoio, 'advogados'), 'a carga dos advogados só vai para quem distribui');
   assert.deepEqual(p.prazos.map((x) => x.id), [emCurso, cumprido], 'em curso primeiro');
@@ -863,6 +864,42 @@ test('anotação interna: fica no histórico do caso com a marca interna — nun
   assert.deepEqual(h.map((e) => [e.texto, e.paraParceira]), [[texto, false]]);
 });
 
+test('mensagem para a parceira: responde no caso o que ela escreveu pelo Portal — com a marca do Portal, no histórico e na auditoria', async (t) => {
+  const a = await cena(t);
+  const id = pasta(a), semParceira = pasta(a, { empresa: '' }), outra = pasta(a, { advogado: RENATA });
+  a.f.comentario(id, `${D.MARCA_PARCEIRA} Ana da Revisa\nO cliente pode assinar a procuração digitalmente?`, { quando: ha(4) });
+  // antes: a última mensagem é dela, a pasta mostra que ela espera resposta
+  const antes = await aberta(a, id, BEATRIZ, 'historico');
+  assert.equal(antes.pode.mensagem, true);
+  assert.deepEqual([antes.conversaParceira.comParceira, antes.conversaParceira.aguarda, antes.conversaParceira.total], [true, true, 1]);
+  assert.deepEqual([antes.conversaParceira.ultima.quem, antes.conversaParceira.ultima.daParceira], ['Ana da Revisa', true]);
+  assert.match(antes.conversaParceira.ultima.texto, /assinar a procuração/);
+
+  const texto = 'Pode sim: a assinatura pelo gov.br vale. Anexe o PDF assinado no Portal.';
+  const r = await a.post('/api/pastas/mensagem-parceira', { id, texto }, { usuario: BEATRIZ });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  // o comentário é a entrega: começa com a marca que o Portal mostra à parceira
+  assert.ok(comentariosDe(a, id).includes(`${D.MARCA_DEXSATA} ${texto}`), 'a mensagem foi para a linha do tempo com a marca do Portal');
+  assert.deepEqual(eventosDe(a, id).map((e) => [e.tipo, e.titulo, e.texto, e.quem_id]), [['parceira', 'Mensagem para a parceira', texto, String(BEATRIZ)]]);
+  assert.equal(auditoriaDe(a, 'pastas.mensagem-parceira').length, 1);
+  assert.equal(auditoriaDe(a, 'historico.paraParceira').length, 1);
+  const depois = await aberta(a, id, COORD_TEC, 'historico');
+  assert.deepEqual([depois.conversaParceira.aguarda, depois.conversaParceira.total, depois.conversaParceira.ultima.daParceira], [false, 2, false]);
+  assert.ok(depois.historico.some((e) => e.paraParceira && e.texto === texto), 'no histórico, marcada como mensagem para a parceira');
+
+  // o clique repetido não manda de novo; caso sem parceira não tem para quem mandar; pasta de outra advogada não existe para ela
+  const foto0 = foto(a);
+  await recusa(a, 409, () => a.post('/api/pastas/mensagem-parceira', { id, texto }, { usuario: BEATRIZ }), 'a mesma mensagem logo em seguida');
+  await recusa(a, 409, () => a.post('/api/pastas/mensagem-parceira', { id: semParceira, texto: 'Mensagem sem parceira.' }, { usuario: DIRETOR }), 'caso sem parceira');
+  await recusa(a, 404, () => a.post('/api/pastas/mensagem-parceira', { id: outra, texto: 'Mensagem na pasta da outra.' }, { usuario: BEATRIZ }), 'pasta de outra advogada');
+  await recusa(a, 400, () => a.post('/api/pastas/mensagem-parceira', { id, texto: ' \u200b ' }, { usuario: BEATRIZ }), 'mensagem só com invisíveis');
+  assert.equal(foto(a), foto0, 'nada gravado nas recusas');
+  assert.deepEqual((await aberta(a, semParceira, DIRETOR, 'historico')).conversaParceira.comParceira, false);
+  assert.equal((await aberta(a, semParceira, DIRETOR, 'historico')).pode.mensagem, false);
+  // a coordenação administrativa (que só lê a pasta) também responde à parceira, como responde chamado
+  assert.equal((await a.post('/api/pastas/mensagem-parceira', { id, texto: 'Recebemos o documento, obrigado.' }, { usuario: COORD_ADM })).status, 200);
+});
+
 // ---------- IA Caroline e chamados ----------
 
 test('conversa da IA na pasta: assumir pausa a IA, responder fica no histórico da conversa, devolver religa — e conversa de outro caso não entra', async (t) => {
@@ -1011,6 +1048,7 @@ test('tabela de acesso: cada rota com cada perfil, com a outra advogada, sem per
     'POST ia-devolver':        [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
     'POST chamado-responder':  [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
     'POST chamado-resolver':   [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST mensagem-parceira':  [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
   };
   for (const [i, usuario] of COLUNAS.entries()) {
     const a = await montar({ modulos: ['pastas'], relogio: () => new Date(AGORA) });
@@ -1038,6 +1076,8 @@ test('tabela de acesso: cada rota com cada perfil, com a outra advogada, sem per
         'POST ia-devolver': () => a.post('/api/pastas/ia-devolver', { id, conversa: c }, o),
         'POST chamado-responder': () => a.post('/api/pastas/chamado-responder', { id, chamado: ch, texto: 'A decisão deve sair nesta semana.' }, o),
         'POST chamado-resolver': () => a.post('/api/pastas/chamado-resolver', { id, chamado: ch }, o),
+        // texto diferente por perfil: a mesma mensagem de novo em menos de 10 minutos é o clique repetido (409)
+        'POST mensagem-parceira': () => a.post('/api/pastas/mensagem-parceira', { id, texto: `A audiência foi marcada (aviso ${i}).` }, o),
       };
       for (const [rota, fazer] of Object.entries(pedidos)) {
         const esperado = TABELA[rota][i], rotulo = `${rota} como ${usuario === null ? 'ninguém' : usuario}`;
