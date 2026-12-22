@@ -278,3 +278,132 @@ test('materiais do Portal: o que a diretoria envia pelo CRM a parceira baixa no 
   assert.deepEqual(ok(await portal.pedir('/api/materiais'), 'materiais depois'), []);
   assert.equal((await portal.pedir(`/api/material?id=${env.arquivo.id}`)).status, 404);
 });
+
+// ---------- as quatro decisões de integração (Portal 0.3.4): recusa com motivo, remoção de monitorado, diligência no selo do
+// advogado e o mural de comunicados — cada uma feita de um lado e conferida do outro ----------
+test('ida e volta: a parceira recusa com motivo → o comercial ganha o follow-up de recuperação e recupera; o Portal vê de novo', async (t) => {
+  const crm = await montar({ modulos: ['indicacoes', 'funil'] });
+  t.after(() => crm.fechar());
+  const revisa = crm.empresas['Revisa Mais Consultoria'];
+  const portal = await subirPortal(t, crm.f);
+  ligar(t, portal.base);
+  await portal.entrar(revisa, 'Camila Duarte', 'camila@revisa.test');
+  const COMERCIAL = 906;
+  const caso = crm.f.novo('Indicações', 'Orçamento para aprovar', { TITLE: 'Defesa — Banco Gama', COMPANY_ID: revisa, TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', NUMERO: 'SOL-2026-0901', AUTOR: 'Banco Gama S.A.', ORCVALOR: 2400, ORCSIT: 'Enviado', COMERCIAL: String(COMERCIAL) });
+
+  // sem motivo o Portal recusa; com "Outro" exige o texto
+  assert.equal((await portal.pedir('/api/caso/acao', { id: caso, acao: 'recusar-orcamento' })).status, 400);
+  assert.equal((await portal.pedir('/api/caso/acao', { id: caso, acao: 'recusar-orcamento', motivo: 'Outro' })).status, 400);
+  ok(await portal.pedir('/api/caso/acao', { id: caso, acao: 'recusar-orcamento', motivo: 'Outro', detalhe: 'O cliente quer parcelar em 6 vezes.' }), 'recusar');
+  const d = crm.f.negocios.get(caso);
+  assert.equal(d.STAGE_ID, crm.f.etapa('Indicações', 'Orçamento recusado'));
+  assert.equal(d.UF_CRM_DX_MOTENC, 'Recusa do orçamento: Outro — O cliente quer parcelar em 6 vezes.');
+  assert.ok([...crm.f.comentarios.values()].some((c) => Number(c.ENTITY_ID) === caso && /Recusou o orçamento\. Motivo: Outro/.test(c.COMMENT)), 'na linha do tempo do Bitrix24');
+  // a atividade do CRM já diz o motivo
+  const at = await atividade(crm);
+  assert.ok(at.itens.some((x) => x.acao === 'caso.recusar-orcamento' && x.negocio === caso && /· Outro$/.test(x.rotulo)), JSON.stringify(at.itens.map((x) => x.rotulo)));
+
+  // a rotina (com os follow-ups automáticos ligados) agenda UM follow-up para o comercial do caso
+  crm.db.run("INSERT OR REPLACE INTO config (k, v) VALUES ('auto_followups', 'true')");
+  await crm.rotina('indicacoes.recusas');
+  await crm.rotina('indicacoes.recusas');
+  const fs = crm.db.all('SELECT * FROM followups WHERE caso_id = ?', caso);
+  assert.equal(fs.length, 1);
+  assert.deepEqual([fs[0].oque, fs[0].responsavel_id, fs[0].status], ['Recuperar orçamento recusado', String(COMERCIAL), 'aberto']);
+  const ag = ok(await crm.get('/api/funil/followups?periodo=semana', { usuario: COMERCIAL }), 'agenda');
+  const item = ag.itens.find((x) => x.casoId === caso);
+  assert.deepEqual([item.tipo, item.recusa.motivo, item.recusa.detalhe, item.recusa.valor], ['recusa', 'Outro', 'O cliente quer parcelar em 6 vezes.', 2400]);
+  const k = cartoes(ok(await crm.get('/api/indicacoes/painel', { usuario: 901 }), 'funil')).find((x) => x.id === caso);
+  assert.deepEqual([k.coluna, k.recusa.motivo, k.recusa.situacao], ['Orçamento recusado', 'Outro', 'aberta']);
+
+  // o comercial recupera: o caso volta para a parceira aprovar, e ela vê no Portal
+  ok(await crm.post('/api/funil/recusa', { id: item.recusa.id, decisao: 'recuperado', nota: 'Combinamos o parcelamento em 6 vezes.' }, { usuario: COMERCIAL }), 'recuperado');
+  const noPortal = ok(await portal.pedir(`/api/caso?id=${caso}`), 'caso no Portal');
+  assert.deepEqual([noPortal.etapa, noPortal.orcamentoValor, noPortal.orcamentoSituacao], ['Orçamento para aprovar', 2400, 'Enviado']);
+  ok(await portal.pedir('/api/caso/acao', { id: caso, acao: 'aprovar-orcamento' }), 'agora ela aprova');
+  assert.equal(crm.db.get('SELECT status FROM followups WHERE caso_id = ?', caso).status, 'feito');
+});
+
+test('ida e volta: a parceira remove um documento monitorado no Portal → aparece no histórico e na atividade do CRM; outra não remove', async (t) => {
+  const crm = await montar({ modulos: ['indicacoes'] });
+  t.after(() => crm.fechar());
+  const revisa = crm.empresas['Revisa Mais Consultoria'];
+  const portal = await subirPortal(t, crm.f);
+  ligar(t, portal.base);
+  await portal.entrar(revisa, 'Camila Duarte', 'camila@revisa.test');
+  ok(await portal.pedir('/api/monitorados', { documento: '390.533.447-05', nome: 'Marcelo Sócio Ritter', papel: 'Sócio administrador' }), 'incluir CPF');
+  ok(await portal.pedir('/api/monitorados', { documento: '11.222.333/0001-81', nome: 'Revisa Mais Consultoria', papel: 'Empresa' }), 'incluir CNPJ');
+  const lista = ok(await portal.pedir('/api/monitorados'), 'lista').itens;
+  const cpf = lista.find((i) => i.tipo === 'CPF');
+  assert.match(cpf.ref, /^[0-9a-f]{16}$/, 'a tela remove pela referência, sem o CPF inteiro');
+  ok(await portal.pedir('/api/monitorados/remover', { documento: cpf.ref }), 'remover');
+  assert.equal((await portal.pedir('/api/monitorados/remover', { documento: cpf.ref })).status, 404, 'já removido');
+
+  const pm = ok(await crm.get('/api/indicacoes/painel?aba=monitorados', { usuario: 903 }), 'monitorados no CRM');
+  assert.deepEqual(pm.monitorados.parceiras.find((x) => x.id === revisa).itens.map((i) => i.tipo), ['CNPJ'], 'só o que ficou');
+  assert.equal(pm.monitorados.removidos.conectado, true);
+  assert.deepEqual(pm.monitorados.removidos.itens.map((x) => [x.empresaId, x.empresa, x.tipo, x.documento, x.nome, x.quem]),
+    [[revisa, 'Revisa Mais Consultoria', 'CPF', '***.533.447-**', 'Marcelo Sócio Ritter', 'Camila Duarte']]);
+  assert.ok(!JSON.stringify(pm).includes('39053344705'), 'o CPF inteiro não sai do servidor');
+  const at = await atividade(crm);
+  assert.ok(at.itens.some((x) => x.acao === 'monitorado.removido' && x.empresaId === revisa), JSON.stringify(at.itens.map((x) => x.acao)));
+  // o filtro de outra parceira não traz a remoção da Revisa
+  const cj = ok(await crm.get(`/api/indicacoes/painel?aba=monitorados&parceira=${crm.empresas['Crédito Justo Assessoria']}`, { usuario: 903 }), 'filtro');
+  assert.deepEqual(cj.monitorados.removidos.itens, []);
+});
+
+test('ida e volta: a parceira entrega a diligência no Portal → o selo "Meus prazos" da advogada do caso sobe; decidida, desce', async (t) => {
+  const crm = await montar({ modulos: ['indicacoes', 'pastas', 'prazos'] });
+  t.after(() => crm.fechar());
+  const revisa = crm.empresas['Revisa Mais Consultoria'];
+  const portal = await subirPortal(t, crm.f);
+  await portal.entrar(revisa, 'Camila Duarte', 'camila@revisa.test');
+  const BEATRIZ = 905, RENATA = 907;
+  const caso = crm.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: 'Bruno Souza — Revisão', COMPANY_ID: revisa, TESE: 'Revisão de veículos', ORIGEM: 'Indicação', NUMERO: 'SOL-2026-0902', ADVOGADO: String(BEATRIZ), ASSIGNED_BY_ID: BEATRIZ, CONTACT_ID: crm.f.contato({ nome: 'Bruno Souza', cpf: '11144477735' }) });
+  const seloDe = async (u) => ok(await crm.get('/api/selos', { usuario: u }), 'selos').prazos;
+  const [b0, r0] = [await seloDe(BEATRIZ), await seloDe(RENATA)];
+  const vence = R.hojeBR(new Date(Date.now() + 5 * 86400000));
+  const dil = ok(await crm.post('/api/pastas/diligencia-nova', { id: caso, titulo: 'Intimação', pedido: 'Envie a intimação que o cliente recebeu.', itens: ['Intimação'], vence }, { usuario: BEATRIZ }), 'pedir').diligencia;
+  ok(await portal.pedir('/api/prazo/ciencia', { id: dil }), 'ciência');
+  ok(await portal.pedir('/api/prazo/anexar', { id: dil, n: 1, nome: 'intimacao.pdf', conteudo: PDF }), 'anexo');
+  ok(await portal.pedir('/api/prazo/entregar', { id: dil }), 'entregar');
+  assert.equal(await seloDe(BEATRIZ), b0 + 1, 'a advogada do caso vê a entrega no selo');
+  assert.equal(await seloDe(RENATA), r0, 'a outra advogada não');
+  ok(await crm.post('/api/prazos/diligencia-decidir', { id: dil, decisao: 'validar' }, { usuario: BEATRIZ }), 'aceitar');
+  assert.equal(await seloDe(BEATRIZ), b0, 'decidida: sai do selo');
+});
+
+test('ida e volta: comunicado criado no CRM → a parceira vê, marca como lido → o CRM mostra quem leu; o encerrado sai do banner', async (t) => {
+  const crm = await montar({ modulos: ['perfis'] });
+  t.after(() => crm.fechar());
+  const revisa = crm.empresas['Revisa Mais Consultoria'], credito = crm.empresas['Crédito Justo Assessoria'];
+  const portal = await subirPortal(t, crm.f);
+  ligar(t, portal.base);
+  await portal.entrar(credito, 'Diego Justo', 'diego@credito.test');           // a outra parceira também tem acesso ao Portal
+  await portal.entrar(revisa, 'Camila Duarte', 'camila@revisa.test');
+  const chave = 'comunicado-ponta-000000001';
+  const corpo = { chave, titulo: 'Recesso de fim de ano', texto: 'Entre 24/12 e 02/01 o atendimento será só por chamado. <script>x</script>', alvo: 'todas' };
+  assert.equal((await crm.post('/api/perfis/portal/comunicado', corpo, { usuario: 902 })).status, 403, 'só a diretoria');
+  const c = ok(await crm.post('/api/perfis/portal/comunicado', corpo), 'criar');
+  assert.equal(c.jaExistia, false);
+  assert.deepEqual(ok(await crm.post('/api/perfis/portal/comunicado', corpo), 'de novo'), { ok: true, id: c.id, jaExistia: true }, 'a mesma chave não duplica');
+  // um só para a outra parceira: a Revisa não vê
+  ok(await crm.post('/api/perfis/portal/comunicado', { chave: 'comunicado-ponta-000000002', titulo: 'Só para a Crédito Justo', texto: 'Mensagem só para a outra parceira.', alvo: credito }), 'para a outra');
+  let mural = ok(await portal.pedir('/api/comunicados'), 'mural');
+  assert.deepEqual(mural.naoLidos.map((x) => [x.id, x.titulo, x.texto]), [[c.id, 'Recesso de fim de ano', corpo.texto]], 'o texto vai cru; a tela do Portal escapa');
+  ok(await portal.pedir('/api/comunicados/lido', { id: c.id }), 'lido');
+  mural = ok(await portal.pedir('/api/comunicados'), 'mural depois');
+  assert.deepEqual([mural.naoLidos, mural.anteriores.map((x) => x.id)], [[], [c.id]]);
+  const l = ok(await crm.get('/api/perfis/portal/comunicados'), 'no CRM').comunicados.find((x) => x.id === c.id);
+  assert.deepEqual(l.leitores.map((x) => [x.nome, x.empresaId, x.empresa]), [['Camila Duarte', revisa, 'Revisa Mais Consultoria']]);
+  assert.deepEqual(l.porParceira.map((x) => [x.empresaId, x.pessoas, x.lidos]).sort((a, b) => a[0] - b[0]), [[revisa, 1, 1], [credito, 1, 0]].sort((a, b) => a[0] - b[0]));
+  assert.ok(!JSON.stringify(l).includes('camila@revisa.test'), 'sem e-mail');
+  assert.deepEqual(ok(await crm.post('/api/perfis/portal/comunicado-encerrar', { id: c.id }), 'encerrar'), { ok: true, mudou: true });
+  const outro = ok(await crm.post('/api/perfis/portal/comunicado', { chave: 'comunicado-ponta-000000003', titulo: 'Aviso a encerrar', texto: 'Este aviso vai ser encerrado antes da leitura.', alvo: 'todas' }), 'outro');
+  assert.deepEqual(ok(await portal.pedir('/api/comunicados'), 'banner').naoLidos.map((x) => x.id), [outro.id]);
+  ok(await crm.post('/api/perfis/portal/comunicado-encerrar', { id: outro.id }), 'encerrar o outro');
+  mural = ok(await portal.pedir('/api/comunicados'), 'banner depois');
+  assert.deepEqual(mural.naoLidos, [], 'encerrado: sai do banner sem ter sido lido');
+  assert.equal(mural.anteriores.find((x) => x.id === outro.id).ativo, false);
+  assert.equal(crm.db.all("SELECT * FROM auditoria WHERE acao IN ('portal.comunicado', 'portal.comunicado-encerrar')").length, 5, 'três criados e dois encerrados; a repetição não audita');
+});

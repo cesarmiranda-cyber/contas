@@ -479,6 +479,30 @@ const TRANSICOES = congelar({
         };
       },
     },
+    // Orçamento recusado pela parceira e recuperado pelo comercial (crm/dominio/recusas.js): o mesmo orçamento (ou, pela
+    // coordenação técnica e diretoria, um valor novo) volta para a parceira aprovar. O motivo da recusa sai do MOTENC (a
+    // recusa fica guardada na tabela recusas do CRM).
+    // interna: só D.recusas.decidir faz esta (a recusa registrada fica com a decisão); a pasta e as telas não a oferecem.
+    'recuperar-orcamento': {
+      de: ['Orçamento recusado'], para: 'Orçamento para aprovar', quem: COMERCIAIS, interna: true,
+      dados: { valor: 'dinheiro, maior que zero (opcional; só coordenação técnica e diretoria)', nota: 'texto, até 500 caracteres (opcional): o que foi combinado com a parceira' },
+      preparar: (x) => {
+        let valor = x.caso.orcamento.valor;
+        if (!vazio(x.dados.valor)) {
+          if (!GESTAO.includes(x.ctx.u.perfil)) throw new Erro(403, 'Só a coordenação técnica ou a diretoria mudam o valor do orçamento.');
+          valor = valorDe(x.dados.valor, 'Valor do orçamento');
+        }
+        if (!(valor > 0)) throw new Erro(409, 'Este caso está sem valor de orçamento: a coordenação técnica precisa informar o valor.');
+        const nota = textoDe(x.dados.nota, 'Nota', { max: 500 });
+        return {
+          campos: { ORCVALOR: valor, ORCSIT: 'Enviado', ORCEM: x.agora, MOTENC: '' },
+          historico: { tipo: 'parceira', titulo: 'Orçamento recuperado: reenviado para aprovação', texto: [reais(valor), nota].filter(Boolean).join(' — ') },
+          parceira: `Reenviamos o orçamento deste caso para a sua aprovação: ${reais(valor)}.${nota ? `\n${nota}` : ''}\nAprove ou recuse o orçamento no Portal para o caso seguir.`,
+          semParceira: 'Este caso não tem empresa parceira: não há quem aprove o orçamento pelo Portal.',
+          detalhe: { valor },
+        };
+      },
+    },
     distribuir: {
       de: ['Aguardando distribuição'], para: 'Com o advogado · conferência', quem: GESTAO,
       dados: { advogadoId: 'id de um colaborador ativo com perfil advogado' },
@@ -654,7 +678,7 @@ function destino(regra, caso, plano) {
 function acoesPossiveis(ctx, caso) {
   const tabela = objeto(caso) && Object.hasOwn(TRANSICOES, caso.funil) ? TRANSICOES[caso.funil] : null;
   if (!tabela) return [];
-  return Object.keys(tabela).filter((acao) => naOrigem(tabela[acao], caso) && podeAgir(ctx, tabela[acao], caso));
+  return Object.keys(tabela).filter((acao) => !tabela[acao].interna && naOrigem(tabela[acao], caso) && podeAgir(ctx, tabela[acao], caso));
 }
 
 const anotar = (oQue, e) => console.error(`${new Date().toISOString()} casos: ${oQue} — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);

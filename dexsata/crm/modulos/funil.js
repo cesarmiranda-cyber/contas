@@ -254,6 +254,7 @@ async function painel(ctx) {
 // O botão principal da linha. "Automático" é só o lembrete que a IA mandaria no WhatsApp: as regras da pasta são de gente.
 function tipoDoFollowup(f) {
   const oque = f.oque || '';
+  if (oque === D.recusas.OQUE) return 'recusa';
   if (/^enviar (a )?pasta/i.test(oque)) return 'pasta';
   if (/^conferir a pasta/i.test(oque)) return 'conferir';
   if (f.auto) return 'automatico';
@@ -279,13 +280,17 @@ async function agenda(ctx) {
   const naEtapa = (etapa) => doEscopo.filter((x) => x.caso.etapa === etapa);
 
   const perfilDe = new Map(colaboradores(ctx, R.INTERNOS).map((c) => [c.id, c.perfil]));
+  // o orçamento recusado pela parceira que o follow-up tenta recuperar (crm/dominio/recusas.js): motivo e situação
+  const recusas = D.recusas.porFollowup(ctx, linhas.filter((f) => f.oque === D.recusas.OQUE).map((f) => f.id));
   const itens = linhas.map((f) => {
+    const rc = recusas.get(f.id);
     const x = f.caso_id ? porId.get(Number(f.caso_id)) : null, acoes = x ? D.acoesPossiveis(ctx, x.caso) : [];
     return {
       id: f.id, casoId: Number(f.caso_id) || 0, cliente: f.cliente || (x ? x.caso.cliente : ''), quando: f.quando, dia: f.dia, comHora: String(f.quando || '').length > 10,
       situacao: f.situacao, oque: f.oque, detalhe: f.detalhe || '', responsavelId: f.responsavel_id || '', responsavel: f.responsavel_nome || '',
       responsavelPerfil: perfilDe.get(String(f.responsavel_id)) || '', canal: f.canal || '', auto: !!f.auto, tipo: tipoDoFollowup(f),
       caso: x ? { etapa: x.caso.etapa, numero: x.caso.numero, faltam: x.faltam.length, enviarPasta: acoes.includes('enviar-pasta') && !x.faltam.length } : null,
+      ...(rc ? { recusa: { id: rc.id, numero: rc.numero, empresa: rc.empresa, valor: rc.valor, motivo: rc.motivo, detalhe: rc.detalhe, situacao: rc.situacao, recusadoEm: rc.recusadoEm } } : {}),
     };
   });
 
@@ -429,6 +434,14 @@ module.exports = (app) => {
       }
     }
     return { ok: true, etapa: r.etapa, avisos };
+  });
+
+  // Orçamento recusado pela parceira (follow-up "Recuperar orçamento recusado"): Recuperado volta o caso a "Orçamento para
+  // aprovar" (D.transicao 'recuperar-orcamento'); Perdido só marca. O comercial decide a recusa do follow-up dele; a coordenação
+  // técnica e a diretoria, qualquer uma (D.recusas.decidir confere).
+  app.post('/api/funil/recusa', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const b = ctx.corpo || {};
+    return D.recusas.decidir(ctx, idDe(b.id, 'Recusa'), { decisao: b.decisao, nota: b.nota });
   });
 
   app.post('/api/funil/followup-novo', { modulo: MODULO, acao: 'editar' }, async (ctx) => {

@@ -322,7 +322,9 @@ function chipDoQuando(f) {
 const rotuloDo = (f) => DX.juntarTexto([f.oque, f.cliente], ' · ');
 function oQue(f) {
   const cliente = !f.cliente ? '' : f.caso ? H` · <a href="${DX.rota('trabalhista', f.casoId)}">${f.cliente}</a>` : H` · ${f.cliente}`;
-  return H`<span class="funil-oque">${f.oque}${cliente}</span>`;
+  // orçamento recusado pela parceira no Portal: o motivo que ela deu
+  const recusa = f.recusa ? H` ${ui.chip(`recusado · ${f.recusa.motivo}`, 'vermelho')}` : '';
+  return H`<span class="funil-oque">${f.oque}${cliente}${recusa}</span>`;
 }
 function responsavel(f) {
   const nome = primeiroNome(f.responsavel) || f.responsavel;
@@ -336,9 +338,11 @@ function botoesDaLinha(f) {
   const [rotulo, acao] = PRINCIPAL[f.tipo] || PRINCIPAL.contato;
   // a conferência se faz na pasta, onde a advogada dá o aceite; com a automação ligada, o aceite marca o follow-up automático
   // como feito (na rodada seguinte, em até 30 minutos); sem ela, quem conferiu marca aqui
-  const principal = f.tipo === 'conferir' && f.caso
-    ? ui.botao({ rotulo: 'Abrir a pasta', href: DX.rota('trabalhista', f.casoId), pequeno: true })
-    : ui.botao({ rotulo, acao, dados: { id: f.id }, pequeno: true });
+  const principal = f.tipo === 'recusa' && f.recusa && f.recusa.situacao === 'aberta'
+    ? H`${ui.botao({ rotulo: 'Recuperado', tipo: 'primario', acao: 'funil.recusa', dados: { id: f.recusa.id, decisao: 'recuperado' }, pequeno: true })}${ui.botao({ rotulo: 'Perdido', acao: 'funil.recusa', dados: { id: f.recusa.id, decisao: 'perdido' }, pequeno: true })}`
+    : f.tipo === 'conferir' && f.caso
+      ? ui.botao({ rotulo: 'Abrir a pasta', href: DX.rota('trabalhista', f.casoId), pequeno: true })
+      : ui.botao({ rotulo, acao, dados: { id: f.id }, pequeno: true });
   return H`<div class="funil-botoes">${principal}${ui.botao({ icone: 'relogio', titulo: 'Adiar', acao: 'funil.fu.adiar', dados: { id: f.id }, pequeno: true, tipo: 'texto' })}${ui.botao({ icone: 'fechar', titulo: 'Cancelar follow-up', acao: 'funil.fu.cancelar', dados: { id: f.id }, pequeno: true, tipo: 'texto' })}</div>`;
 }
 
@@ -403,6 +407,22 @@ function telaAgenda(d) {
   ${cartaoDaAgenda(d)}
   ${ui.grade([cartaoDasRegras(d.regras), cartaoDosDocumentos(d.documentos)], { min: 380 })}`;
 }
+
+// Orçamento recusado pela parceira: Recuperado (o orçamento volta para ela aprovar, no Portal) ou Perdido (só o CRM registra).
+DX.acao('funil.recusa', async ({ id, decisao }) => {
+  const recuperar = decisao === 'recuperado';
+  let feito = null;
+  await DX.perguntar(recuperar ? 'Orçamento recuperado' : 'Orçamento perdido', [
+    { nome: 'nota', rotulo: recuperar ? 'O que foi combinado (vai para a parceira)' : 'Nota (opcional)', tipo: 'area', max: 500 },
+  ], {
+    botao: recuperar ? 'Reenviar o orçamento' : 'Marcar como perdido',
+    texto: recuperar ? 'O caso volta para "Orçamento para aprovar", com o mesmo valor, e a parceira recebe a mensagem no Portal. Para mudar o valor, fale com a coordenação técnica.' : 'Só o CRM registra: nada muda no Bitrix24. O follow-up é marcado como feito.',
+    enviar: async (v) => { feito = await DX.api('/api/funil/recusa', { id: Number(id), decisao, nota: v.nota || '' }); },
+  });
+  if (!feito) return;
+  DX.aviso((feito.avisos && feito.avisos[0]) || (recuperar ? 'Orçamento reenviado à parceira.' : 'Recusa marcada como perdida.'));
+  await DX.recarregar();
+});
 
 const PERIODOS = ['hoje', 'semana'], ESCOPOS = ['meus', 'todos'];
 DX.tela('followup', {

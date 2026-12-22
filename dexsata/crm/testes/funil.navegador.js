@@ -557,8 +557,45 @@ async function injecao() {
   } finally { await n.fechar(); }
 }
 
+// Orçamento recusado pela parceira (com o motivo, como o Portal grava no MOTENC): a rotina indicacoes.recusas agenda o follow-up
+// de recuperação para o comercial do caso; a agenda mostra "recusado · motivo", o detalhe como texto e os botões Recuperado/Perdido.
+async function recusa() {
+  const XSS = '<img src=x onerror=alert(1)>';
+  let dialogos = 0, casoId = 0;
+  const n = await abrir({
+    real: true, usuario: 906, rota: '#followup?periodo=semana', modulos: ['funil', 'indicacoes'],
+    antes: async (pagina, t) => {
+      pagina.on('dialog', () => { dialogos++; });
+      casoId = t.f.novo('Indicações', 'Orçamento recusado', { TITLE: 'Defesa — Banco Gama', COMPANY_ID: t.empresas['Revisa Mais Consultoria'], CONTACT_ID: t.f.contato({ nome: `Cliente ${XSS}` }), TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', NUMERO: 'SOL-2026-0950', ORCVALOR: 2100, ORCSIT: 'Recusado', MOTENC: `Recusa do orçamento: Outro — ${XSS} quer parcelar`, COMERCIAL: '906' });
+      t.db.run("INSERT OR REPLACE INTO config (k, v) VALUES ('auto_followups', 'true')");
+      await t.rotina('indicacoes.recusas');
+    },
+  });
+  try {
+    const p = n.pagina, injetado = 'main#tela img[src="x"], main#tela script, .dx-modal img[src="x"], .dx-modal script';
+    const linha = linhaDe(n, 'Recuperar orçamento recusado');
+    c.ok(await linha.count() === 1, 'recusa: o follow-up de recuperação aparece na agenda do comercial');
+    const t = await linha.innerText();
+    c.ok(t.includes('recusado · Outro'), `recusa: a linha mostra "recusado · motivo" (${t.replace(/\n/g, ' | ')})`);
+    c.ok(t.includes(`${XSS} quer parcelar`), 'recusa: o detalhe com HTML aparece como texto');
+    c.igual(await quantos(n, injetado), 0, 'recusa: nenhuma imagem nem script criado');
+    await linha.locator('[data-a="funil.recusa"][data-decisao="perdido"]').click();
+    c.ok(await comTexto(n, '.dx-modal', 'Orçamento perdido'), 'recusa: Perdido pede a nota');
+    await p.fill('.dx-modal textarea', 'A parceira fechou com outro escritório.');
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await semModal(n), 'recusa: Perdido fecha a janela');
+    const r = n.db.get('SELECT situacao, nota, decidido_por_id FROM recusas WHERE caso_id = ?', casoId);
+    c.igual(r, { situacao: 'perdido', nota: 'A parceira fechou com outro escritório.', decidido_por_id: '906' }, 'recusa: a decisão fica no banco do CRM');
+    c.igual(n.f.negocios.get(casoId).STAGE_ID, n.f.etapa('Indicações', 'Orçamento recusado'), 'recusa: Perdido não mexe no Bitrix24');
+    c.igual(await quantos(n, '[data-a="funil.recusa"]'), 0, 'recusa: decidida, os botões somem');
+    c.igual(dialogos, 0, 'recusa: nenhum diálogo disparou');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `recusa: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, parte] of [['comercial #funil', comercialFunil], ['comercial #followup', comercialAgenda], ['diretoria', diretoria], ['advogada', advogada], ['coordenação administrativa', coordenacaoAdm], ['sem exemplo', semExemplo], ['HTML no dado', injecao]]) {
+  for (const [nome, parte] of [['recusa do orçamento', recusa], ['comercial #funil', comercialFunil], ['comercial #followup', comercialAgenda], ['diretoria', diretoria], ['advogada', advogada], ['coordenação administrativa', coordenacaoAdm], ['sem exemplo', semExemplo], ['HTML no dado', injecao]]) {
     try { await parte(); } catch (e) { c.ok(false, `${nome}: o roteiro parou — ${String((e && e.message) || e).split('\n')[0]}`); }
   }
   // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).

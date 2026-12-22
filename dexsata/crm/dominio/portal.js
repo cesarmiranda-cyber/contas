@@ -134,7 +134,8 @@ function falso(ctx) {
 }
 function criarFalso(agora) {
   const parceiras = new Map(), usuarios = new Map(), convites = new Map();   // convites: usuarioId → { token, expira }
-  let seq = 0, semeado = false;
+  const comunicados = [], leituras = [], extras = [];   // mural do exemplo; extras: eventos de auditoria do exemplo (remoções)
+  let seq = 0, semeado = false, seqCom = 0;
   const emHoras = (h) => new Date(Date.parse(agora()) + h * 3600000).toISOString();
   const emailOk = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
   const novoConvite = (id) => { const token = crypto.randomBytes(32).toString('base64url'); convites.set(id, { token, expira: emHoras(72) }); return token; };
@@ -166,7 +167,24 @@ function criarFalso(agora) {
         else { u.comSenha = true; u.ultimoAcesso = emHoras(-(3 + i * 20 + j * 7)); }
       });
     });
+    // Um documento que a primeira parceira tirou do monitoramento e um comunicado já lido por uma pessoa dela.
+    const primeira = lista[0];
+    if (primeira) {
+      const quem = [...usuarios.values()].find((u) => u.empresaId === primeira.id);
+      extras.push({ quando: emHoras(-50), empresaId: primeira.id, quem: quem ? quem.nome : 'Parceira', acao: 'monitorado.removido', alvo: null,
+        detalhe: JSON.stringify({ documento: '***.188.920-**', tipo: 'CPF', nome: 'Ex-sócio Paulo Lemos' }), ip: null });
+      const c = { id: ++seqCom, chave: 'exemplo-boas-vindas', titulo: 'Novo prazo de resposta dos chamados', texto: 'A partir de segunda-feira, os chamados abertos até as 15h são respondidos no mesmo dia útil.\nDúvidas, abra um chamado.',
+        alvo: 'todas', criadoEm: emHoras(-72), criadoPor: 'Diretoria (exemplo)', expiraEm: '', encerradoEm: '', encerradoPor: '' };
+      comunicados.push(c);
+      if (quem) leituras.push({ comunicadoId: c.id, usuarioId: quem.id, lidoEm: emHoras(-60) });
+    }
   }
+  const textoPuro = (v, min, max, rotulo) => {
+    const t = String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '').trim();
+    if (t.length < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
+    if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
+    return t;
+  };
   // A auditoria do Portal de exemplo: o que as parceiras do exemplo fizeram, tirado do Bitrix24 de exemplo (o envio de cada pedido
   // e defesa que veio do Portal, os chamados, a ciência e a entrega das diligências). Só no modo de exemplo: no real, quem
   // responde é o Portal de verdade, com o que foi feito nele.
@@ -194,6 +212,7 @@ function criarFalso(agora) {
         ev(d, d[dx('RISCOEM')] || d.MOVED_TIME, d[dx('RISCOEM')] ? 'prazo.baixa-pedida' : 'prazo.entregue', d[dx('RISCOPOR')] || d[dx('CIENCIAPOR')], numero);
       }
     }
+    l.push(...extras);
     l.sort((a, b) => b.quando.localeCompare(a.quando));
     return l.slice(0, 500).map((e, i) => ({ id: 500 - i, ...e }));
   }
@@ -235,8 +254,51 @@ function criarFalso(agora) {
       return { ok: true, mudou: true };
     },
     '/interno/auditoria': async (c, ctx) => {
-      const id = Number(c.empresaId) || 0;
-      return (await atividade(ctx)).filter((e) => !id || e.empresaId === id);
+      const id = Number(c.empresaId) || 0, acoes = Array.isArray(c.acoes) ? c.acoes : null;
+      return (await atividade(ctx)).filter((e) => (!id || e.empresaId === id) && (!acoes || acoes.includes(e.acao)));
+    },
+    // ---- mural de comunicados (as mesmas regras de portal/server.js) ----
+    '/interno/comunicado': async (c) => {
+      const chave = String(c.chave || '');
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(chave)) throw new Erro(400, 'Chave do comunicado inválida.');
+      const ja = comunicados.find((x) => x.chave === chave);
+      if (ja) return { id: ja.id, criado: false };
+      const titulo = textoPuro(String(c.titulo ?? '').replace(/\s+/g, ' '), 3, 120, 'Título'), texto = textoPuro(c.texto, 10, 4000, 'Texto');
+      let alvo = 'todas';
+      if (c.alvo !== 'todas') {
+        const p = parceiras.get(Number(c.alvo));
+        if (!p) throw new Erro(404, 'Esta empresa ainda não tem acesso ao Portal.');
+        alvo = String(p.empresaId);
+      }
+      const x = { id: ++seqCom, chave, titulo, texto, alvo, criadoEm: agora(), criadoPor: String(c.criadoPor || 'CRM DEXSATA').slice(0, 120), expiraEm: String(c.expiraEm || ''), encerradoEm: '', encerradoPor: '' };
+      comunicados.push(x);
+      return { id: x.id, criado: true };
+    },
+    '/interno/comunicados': async (c) => {
+      const empresaId = Number(c.empresaId) || 0, hoje = agora().slice(0, 10);
+      const lista = comunicados.filter((x) => !empresaId || x.alvo === 'todas' || x.alvo === String(empresaId)).slice().reverse();
+      return {
+        comunicados: lista.map((x) => {
+          const leitores = leituras.filter((l) => l.comunicadoId === x.id).map((l) => { const u = usuarios.get(l.usuarioId); return { usuarioId: u.id, nome: u.nome, empresaId: u.empresaId, empresa: (parceiras.get(u.empresaId) || {}).nome || '', lidoEm: l.lidoEm }; })
+            .filter((l) => !empresaId || l.empresaId === empresaId);
+          const destino = [...parceiras.values()].filter((p) => (x.alvo === 'todas' ? p.situacao === 'ativa' && (!empresaId || p.empresaId === empresaId) : String(p.empresaId) === x.alvo))
+            .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+          return {
+            id: x.id, titulo: x.titulo, texto: x.texto, alvo: x.alvo === 'todas' ? 'todas' : Number(x.alvo), alvoNome: x.alvo === 'todas' ? '' : (parceiras.get(Number(x.alvo)) || {}).nome || '',
+            criadoEm: x.criadoEm, criadoPor: x.criadoPor, expiraEm: x.expiraEm, encerradoEm: x.encerradoEm, encerradoPor: x.encerradoPor,
+            ativo: !x.encerradoEm && (!x.expiraEm || x.expiraEm >= hoje),
+            porParceira: destino.map((p) => ({ empresaId: p.empresaId, nome: p.nome, pessoas: [...usuarios.values()].filter((u) => u.empresaId === p.empresaId && u.ativo).length, lidos: leitores.filter((l) => l.empresaId === p.empresaId).length })),
+            leitores,
+          };
+        }),
+      };
+    },
+    '/interno/comunicado/encerrar': async (c) => {
+      const x = comunicados.find((y) => y.id === Number(c.id));
+      if (!x) throw new Erro(404, 'Comunicado não encontrado no Portal.');
+      if (x.encerradoEm) return { ok: true, mudou: false };
+      x.encerradoEm = agora(); x.encerradoPor = String(c.por || 'CRM DEXSATA').slice(0, 120);
+      return { ok: true, mudou: true };
     },
     '/interno/situacao': async (c) => {
       const p = parceiras.get(Number(c.empresaId));

@@ -1,6 +1,7 @@
 'use strict';
 // Acesso do Portal ao Bitrix24. Só o servidor fala com o Bitrix; o navegador da parceira nunca.
 // Toda função recebe a empresa (parceira) vinda da sessão e confere a quem o item pertence antes de ler ou gravar.
+const crypto = require('node:crypto');
 const IDS = require('../bitrix/ids.json');
 const R = require('../lib/regras');
 const FUNIL = { casos: IDS.funis['Indicações'], prazos: IDS.funis['Diligências da parceira'], faturas: IDS.funis['Faturas'], chamados: IDS.funis['Chamados'] };
@@ -11,6 +12,13 @@ const COM_ORCAMENTO = ['Revisão de imóveis', 'Agronegócio', 'Exibição de do
 const COM_PROCEDIMENTO = ['Revisão de veículos', 'Revisão de empréstimos', 'Revisão de imóveis'];
 const MARCA_PARCEIRA = '[Portal do Parceiro]', MARCA_DEXSATA = '[Para a parceira]';
 const COLUNA = { 'Novo · dar ciência': 'novo', 'Em andamento': 'andamento', 'Com o advogado · validando': 'validando' };
+// Recusa do orçamento: o motivo vai para o campo "Motivo de encerramento" (MOTENC) neste formato, que o CRM lê
+// (crm/dominio/recusas.js, MOTIVOS e PREFIXO: os dois lados têm de usar o mesmo texto), e para a linha do tempo do negócio.
+const MOTIVOS_RECUSA = ['Preço', 'Cliente desistiu', 'Prazo', 'Outro'];
+const PREFIXO_RECUSA = 'Recusa do orçamento: ';
+const textoDaRecusa = (motivo, detalhe) => `${PREFIXO_RECUSA}${motivo}${detalhe ? ` — ${detalhe}` : ''}`;
+// Documento monitorado na tela da parceira: só o mascarado e uma referência opaca (o documento inteiro nunca vai ao navegador).
+const refMonitorado = (empresaId, doc) => crypto.createHash('sha256').update(`${Number(empresaId)}|${String(doc).replace(/\D/g, '')}`).digest('hex').slice(0, 16);
 
 class NaoPertence extends Error { constructor() { super('Registro não encontrado.'); this.status = 404; } }
 const erro = (status, msg) => Object.assign(new Error(msg), { status });
@@ -271,14 +279,30 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     async empresa(id) {
       const d = (await chamar('crm.company.get', { id: Number(id) })).result;
       return { id: Number(d.ID), nome: d.TITLE || '', tipo: String(d.COMPANY_TYPE || ''), codigo: d[dx('CODIGO')] || '', cnpj: R.mascara(String(d.UF_CRM_CNPJ || '').replace(/\D/g, '')),
-        monitorados: [].concat(d[dx('DOCSMONIT')] || []).filter(Boolean).map((t) => { const [tipo, doc, nome, papel] = String(t).split('|'); return { tipo, documento: R.mascara(doc || ''), nome: nome || '', papel: papel || '' }; }) };
+        monitorados: [].concat(d[dx('DOCSMONIT')] || []).filter(Boolean).map((t) => { const [tipo, doc, nome, papel] = String(t).split('|'); return { tipo, documento: R.mascara(doc || ''), nome: nome || '', papel: papel || '', ref: refMonitorado(d.ID, doc || '') }; }) };
     },
-    async incluirMonitorado(empresaId, m) {
-      const d = (await chamar('crm.company.get', { id: Number(empresaId) })).result;
-      const atuais = [].concat(d[dx('DOCSMONIT')] || []).filter(Boolean);
-      if (atuais.some((t) => String(t).split('|')[1] === m.documento)) throw erro(409, 'Este documento já é monitorado.');
-      if (atuais.length >= 20) throw erro(400, 'Limite de 20 documentos monitorados.');
-      await chamar('crm.company.update', { id: Number(empresaId), fields: { [dx('DOCSMONIT')]: [...atuais, [m.tipo, m.documento, m.nome, m.papel].join('|')] } });
+    // DOCSMONIT é gravado inteiro: uma alteração por vez em cada empresa, relendo a empresa dentro da vez (inclusão e remoção).
+    incluirMonitorado(empresaId, m) {
+      return umPorVez(`empresa:${Number(empresaId)}`, async () => {
+        const d = (await chamar('crm.company.get', { id: Number(empresaId) })).result;
+        const atuais = [].concat(d[dx('DOCSMONIT')] || []).filter(Boolean);
+        if (atuais.some((t) => String(t).split('|')[1] === m.documento)) throw erro(409, 'Este documento já é monitorado.');
+        if (atuais.length >= 20) throw erro(400, 'Limite de 20 documentos monitorados.');
+        await chamar('crm.company.update', { id: Number(empresaId), fields: { [dx('DOCSMONIT')]: [...atuais, [m.tipo, m.documento, m.nome, m.papel].join('|')] } });
+      });
+    },
+    // Tira um item de DOCSMONIT da empresa da sessão. documento: os dígitos do CPF/CNPJ ou a referência (ref) que a lista mostrou.
+    // Devolve o que saiu ({ tipo, documento (só dígitos, para o servidor mascarar), nome }). Lista vazia vai como [''] (limpa o campo).
+    removerMonitorado(empresaId, documento) {
+      return umPorVez(`empresa:${Number(empresaId)}`, async () => {
+        const d = (await chamar('crm.company.get', { id: Number(empresaId) })).result;
+        const atuais = [].concat(d[dx('DOCSMONIT')] || []).filter(Boolean);
+        const i = atuais.findIndex((t) => { const doc = String(String(t).split('|')[1] || '').replace(/\D/g, ''); return !!doc && (doc === documento || refMonitorado(empresaId, doc) === documento); });
+        if (i < 0) throw erro(404, 'Este documento não está mais no monitoramento. Atualize a tela.');
+        const [tipo, doc, nome] = String(atuais[i]).split('|'), resto = atuais.filter((_, k) => k !== i);
+        await chamar('crm.company.update', { id: Number(empresaId), fields: { [dx('DOCSMONIT')]: resto.length ? resto : [''] } });
+        return { tipo: tipo || '', documento: String(doc || '').replace(/\D/g, ''), nome: nome || '' };
+      });
     },
 
     // O painel pede casos e prazos juntos, e prazos também lê os casos: a leitura que já está a caminho para a mesma
@@ -401,7 +425,9 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       return this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
     },
     // Cada ação só vale a partir das etapas certas; fora delas é recusada.
-    async acaoCaso(empresaId, id, acao, quando) {
+    // extra.recusa = { motivo, detalhe, autor }: na recusa do orçamento, o motivo vai ao MOTENC e, depois de a etapa mudar, à
+    // linha do tempo (comentário da parceira). Se o comentário falhar, a recusa fica (o motivo já está no campo).
+    async acaoCaso(empresaId, id, acao, quando, extra = {}) {
       const m = await dic(), d = await bruto(empresaId, 'casos', id), e = etapaDe(m, 'casos', d.STAGE_ID).nome, defesa = nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA;
       const regras = {
         'enviar-defesa': { de: ['Captado · novo'], para: 'Aguardando precificação', so: 'defesa', campos: { [dx('ENVEM')]: quando } },
@@ -409,7 +435,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
         arquivar: { de: ['Captado · novo'], para: 'Arquivado', so: 'defesa' },
         reabrir: { de: ['Arquivado', 'Não reconheço'], para: 'Captado · novo', so: 'defesa' },
         'aprovar-orcamento': { de: ['Orçamento para aprovar'], para: defesa ? 'Aprovado · enviar documentos' : 'Aguardando distribuição', campos: { [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Aprovado') } },
-        'recusar-orcamento': { de: ['Orçamento para aprovar'], para: 'Orçamento recusado', campos: { [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Recusado') } },
+        'recusar-orcamento': { de: ['Orçamento para aprovar'], para: 'Orçamento recusado', campos: { [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Recusado'), ...(extra.recusa ? { [dx('MOTENC')]: textoDaRecusa(extra.recusa.motivo, extra.recusa.detalhe) } : {}) } },
         'documentos-enviados': { de: ['Aprovado · enviar documentos', 'Devolvida · complementar documentos'], para: defesa ? 'Aguardando distribuição' : 'Com o advogado · conferência', docs: true },
         cancelar: { de: ['Rascunho'], para: 'Cancelada' },
       };
@@ -417,7 +443,12 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       if (!r) throw erro(400, 'Ação inválida.');
       if ((r.so === 'defesa' && !defesa) || !r.de.includes(e)) throw erro(409, 'Esta ação não está disponível na situação atual do caso.');
       if (r.docs) { const falta = lista(m, d).filter((i) => i.situacao === 'pendente').length; if (falta) throw erro(400, `Faltam ${falta} documentos: anexe o PDF ou marque "Não se aplica" com justificativa.`); }
+      if (acao === 'recusar-orcamento' && !extra.recusa) throw erro(400, 'Escolha o motivo da recusa.');
       await mudar(id, { STAGE_ID: idEtapa(m, 'casos', r.para), ...(r.campos || {}) });
+      if (acao === 'recusar-orcamento') {
+        await comentar(id, extra.recusa.autor, `Recusou o orçamento. Motivo: ${extra.recusa.motivo}${extra.recusa.detalhe ? ` — ${extra.recusa.detalhe}` : ''}`)
+          .catch((e) => console.error(new Date().toISOString(), `Portal: motivo da recusa do caso ${id} não foi para a linha do tempo —`, e.detalhe || e.message));
+      }
       return { etapa: r.para, numero: d[dx('NUMERO')] || `#${d.ID}` };
     },
 
@@ -506,4 +537,4 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   return api;
 }
 
-module.exports = { criar, NaoPertence, FUNIL, MARCA_DEXSATA, MARCA_PARCEIRA, DEFESA, hojeBR };
+module.exports = { criar, NaoPertence, FUNIL, MARCA_DEXSATA, MARCA_PARCEIRA, DEFESA, hojeBR, MOTIVOS_RECUSA, PREFIXO_RECUSA, textoDaRecusa, refMonitorado };

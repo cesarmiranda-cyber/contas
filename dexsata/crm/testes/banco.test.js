@@ -34,6 +34,8 @@ const ESQUEMA = {
   anexos: ['id', 'tipo', 'negocio_id', 'arquivo_id', 'nome', 'tamanho', 'criado_em', 'criado_por'],
   ia_conversas: ['id', 'caso_id', 'ia', 'cliente', 'telefone', 'estado', 'aguarda_desde', 'assumida_por_id', 'assumida_por_nome', 'assumida_em', 'atualizado_em'],
   ia_mensagens: ['id', 'conversa_id', 'de', 'texto', 'quando'],
+  recusas: ['id', 'caso_id', 'numero', 'cliente', 'empresa_id', 'empresa', 'valor', 'recusado_em', 'motivo', 'detalhe', 'followup_id', 'responsavel_id', 'responsavel_nome',
+    'situacao', 'decidido_em', 'decidido_por_id', 'decidido_por_nome', 'nota', 'criado_em'],
 };
 // Colunas que o contrato marca como INT (e as chaves "id").
 const INTEIRAS = {
@@ -50,6 +52,7 @@ const INTEIRAS = {
   anexos: ['id', 'negocio_id', 'arquivo_id', 'tamanho'],
   ia_conversas: ['id', 'caso_id'],
   ia_mensagens: ['id', 'conversa_id'],
+  recusas: ['id', 'caso_id', 'empresa_id', 'valor', 'followup_id'],
 };
 
 // O esquema que a v0.1.0 cria em produção, copiado de crm/server.js daquela versão.

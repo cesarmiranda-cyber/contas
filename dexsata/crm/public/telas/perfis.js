@@ -656,6 +656,102 @@ DX.acao('perfis.portal.material-apagar', async ({ id }) => {
   DX.recarregar();
 });
 
+// Comunicados às parceiras: o mural do Portal (texto puro; a parceira lê e marca "Marquei como lido"). Só a diretoria publica.
+// A chave do formulário faz o envio repetido (o Portal acordando, o clique dobrado) devolver o mesmo comunicado, sem outro.
+let comunicados = null;
+const novaChave = () => {
+  const b = new Uint8Array(18);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+};
+async function lerComunicados() {
+  try { comunicados = await comPortal(() => DX.api('/api/perfis/portal/comunicados'), { avisar: false }); } catch (e) {
+    if (typeof e.status !== 'number') throw e;
+    comunicados = { erro: e.message, comunicados: [] };
+  }
+  return comunicados;
+}
+function leituraDe(c) {
+  const parceiras = c.porParceira.length, leram = c.porParceira.filter((p) => p.lidos > 0).length;
+  return `${leram} de ${fmt.plural(parceiras, 'parceira')} · ${fmt.plural(c.leitores.length, 'pessoa leu', 'pessoas leram')}`;
+}
+function cartaoComunicados(m, d) {
+  if (!m) return '';
+  const opcoes = [{ valor: 'todas', rotulo: 'Todas as parceiras' }, ...d.empresas.filter((e) => e.liberada && e.situacao === 'ativa').map((e) => ({ valor: String(e.id), rotulo: e.nome }))];
+  const formulario = H`<form data-f="perfis.portal.comunicado" class="dx-pilha">
+    <input type="hidden" name="chave" value="${novaChave()}">
+    ${ui.campos([
+      { rotulo: 'Título', nome: 'titulo', obrigatorio: true, min: 3, max: 120 },
+      { rotulo: 'Para quem', nome: 'alvo', tipo: 'selecao', opcoes, valor: 'todas', vazio: false },
+      { rotulo: 'Válido até (opcional)', nome: 'expiraEm', tipo: 'data', min: DX.hoje(), ajuda: 'Depois desse dia, sai do mural e fica em "Anteriores".' },
+    ], { colunas: 3 })}
+    ${ui.campo({ rotulo: 'Texto', nome: 'texto', tipo: 'area', obrigatorio: true, min: 10, max: 4000, ajuda: 'Texto simples, sem formatação: aparece no Portal exatamente como foi escrito.' })}
+    ${ui.fila([ui.botao({ rotulo: 'Publicar no Portal', tipo: 'primario', icone: 'enviar', enviar: true })])}
+  </form>`;
+  const lista = m.erro ? ui.nota(`Não deu para ler os comunicados do Portal: ${m.erro}`, 'laranja') : ui.tabela({
+    colunas: [
+      { rotulo: 'Comunicado', celula: (c) => H`<span class="perfis-portal-cel"><b>${c.titulo}</b></span>`, sub: (c) => `${fmt.dataHora(c.criadoEm)} · ${c.criadoPor}` },
+      { rotulo: 'Para', celula: (c) => (c.alvo === 'todas' ? 'Todas' : c.alvoNome || `Empresa ${c.alvo}`) },
+      { rotulo: 'Situação', celula: (c) => (c.ativo ? ui.chip('No mural', 'verde') : ui.chip('Encerrado', 'cinza')), sub: (c) => (c.encerradoEm ? `encerrado ${fmt.data(c.encerradoEm)}` : c.expiraEm ? `até ${fmt.data(c.expiraEm)}` : '') },
+      { rotulo: 'Leitura', celula: leituraDe },
+      { rotulo: '', alinhar: 'direita', celula: (c) => ui.fila([
+        ui.botao({ rotulo: 'Quem leu', acao: 'perfis.portal.comunicado-leitura', dados: { id: c.id }, pequeno: true }),
+        c.ativo && !c.encerradoEm ? ui.botao({ rotulo: 'Encerrar', acao: 'perfis.portal.comunicado-encerrar', dados: { id: c.id }, tipo: 'perigo', pequeno: true }) : '',
+      ]) },
+    ],
+    linhas: m.comunicados, altura: false,
+    vazio: 'Nenhum comunicado publicado ainda.',
+  });
+  return ui.cartao({
+    titulo: 'Comunicados às parceiras',
+    sub: 'Avisos da DEXSATA no topo do Portal do Parceiro. Cada pessoa marca "Marquei como lido"; aqui aparece quem leu, por parceira e por pessoa. Encerrar tira o aviso do mural.',
+    corpo: H`<div class="dx-pilha">${formulario}${lista}</div>`,
+  });
+}
+DX.form('perfis.portal.comunicado', async (c, form) => {
+  const titulo = String(c.titulo || '').trim(), texto = String(c.texto || '').trim();
+  if (titulo.length < 3) return DX.erroCampo(form, 'titulo', 'Escreva o título (pelo menos 3 caracteres).');
+  if (texto.length < 10) return DX.erroCampo(form, 'texto', 'Escreva o texto (pelo menos 10 caracteres).');
+  const alvo = c.alvo === 'todas' || !c.alvo ? 'todas' : c.alvo;
+  const nome = alvo === 'todas' ? 'todas as parceiras' : ((dados && dados.empresas.find((e) => String(e.id) === String(alvo))) || {}).nome || 'a parceira escolhida';
+  if (!(await DX.confirmar(`Publicar "${titulo}" no Portal para ${nome}? Aparece na hora, no topo do Portal.`, { titulo: 'Publicar comunicado', botao: 'Publicar' }))) return;
+  let r;
+  try {
+    r = await comPortal(() => DX.api('/api/perfis/portal/comunicado', { chave: c.chave, titulo, texto, alvo, expiraEm: c.expiraEm || '' }));
+  } catch (e) {
+    if (e.status === 400 && /^Título/.test(e.message)) return DX.erroCampo(form, 'titulo', e.message);
+    if (e.status === 400 && /^Texto/.test(e.message)) return DX.erroCampo(form, 'texto', e.message);
+    if (e.status === 400 && /^Válido/.test(e.message)) return DX.erroCampo(form, 'expiraEm', e.message);
+    throw e;
+  }
+  form.reset();
+  await DX.recarregar();
+  DX.aviso(r.jaExistia ? 'Este comunicado já estava publicado.' : 'Comunicado publicado no Portal.');
+});
+DX.acao('perfis.portal.comunicado-leitura', ({ id }) => {
+  const c = comunicados && comunicados.comunicados.find((x) => String(x.id) === String(id));
+  if (!c) return;
+  DX.modal(`Quem leu · ${c.titulo}`, H`<div class="dx-pilha">
+    <p class="dx-pq" style="margin:0;white-space:pre-line;overflow-wrap:anywhere">${c.texto}</p>
+    ${ui.tabela({
+      colunas: [{ rotulo: 'Parceira', chave: 'nome', forte: true }, { rotulo: 'Leram', celula: (p) => `${p.lidos} de ${fmt.plural(p.pessoas, 'pessoa ativa', 'pessoas ativas')}` }],
+      linhas: c.porParceira, altura: false, vazio: 'Nenhuma parceira ativa no Portal.',
+    })}
+    ${ui.tabela({
+      colunas: [{ rotulo: 'Pessoa', chave: 'nome', forte: true, sub: 'empresa' }, { rotulo: 'Leu em', celula: (l) => fmt.dataHora(l.lidoEm) }],
+      linhas: c.leitores, altura: false, vazio: 'Ninguém marcou como lido ainda.',
+    })}
+  </div>`, { largura: 'media' });
+});
+DX.acao('perfis.portal.comunicado-encerrar', async ({ id }) => {
+  const c = comunicados && comunicados.comunicados.find((x) => String(x.id) === String(id));
+  if (!c) return;
+  if (!(await DX.confirmar(`Encerrar "${c.titulo}"? Ele sai do mural do Portal (as parceiras ainda o veem em "Anteriores").`, { perigo: true, titulo: 'Encerrar comunicado', botao: 'Encerrar' }))) return;
+  await comPortal(() => DX.api('/api/perfis/portal/comunicado-encerrar', { id: c.id }));
+  DX.aviso('Comunicado encerrado.');
+  DX.recarregar();
+});
+
 // O link aparece uma vez, num modal, com as três formas de mandar. Nada dele fica guardado na tela depois de fechar.
 function mostrarLink({ link, validoAte, nome, email, paraEmail, empresa }, titulo) {
   const primeiro = String(nome || '').split(' ')[0];
@@ -759,7 +855,7 @@ DX.tela('perfis', {
         return moldura([ui.erro(e.message, { titulo: acordando(e) ? 'O Portal está acordando' : 'O Portal não respondeu' }), cartaoMateriais(await pMateriais)]);
       }
       dados = d;
-      return moldura([...telaPortal(d), cartaoMateriais(await pMateriais)]);
+      return moldura([...telaPortal(d), cartaoComunicados(await lerComunicados(), d), cartaoMateriais(await pMateriais)]);
     }
     try {
       d = await DX.api(DX.url('/api/perfis/painel', aba === 'auditoria' ? { aba, ...filtrosDe(q), pagina: q.pagina } : { aba }));

@@ -53,6 +53,10 @@ DX.css(`
 .indicacoes-mcasos small { color: var(--mt); }
 .indicacoes-ativ button { border: 0; background: none; padding: 0; color: var(--az, #2453c6); font: inherit; text-decoration: underline; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
 .indicacoes-ativ .dx-chip { font-size: 11px; margin-left: 6px; }
+.indicacoes-recusa { display: grid; gap: 8px; }
+.indicacoes-recusa p { margin: 0; overflow-wrap: anywhere; }
+.indicacoes-recusa .indicacoes-atalhos { margin-top: 2px; }
+.indicacoes-rem { margin-top: 14px; }
 `);
 
 const ABA_VAZIA = {
@@ -80,7 +84,25 @@ function chips(k) {
     k.urgente ? ui.chip(k.alerta === 'laranja' ? 'atenção' : 'urgente', k.alerta === 'laranja' ? 'laranja' : 'vermelho', { cheio: true }) : '',
     k.parado ? ui.chip('parado há +24h', 'laranja') : '',
     k.maisPrazo ? ui.chip('pediu mais prazo', 'laranja') : '',
+    k.recusa ? ui.chip(`recusado · ${k.recusa.motivo}`, k.recusa.situacao === 'aberta' || k.recusa.situacao === 'nova' ? 'vermelho' : 'cinza') : '',
+    k.recusa && RECUSA[k.recusa.situacao] ? ui.chip(RECUSA[k.recusa.situacao][0], RECUSA[k.recusa.situacao][1]) : '',
   ];
+}
+// Situação da recusa do orçamento (crm/dominio/recusas.js); 'nova' = a rotina ainda não registrou (sem chip próprio).
+const RECUSA = { aberta: ['comercial tentando recuperar', 'laranja'], recuperado: ['recuperado', 'verde'], perdido: ['perdido', 'cinza'], definitivo: ['recusado definitivo', 'cinza'] };
+const DECIDE = ['diretor', 'coord_tecnico'];
+function blocoRecusa(k) {
+  const r = k.recusa;
+  if (!r) return '';
+  const situacao = r.situacao === 'nova'
+    ? 'A recuperação começa quando a automação de follow-ups está ligada (Parâmetros): o comercial do caso, ou a diretoria, recebe "Recuperar orçamento recusado" em 2 dias úteis.'
+    : r.situacao === 'aberta' ? `${r.responsavel || 'O comercial'} tenta recuperar (follow-up na Agenda). Sem decisão em 15 dias, a recusa vira definitiva.`
+      : r.situacao === 'recuperado' ? 'Recuperado: o orçamento voltou para a parceira aprovar.' : r.situacao === 'perdido' ? 'Marcado como perdido.' : 'Recusado definitivo: 15 dias sem recuperação.';
+  const botoes = r.id && r.situacao === 'aberta' && DECIDE.includes(DX.eu.perfil)
+    ? H`<div class="indicacoes-atalhos">${ui.botao({ rotulo: 'Recuperado', tipo: 'primario', pequeno: true, acao: 'indicacoes.recusa', dados: { id: r.id, decisao: 'recuperado', valor: k.orcamento ? k.orcamento.valor : '' } })}${ui.botao({ rotulo: 'Perdido', pequeno: true, acao: 'indicacoes.recusa', dados: { id: r.id, decisao: 'perdido' } })}</div>` : '';
+  return H`<div class="indicacoes-recusa"><h3>Orçamento recusado pela parceira</h3>
+    <p><b>Motivo:</b> ${r.motivo}${r.detalhe ? H` — ${r.detalhe}` : ''}</p>
+    ${ui.nota(situacao, r.situacao === 'aberta' || r.situacao === 'nova' ? 'laranja' : 'cinza')}${botoes}</div>`;
 }
 function cartao(aba, k) {
   let titulo, linha, rodape;
@@ -139,10 +161,27 @@ function cartaoMonitorados(p, limite, busca) {
     corpo: H`${corpo}${extra}`,
   });
 }
+// Os documentos que as parceiras tiraram do monitoramento no Portal (o CRM não remove: só mostra).
+function removidos(m) {
+  const r = m.removidos;
+  if (!r) return '';
+  const corpo = !r.conectado ? ui.nota('Ligação com o Portal não configurada: as remoções feitas pelas parceiras aparecem aqui quando o CRM estiver ligado ao Portal.', 'cinza')
+    : r.erro ? ui.nota(`O Portal não respondeu: ${r.erro}`, 'laranja')
+      : ui.tabela({
+        colunas: [
+          { rotulo: 'Quando', celula: (x) => H`${fmt.dataHora(x.quando)}<br><small class="dx-pq">${fmt.ha(x.quando)}</small>` },
+          { rotulo: 'Parceira', chave: 'empresa', sub: 'quem', forte: true },
+          { rotulo: 'Documento removido', celula: (x) => H`${x.nome || '—'}<br><small class="dx-pq">${x.tipo} · ${x.documento}</small>` },
+        ],
+        linhas: r.itens,
+        vazio: 'Nenhum documento removido pelas parceiras.',
+      });
+  return H`<div class="indicacoes-rem" id="indicacoes-removidos">${ui.cartao({ classe: 'indicacoes-ativ', titulo: 'Removidos pelas parceiras', sub: 'Os mais recentes. Quem remove é o administrador da parceira, no Portal.', corpo })}</div>`;
+}
 function telaMonitorados(d) {
   const m = d.monitorados;
-  if (!m.parceiras.length) return ui.cartao({ corpo: ui.vazio(d.busca || d.parceira ? 'Nada com estes filtros. Mude a parceira ou a busca.' : ABA_VAZIA.monitorados, { icone: 'escudo' }) });
-  return H`<div id="indicacoes-monitorados">${ui.grade(m.parceiras.map((p) => cartaoMonitorados(p, m.limite, d.busca)), { min: 300 })}</div>`;
+  if (!m.parceiras.length) return H`${ui.cartao({ corpo: ui.vazio(d.busca || d.parceira ? 'Nada com estes filtros. Mude a parceira ou a busca.' : ABA_VAZIA.monitorados, { icone: 'escudo' }) })}${removidos(m)}`;
+  return H`<div id="indicacoes-monitorados">${ui.grade(m.parceiras.map((p) => cartaoMonitorados(p, m.limite, d.busca)), { min: 300 })}</div>${removidos(m)}`;
 }
 
 /* ───────────── atividade no Portal ───────────── */
@@ -202,7 +241,7 @@ function telaDoPainel(d) {
   ${d.busca && d.aba === 'casos' ? ui.nota('Nas etapas encerradas a busca alcança os 300 casos encerrados mais recentes.', 'cinza') : ''}
   ${ativ ? telaAtividade(d) : monit ? telaMonitorados(d) : temCartao ? quadro(d) : ui.cartao({ corpo: ui.vazio(d.busca || d.parceira || d.periodo !== 'tudo' ? 'Nada com estes filtros. Mude a parceira, o período ou a busca.' : ABA_VAZIA[d.aba], { icone: 'caixa' }) })}
   ${ativ ? ui.nota('Só leitura: é o registro do Portal (quem fez, o quê e quando). Clique no número para ver o caso, o chamado ou a diligência e o atalho da tela que age. A mensagem para a parceira sai na Pasta do cliente (Histórico) ou no chamado.', 'azul')
-    : monit ? ui.nota('Só leitura: quem inclui os documentos é a parceira, no Portal do Parceiro (até 20 por empresa). O documento aparece mascarado; o período vale para as defesas captadas. Clique numa defesa para ver o caso.', 'azul')
+    : monit ? ui.nota('Só leitura: quem inclui e remove os documentos é a parceira, no Portal do Parceiro (até 20 por empresa). O documento aparece mascarado; o período vale para as defesas captadas. Clique numa defesa para ver o caso.', 'azul')
     : ui.nota('Esta tela só mostra: a etapa anda na tela que age em cada passo (Anuências, Publicações e distribuição, Pasta do cliente) ou no Portal, quando o passo é da parceira. Clique no cartão para ver o caso e os atalhos.', 'azul')}`;
 }
 
@@ -257,6 +296,7 @@ function modalDoCaso(r) {
     ${fatos}
     ${ui.nota(r.proximo, 'azul')}
     ${atalhos(r.atalhos, r.bitrix)}
+    ${blocoRecusa(k)}
     ${k.resumo ? H`<div><h3>Resumo enviado</h3><p class="dx-pq" style="margin:0;white-space:pre-line">${k.resumo}</p></div>` : ''}
     ${blocoDocs(r)}
     ${ligados.length ? H`<div><h3>Diligências e chamados deste caso</h3>${ui.lista(ligados, { linhas: true })}</div>` : ''}
@@ -307,6 +347,22 @@ DX.acao('indicacoes.abrir', async ({ aba, id }) => {
   if (aba === 'chamados') return modalDoChamado(await DX.api(DX.url('/api/indicacoes/chamado', { id })));
   if (aba === 'diligencias') return modalDaDiligencia(await DX.api(DX.url('/api/indicacoes/diligencia', { id })));
   return modalDoCaso(await DX.api(DX.url('/api/indicacoes/caso', { id })));
+});
+DX.acao('indicacoes.recusa', async ({ id, decisao, valor }) => {
+  const recuperar = decisao === 'recuperado';
+  let feito = null;
+  await DX.perguntar(recuperar ? 'Orçamento recuperado' : 'Orçamento perdido', [
+    ...(recuperar ? [{ nome: 'valor', rotulo: 'Valor do orçamento (reenviado à parceira)', tipo: 'dinheiro', obrigatorio: true, valor: Number(valor) > 0 ? fmt.dinheiro(Number(valor)).replace(/^R\$\s*/, '') : '' }] : []),
+    { nome: 'nota', rotulo: recuperar ? 'O que foi combinado (vai para a parceira)' : 'Nota (opcional)', tipo: 'area', max: 500 },
+  ], {
+    botao: recuperar ? 'Reenviar o orçamento' : 'Marcar como perdido',
+    texto: recuperar ? 'O caso volta para "Orçamento para aprovar" e a parceira recebe a mensagem no Portal.' : 'Só o CRM registra: nada muda no Bitrix24.',
+    enviar: async (v) => { feito = await DX.api('/api/indicacoes/recusa', { id: Number(id), decisao, nota: v.nota || '', ...(recuperar ? { valor: v.valor } : {}) }); },
+  });
+  if (!feito) return;
+  DX.fecharModais();
+  DX.aviso((feito.avisos && feito.avisos[0]) || (recuperar ? 'Orçamento reenviado à parceira.' : 'Recusa marcada como perdida.'));
+  DX.recarregar();
 });
 DX.acao('indicacoes.baixar', ({ id, arquivo }) => DX.baixar(DX.url('/api/indicacoes/arquivo', { id, arquivo })));
 })();

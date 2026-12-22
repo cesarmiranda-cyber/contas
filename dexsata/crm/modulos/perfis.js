@@ -165,7 +165,7 @@ const AUTOMACOES = {
   auto_followups: {
     titulo: 'Agendar sozinho os follow-ups do funil trabalhista', acoes: ['followups.criar'],
     bitrix: '',
-    crm: 'Liga as regras da Agenda de follow-up do funil trabalhista: o CRM agenda sozinho "Primeiro contato" para o lead novo, "Cobrar assinatura" 24h e 72h depois do contrato enviado, "Cobrar documentos" a cada 2 dias úteis, "Enviar pasta à advogada" com o checklist completo, "Conferir a pasta e dar o aceite" para a advogada e "Última tentativa de contato" depois de 5 dias sem resposta. Fica na agenda, no histórico do caso e na auditoria.',
+    crm: 'Liga as regras da Agenda de follow-up do funil trabalhista: o CRM agenda sozinho "Primeiro contato" para o lead novo, "Cobrar assinatura" 24h e 72h depois do contrato enviado, "Cobrar documentos" a cada 2 dias úteis, "Enviar pasta à advogada" com o checklist completo, "Conferir a pasta e dar o aceite" para a advogada e "Última tentativa de contato" depois de 5 dias sem resposta. Liga também a recuperação dos orçamentos recusados pela parceira no Portal: "Recuperar orçamento recusado" para o comercial do caso (sem ele, a diretoria) em 2 dias úteis, com o motivo da recusa; 15 dias sem recuperar, a recusa vira definitiva no CRM. Fica na agenda, no histórico do caso e na auditoria.',
   },
   auto_faturas_etapa: {
     titulo: 'Mudar sozinho a etapa das faturas pela data', acoes: ['faturas.sincronizarEtapas'],
@@ -213,7 +213,7 @@ function parametros(ctx) {
 const MODULO_DA_ACAO = {
   casos: 'Casos', prazos: 'Prazos', tempo: 'Tempo', parametros: 'Parâmetros', historico: 'Histórico', arquivos: 'Arquivos', acervo: 'Acervo', ia: 'IA',
   diligencias: 'Diligências', chamados: 'Chamados', faturas: 'Faturas', despesas: 'Despesas', consultas: 'Consultas', revisao: 'Revisão', followups: 'Follow-up',
-  perfis: 'Perfis', perfil: 'Perfis', termos: 'Termos', portal: 'Portal',
+  perfis: 'Perfis', perfil: 'Perfis', termos: 'Termos', portal: 'Portal', recusas: 'Recusas',
 };
 // "prazos.criar" → "Prazos · criar"; "faturas.sincronizarEtapas" → "Faturas · sincronizar etapas". Ação fora do padrão sai como está.
 function rotuloDaAcao(acao) {
@@ -506,6 +506,45 @@ module.exports = (app) => {
     const r = await D.umPorVez(`portal:empresa:${empresaId}`, () => cli.chamar('/interno/situacao', { empresaId, situacao: acao === 'suspender' ? 'suspensa' : 'ativa' }, { idempotente: true }));
     const mudou = !!(objeto(r) && r.mudou);
     if (mudou) ctx.auditar(acao === 'suspender' ? 'portal.suspender-empresa' : 'portal.reativar-empresa', `empresa:${empresaId}`, null);
+    return { ok: true, mudou };
+  });
+
+  // ---------- Comunicados às parceiras (mural do Portal; só a diretoria) ----------
+  // Texto puro (o Portal mostra como texto, nunca como HTML): título 3–120, texto 10–4000. alvo: 'todas' ou o id de uma empresa
+  // com acesso ao Portal. chave: a tela gera uma por formulário; o pedido repetido (o Portal acordando, o clique dobrado) com a
+  // mesma chave devolve o mesmo comunicado no Portal, sem criar outro — por isso o pedido pode ser repetido (idempotente).
+  app.get('/api/perfis/portal/comunicados', DIRETORIA, async (ctx) => {
+    const empresaId = vazio(ctx.q.get('parceira')) ? 0 : Number(idDe(ctx.q.get('parceira'), 'Parceira'));
+    const r = await D.portal.cliente(ctx).chamar('/interno/comunicados', empresaId ? { empresaId } : {}, { idempotente: true });
+    if (!objeto(r) || !Array.isArray(r.comunicados)) throw new Erro(502, D.portal.TEXTOS.resposta);
+    return { comunicados: r.comunicados };
+  });
+  app.post('/api/perfis/portal/comunicado', DIRETORIA, async (ctx) => {
+    const b = ctx.corpo || {};
+    const chave = typeof b.chave === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(b.chave) ? b.chave : '';
+    if (!chave) throw new Erro(400, 'Atualize a tela e escreva o comunicado de novo.');
+    const titulo = D.texto(b.titulo, 'Título', { min: 3, max: 120, linha: true });
+    const texto = D.texto(b.texto, 'Texto', { min: 10, max: 4000 });
+    const alvo = b.alvo === 'todas' || vazio(b.alvo) ? 'todas' : Number(idDe(b.alvo, 'Para quem'));
+    let expiraEm = '';
+    if (!vazio(b.expiraEm)) {
+      expiraEm = String(b.expiraEm);
+      if (D.dia(expiraEm) !== expiraEm || expiraEm < ctx.hoje()) throw new Erro(400, 'Válido até: escolha hoje ou uma data à frente.');
+    }
+    const cli = D.portal.cliente(ctx);
+    return D.umPorVez(`portal:comunicado:${chave}`, async () => {
+      const r = await cli.chamar('/interno/comunicado', { chave, titulo, texto, alvo, criadoPor: ctx.u.nome, ...(expiraEm ? { expiraEm } : {}) }, { idempotente: true });
+      if (!objeto(r) || !Number.isSafeInteger(r.id)) throw new Erro(502, D.portal.TEXTOS.resposta);
+      if (r.criado) ctx.auditar('portal.comunicado', `comunicado:${r.id}`, { titulo, alvo, expiraEm: expiraEm || undefined, exemplo: cli.exemplo || undefined });
+      return { ok: true, id: r.id, jaExistia: !r.criado };
+    });
+  });
+  app.post('/api/perfis/portal/comunicado-encerrar', DIRETORIA, async (ctx) => {
+    const id = Number(idDe(ctx.corpo.id, 'Comunicado'));
+    const cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:comunicado:${id}`, () => cli.chamar('/interno/comunicado/encerrar', { id, por: ctx.u.nome }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar('portal.comunicado-encerrar', `comunicado:${id}`, null);
     return { ok: true, mudou };
   });
 

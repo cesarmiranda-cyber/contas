@@ -42,6 +42,8 @@ table{width:100%;border-collapse:collapse}th{font-size:11.5px;text-transform:upp
 .st{display:flex;gap:6px;flex-wrap:wrap}.st span{flex:1;min-width:120px;text-align:center;padding:6px;border-radius:8px;background:var(--cz2);font-size:12.5px;color:var(--mt)}.st span.ok{background:var(--vd2);color:var(--vd);font-weight:600}.st span.on{background:var(--az);color:#fff;font-weight:600}
 #toast{position:fixed;right:18px;bottom:18px;background:#1b2333;color:#fff;padding:11px 16px;border-radius:10px;max-width:420px;display:none;z-index:9;box-shadow:0 6px 24px rgba(0,0,0,.25)}#toast.e{background:var(--vm)}
 #login{min-height:100vh;display:grid;place-items:center;background:var(--nv);padding:20px}#login .cx{background:#fff;border-radius:14px;padding:28px;width:100%;max-width:400px}
+#dlg{position:fixed;inset:0;background:rgba(15,29,58,.45);display:grid;place-items:center;z-index:10;padding:12px;overflow-y:auto}#dlg[hidden]{display:none}#dlg .cd{width:100%;max-width:460px;margin:0}
+.ct{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 10px}.lm{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #f0f2f5}.lm>span{min-width:0;overflow-wrap:anywhere}
 ol.pa{margin:0;padding-left:18px}ol.pa li{margin-bottom:6px}.vz{padding:22px;text-align:center;color:var(--mt)}
 @media(max-width:980px){.col,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.col{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){#menu{position:fixed;left:-260px;z-index:8;transition:left .2s}#menu.ab{left:0}#hmb{display:inline-block;margin-bottom:10px}#tela{padding:14px}.g2,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr)}}
@@ -49,7 +51,7 @@ ol.pa{margin:0;padding-left:18px}ol.pa li{margin-bottom:6px}.vz{padding:22px;tex
 </style>
 </head>
 <body>
-<div id="raiz"></div><div id="toast" role="status"></div>
+<div id="raiz"></div><div id="dlg" hidden></div><div id="toast" role="status"></div>
 <input type="file" id="arq" accept="application/pdf,.pdf" hidden>
 <script>
 'use strict';
@@ -95,7 +97,7 @@ async function api(caminho, corpo, op = {}) {
   if (!r.ok) throw erroAmigavel(d.erro || (r.status >= 500 ? 'O servidor não respondeu como esperado. Tente de novo em instantes.' : 'Não foi possível concluir. Tente de novo.'), { status: r.status });
   return d;
 }
-function sessaoTerminou(msg) { S.eu = null; S.cache = {}; S.caso = null; S.nv = null; telaEntrar(msg || 'Sua sessão terminou. Entre de novo.'); }
+function sessaoTerminou(msg) { const dl = $('#dlg'); if (dl) { dl.hidden = true; dl.innerHTML = ''; } S.eu = null; S.cache = {}; S.caso = null; S.nv = null; telaEntrar(msg || 'Sua sessão terminou. Entre de novo.'); }
 // Listas guardadas por 1 minuto; quem pede uma lista já a caminho espera a mesma ida ao servidor.
 const VALIDADE = 60000;
 function dados(nome, novo) {
@@ -174,7 +176,7 @@ async function telaConvite(token) {
 
 /* ---------- moldura ---------- */
 const MENU = [['', [['painel', 'Painel']]], ['INDICAÇÕES', [['nova', 'Nova indicação'], ['incidental', 'Indicação incidental']]], ['DEFESAS', [['consulta', 'Consulta CPF/CNPJ', 'defesas'], ['defesa', 'Pedido manual de defesa']]],
-  ['ACOMPANHAMENTO', [['carteira', 'Clientes e processos'], ['prazos', 'Prazos e diligências', 'prazos']]], ['CONTA', [['faturas', 'Faturas'], ['suporte', 'Suporte DEXSATA'], ['equipe', 'Equipe', '', 1], ['conta', 'Minha conta']]]];
+  ['ACOMPANHAMENTO', [['carteira', 'Clientes e processos'], ['prazos', 'Prazos e diligências', 'prazos']]], ['CONTA', [['faturas', 'Faturas'], ['comunicados', 'Comunicados', 'comunicados'], ['suporte', 'Suporte DEXSATA'], ['equipe', 'Equipe', '', 1], ['conta', 'Minha conta']]]];
 function moldura() {
   const ini = S.eu.empresa.split(/\s+/).filter((p) => p.length > 2).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || 'PR';
   $('#raiz').innerHTML = `<div id="app"><nav id="menu"><div class="lg">DEXSATA<small>PORTAL DO PARCEIRO</small></div><input type="search" id="bmenu" placeholder="Buscar no menu" aria-label="Buscar no menu">
@@ -183,8 +185,8 @@ function moldura() {
   <main id="tela"></main></div>`;
 }
 function selos() {
-  const c = guardado('casos'), p = guardado('prazos');
-  const v = { defesas: c ? c.filter((x) => x.etapa === 'Captado · novo').length : 0, prazos: p ? p.filter((x) => x.coluna === 'novo').length : 0 };
+  const c = guardado('casos'), p = guardado('prazos'), m = guardado('comunicados');
+  const v = { defesas: c ? c.filter((x) => x.etapa === 'Captado · novo').length : 0, prazos: p ? p.filter((x) => x.coluna === 'novo').length : 0, comunicados: m ? m.naoLidos.length : 0 };
   for (const [k, n] of Object.entries(v)) { const e = $(`[data-b=${k}]`); if (e) { e.hidden = !n; e.textContent = n; } }
 }
 const topo = (t, sub, extra = '') => `<button class="bt s np" id="hmb" data-a="menu">☰ Menu</button><div class="fl sp" style="margin-bottom:16px"><div><h1>${t}</h1>${sub ? `<div class="mt">${sub}</div>` : ''}</div><div class="fl np">${extra}</div></div>`;
@@ -196,7 +198,7 @@ const emAndamento = (c) => c.etapaTipo === 'A' && !['Rascunho', 'Captado · novo
 const ativo = (c) => /processo ativo/.test(c.etapa);
 
 T.painel = async () => {
-  const [casos, prazos, faturas] = await Promise.all([dados('casos'), dados('prazos'), dados('faturas')]);
+  const [casos, prazos, faturas, mural] = await Promise.all([dados('casos'), dados('prazos'), dados('faturas'), dados('comunicados', true).catch(() => null)]);
   const ind = casos.filter((c) => !c.defesa), mes = hoje().slice(0, 7), f = S.f.painel || 'todas';
   const novos = prazos.filter((p) => p.coluna === 'novo' || p.coluna === 'andamento'), capt = casos.filter((c) => c.etapa === 'Captado · novo'), orc = casos.filter((c) => c.etapa === 'Orçamento para aprovar');
   const filtros = { todas: () => true, anuencia: (c) => c.etapa === 'Aguardando anuência do cliente', aceitas: (c) => /Aprovada|processo ativo|êxito/.test(c.etapa) && c.etapaTipo !== 'P', reprovadas: (c) => c.etapaTipo === 'P' };
@@ -205,10 +207,11 @@ T.painel = async () => {
     ['Processos ativos', casos.filter(ativo).length], ['Aguardando anuência', ind.filter(filtros.anuencia).length], ['Indicações no mês / total', `${ind.filter((c) => (c.enviadoEm || '').startsWith(mes)).length} / ${ind.filter((c) => c.enviadoEm).length}`]];
   return topo(`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${esc(S.eu.empresa)}`, new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
     `<form data-f="buscar" class="fl"><input type="search" name="q" placeholder="Buscar cliente, CPF ou nº da solicitação" style="width:300px" aria-label="Buscar"></form><button class="bt" data-a="sino" title="Avisos">🔔 ${novos.filter((p) => p.coluna === 'novo').length + capt.length + orc.length}</button>`) +
+  (mural && mural.naoLidos.length ? mural.naoLidos.map(comunicadoHtml).join('') : '') +
   `<div class="cd az"><b>Conformidade.</b> A parceira indica; quem contrata é o cliente, direto com o escritório e com anuência expressa. É proibido prometer resultados ou obter vantagem sobre honorários.</div>
   <div id="alertas">${novos.length ? `<div class="cd vm fl sp"><div><b>${novos.length} prazo(s) aguardando ação da sua empresa</b><div class="pq">${novos.filter((p) => p.coluna === 'novo').length} novo(s) para dar ciência · o mais próximo vence em ${dt(novos.map((p) => p.vence).filter(Boolean).sort()[0])}</div></div><a class="bt p" href="#prazos">Resolver agora</a></div>` : ''}
   ${capt.length ? `<div class="cd am fl sp"><div><b>Consulta CPF/CNPJ: ${capt.length} novo(s) processo(s) contra a empresa ou sócios</b><div class="pq">Autorize a defesa, arquive ou informe que não reconhece.</div></div><a class="bt p" href="#consulta">Ver e autorizar defesa</a></div>` : ''}
-  ${orc.map((c) => `<div class="cd am fl sp"><div><b>Orçamento para aprovar · ${esc(c.numero)}</b><div class="pq">${esc(c.defesa ? c.autor + ' · ' + c.tipoAcao : c.cliente + ' · ' + c.tese)} — <b>${rs(c.orcamentoValor)}</b></div></div><div class="fl"><a class="bt" href="#caso/${c.id}">Ver detalhes</a><button class="bt r" data-a="acao" data-id="${c.id}" data-ac="recusar-orcamento" data-p="Recusar este orçamento?">Recusar</button><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="aprovar-orcamento" data-p="Aprovar o orçamento de ${rs(c.orcamentoValor)}? O valor entra na próxima fatura.">Aprovar orçamento</button></div></div>`).join('')}</div>
+  ${orc.map((c) => `<div class="cd am fl sp"><div><b>Orçamento para aprovar · ${esc(c.numero)}</b><div class="pq">${esc(c.defesa ? c.autor + ' · ' + c.tipoAcao : c.cliente + ' · ' + c.tese)} — <b>${rs(c.orcamentoValor)}</b></div></div><div class="fl"><a class="bt" href="#caso/${c.id}">Ver detalhes</a><button class="bt r" data-a="recusar" data-id="${c.id}" data-n="${esc(c.numero)}">Recusar</button><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="aprovar-orcamento" data-p="Aprovar o orçamento de ${rs(c.orcamentoValor)}? O valor entra na próxima fatura.">Aprovar orçamento</button></div></div>`).join('')}</div>
   <div class="g3" style="margin-bottom:16px"><a class="cd" href="#nova" style="margin:0"><h2>Indicar cliente</h2><span class="mt">Revisional de veículos, empréstimos, imóveis, agronegócio e mais.</span></a><a class="cd" href="#consulta" style="margin:0"><h2>Defesas · Consulta CPF/CNPJ</h2><span class="mt">Processos contra a empresa e sócios, e pedido de defesa.</span></a><a class="cd" href="#incidental" style="margin:0"><h2>Indicação incidental</h2><span class="mt">Novo pedido para um cliente que já está na sua carteira.</span></a></div>
   <div class="g6" style="margin-bottom:16px">${k.map(([n, v]) => `<div class="kp"><b>${v}</b><span>${n}</span></div>`).join('')}</div>
   <div class="cd"><div class="fl sp"><h2>Minhas indicações</h2><div class="chips fl">${[['todas', 'Todas'], ['anuencia', 'Aguardando anuência'], ['aceitas', 'Aceitas'], ['reprovadas', 'Reprovadas']].map(([v, n]) => `<button class="${f === v ? 'on' : ''}" data-a="filtro" data-t="painel" data-v="${v}">${n}</button>`).join('')}</div></div>
@@ -274,12 +277,13 @@ T.consulta = async () => {
   const filtros = { todos: () => true, novos: (c) => c.etapa === 'Captado · novo', orcamento: (c) => c.etapa === 'Orçamento para aprovar', defesa: (c) => c.etapaTipo === 'A' && !['Captado · novo', 'Orçamento para aprovar'].includes(c.etapa), encerrados: (c) => c.etapaTipo !== 'A' };
   const lista = defs.filter(filtros[f]);
   return topo('Consulta CPF/CNPJ', 'Processos contra a empresa e os sócios, e pedidos de defesa', '<a class="bt p" href="#defesa">Pedido manual de defesa</a>') + abasInd('consulta') +
-  `<div class="col"><div class="cd"><h2>Documentos monitorados</h2><div class="fl">${mon.cnpj ? `<span class="ch z">CNPJ da empresa · ${esc(mon.cnpj)}</span>` : ''}${mon.itens.map((m) => `<span class="ch z">${esc(m.papel || m.tipo)} · ${esc(m.nome)} · ${esc(m.documento)}</span>`).join('')}${!mon.cnpj && !mon.itens.length ? '<span class="mt">Nenhum documento cadastrado ainda.</span>' : ''}</div>
+  `<div class="col"><div class="cd"><h2>Documentos monitorados</h2><div class="fl">${mon.cnpj ? `<span class="ch z">CNPJ da empresa · ${esc(mon.cnpj)}</span>` : ''}${!mon.cnpj && !mon.itens.length ? '<span class="mt">Nenhum documento cadastrado ainda.</span>' : ''}</div>
+  ${mon.itens.map((m) => `<div class="lm"><span><b>${esc(m.nome)}</b> <span class="mt pq">${esc(m.papel || m.tipo)} · ${esc(m.documento)}</span></span>${S.eu.admin && m.ref ? `<button class="bt s r" data-a="remover-mon" data-ref="${esc(m.ref)}" data-n="${esc(m.nome)}" data-d="${esc(m.documento)}">Remover</button>` : ''}</div>`).join('')}
   ${S.eu.admin ? `<form data-f="monitorado" class="g4" style="margin-top:12px;align-items:end"><div><label class="c">CPF ou CNPJ</label><input type="text" name="documento" required maxlength="18"></div><div><label class="c">Nome</label><input type="text" name="nome" required maxlength="120"></div><div><label class="c">Vínculo</label><select name="papel"><option>Sócio</option><option>Administrador</option><option>Filial</option><option>Empresa do grupo</option></select></div><button class="bt">Incluir CPF ou CNPJ</button></form>` : '<p class="mt pq">Somente o administrador da sua empresa inclui documentos.</p>'}</div>
   <div class="cd"><h3>Como funciona</h3><ol class="pa pq"><li>A DEXSATA consulta os tribunais pelos documentos monitorados.</li><li>Cada processo novo aparece aqui como <b>Captado · novo</b>.</li><li>Você decide: enviar para defesa, arquivar ou informar que não reconhece.</li><li>A defesa tem orçamento próprio, que sua empresa aprova antes.</li></ol></div></div>
   <div class="cd"><div class="fl sp"><h2>Processos encontrados</h2><div class="chips fl">${[['todos', 'Todos'], ['novos', 'Novos'], ['orcamento', 'Orçamento'], ['defesa', 'Em defesa'], ['encerrados', 'Encerrados']].map(([v, n]) => `<button class="${f === v ? 'on' : ''}" data-a="filtro" data-t="consulta" data-v="${v}">${n} (${defs.filter(filtros[v]).length})</button>`).join('')}</div></div>
   ${lista.length ? `<div class="tb"><table><tr><th>Captado</th><th>Contra</th><th>Processo</th><th>Autor · ação</th><th>Vara</th><th>Prazo estimado</th><th>Situação</th><th>Ações</th></tr>${lista.map((c) => `<tr><td>${dt(c.captadoEm || c.criadoEm)}<div class="mt pq">${esc(c.origem)}</div></td><td>${esc(c.contra)}<div class="mt pq">${esc(c.documentoMonitorado)}</div></td><td><a href="#caso/${c.id}">${esc(c.processo || c.numero)}</a></td><td>${esc(c.autor)}<div class="mt pq">${esc(c.tipoAcao)}</div></td><td>${esc(c.tribunal)}</td><td>${c.prazoDefesa && c.etapaTipo === 'A' ? faltam(c.prazoDefesa) : '—'}</td><td>${chip(c)}${c.etapa === 'Orçamento para aprovar' ? `<div class="pq"><b>${rs(c.orcamentoValor)}</b></div>` : ''}</td>
-  <td><div class="fl">${(ACOES_DEF[c.etapa] || []).map(([ac, n, k, p]) => `<button class="bt s ${k}" data-a="acao" data-id="${c.id}" data-ac="${ac}" data-p="${esc(p)}">${n}</button>`).join('')}${c.etapa === 'Aprovado · enviar documentos' ? `<a class="bt s p" href="#caso/${c.id}/documentos">Enviar documentos</a>` : ''}<a class="bt s" href="#caso/${c.id}">Abrir</a></div></td></tr>`).join('')}</table></div>` : vazio('Nenhum processo nesta visão.')}</div>`;
+  <td><div class="fl">${(ACOES_DEF[c.etapa] || []).map(([ac, n, k, p]) => ac === 'recusar-orcamento' ? `<button class="bt s ${k}" data-a="recusar" data-id="${c.id}" data-n="${esc(c.numero)}">${n}</button>` : `<button class="bt s ${k}" data-a="acao" data-id="${c.id}" data-ac="${ac}" data-p="${esc(p)}">${n}</button>`).join('')}${c.etapa === 'Aprovado · enviar documentos' ? `<a class="bt s p" href="#caso/${c.id}/documentos">Enviar documentos</a>` : ''}<a class="bt s" href="#caso/${c.id}">Abrir</a></div></td></tr>`).join('')}</table></div>` : vazio('Nenhum processo nesta visão.')}</div>`;
 };
 T.defesa = async (id) => {
   if (id) {
@@ -326,7 +330,7 @@ T.caso = async (id, aba = 'resumo') => {
   const docsEdit = ['Rascunho', 'Devolvida · complementar documentos', 'Aprovado · enviar documentos'].includes(c.etapa), fi = FASES.indexOf(c.fase);
   const hist = [[c.criadoEm, c.defesa ? 'Caso registrado' : 'Indicação criada'], [c.captadoEm, 'Processo captado na consulta CPF/CNPJ'], [c.enviadoEm, c.defesa ? 'Pedido de defesa enviado à DEXSATA' : 'Indicação enviada · pedido de anuência ao cliente'], [c.anuenciaEm, 'Cliente respondeu à anuência'], [c.orcamentoEm, `Orçamento ${c.orcamentoSituacao ? c.orcamentoSituacao.toLowerCase() : ''} ${c.orcamentoValor ? '· ' + rs(c.orcamentoValor) : ''}`], [c.distribuidoEm, `Distribuído ao advogado ${c.advogado}`], [c.aceiteEm, 'Advogado aceitou o caso'], [c.protocoladoEm, `Ação protocolada ${c.processo ? '· ' + c.processo : ''}`], [c.faseEm, `Fase: ${c.fase}${c.faseDetalhe ? ' — ' + c.faseDetalhe : ''}`], [c.ultimaMovimentacao, 'Última movimentação processual']].filter((h) => h[0]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const abas = { resumo: `<div class="col"><div><div class="cd"><h2>Fase processual</h2>${c.processo ? `<div class="st">${FASES.map((n, i) => `<span class="${i < fi ? 'ok' : i === fi ? 'on' : ''}">${n}</span>`).join('')}</div>${fi < 0 && c.fase ? `<p><span class="ch">${esc(c.fase)}</span></p>` : ''}${c.faseDetalhe ? `<p class="pq">${esc(c.faseDetalhe)}</p>` : ''}<p class="mt pq">Atualizado em ${dt(c.faseEm || c.ultimaMovimentacao)}</p>` : `<p>Ainda sem processo distribuído. Situação atual: ${chip(c)}</p>`}</div>
-      ${c.etapa === 'Orçamento para aprovar' ? `<div class="cd am"><h2>Orçamento para aprovar: ${rs(c.orcamentoValor)}</h2><div class="fl"><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="aprovar-orcamento" data-p="Aprovar o orçamento de ${rs(c.orcamentoValor)}? O valor entra na próxima fatura.">Aprovar orçamento</button><button class="bt r" data-a="acao" data-id="${c.id}" data-ac="recusar-orcamento" data-p="Recusar este orçamento?">Recusar</button></div></div>` : ''}
+      ${c.etapa === 'Orçamento para aprovar' ? `<div class="cd am"><h2>Orçamento para aprovar: ${rs(c.orcamentoValor)}</h2><div class="fl"><button class="bt p" data-a="acao" data-id="${c.id}" data-ac="aprovar-orcamento" data-p="Aprovar o orçamento de ${rs(c.orcamentoValor)}? O valor entra na próxima fatura.">Aprovar orçamento</button><button class="bt r" data-a="recusar" data-id="${c.id}" data-n="${esc(c.numero)}">Recusar</button></div></div>` : ''}
       ${c.etapa === 'Devolvida · complementar documentos' || c.etapa === 'Aprovado · enviar documentos' ? `<div class="cd am"><b>${c.etapa === 'Devolvida · complementar documentos' ? 'O advogado devolveu a pasta para complementar documentos.' : 'Orçamento aprovado: envie os documentos da defesa.'}</b> <a href="#caso/${c.id}/documentos">Abrir documentos →</a></div>` : ''}
       ${c.prazos.filter((p) => p.coluna !== 'baixado').map((p) => `<div class="cd vm fl sp"><div><b>Prazo da parceira: ${esc(p.titulo)}</b><div class="pq">vence ${dt(p.vence)} · ${esc(p.etapa)}</div></div><a class="bt p" href="#prazo/${p.id}">Abrir prazo</a></div>`).join('')}
       <div class="cd"><h2>Resumo</h2><p>${esc(c.resumo || 'Sem resumo.')}</p>${c.motivoEncerramento ? `<p><b>Motivo do encerramento:</b> ${esc(c.motivoEncerramento)}</p>` : ''}</div></div>
@@ -401,6 +405,15 @@ T.suporte = async (id) => {
   <div class="cd"><h3>Contato direto</h3><p class="pq" style="margin:0">O canal oficial é o chamado: fica registrado, tem responsável e prazo de resposta. Para prazo judicial correndo, marque a indicação como <b>urgente</b> ou use Observações na pasta do cliente.</p></div></div></div>`;
 };
 
+/* ---- comunicados da DEXSATA ---- */
+// Texto puro: tudo passa por esc() e as quebras de linha aparecem pelo CSS (.ct), nunca como HTML.
+const comunicadoHtml = (m) => `<div class="cd az" data-comunicado="${m.id}"><div class="fl sp"><b>📣 ${esc(m.titulo)}</b><span class="mt pq">${dt(m.criadoEm)}${m.expiraEm ? ` · até ${dt(m.expiraEm)}` : ''}</span></div><p class="ct">${esc(m.texto)}</p>${m.ativo && !m.lidoEm ? `<button class="bt p s" data-a="lido" data-id="${m.id}">Marquei como lido</button>` : `<span class="mt pq">${m.lidoEm ? `Lido em ${dth(m.lidoEm)}` : 'Encerrado'}</span>`}</div>`;
+T.comunicados = async () => {
+  const m = await dados('comunicados', true);
+  return topo('Comunicados', 'Avisos da DEXSATA para a sua empresa') + (m.naoLidos.length ? m.naoLidos.map(comunicadoHtml).join('') : `<div class="cd">${vazio('Nenhum comunicado novo.')}</div>`) +
+    `<div class="cd"><h2>Anteriores</h2>${m.anteriores.length ? m.anteriores.map((x) => `<div style="padding:8px 0;border-bottom:1px solid #f0f2f5"><div class="fl sp"><b>${esc(x.titulo)}</b><span class="mt pq">${dt(x.criadoEm)}</span></div><p class="ct pq">${esc(x.texto)}</p><span class="mt pq">${x.lidoEm ? `Lido em ${dth(x.lidoEm)}` : 'Encerrado'}</span></div>`).join('') : vazio('Nenhum comunicado anterior.')}</div>`;
+};
+
 /* ---- equipe e conta ---- */
 T.equipe = async () => {
   if (!S.eu.admin) throw new Error('Somente o administrador da sua empresa acessa a equipe.');
@@ -451,6 +464,18 @@ const AC = {
   },
   enviar: async (d) => { await api('/api/indicacao/enviar', { id: Number(d.id), aceites: d.def ? [] : S.nv.aceites }); S.nv = null; limpar('casos'); aviso(d.def ? 'Pedido de defesa enviado à DEXSATA.' : 'Indicação enviada. O cliente receberá o pedido de anuência.'); ir('caso/' + d.id); },
   acao: async (d) => { if (d.p && !confirm(d.p)) return; await api('/api/caso/acao', { id: Number(d.id), acao: d.ac }); aviso('Feito.'); limpar('casos'); if (d.ir) { S.nv = null; ir(d.ir); } else await rota(); },
+  recusar: (d) => {
+    const dl = $('#dlg');
+    dl.innerHTML = `<form class="cd" data-f="recusar" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><input type="hidden" name="id" value="${esc(d.id)}"><h2 id="dlg-t">Recusar o orçamento ${esc(d.n || '')}</h2>
+      <p class="pq mt" style="margin-top:0">Conte o motivo: a DEXSATA pode procurar uma alternativa com você.</p>
+      <label class="c">Motivo</label><select name="motivo" required><option value="">Escolha</option>${['Preço', 'Cliente desistiu', 'Prazo', 'Outro'].map((m) => `<option>${m}</option>`).join('')}</select>
+      <label class="c" style="margin-top:10px">Detalhe <span class="mt">(obrigatório em "Outro")</span></label><textarea name="detalhe" maxlength="300" style="min-height:70px"></textarea>
+      <div class="fl" style="justify-content:flex-end;margin-top:12px"><button type="button" class="bt" data-a="fechar">Voltar</button><button class="bt r">Recusar orçamento</button></div></form>`;
+    dl.hidden = false; dl.querySelector('select').focus();
+  },
+  fechar: () => { const dl = $('#dlg'); dl.hidden = true; dl.innerHTML = ''; },
+  'remover-mon': async (d) => { if (!confirm(`Remover ${d.n} (${d.d}) do monitoramento? Processos novos contra este documento deixam de ser captados.`)) return; await api('/api/monitorados/remover', { documento: d.ref }); aviso('Documento removido do monitoramento.'); await redesenhar('monitorados'); },
+  lido: async (d) => { await api('/api/comunicados/lido', { id: Number(d.id) }); aviso('Comunicado marcado como lido.'); await redesenhar('comunicados'); },
   ciencia: async (d) => { await api('/api/prazo/ciencia', { id: Number(d.id) }); aviso('Ciência registrada.'); await redesenhar('prazos'); },
   anexarprazo: async (d, a) => { await enviando((pr) => api('/api/prazo/anexar', { id: Number(d.id), n: Number(d.n), ...a }, { limite: 600000, progresso: pr })); aviso('Documento anexado.'); await redesenhar('prazos'); },
   entregar: async (d) => { if (!confirm('Entregar os documentos ao advogado para validação?')) return; await api('/api/prazo/entregar', { id: Number(d.id) }); aviso('Entregue ao advogado.'); await redesenhar('prazos'); },
@@ -478,6 +503,13 @@ const FM = {
   },
   incidental: async (f) => { const c = campos(f); const r = await api('/api/indicacoes', { chave: chave(f), casoOrigem: Number(c.casoOrigem), tese: c.tese, procedimento: c.procedimento, resumo: c.resumo, urgente: f.urgente.checked }); limpar('casos'); S.nv = { passo: 3, id: r.id, aceites: [] }; aviso(`Rascunho ${r.numero} salvo.`); ir('nova/' + r.id); },
   defesa: async (f) => { const c = campos(f); const r = await api('/api/defesas', { ...c, chave: chave(f), audiencia: f.audiencia.checked }); limpar('casos'); aviso(`Rascunho ${r.numero} salvo.`); ir('defesa/' + r.id); },
+  recusar: async (f) => {
+    const c = campos(f);
+    if (!c.motivo) throw erroAmigavel('Escolha o motivo da recusa.');
+    if (c.motivo === 'Outro' && c.detalhe.length < 5) throw erroAmigavel('Com o motivo "Outro", conte o motivo em poucas palavras.');
+    await api('/api/caso/acao', { id: Number(c.id), acao: 'recusar-orcamento', motivo: c.motivo, detalhe: c.detalhe });
+    AC.fechar(); aviso('Orçamento recusado. A DEXSATA recebeu o motivo.'); limpar('casos'); await rota();
+  },
   monitorado: async (f) => { await api('/api/monitorados', campos(f)); aviso('Documento incluído no monitoramento.'); await redesenhar('monitorados'); },
   observacao: async (f) => { const c = campos(f); const r = await api('/api/caso/observacao', { id: Number(c.id), texto: c.texto }); if (S.caso && String(S.caso.id) === String(c.id)) S.caso.dados.observacoes = r.observacoes; else S.caso = null; await rota(); },
   movimento: async (f) => { const c = campos(f); await api('/api/prazo/movimento', { id: Number(c.id), texto: c.texto }); f.reset(); aviso('Andamento registrado.'); },
@@ -492,7 +524,7 @@ const FM = {
 };
 let ocupado = false;
 async function executar(fn, ...a) { if (ocupado) return; ocupado = true; try { await fn(...a); } catch (e) { if (!e.sessao && !e.desistiu) aviso(mensagem(e), true); } finally { ocupado = false; } }
-const IMEDIATAS = ['aceite', 'menu'];   // não esperam a vez: só mudam estado da tela
+const IMEDIATAS = ['aceite', 'menu', 'recusar', 'fechar'];   // não esperam a vez: só mudam estado da tela
 document.addEventListener('click', (ev) => {
   if (ev.target.closest('#menu a[href]')) $('#menu').classList.remove('ab');   // no celular, tocar na tela atual também fecha o menu
   const el = ev.target.closest('[data-a]'); if (!el || !AC[el.dataset.a]) return;
@@ -503,7 +535,7 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.a === 'anexar' || el.dataset.a === 'anexarprazo') { if (ocupado) return; lerPdf().then((a) => executar(AC[el.dataset.a], el.dataset, a), (e) => { if (!e.desistiu) aviso(mensagem(e), true); }); return; }
   executar(AC[el.dataset.a], el.dataset, el, ev);
 });
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $('#menu.ab')) $('#menu').classList.remove('ab'); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $('#menu.ab')) $('#menu').classList.remove('ab'); if (ev.key === 'Escape' && !$('#dlg').hidden) AC.fechar(); });
 document.addEventListener('submit', (ev) => { const f = ev.target.closest('[data-f]'); if (!f) return; ev.preventDefault(); executar(FM[f.dataset.f], f); });
 document.addEventListener('input', (ev) => { if (ev.target.id === 'bmenu') { const q = ev.target.value.toLowerCase(); document.querySelectorAll('#menu a').forEach((a) => { a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none'; }); } });
 document.addEventListener('change', async (ev) => {
@@ -513,7 +545,7 @@ document.addEventListener('change', async (ev) => {
   if (el.name === 'ar' && el.form?.dataset.f === 'defesa') $('#przdef').innerHTML = el.value ? `<div class="cd vm pq"><b>Prazo de defesa correndo:</b> AR recebido em ${dt(el.value)}. A contestação vence em 15 dias úteis; a data exata aparece ao salvar e é confirmada pelo advogado.</div>` : '';
   if (el.closest('[data-f=fcarteira]') && el.tagName === 'SELECT') { if (el.form.requestSubmit) el.form.requestSubmit(); else executar(FM.fcarteira, el.form); }
 });
-window.addEventListener('hashchange', () => { if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9)); rota(); });
+window.addEventListener('hashchange', () => { if (!$('#dlg').hidden) AC.fechar(); if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9)); rota(); });
 
 async function iniciar() {
   // Aberto por dentro do Bitrix24 (em moldura): nada de login nem de dados aqui, só o atalho para a aba própria.

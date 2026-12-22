@@ -696,6 +696,38 @@ async function portal(n) {
   mat = await linhas(n, 'Materiais do Portal');
   c.ok(!mat.some((x) => x.acoes.includes(`perfis.portal.material-apagar:${idMat}`)), '#perfis/portal: o material apagado sai da lista');
 
+  // comunicados às parceiras: o mural do Portal (no exemplo, o Portal de mentira guarda os comunicados e as leituras)
+  await eRefaz(n, () => n.ir('#perfis/portal'));
+  let com = await linhas(n, 'Comunicados às parceiras');
+  c.ok(Array.isArray(com) && com.some((x) => x.celulas[0].includes('Novo prazo de resposta dos chamados') && /1 de \d+ parceiras? · 1 pessoa leu/.test(x.celulas[3])), `#perfis/portal: o cartão "Comunicados às parceiras" com o comunicado do exemplo e a leitura (${JSON.stringify(com && com.map((x) => x.celulas))})`);
+  const demoId = com.find((x) => x.celulas[0].includes('Novo prazo')).acoes.find((a) => a.startsWith('perfis.portal.comunicado-leitura:')).split(':')[1];
+  await p.click(`[data-a="perfis.portal.comunicado-leitura"][data-id="${demoId}"]`);
+  c.ok(await esperar(n, () => { const m = document.querySelector('.dx-modal'); return !!m && /Quem leu/.test(m.innerText) && /Leu em/.test(m.innerText); }), '#perfis/portal: "Quem leu" abre a lista por parceira e por pessoa');
+  await p.locator('.dx-modal .dx-modal-x').click();
+  await semModal(n);
+  const XSS = '<img src=x onerror=alert(1)>';
+  const fc = 'form[data-f="perfis.portal.comunicado"]';
+  await p.fill(`${fc} [name="titulo"]`, 'ab');
+  await p.fill(`${fc} [name="texto"]`, 'Texto suficiente para o teste.');
+  await p.locator(`${fc} button[type=submit]`).click();
+  c.ok(await esperar(n, (f) => { const e = document.querySelector(`${f} [data-campo="titulo"] .dx-erro`); return !!e && !e.hidden && e.textContent.length > 0; }, fc), '#perfis/portal: título curto avisa no campo');
+  await p.fill(`${fc} [name="titulo"]`, `Recesso ${XSS}`);
+  await p.fill(`${fc} [name="texto"]`, `Entre 24/12 e 02/01, só por chamado. ${XSS}`);
+  await p.locator(`${fc} button[type=submit]`).click();
+  c.ok((await noModal(n)).includes('Publicar "Recesso'), '#perfis/portal: publicar pede confirmação, com o título como texto');
+  await eRefaz(n, () => sim(n));
+  com = await linhas(n, 'Comunicados às parceiras');
+  const novoC = com.find((x) => x.celulas[0].includes(`Recesso ${XSS}`));
+  c.ok(!!novoC && novoC.celulas[2].startsWith('No mural'), '#perfis/portal: o comunicado publicado aparece "No mural", com o HTML como texto');
+  c.igual(await quantos(n, 'main#tela img[src="x"], .dx-modal img[src="x"]'), 0, '#perfis/portal: HTML no comunicado não cria nada na tela');
+  c.ok(ultimaAuditoria(m).acao === 'portal.comunicado', '#perfis/portal: publicar é auditado no CRM');
+  const idC = novoC.acoes.find((a) => a.startsWith('perfis.portal.comunicado-encerrar:')).split(':')[1];
+  await p.click(`[data-a="perfis.portal.comunicado-encerrar"][data-id="${idC}"]`);
+  c.ok((await noModal(n)).includes('sai do mural do Portal'), '#perfis/portal: "Encerrar" confirma e diz o efeito');
+  await eRefaz(n, () => sim(n));
+  c.ok((await linhas(n, 'Comunicados às parceiras')).find((x) => x.acoes.includes(`perfis.portal.comunicado-leitura:${idC}`)).celulas[2].startsWith('Encerrado'), '#perfis/portal: encerrado');
+  c.ok(ultimaAuditoria(m).acao === 'portal.comunicado-encerrar', '#perfis/portal: encerrar é auditado no CRM');
+
   await n.largura(1070);
   await n.ir('#perfis/portal');
   c.ok(await semTransbordo(n), '#perfis/portal (1070): nada transborda');

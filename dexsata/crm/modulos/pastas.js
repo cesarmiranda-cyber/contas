@@ -11,7 +11,8 @@ const { Erro } = D;
 
 const FUNIL = 'Indicações';
 const SECOES = ['resumo', 'prazos', 'documentos', 'historico', 'ia', 'jurisprudencias', 'processo', 'chamados', 'anotacoes', 'conferir'];
-const TABELA = D.TRANSICOES[FUNIL], ACOES = Object.keys(TABELA);
+// As ações "internas" da tabela (recuperar-orcamento: só pela decisão da recusa, em D.recusas) não passam pela pasta.
+const TABELA = D.TRANSICOES[FUNIL], ACOES = Object.keys(TABELA).filter((a) => !TABELA[a].interna);
 // Os perfis que a tabela de transições deixa agir em alguma etapa do funil ("advogado do caso" entra como advogado: se o
 // caso é dele, quem confere é o domínio).
 const QUEM_TRANSITA = [...new Set(ACOES.flatMap((a) => TABELA[a].quem.map((q) => (q.startsWith('advogado') ? 'advogado' : q))))].filter((p) => R.INTERNOS.includes(p));

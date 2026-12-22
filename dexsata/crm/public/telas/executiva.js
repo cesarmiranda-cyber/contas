@@ -321,6 +321,19 @@ function cartaoTrabalhista(d) {
   });
 }
 
+// Orçamentos que as parceiras recusaram no Portal, no mês, pelo motivo que deram; e o que o comercial recuperou.
+function cartaoRecusas(d) {
+  const r = d.recusas || { ligada: false, motivos: [] }, titulo = `Orçamentos recusados por motivo · ${periodo(d)}`;
+  if (!r.motivos.length) {
+    return ui.cartao({ id: 'executiva-recusas', titulo, corpo: ui.vazio(r.ligada ? 'Nenhum orçamento recusado pelas parceiras no mês.' : 'Aparece quando a automação de follow-ups estiver ligada (Parâmetros): cada recusa vira um follow-up de recuperação para o comercial.', { icone: 'filtro' }) });
+  }
+  const total = r.motivos.reduce((n, m) => n + m.total, 0), recuperados = r.motivos.reduce((n, m) => n + m.recuperado, 0);
+  return ui.cartao({ id: 'executiva-recusas', titulo,
+    sub: `${fmt.plural(total, 'recusa')} · ${fmt.plural(recuperados, 'recuperada')}`,
+    corpo: H`${ui.lista(r.motivos.map((m) => ({ rotulo: m.motivo, valor: fmt.numero(m.total), sub: DX.juntarTexto([fmt.dinheiro(m.valor), m.recuperado ? `${m.recuperado} recuperado${m.recuperado === 1 ? '' : 's'}` : '', m.aberta ? `${m.aberta} em recuperação` : '', m.perdido + m.definitivo ? `${m.perdido + m.definitivo} perdido${m.perdido + m.definitivo === 1 ? '' : 's'}` : ''], ' · ') })))}${elo([DX.rota('indicacoes'), 'Abrir funil de indicações'])}`,
+  });
+}
+
 /* ───────────── detalhe da parceira ───────────── */
 
 function termosEmTexto(t) {
@@ -425,6 +438,7 @@ DX.acao('executiva.exportar', umaVez(() => {
     `índice em % · N1 ${l.n1} · N2 ${l.n2} · N3 ${l.n3} · padrão ${fmt.duracao(l.minPadrao)} · líquidas ${fmt.duracao(l.minLiquido)} · indireto ${fmt.duracao(l.minIndireto)} · atrasados ${l.atrasados}`));
   por(`Produtividade ${pr.dias} dias úteis`, 'Hoje', pr.hoje.prazos, `prazos do dia · ${pr.hoje.concluidos} concluídos · ${pr.hoje.atrasados} atrasados`);
   for (const e of d.funil) por('Funil das indicações', e.rotulo, e.valor, e.pct === null ? '' : `${e.pct}% das recebidas`);
+  for (const m of (d.recusas && d.recusas.motivos) || []) por('Orçamentos recusados por motivo', m.motivo, m.total, `${fmt.dinheiro(m.valor)} · ${m.recuperado} recuperados · ${m.aberta} em recuperação · ${m.perdido + m.definitivo} perdidos`);
   por('Tese trabalhista', 'Leads do tráfego pago', t.leadsTrafego, t.leads > t.leadsTrafego ? `mais ${t.leads - t.leadsTrafego} de outras origens` : '');
   por('Tese trabalhista', 'Contratos assinados', t.contratos, t.conversao === null ? '' : `${t.conversao}% dos leads do mês`);
   por('Tese trabalhista', 'Custo por contrato', t.custoPorContrato, `tráfego pago do mês: ${fmt.dinheiro(t.trafego)}`);
@@ -452,7 +466,7 @@ DX.tela('executiva', {
     return H`${topo(d)}${avisoDeCorte(d)}${avisoDoPeriodo(d)}${indicadores(d)}
       <div class="executiva-topo">${ui.duas([cartaoFaturamento(d)], [cartaoProvisao(d)])}</div>
       <div class="executiva-par">${ui.duas([H`<div id="executiva-parceiras">${cartaoParceiras(d)}</div>`], [cartaoAlertas(d), cartaoConcentracao(d)], { estreita: true })}</div>
-      <div class="executiva-par">${ui.duas([cartaoProdutividade(d)], [cartaoFunil(d), cartaoTrabalhista(d)], { estreita: true })}</div>`;
+      <div class="executiva-par">${ui.duas([cartaoProdutividade(d)], [cartaoFunil(d), cartaoRecusas(d), cartaoTrabalhista(d)], { estreita: true })}</div>`;
   },
 });
 })();

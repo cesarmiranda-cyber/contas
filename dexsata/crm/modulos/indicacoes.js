@@ -12,7 +12,8 @@
 //                ou recusado, chamado…), lido da auditoria do Portal (/interno/auditoria, pela ligação D.portal) — inclusive o que não
 //                muda etapa no Bitrix24 (a mensagem no caso, o anexo na diligência). Sem a ligação configurada: "não conectado".
 // Só leitura: nenhuma etapa anda daqui. Cada cartão leva aos atalhos da tela que age naquela etapa (Anuências, Publicações,
-// Pasta do cliente…), onde as regras de cada ação são conferidas.
+// Pasta do cliente…), onde as regras de cada ação são conferidas. A exceção é o orçamento recusado pela parceira: a diretoria
+// e a coordenação técnica marcam Recuperado ou Perdido no painel do caso (D.recusas.decidir, a mesma operação da Agenda).
 //
 // Quem vê: diretoria, coordenação técnica e coordenação administrativa — os perfis que alcançam o funil Indicações inteiro
 // (módulo `indicacoes` em `total` ou `ver`) e os chamados de todas as parceiras (D.chamados). O advogado (`proprios`) já vê os
@@ -36,6 +37,12 @@
 //     acao, rotulo, tipo: 'caso'|'chamado'|'diligencia'|'monitorado', negocio, numero, espera }] } — nunca o IP nem o detalhe cru do Portal
 // Selo do menu (app.selo 'indicacoes'): o que chegou do Portal e espera a DEXSATA — chamados em "Aberto" (novos ou com resposta da
 //   parceira), diligências em "Com o advogado · validando" (a parceira entregou ou pediu baixa) e pedidos em "Aguardando precificação".
+//   cartão de caso em "Orçamento recusado": recusa: { id (0 se a rotina ainda não registrou), motivo, detalhe, situacao: 'nova' | 'aberta' |
+//     'recuperado' | 'perdido' | 'definitivo', responsavel, followupId } — o motivo que a parceira deu no Portal (crm/dominio/recusas.js).
+//   monitorados.removidos (aba monitorados): { conectado, erro, itens: [{ quando, quem, empresaId, empresa, tipo, documento (mascarado), nome }] }
+//     — os documentos que as parceiras tiraram do monitoramento no Portal (auditoria do Portal, ação monitorado.removido), mais recentes primeiro.
+// POST /api/indicacoes/recusa { id (da recusa), decisao: 'recuperado' | 'perdido', nota?, valor? } — diretoria e coordenação técnica
+//   (D.recusas.decidir). Rotina indicacoes.recusas (30 min, com auto_followups): D.recusas.sincronizar.
 // GET /api/indicacoes/caso?id=        → { caso, procedimento, casoOrigem, aceitesEm, captacao, checklist, arquivos, historico,
 //                                          diligencias, chamados, proximo, atalhos, bitrix }
 // GET /api/indicacoes/chamado?id=     → { chamado, conversa, atalhos, bitrix }
@@ -61,7 +68,9 @@ const LIMITE_MONIT = 20;       // o Portal aceita até 20 documentos por parceir
 const MAX_CASOS_DOC = 10;      // defesas listadas em cada documento (a contagem é a de todas)
 const PERIODOS = { 30: 30, 90: 90, 365: 365, tudo: 0 };
 // "Cliente respondeu NÃO" é de perda no Bitrix24, mas não encerra o pedido (página 24 do layout): fica aberta, como as em andamento.
-const NAO = 'Cliente respondeu NÃO', RASCUNHO = 'Rascunho', ANUENCIA = 'Aguardando anuência do cliente';
+const NAO = 'Cliente respondeu NÃO', RASCUNHO = 'Rascunho', ANUENCIA = 'Aguardando anuência do cliente', RECUSADO = 'Orçamento recusado';
+const DECIDE = { perfis: ['diretor', 'coord_tecnico'] };
+const MAX_REMOVIDOS = 30;      // remoções de documento monitorado mostradas na aba (as mais recentes)
 const PRECIFICACAO = ['Aguardando precificação', 'Orçamento para aprovar'];
 // Origem do caso (lista ORIGEM): o que o Portal grava, o que o CRM cadastra e o que a captação traz.
 const ORIGEM_PORTAL = ['Indicação', 'Indicação incidental', 'Defesa manual'];
@@ -151,11 +160,22 @@ function cartaoDoCaso(k, agoraMs) {
     responsavel: k.advogado, desde, criadoEm: k.criadoEm, etapa: k.etapa, origem, origemNome: k.origem, enviadoPor: semEmail(k.enviadoPor),
     urgente: k.urgente, alerta: k.etapa === NAO ? 'vermelho' : parado ? 'laranja' : k.urgente ? 'vermelho' : '',
     parado, docs: k.docs, bitrix: BITRIX(k.id),
+    ...(k.etapa === RECUSADO ? { recusa: { id: 0, ...D.recusas.lerMotivo(k.motivoEncerramento), situacao: 'nova', responsavel: '', followupId: 0, _em: k.movidoEm || '' } } : {}),
     _busca: [k.cliente, k.numero, k.empresa, k.defesaDados.autor, k.titulo], _cpf: k.cpf,
   };
 }
 function tipoDaDefesa(k) { return k.defesaDados.tipoAcao ? `Defesa · ${k.defesaDados.tipoAcao}` : 'Defesa da empresa'; }
-const publico = ({ _busca, _cpf, ...resto }) => resto;
+const publico = ({ _busca, _cpf, ...resto }) => (resto.recusa ? { ...resto, recusa: (({ _em, ...r }) => r)(resto.recusa) } : resto);
+// A recusa que a rotina já registrou (a da entrada na etapa de agora, ou a última do caso): situação, quem tenta recuperar e o follow-up.
+function comRecusas(ctx, cartoes) {
+  const recusados = cartoes.filter((k) => k.recusa);
+  if (!recusados.length) return;
+  const linhas = D.recusas.listar(ctx, { casoIds: recusados.map((k) => k.id) });
+  for (const k of recusados) {
+    const l = linhas.find((x) => x.casoId === k.id && (!k.recusa._em || x.recusadoEm === k.recusa._em)) || (!k.recusa._em && linhas.find((x) => x.casoId === k.id));
+    if (l) Object.assign(k.recusa, { id: l.id, motivo: l.motivo, detalhe: l.detalhe, situacao: l.situacao, responsavel: l.responsavel, followupId: l.followupId });
+  }
+}
 
 // Colunas na ordem do Bitrix24: as em aberto inteiras (até MAX_CARTOES cartões), as encerradas recolhidas com a contagem.
 function montarColunas(etapas, cartoes, contagens) {
@@ -192,6 +212,7 @@ async function painelCasos(ctx, f) {
   for (let i = 0; i < recentes.length; i += 50) lotes.push(recentes.slice(i, i + 50));
   const encerrados = (await Promise.all(lotes.map((ids) => D.casos(ctx, { funil: FUNIS.casos, modulo: MODULO, filtro: { ID: ids } })))).flat();
   const cartoes = casos.concat(encerrados).map((k) => cartaoDoCaso(k, agoraMs)).filter((k) => casa(f.busca, k._busca, k._cpf));
+  comRecusas(ctx, cartoes);
   const cortado = casos.length >= CORTE || resumoFinais.length >= CORTE;
   const abertos = cartoes.filter((k) => abertas.some((e) => e.nome === k.etapa));
   const conta = (fn) => abertos.filter(fn).length;
@@ -351,7 +372,32 @@ async function painelMonitorados(ctx, f, pParceiras) {
     { id: 'documentos', rotulo: 'Documentos monitorados', valor: docs, sub: invalidosTotal ? `${invalidosTotal} ${invalidosTotal === 1 ? 'item inválido ignorado' : 'itens inválidos ignorados'}` : `até ${LIMITE_MONIT} por parceira` },
     { id: 'captadas', rotulo: 'Defesas captadas no período', valor: captadas, sub: semDoc ? `${semDoc} sem documento correspondente` : f.desde ? 'criadas no período' : 'desde o começo' },
   ];
-  return { colunas: [], indicadores, cortado: brutos.length >= CORTE, monitorados: { limite: LIMITE_MONIT, parceiras: lista } };
+  return { colunas: [], indicadores, cortado: brutos.length >= CORTE, monitorados: { limite: LIMITE_MONIT, parceiras: lista, removidos: await removidosDoPortal(ctx, f, parceiras) } };
+}
+// Histórico das remoções: a auditoria do Portal (ação monitorado.removido), só com o documento já mascarado pelo Portal. O CRM
+// não remove nada: quem remove é o administrador da parceira, no Portal. Portal sem ligação ou fora do ar: a aba segue, com o aviso.
+const DOC_MASCARADO = /^(?:\*{3}\.\d{3}\.\d{3}-\*{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})$/;
+async function removidosDoPortal(ctx, f, parceiras) {
+  let brutos;
+  try {
+    brutos = await D.portal.cliente(ctx).chamar('/interno/auditoria', { acoes: ['monitorado.removido'], ...(f.parceira ? { empresaId: f.parceira } : {}) }, { idempotente: true });
+  } catch (e) {
+    if (ctx.sinal && e === ctx.sinal.reason) throw e;
+    if (!e || typeof e.status !== 'number' || e.status === 499) throw e;
+    return { conectado: e.status !== 503 || !/não configurada/.test(e.message), erro: e.message, itens: [] };
+  }
+  if (!Array.isArray(brutos)) return { conectado: true, erro: D.portal.TEXTOS.resposta, itens: [] };
+  const nomes = new Map(parceiras.map((p) => [p.id, p.nome])), b = semAcento(f.busca);
+  const itens = brutos.map((e) => {
+    if (!e || e.acao !== 'monitorado.removido') return null;
+    const quando = instante(e.quando), empresaId = Number.isSafeInteger(e.empresaId) && e.empresaId > 0 ? e.empresaId : 0;
+    const d = typeof e.detalhe === 'string' && e.detalhe.length <= 2000 ? D.ler(e.detalhe, null) : null;
+    if (!quando || !empresaId || !d || typeof d.documento !== 'string' || !DOC_MASCARADO.test(d.documento)) return null;
+    return { id: Number.isSafeInteger(e.id) ? e.id : 0, quando, quem: R.txt(typeof e.quem === 'string' ? e.quem : '', 120) || 'Parceira', empresaId, empresa: nomes.get(empresaId) || `Empresa ${empresaId}`,
+      tipo: d.documento.length === 14 ? 'CPF' : 'CNPJ', documento: d.documento, nome: R.txt(typeof d.nome === 'string' ? d.nome : '', 120) };
+  }).filter((x) => x && (!f.parceira || x.empresaId === f.parceira) && noPeriodo(f, x.quando) && (!b || [x.nome, x.empresa, x.quem].some((c) => semAcento(c).includes(b))));
+  itens.sort((x, y) => (ms(y.quando) || 0) - (ms(x.quando) || 0) || y.id - x.id);
+  return { conectado: true, erro: '', itens: itens.slice(0, MAX_REMOVIDOS) };
 }
 
 // ---------- atividade no Portal ----------
@@ -386,6 +432,7 @@ const ATIVIDADE = {
   'prazo.baixa-pedida': ['diligencia', 'Pediu a baixa da diligência (termo de risco)', true],
   'prazo.mais-prazo': ['diligencia', 'Pediu mais prazo na diligência', true],
   'monitorado.incluido': ['monitorado', 'Incluiu um documento monitorado'],
+  'monitorado.removido': ['monitorado', 'Removeu um documento monitorado'],
 };
 const NUMERO_OK = /^(?:(?:SOL|TRB)-\d{4}-\d{4,12}|CH-\d{4,12}|#\d{1,12})$/;
 const instante = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) && ms(v) !== null ? v : '');
@@ -394,11 +441,16 @@ function eventoDoPortal(e, nomes) {
   const quando = instante(e.quando), empresaId = Number.isSafeInteger(e.empresaId) && e.empresaId > 0 ? e.empresaId : 0;
   if (!quando || !empresaId) return null;
   const [tipo, rotulo, espera] = ATIVIDADE[e.acao], alvo = /^negocio:([1-9]\d{0,14})$/.exec(typeof e.alvo === 'string' ? e.alvo : '');
-  let numero = '';
-  if (typeof e.detalhe === 'string' && e.detalhe.length <= 2000) { const d = D.ler(e.detalhe, null); if (d && typeof d.numero === 'string' && NUMERO_OK.test(d.numero)) numero = d.numero; }
+  let numero = '', motivo = '';
+  if (typeof e.detalhe === 'string' && e.detalhe.length <= 2000) {
+    const d = D.ler(e.detalhe, null);
+    if (d && typeof d.numero === 'string' && NUMERO_OK.test(d.numero)) numero = d.numero;
+    // na recusa do orçamento, o motivo (só um dos da lista fechada; texto livre não sai da auditoria do Portal)
+    if (d && e.acao === 'caso.recusar-orcamento' && D.recusas.MOTIVOS.includes(d.motivo)) motivo = d.motivo;
+  }
   return {
     id: Number.isSafeInteger(e.id) ? e.id : 0, quando, quem: R.txt(typeof e.quem === 'string' ? e.quem : '', 120) || 'Parceira', empresaId, empresa: nomes.get(empresaId) || `Empresa ${empresaId}`,
-    acao: e.acao, rotulo, tipo, negocio: alvo ? Number(alvo[1]) : 0, numero, espera: !!espera,
+    acao: e.acao, rotulo: motivo ? `${rotulo} · ${motivo}` : rotulo, tipo, negocio: alvo ? Number(alvo[1]) : 0, numero, espera: !!espera,
   };
 }
 async function painelAtividade(ctx, f, pParceiras) {
@@ -485,7 +537,9 @@ async function detalheDoCaso(ctx, id) {
   ]);
   const casoOrigem = Number(dx('CASOORIG')) || 0, aceite = typeof dx('ACEITESEM') === 'string' && !Number.isNaN(Date.parse(dx('ACEITESEM'))) ? new Date(Date.parse(dx('ACEITESEM'))).toISOString() : '';
   const checklist = D.checklist(c, d).map((i) => ({ n: i.n, item: i.item, nome: i.nome, situacao: i.situacao, justificativa: i.justificativa, arquivos: i.arquivos.map((a) => ({ id: a.id, nome: a.nome, tamanho: a.tamanho, em: a.em })) }));
-  const cartao = publico(cartaoDoCaso(caso, ms(ctx.agora())));
+  const bruto = cartaoDoCaso(caso, ms(ctx.agora()));
+  comRecusas(ctx, [bruto]);                        // o painel do caso mostra a mesma recusa do cartão (com os botões, se aberta)
+  const cartao = publico(bruto);
   return {
     caso: { ...cartao, tese: caso.tese, resumo: caso.resumo, telefone: caso.telefone ? 'cadastrado' : '', enviadoEm: caso.enviadoEm, anuencia: caso.anuencia, orcamento: caso.orcamento,
       distribuidoEm: caso.distribuidoEm, aceiteEm: caso.aceiteEm, protocoladoEm: caso.protocoladoEm, processo: caso.processo, tribunal: caso.tribunal, defesaDados: caso.defesaDados,
@@ -529,6 +583,19 @@ module.exports = (app) => {
   }));
 
   app.get('/api/indicacoes/caso', QUEM, async (ctx) => detalheDoCaso(ctx, idDe(ctx.q.get('id'), 'Caso')));
+
+  // Recuperado ou perdido, direto do cartão do orçamento recusado (o comercial decide pela Agenda de follow-up).
+  app.post('/api/indicacoes/recusa', DECIDE, async (ctx) => {
+    const c = ctx.corpo || {};
+    return D.recusas.decidir(ctx, idDe(c.id, 'Recusa'), { decisao: c.decisao, nota: c.nota, valor: c.valor });
+  });
+
+  // Orçamentos recusados no Portal: registra cada recusa nova, agenda "Recuperar orçamento recusado" para o comercial (sem ele, a
+  // diretoria) e, com 15 dias sem recuperar, marca como definitiva. Só com a automação auto_followups ligada (Parâmetros).
+  app.rotina('indicacoes.recusas', { cadaMin: 30 }, async (ctx) => {
+    if (D.param(ctx, 'auto_followups') !== true) return { motivo: 'desligada', criadas: [], definitivas: [], falhas: [] };
+    return { motivo: '', ...(await D.recusas.sincronizar(ctx)) };
+  });
 
   app.get('/api/indicacoes/chamado', QUEM, async (ctx) => {
     const { chamado: x, conversa } = await D.chamados.obter(ctx, idDe(ctx.q.get('id'), 'Chamado'));

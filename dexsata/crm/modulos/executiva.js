@@ -377,6 +377,8 @@ module.exports = (app) => {
     return {
       ...calcular({ hoje, mes, aviso: Number.isFinite(aviso) && aviso >= 0 ? aviso : 0, diaDe, ...lido }),
       produtividade: produtividade(ctx, hoje),
+      // orçamentos recusados pelas parceiras no Portal, no mês, por motivo (banco do CRM: crm/dominio/recusas.js)
+      recusas: { ligada: D.param(ctx, 'auto_followups') === true, motivos: D.recusas.resumoPorMotivo(ctx, { desde: `${mes}-01T03:00:00.000Z`, ate: `${somaMes(mes, 1)}-01T03:00:00.000Z` }) },
     };
   });
 };

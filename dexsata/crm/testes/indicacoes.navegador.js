@@ -69,6 +69,16 @@ async function diretoria() {
     c.ok(await esperar(n, () => { const col = Array.from(document.querySelectorAll('.indicacoes-quadro .dx-qcol')).find((x) => x.querySelector('h3').textContent.startsWith('Encerrada com êxito')); return col && !col.classList.contains('recolhida') && col.querySelectorAll('.dx-ficha').length >= 2; }), '"Mostrar" abre a coluna encerrada com os cartões');
     await coluna(n, 'Encerrada com êxito').locator('[data-a="indicacoes.recolher"]').click();
     c.ok(await esperar(n, () => Array.from(document.querySelectorAll('.indicacoes-quadro .dx-qcol.recolhida h3')).some((h) => h.textContent.startsWith('Encerrada com êxito'))), '"Recolher" fecha de novo');
+    // orçamento recusado pela parceira: o cartão diz o motivo; o painel mostra o bloco da recusa
+    await coluna(n, 'Orçamento recusado').locator('[data-a="indicacoes.expandir"]').click();
+    const recusado = coluna(n, 'Orçamento recusado').locator('.dx-ficha', { hasText: 'Ivone' }).first();
+    c.ok(await recusado.waitFor({ timeout: 5000 }).then(() => true, () => false) && (await recusado.innerText()).includes('recusado · Preço'), 'recusa: o cartão mostra "recusado · motivo"');
+    await recusado.click();
+    c.ok(await comTexto(n, '.dx-modal', 'Orçamento recusado pela parceira'), 'recusa: o painel do caso mostra o bloco da recusa');
+    c.ok((await texto(n, '.dx-modal')).includes('Motivo: Preço'), 'recusa: com o motivo');
+    await p.click('.dx-modal .dx-modal-x');
+    await semModal(n);
+    await coluna(n, 'Orçamento recusado').locator('[data-a="indicacoes.recolher"]').click();
 
     // cartão → painel do caso
     await coluna(n, 'Aguardando anuência do cliente').locator('.dx-ficha').first().click();
@@ -142,6 +152,8 @@ async function diretoria() {
     c.ok(/\*\*\*\.\d{3}\.\d{3}-\*\*/.test(tudoM) && !/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/.test(tudoM), 'monitorados: CPF sempre mascarado');
     c.ok(/Sócio administrador/.test(tudoM) && /defesas? captadas?/.test(tudoM), 'monitorados: nome, papel e as defesas captadas');
     c.ok(await semLixo(n), 'monitorados: nenhum "undefined" ou "NaN"');
+    const rem = await texto(n, '#indicacoes-removidos');
+    c.ok(rem.includes('Removidos pelas parceiras') && rem.includes('Ex-sócio Paulo Lemos') && rem.includes('***.188.920-**'), `monitorados: o histórico do que as parceiras removeram no Portal (${rem.replace(/\n/g, ' | ').slice(0, 200)})`);
     await imagem(n, 'indicacoes-monitorados-901.png');
     await p.locator('#indicacoes-monitorados .indicacoes-mcasos button').first().click();
     c.ok(await comTexto(n, '.dx-modal', 'Abrir no Bitrix24'), 'monitorados: a defesa ligada abre o painel do caso');
@@ -159,6 +171,7 @@ async function diretoria() {
     const linhasA = await p.locator('main#tela .indicacoes-ativ tbody tr').allInnerTexts();
     c.ok(linhasA.length >= 10, `atividade: uma linha por ação das parceiras (${linhasA.length})`);
     c.ok(linhasA.some((t) => t.includes('espera a DEXSATA')), 'atividade: o que espera a DEXSATA tem o selo');
+    c.ok(linhasA.some((t) => t.includes('Removeu um documento monitorado')), 'atividade: a remoção de documento monitorado aparece');
     c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Ações das parceiras', 'Pedem ação da DEXSATA', 'Mensagens da parceira', 'Parceiras ativas'], 'atividade: os quatro indicadores');
     c.ok(await semLixo(n), 'atividade: nenhum "undefined" ou "NaN"');
     await imagem(n, 'indicacoes-atividade-901.png');
@@ -195,6 +208,7 @@ async function coordenacaoAdm() {
 
 async function semExemplo() {
   const XSS = '<img src=x onerror=alert(1)>';
+  let recusadoId = 0;
   const n = await abrir({
     real: true, usuario: 901, rota: '#indicacoes', modulos: MODULOS,
     antes: async (_p, t) => {
@@ -202,6 +216,9 @@ async function semExemplo() {
       t.f.novo('Indicações', 'Rascunho', { TITLE: 'x', COMPANY_ID: empresa, CONTACT_ID: t.f.contato({ nome: `Zé ${XSS}`, cpf: '52998224725' }), TESE: 'Agronegócio', ORIGEM: 'Indicação', RESUMO: XSS, ENVPOR: `Camila ${XSS} <c@x.test>`, NUMERO: 'SOL-2026-0042' });
       const xss = t.f.empresa({ nome: `Parceira ${XSS}`, cnpj: '11444777000161', monitorados: [`CPF|39053344705|Sócio ${XSS}|Papel ${XSS}`, 'item quebrado'] });
       t.f.novo('Indicações', 'Captado · novo', { TITLE: 'Defesa', COMPANY_ID: xss, TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', AUTOR: `Autor ${XSS}`, NUMERO: 'SOL-2026-0043', DOCMONIT: '390.533.447-05' });
+      recusadoId = t.f.novo('Indicações', 'Orçamento recusado', { TITLE: 'Recusado', COMPANY_ID: empresa, CONTACT_ID: t.f.contato({ nome: 'Rui Recusa' }), TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', NUMERO: 'SOL-2026-0044', ORCVALOR: 1800, ORCSIT: 'Recusado', MOTENC: `Recusa do orçamento: Outro — ${XSS} parcelar`, COMERCIAL: '906' });
+      t.db.run("INSERT OR REPLACE INTO config (k, v) VALUES ('auto_followups', 'true')");
+      await t.rotina('indicacoes.recusas');
     },
   });
   try {
@@ -216,11 +233,27 @@ async function semExemplo() {
     await p.click('.dx-modal .dx-modal-x');
     await semModal(n);
     c.igual(dialogos, 0, 'HTML no dado: nenhum diálogo disparou');
+    // recusa registrada pela rotina: o motivo com HTML como texto; a diretoria marca "Recuperado" e o caso volta a "Orçamento para aprovar"
+    await coluna(n, 'Orçamento recusado').locator('[data-a="indicacoes.expandir"]').click();
+    const kr = coluna(n, 'Orçamento recusado').locator('.dx-ficha', { hasText: 'SOL-2026-0044' });
+    await kr.waitFor({ timeout: 5000 });
+    c.ok((await kr.innerText()).includes('recusado · Outro'), 'recusa: o cartão mostra o motivo');
+    await kr.click();
+    c.ok(await comTexto(n, '.dx-modal', `${XSS} parcelar`), 'recusa: o detalhe com HTML aparece como texto no painel');
+    c.igual(await quantos(n, '.dx-modal img[src="x"]'), 0, 'recusa: nada criado no painel');
+    await p.click('.dx-modal [data-a="indicacoes.recusa"][data-decisao="recuperado"]');
+    c.ok(await esperar(n, () => Array.from(document.querySelectorAll('.dx-modal')).some((m) => m.innerText.includes('Orçamento recuperado') && /1\.800,00/.test(Array.from(m.querySelectorAll('input')).map((i) => i.value).join(' ')))), 'recusa: "Recuperado" pede a confirmação com o valor já preenchido');
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await esperar(n, (id) => document.querySelectorAll('.dx-modal').length === 0, recusadoId), 'recusa: a janela fecha');
+    c.igual(n.f.negocios.get(recusadoId).STAGE_ID, n.f.etapa('Indicações', 'Orçamento para aprovar'), 'recusa: o caso volta para a parceira aprovar no Bitrix24');
+    c.igual(n.db.get('SELECT situacao FROM recusas WHERE caso_id = ?', recusadoId).situacao, 'recuperado', 'recusa: a decisão fica no banco do CRM');
+    await n.ir('#indicacoes');
     await n.ir('#indicacoes?aba=monitorados');
     const monit = await texto(n, '#indicacoes-monitorados');
     c.ok(monit.includes(`Parceira ${XSS}`) && monit.includes(`Sócio ${XSS}`) && monit.includes(`Autor ${XSS}`), 'HTML no dado: nome da parceira, do sócio e o autor aparecem como texto na aba de monitorados');
     c.ok(monit.includes('***.533.447-**') && !monit.includes('390.533.447-05') && !monit.includes('39053344705'), 'monitorados: o CPF do sócio sai mascarado');
     c.ok(monit.includes('1 item inválido') && !monit.includes('item quebrado'), 'monitorados: o item malformado é contado e não mostrado');
+    c.ok((await texto(n, '#indicacoes-removidos')).includes('Ligação com o Portal não configurada'), 'monitorados sem Portal: o histórico de remoções diz o que falta');
     c.igual(await quantos(n, 'main#tela img[src="x"]'), 0, 'HTML no dado: nenhuma imagem criada na aba de monitorados');
     await n.ir('#indicacoes?aba=chamados');
     c.ok((await texto(n, 'main#tela')).includes('Os chamados que as parceiras abrem no Portal'), 'chamados vazio: diz o que apareceria');

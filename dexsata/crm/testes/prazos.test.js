@@ -442,6 +442,18 @@ test('selo do menu: prazos em curso com data interna até hoje — os dele para 
   assert.equal(await selo(COORD_TEC), 3);
 });
 
+test('selo do menu do advogado: mais as diligências devolvidas pela parceira ("Com o advogado · validando") nos casos dele; os outros perfis não mudam', async (t) => {
+  const c = await cena(t);
+  const k = c.novoCaso(), r = c.novoCaso({ advogado: RENATA });
+  c.novoPrazo(k);
+  const dilig = (caso, etapa) => c.f.novo(DILIG, etapa, { TITLE: 'Documentos', COMPANY_ID: c.RM, CASO: caso.id, ITENS: ['CRLV'], VENCE: '2026-12-20' });
+  dilig(k, 'Com o advogado · validando'); dilig(k, 'Com o advogado · validando'); dilig(k, 'Em andamento'); dilig(r, 'Com o advogado · validando');
+  const selo = async (usuario) => (await c.a.get('/api/selos', { usuario })).corpo.prazos;
+  assert.equal(await selo(BEATRIZ), 3, '1 prazo + 2 diligências entregues nos casos dela');
+  assert.equal(await selo(RENATA), 1, 'só a diligência do caso dela');
+  assert.equal(await selo(COORD_TEC), 1, 'a coordenação segue contando só os prazos');
+});
+
 test('real e vazio: o painel de quem ainda não tem nada vem com zeros e listas vazias, nunca undefined ou NaN', async (t) => {
   const c = await cena(t);
   const p = await c.painel(BEATRIZ);

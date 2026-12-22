@@ -1132,9 +1132,9 @@ async function p3(x, H) {
     E.orcDef1 = true;
   });
   await passo('P3.06', { tela: 'Portal · orçamento', rota: `${portalRota('/api/caso/acao')} recusar-orcamento`, perfil: 'parceira admin', precisa: ['orcDef1'] }, async (s) => {
-    s.ok(await portal('/api/caso/acao', { id: E.def1, acao: 'recusar-orcamento' }));
+    s.ok(await portal('/api/caso/acao', { id: E.def1, acao: 'recusar-orcamento', motivo: 'Preço' }));
     const d = await s.etapa(E.def1, IND, 'Orçamento recusado');
-    await s.ufs(d, { ORCSIT: 'Recusado' });
+    await s.ufs(d, { ORCSIT: 'Recusado', MOTENC: 'Recusa do orçamento: Preço' });
     await crmVe(s, E.def1);
   });
   // ---- defesa captada pelo CRM ----

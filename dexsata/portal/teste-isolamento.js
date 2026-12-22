@@ -45,11 +45,12 @@ test('portal do parceiro', async (t) => {
   const orcA = f.novo('Indicações', 'Orçamento para aprovar', 501, { TITLE: 'Defesa 2', UF_CRM_DX_TESE: f.lista('TESE', 'Defesa da empresa'), UF_CRM_DX_ORCVALOR: '1500|BRL' });
   const chA = (await P('/api/chamados', { destino: 'Financeiro', assunto: 'Dúvida da fatura', mensagem: 'Qual o vencimento da fatura de dezembro?' }, A)).corpo.id;
 
-  const GETS = () => ['/api/eu', '/api/opcoes', '/api/casos', `/api/caso?id=${idA}`, '/api/cpf?n=52998224725', `/api/caso/documento?id=${idA}&item=rg_cpf&n=0`, '/api/monitorados', '/api/prazos', '/api/faturas', '/api/chamados', `/api/chamado?id=${chA}`, '/api/materiais', '/api/material?id=1', '/api/avisos', '/api/equipe', '/api/atividade'];
+  const GETS = () => ['/api/eu', '/api/opcoes', '/api/casos', `/api/caso?id=${idA}`, '/api/cpf?n=52998224725', `/api/caso/documento?id=${idA}&item=rg_cpf&n=0`, '/api/monitorados', '/api/prazos', '/api/faturas', '/api/chamados', `/api/chamado?id=${chA}`, '/api/materiais', '/api/material?id=1', '/api/avisos', '/api/equipe', '/api/atividade', '/api/comunicados'];
   const POSTS = () => [['/api/indicacoes', nova], ['/api/caso/rascunho', { id: idA, resumo: 'x' }], ['/api/caso/anexar', { id: idA, item: 'rg_cpf', nome: 'a.pdf', conteudo: PDF }], ['/api/caso/nao-se-aplica', { id: idA, item: 'rg_cpf', justificativa: 'Cliente não possui este documento.' }],
     ['/api/indicacao/enviar', { id: idA, aceites: ACEITES }], ['/api/defesas', { processo: '0001234-56.2026.8.21.0001', tribunal: 'TJRS 1ª Vara', autor: 'Fulano', tipoAcao: 'Cobrança' }], ['/api/caso/acao', { id: captA, acao: 'arquivar' }], ['/api/caso/observacao', { id: idA, texto: 'Olá' }],
     ['/api/monitorados', { documento: '111.444.777-35', nome: 'Sócio Um' }], ['/api/prazo/ciencia', { id: prazoA }], ['/api/prazo/movimento', { id: prazoA, texto: 'Liguei para o cliente' }], ['/api/prazo/anexar', { id: prazoA, n: 1, nome: 'a.pdf', conteudo: PDF }], ['/api/prazo/entregar', { id: prazoA }],
-    ['/api/prazo/baixa', { id: prazoA }], ['/api/prazo/mais-prazo', { id: prazoA, texto: 'Preciso de mais cinco dias' }], ['/api/chamados', { destino: 'Sistemas', assunto: 'Assunto', mensagem: 'Mensagem longa o bastante' }], ['/api/chamado/responder', { id: chA, texto: 'Oi' }], ['/api/avisos', {}], ['/api/senha', {}], ['/api/equipe', {}], ['/api/equipe/situacao', {}]];
+    ['/api/prazo/baixa', { id: prazoA }], ['/api/prazo/mais-prazo', { id: prazoA, texto: 'Preciso de mais cinco dias' }], ['/api/chamados', { destino: 'Sistemas', assunto: 'Assunto', mensagem: 'Mensagem longa o bastante' }], ['/api/chamado/responder', { id: chA, texto: 'Oi' }], ['/api/avisos', {}], ['/api/senha', {}], ['/api/equipe', {}], ['/api/equipe/situacao', {}],
+    ['/api/monitorados/remover', { documento: '111.444.777-35' }], ['/api/comunicados/lido', { id: 1 }]];
 
   await t.test('sem sessão, toda rota da parceira é recusada (GET e POST)', async () => {
     for (const c of GETS()) assert.equal((await chamar(c)).status, 401, c);
@@ -162,6 +163,23 @@ test('portal do parceiro', async (t) => {
     assert.equal((await P('/api/indicacao/enviar', { id: d.corpo.id }, A)).status, 200);
     assert.equal(f.negocios.get(d.corpo.id).STAGE_ID, f.etapaId('Indicações', 'Aguardando precificação'));
   });
+  await t.test('recusa do orçamento: exige o motivo; vai ao MOTENC e à linha do tempo; B não recusa o de A', async () => {
+    const orc = f.novo('Indicações', 'Orçamento para aprovar', 501, { TITLE: 'Defesa 3', UF_CRM_DX_TESE: f.lista('TESE', 'Defesa da empresa'), UF_CRM_DX_ORCVALOR: '1800|BRL', UF_CRM_DX_NUMERO: 'SOL-2026-0777' });
+    assert.equal((await P('/api/caso/acao', { id: orc, acao: 'recusar-orcamento' }, A)).status, 400, 'sem motivo');
+    assert.equal((await P('/api/caso/acao', { id: orc, acao: 'recusar-orcamento', motivo: 'Caro' }, A)).status, 400, 'motivo fora da lista');
+    assert.equal((await P('/api/caso/acao', { id: orc, acao: 'recusar-orcamento', motivo: 'Outro', detalhe: 'abc' }, A)).status, 400, '"Outro" sem explicação');
+    assert.equal((await P('/api/caso/acao', { id: orc, acao: 'recusar-orcamento', motivo: 'Preço' }, B)).status, 404, 'B não recusa o de A');
+    assert.equal(f.negocios.get(orc).STAGE_ID, f.etapaId('Indicações', 'Orçamento para aprovar'), 'nada mudou');
+    const r = await P('/api/caso/acao', { id: orc, acao: 'recusar-orcamento', motivo: 'Outro', detalhe: '  O cliente\nvai negociar direto  ' }, A);
+    assert.equal(r.status, 200);
+    const d = f.negocios.get(orc);
+    assert.equal(d.STAGE_ID, f.etapaId('Indicações', 'Orçamento recusado'));
+    assert.equal(d.UF_CRM_DX_MOTENC, 'Recusa do orçamento: Outro — O cliente vai negociar direto');
+    const com = f.comentarios.filter((c) => Number(c.ENTITY_ID) === orc).map((c) => c.COMMENT);
+    assert.ok(com.some((c) => c.startsWith('[Portal do Parceiro]') && c.includes('Recusou o orçamento. Motivo: Outro — O cliente vai negociar direto')), com.join(' | '));
+    const aud = (await chamar('/interno/auditoria', { corpo: { acoes: ['caso.recusar-orcamento'] }, interno: true })).corpo;
+    assert.deepEqual(JSON.parse(aud[0].detalhe), { numero: 'SOL-2026-0777', etapa: 'Orçamento recusado', motivo: 'Outro' }, 'na auditoria vai só o motivo da lista, não o texto livre');
+  });
   await t.test('prazos: ciência → anexos → entrega; baixa exige 3 tentativas e termo de risco', async () => {
     assert.equal((await P('/api/prazo/entregar', { id: prazoA }, A)).status, 409, 'sem ciência');
     assert.equal((await P('/api/prazo/ciencia', { id: prazoA }, A)).status, 200);
@@ -197,6 +215,49 @@ test('portal do parceiro', async (t) => {
     const m = (await chamar('/api/monitorados', { cookie: A })).corpo;
     assert.equal(m.itens.length, 1); assert.equal(m.itens[0].documento, '***.444.777-**');
     assert.equal((await chamar('/api/monitorados', { cookie: B })).corpo.itens.length, 0);
+  });
+  await t.test('monitorados: B não remove o de A; só o admin remove; a remoção fica na auditoria mascarada', async () => {
+    const ref = (await chamar('/api/monitorados', { cookie: A })).corpo.itens[0].ref;
+    assert.match(ref, /^[0-9a-f]{16}$/, 'a lista leva uma referência opaca, não o documento');
+    assert.equal((await P('/api/monitorados/remover', { documento: ref }, B)).status, 404, 'B não acha o documento de A (nem pela referência)');
+    assert.equal((await P('/api/monitorados/remover', { documento: '111.444.777-35' }, B)).status, 404, 'nem pelo número');
+    assert.equal((await P('/api/monitorados/remover', { documento: 'abc' }, A)).status, 400);
+    assert.equal((await chamar('/api/monitorados', { cookie: A })).corpo.itens.length, 1, 'nada mudou em A');
+    assert.equal((await P('/api/monitorados/remover', { documento: ref }, A)).status, 200);
+    assert.equal((await chamar('/api/monitorados', { cookie: A })).corpo.itens.length, 0);
+    assert.equal((await P('/api/monitorados/remover', { documento: ref }, A)).status, 404, 'remover de novo: já saiu');
+    const aud = (await chamar('/interno/auditoria', { corpo: { acoes: ['monitorado.removido'] }, interno: true })).corpo;
+    assert.equal(aud.length, 1); assert.equal(aud[0].empresaId, 501);
+    assert.deepEqual(JSON.parse(aud[0].detalhe), { documento: '***.444.777-**', tipo: 'CPF', nome: 'Sócio Um' });
+    assert.ok(!JSON.stringify(aud).includes('11144477735'), 'o documento inteiro não vai para a auditoria');
+    // volta, para os testes de baixo
+    assert.equal((await P('/api/monitorados', { documento: '111.444.777-35', nome: 'Sócio Um', papel: 'Sócio' }, A)).status, 200);
+  });
+  await t.test('comunicados: o de A não aparece para B; B não marca o de A; para todas, cada um marca o seu', async () => {
+    const I = (caminho, corpo) => chamar(caminho, { corpo, interno: true });
+    const soA = await I('/interno/comunicado', { chave: 'teste-so-a-0001', titulo: 'Só para A', texto: 'Comunicado só para a empresa A.', alvo: 501 });
+    const todas = await I('/interno/comunicado', { chave: 'teste-todas-0001', titulo: 'Para todas', texto: '<img src=x onerror=alert(1)> texto puro', alvo: 'todas' });
+    assert.equal(soA.status, 200); assert.equal(todas.status, 200);
+    assert.deepEqual((await I('/interno/comunicado', { chave: 'teste-so-a-0001', titulo: 'Outro título', texto: 'Outro texto qualquer', alvo: 501 })).corpo, { id: soA.corpo.id, criado: false }, 'a mesma chave não cria outro');
+    assert.equal((await I('/interno/comunicado', { chave: 'teste-x-000001', titulo: 'x', texto: 'Texto válido aqui', alvo: 'todas' })).status, 400, 'título curto');
+    assert.equal((await I('/interno/comunicado', { chave: 'teste-x-000002', titulo: 'Título', texto: 'Texto válido aqui', alvo: 999 })).status, 404, 'empresa sem Portal');
+    const vA = (await chamar('/api/comunicados', { cookie: A })).corpo, vB = (await chamar('/api/comunicados', { cookie: B })).corpo;
+    assert.deepEqual(vA.naoLidos.map((c) => c.titulo), ['Para todas', 'Só para A']);
+    assert.deepEqual(vB.naoLidos.map((c) => c.titulo), ['Para todas'], 'B não vê o de A');
+    assert.equal(vB.naoLidos[0].texto, '<img src=x onerror=alert(1)> texto puro', 'o texto volta como foi escrito: quem desenha é a tela, como texto');
+    assert.equal((await P('/api/comunicados/lido', { id: soA.corpo.id }, B)).status, 404, 'B não marca o de A');
+    assert.equal((await P('/api/comunicados/lido', { id: todas.corpo.id }, B)).status, 200);
+    assert.equal((await P('/api/comunicados/lido', { id: todas.corpo.id }, B)).status, 200, 'marcar de novo não muda nada');
+    assert.deepEqual((await chamar('/api/comunicados', { cookie: B })).corpo.naoLidos, []);
+    assert.equal((await chamar('/api/comunicados', { cookie: A })).corpo.naoLidos.length, 2, 'a leitura de B não vale para A');
+    const lista = (await I('/interno/comunicados', {})).corpo.comunicados, t1 = lista.find((c) => c.id === todas.corpo.id);
+    assert.deepEqual(t1.leitores.map((l) => [l.empresaId, l.nome]), [[502, 'Admin 502']]);
+    assert.ok(!JSON.stringify(lista).includes('@'), 'sem e-mail na lista de leitura');
+    assert.deepEqual((await I('/interno/comunicado/encerrar', { id: soA.corpo.id })).corpo, { ok: true, mudou: true });
+    const depois = (await chamar('/api/comunicados', { cookie: A })).corpo;
+    assert.deepEqual(depois.naoLidos.map((c) => c.titulo), ['Para todas']);
+    assert.ok(depois.anteriores.some((c) => c.titulo === 'Só para A' && !c.ativo), 'encerrado vai para os anteriores');
+    assert.equal((await P('/api/comunicados/lido', { id: todas.corpo.id }, A)).status, 200);
   });
   await t.test('avisos são por usuário', async () => {
     assert.equal((await P('/api/avisos', { prazoNovo: false, fatura: true, invasor: true }, A)).corpo.prazoNovo, false);

@@ -35,6 +35,7 @@ const CONTRATO = {
     'anuencia-sim': { de: ['Aguardando anuência do cliente', 'Cliente respondeu NÃO'], quem: ANU },
     'anuencia-nao': { de: ['Aguardando anuência do cliente'], quem: ANU },
     precificar: { de: ['Aguardando precificação'], quem: GES },
+    'recuperar-orcamento': { de: ['Orçamento recusado'], quem: COM },
     distribuir: { de: ['Aguardando distribuição'], quem: GES },
     'aceitar-pasta': { de: ['Com o advogado · conferência'], quem: TEC },
     'devolver-pasta': { de: ['Com o advogado · conferência'], quem: TEC },

@@ -348,10 +348,29 @@ async function funcoes(navegador) {
     t.f.arquivos.set(arqId, guardado);
 
     // ----- caso: orçamento recusado pela pasta; devolvida → documentos enviados -----
+    // Recusar abre o diálogo do motivo (Preço, Cliente desistiu, Prazo, Outro; "Outro" exige o texto); Esc e Voltar fecham sem gravar
     await ir(p, `caso/${S.orc2}`);
-    n.responder({});
-    await recarrega(p, () => p.click('[data-a=acao][data-ac=recusar-orcamento]'));
+    await p.click('#tela [data-a=recusar]');
+    ok(await p.isVisible('#dlg [data-f=recusar]'), 'caso: Recusar abre o diálogo do motivo');
+    await p.keyboard.press('Escape');
+    ok(await p.locator('#dlg').isHidden(), 'caso: Esc fecha o diálogo da recusa');
+    await p.click('#tela [data-a=recusar]');
+    await p.click('#dlg [data-a=fechar]');
+    ok(await p.locator('#dlg').isHidden(), 'caso: Voltar fecha o diálogo da recusa');
+    igual(etapa(t, S.orc2), 'Orçamento para aprovar', 'caso: fechar o diálogo não recusa');
+    await p.click('#tela [data-a=recusar]');
+    await p.selectOption('#dlg [name=motivo]', 'Outro');
+    await limparAviso(p);
+    await p.click('#dlg button.r');
+    ok(await avisou(p, 'conte o motivo'), 'caso: "Outro" sem texto é recusado na tela');
+    igual(etapa(t, S.orc2), 'Orçamento para aprovar', 'caso: sem o texto nada é gravado');
+    const INJ = '<img src=x onerror="window.__xss=1"> caro demais';
+    await p.fill('#dlg [name=detalhe]', INJ);
+    await recarrega(p, () => p.click('#dlg button.r'));
     igual(etapa(t, S.orc2), 'Orçamento recusado', 'caso: orçamento recusado no Bitrix24');
+    igual(t.f.negocios.get(S.orc2)[dx('MOTENC')], `Recusa do orçamento: Outro — ${INJ}`, 'caso: o motivo vai ao MOTENC no formato que o CRM lê');
+    ok([...t.f.comentarios.values()].some((c) => Number(c.ENTITY_ID) === S.orc2 && c.COMMENT.includes('Motivo: Outro')), 'caso: o motivo vai à linha do tempo do Bitrix24');
+    ok(await p.locator('#dlg').isHidden(), 'caso: o diálogo fecha depois de recusar');
     ok((await texto(p, '#tela')).includes('Orçamento recusado'), 'caso: a pasta mostra "Orçamento recusado" logo depois');
     await ir(p, `caso/${S.devolvida}`);
     ok((await texto(p, '#tela')).includes('devolveu a pasta'), 'caso: aviso de pasta devolvida');
@@ -416,6 +435,41 @@ async function funcoes(navegador) {
     await recarrega(p, () => p.press('[data-f=monitorado] [name=nome]', 'Enter'));
     ok((await texto(p, '#tela')).includes('Sócio Teste'), 'consulta: documento monitorado aparece na lista');
     igual(t.f.empresas.get(EMPRESA)[dx('DOCSMONIT')].length, 1, 'consulta: monitorado gravado no Bitrix24');
+    // Remover (só o administrador): pede confirmação; cancelar não remove; confirmar tira do Bitrix24 e da lista
+    n.responder({ aceitar: false });
+    await p.click('#tela [data-a=remover-mon]');
+    await dormir(300);
+    ok((await texto(p, '#tela')).includes('Sócio Teste'), 'consulta: cancelar a confirmação não remove');
+    n.responder({});
+    await recarrega(p, () => p.click('#tela [data-a=remover-mon]'));
+    ok(!(await texto(p, '#tela')).includes('Sócio Teste'), 'consulta: documento removido some da lista');
+    igual(t.f.empresas.get(EMPRESA)[dx('DOCSMONIT')].filter(Boolean).length, 0, 'consulta: monitorado removido do Bitrix24');
+    ok(t.app.db.prepare("SELECT detalhe FROM auditoria WHERE acao = 'monitorado.removido'").all().some((r) => r.detalhe.includes('***.982.247-**') && !r.detalhe.includes('52998224725')), 'consulta: remoção auditada com o documento mascarado');
+    // nome com HTML: aparece como texto
+    await p.fill('[data-f=monitorado] [name=documento]', '11.222.333/0001-81');
+    await p.fill('[data-f=monitorado] [name=nome]', '<b>Empresa</b><img src=x onerror="window.__xss=1">');
+    await recarrega(p, () => p.press('[data-f=monitorado] [name=nome]', 'Enter'));
+    ok((await texto(p, '#tela')).includes('<b>Empresa</b><img'), 'consulta: HTML no nome aparece como texto');
+    igual(await p.evaluate(() => window.__xss || 0), 0, 'consulta: nenhum script injetado rodou');
+
+    // ----- mural de comunicados (criado pelo CRM, pela rota interna): banner no painel, selo no menu, marcar como lido -----
+    const com = await t.interno('/interno/comunicado', { chave: 'navegador-comunicado-01', titulo: 'Aviso <img src=x onerror="window.__xss=2">', texto: 'Linha 1\n<script>window.__xss=3</script> linha 2', alvo: 'todas', criadoPor: 'Diretoria' });
+    ok(com && com.criado, `comunicado: criado pela rota interna ${JSON.stringify(com)}`);
+    await ir(p, 'painel');
+    const banner = p.locator(`#tela [data-comunicado="${com.id}"]`);
+    ok(await banner.count() === 1, 'comunicado: banner no painel');
+    ok((await banner.innerText()).includes('Aviso <img src=x'), 'comunicado: HTML no título aparece como texto');
+    ok((await banner.innerText()).includes('<script>window.__xss=3</script>'), 'comunicado: HTML no texto aparece como texto');
+    igual(await p.evaluate(() => window.__xss || 0), 0, 'comunicado: nenhum script injetado rodou');
+    ok(await p.waitForFunction(() => { const i = document.querySelector('#menu [data-m=comunicados] i'); return i && !i.hidden && i.textContent.trim() === '1'; }, null, { timeout: 5000 }).then(() => true, () => false), 'comunicado: selo 1 no menu');
+    await recarrega(p, () => banner.locator('[data-a=lido]').click());
+    igual(await p.locator(`#tela [data-comunicado="${com.id}"] [data-a=lido]`).count(), 0, 'comunicado: marcado como lido');
+    await ir(p, 'painel');
+    igual(await p.locator(`#tela [data-comunicado="${com.id}"]`).count(), 0, 'comunicado: lido sai do painel');
+    await ir(p, 'comunicados');
+    ok((await texto(p, '#tela')).includes('Lido em'), 'comunicado: fica em "Anteriores" com a data da leitura');
+    igual(t.app.db.prepare('SELECT COUNT(*) AS n FROM leituras WHERE comunicado_id = ?').get(com.id).n, 1, 'comunicado: leitura gravada');
+    await ir(p, 'consulta');
     for (const [id, ac, depois] of [[S.def1, 'arquivar', 'Arquivado'], [S.def2, 'nao-reconheco', 'Não reconheço'], [S.def3, 'enviar-defesa', 'Aguardando precificação']]) {
       n.responder({});
       await recarrega(p, () => p.click(`[data-a=acao][data-id="${id}"][data-ac=${ac}]`));
@@ -624,6 +678,8 @@ async function funcoes(navegador) {
     igual(await p.locator('#menu a[data-m=equipe]').count(), 0, 'usuário comum: sem menu Equipe');
     await ir(p, 'consulta');
     igual(await p.locator('[data-f=monitorado]').count(), 0, 'usuário comum: sem incluir monitorados');
+    igual(await p.locator('[data-a=remover-mon]').count(), 0, 'usuário comum: sem remover monitorados');
+    igual((await p.evaluate(() => fetch('/api/monitorados/remover', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DX': '1' }, body: JSON.stringify({ documento: '11222333000181' }) }).then((r) => r.status))), 403, 'usuário comum: a API recusa a remoção');
     await ir(p, 'equipe');
     ok((await texto(p, '#tela')).includes('Somente o administrador'), 'usuário comum: equipe recusada com mensagem');
     await p.click('#menu [data-a=sair]');
@@ -654,7 +710,7 @@ async function layout(navegador) {
       igual(await transborda(p), [], `layout ${l}: entrada sem estouro`);
       await entrar(p, t);
       const rascunho = (await p.evaluate(() => api('/api/indicacoes', { tese: 'Revisão de imóveis', nome: 'Teste Layout', cpf: '52998224725', telefone: '51999990000', procedimento: 'Financiamento imobiliário', resumo: '' }))).id;
-      for (const h of ['painel', 'nova', `nova/${rascunho}`, 'incidental', 'consulta', 'defesa', 'carteira', `caso/${S.ativo}`, `caso/${S.ativo}/prazos`, `caso/${S.ativo}/documentos`, `caso/${S.ativo}/outros`, `caso/${S.ativo}/historico`, `caso/${S.ativo}/observacoes`, 'prazos', `prazo/${S.p1}`, 'faturas', 'suporte', `suporte/${S.ch1}`, 'equipe', 'conta']) {
+      for (const h of ['painel', 'nova', `nova/${rascunho}`, 'incidental', 'consulta', 'defesa', 'carteira', `caso/${S.ativo}`, `caso/${S.ativo}/prazos`, `caso/${S.ativo}/documentos`, `caso/${S.ativo}/outros`, `caso/${S.ativo}/historico`, `caso/${S.ativo}/observacoes`, 'prazos', `prazo/${S.p1}`, 'faturas', 'suporte', `suporte/${S.ch1}`, 'equipe', 'conta', 'comunicados']) {
         await ir(p, h);
         igual(await transborda(p), [], `layout ${l}: #${h} sem estouro horizontal`);
         await imagem(p, `${l}-${h.replace(/\//g, '-')}.png`);
@@ -662,6 +718,11 @@ async function layout(navegador) {
       if (l === 390) {
         await ir(p, `prazo/${S.p1}`); await recarrega(p, () => p.click('[data-a=ciencia]'));
         igual(await transborda(p), [], 'layout 390: prazo em andamento (formulário de baixa) sem estouro');
+        await ir(p, `caso/${S.orc}`);
+        await p.click('#tela [data-a=recusar]');
+        const dlg = await p.evaluate(() => { const r = document.querySelector('#dlg form').getBoundingClientRect(); return { dentro: r.left >= 0 && r.right <= document.documentElement.clientWidth + 1, rolagem: document.scrollingElement.scrollWidth <= document.documentElement.clientWidth + 1 }; });
+        igual(dlg, { dentro: true, rolagem: true }, 'layout 390: diálogo da recusa cabe na tela');
+        await p.keyboard.press('Escape');
         await ir(p, 'painel');
         await p.click('#hmb');
         ok(await p.evaluate(() => document.getElementById('menu').classList.contains('ab')), 'celular: o botão Menu abre o menu');

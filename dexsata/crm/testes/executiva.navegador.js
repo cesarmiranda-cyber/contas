@@ -413,6 +413,7 @@ async function vazio() {
       ['#executiva-produtividade', 'Aparece quando os advogados cumprirem prazos'],
       ['#executiva-funil', 'Aparece com a primeira indicação'],
       ['#executiva-trabalhista', 'Aparece quando chegar o primeiro lead'],
+      ['#executiva-recusas', 'Aparece quando a automação de follow-ups estiver ligada'],
     ];
     for (const [s, t] of vazios) c.ok((await texto(n, `${s} .dx-vazio`)).includes(t), `vazio: ${s} explica o que vai aparecer ali`);
     c.igual(await quantos(n, '#executiva-faturamento svg.dx-g-svg'), 0, 'vazio: nenhum gráfico sem número');
@@ -475,6 +476,11 @@ async function injecao() {
     t.db.run('UPDATE colaboradores SET nome = ? WHERE bitrix_id = ?', advogada, '905');
     const id = t.db.ins('prazos', { funil: 'Indicações', tipo: 'Réplica', nivel: 'N2', prioridade: 'P2', advogado_id: '905', advogado_nome: advogada, status: 'cumprido', data_interna: hoje, data_fatal: hoje, cumprido_em: agora, reagendamentos: 0, criado_em: agora });
     t.db.ins('tempos', { usuario_id: '905', data: hoje, categoria: 'peca', prazo_id: id, minutos: 60 });
+    // orçamentos recusados pela parceira, registrados pela rotina de recuperação (crm/dominio/recusas.js)
+    t.db.run("INSERT OR REPLACE INTO config (k, v) VALUES ('auto_followups', 'true')");
+    for (const [i, motivo, situacao] of [[1, 'Preço', 'recuperado'], [2, 'Preço', 'aberta'], [3, 'Outro', 'perdido']]) {
+      t.db.ins('recusas', { caso_id: 9000 + i, numero: `SOL-2026-90${i}`, cliente: XSS, empresa_id: emp, empresa: parceira, valor: 150000, recusado_em: agora, motivo, detalhe: XSS, situacao, criado_em: agora });
+    }
   } });
   try {
     const p = n.pagina;
@@ -483,6 +489,9 @@ async function injecao() {
     c.ok((await textos(n, '#executiva-produtividade tbody td')).includes(advogada), 'injeção: o nome da advogada aparece como texto na produtividade');
     const criados = () => p.evaluate(() => document.querySelectorAll('img[src="x"], main#tela script, .dx-modal script').length);
     c.igual(await criados(), 0, 'injeção: nenhum <img> nem <script> nasceu dos dados');
+    const rec = await texto(n, '#executiva-recusas');
+    c.ok(rec.includes('Orçamentos recusados por motivo') && rec.includes('3 recusas · 1 recuperada') && /Preço\s+R\$ 3\.000,00 · 1 recuperado · 1 em recuperação\s+2/.test(rec) && /Outro\s+R\$ 1\.500,00 · 1 perdido\s+1/.test(rec), `recusas: o bloco "Orçamentos recusados por motivo" com total, valor e situação (${rec.replace(/\n/g, ' | ')})`);
+    c.igual(await href(n, '#executiva-recusas .executiva-elo a'), '#indicacoes', 'recusas: o bloco leva ao Funil de indicações');
     await imagem(n, 'executiva-injecao.png');
     await p.locator(PARCEIRAS).filter({ hasText: 'Parceira <img' }).first().click();
     c.ok(await comModal(n), 'injeção: o detalhe da parceira abre');

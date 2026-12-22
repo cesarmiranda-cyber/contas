@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS ia_mensagens (
 
 // Os gatilhos da auditoria têm os nomes da v0.1.0, para o banco de produção não ficar com dois pares.
 const INDICES_E_GATILHOS = `
+CREATE TABLE IF NOT EXISTS recusas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, caso_id INTEGER NOT NULL, numero TEXT, cliente TEXT, empresa_id INTEGER, empresa TEXT, valor INTEGER,
+  recusado_em TEXT NOT NULL, motivo TEXT NOT NULL, detalhe TEXT, followup_id INTEGER, responsavel_id TEXT, responsavel_nome TEXT,
+  situacao TEXT NOT NULL DEFAULT 'aberta', decidido_em TEXT, decidido_por_id TEXT, decidido_por_nome TEXT, nota TEXT, criado_em TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS prazos_advogado ON prazos(advogado_id, status, data_interna);
 CREATE INDEX IF NOT EXISTS prazos_caso ON prazos(caso_id);
 CREATE INDEX IF NOT EXISTS eventos_caso ON eventos(caso_id);
@@ -87,6 +92,8 @@ CREATE INDEX IF NOT EXISTS tempos_prazo ON tempos(prazo_id);
 CREATE INDEX IF NOT EXISTS auditoria_quando ON auditoria(quando);
 CREATE INDEX IF NOT EXISTS prazos_publicacao ON prazos(publicacao_id);
 CREATE INDEX IF NOT EXISTS followups_responsavel ON followups(responsavel_id, quando);
+CREATE INDEX IF NOT EXISTS recusas_situacao ON recusas(situacao, recusado_em);
+CREATE UNIQUE INDEX IF NOT EXISTS recusas_caso_em ON recusas(caso_id, recusado_em);
 CREATE TRIGGER IF NOT EXISTS auditoria_sem_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT, 'auditoria é somente inclusão'); END;
 CREATE TRIGGER IF NOT EXISTS auditoria_sem_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT, 'auditoria é somente inclusão'); END;
 CREATE TRIGGER IF NOT EXISTS eventos_sem_update BEFORE UPDATE ON eventos BEGIN SELECT RAISE(ABORT, 'eventos é somente inclusão'); END;

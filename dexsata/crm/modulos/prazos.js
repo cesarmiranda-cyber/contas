@@ -491,7 +491,16 @@ module.exports = (app) => {
   app.get('/api/prazos/painel', { modulo: 'prazos' }, (ctx) => D.juntos(ctx, () => painel(ctx)));
 
   // Selo do menu: prazos em curso com data interna até hoje (os dele; de todos, para quem vê todos).
-  app.selo('prazos', { modulo: 'prazos' }, async (ctx) => D.prazos.listar(ctx, { status: EM_CURSO, ate: ctx.hoje() }).length);
+  // Selo do menu: prazos em curso até hoje. Para o advogado, mais as diligências que a parceira devolveu (etapa "Com o advogado ·
+  // validando") nos casos em que ele é o ADVOGADO: o retorno espera a validação dele. Os outros perfis seguem só com os prazos.
+  app.selo('prazos', { modulo: 'prazos' }, async (ctx) => {
+    const prazos = D.prazos.listar(ctx, { status: EM_CURSO, ate: ctx.hoje() }).length;
+    if (ctx.u.perfil !== 'advogado' || !ctx.nivel('indicacoes')) return prazos;
+    const eu = String(ctx.u.id);
+    const retornos = await D.guardado(ctx, `selo:prazos-retornos:${eu}`, 60000,
+      async () => (await D.diligencias.listar(ctx, { etapas: [VALIDANDO] })).filter((d) => String(d.advogadoId) === eu).length);
+    return prazos + retornos;
+  });
 
   // "Abrir" um prazo: o domínio só grava quando quem abre é o advogado responsável e a ciência ainda não existe.
   app.post('/api/prazos/ciencia', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {

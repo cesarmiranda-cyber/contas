@@ -142,7 +142,7 @@ test('as rotas do módulo declaram quem entra: leitura por "indicacoes", ações
   assert.equal(regras['POST /api/pastas/prazo-novo'].modulo, 'prazos');
   assert.equal(regras['POST /api/pastas/prazo-novo'].acao, 'editar');
   // As ações da pasta: os perfis que a tabela de transições deixa agir em alguma etapa do funil.
-  const daTabela = [...new Set(Object.values(D.TRANSICOES[FUNIL]).flatMap((x) => x.quem).map((q) => (q === 'advogado_do_caso' ? 'advogado' : q)))].sort();
+  const daTabela = [...new Set(Object.values(D.TRANSICOES[FUNIL]).filter((x) => !x.interna).flatMap((x) => x.quem).map((q) => (q === 'advogado_do_caso' ? 'advogado' : q)))].sort();
   assert.deepEqual([...regras['POST /api/pastas/transicao'].perfis].sort(), daTabela);
   assert.deepEqual(daTabela, ['advogado', 'coord_adm', 'coord_tecnico', 'diretor']);
   for (const caminho of ['ia-assumir', 'ia-devolver', 'ia-responder', 'chamado-responder', 'chamado-resolver', 'mensagem-parceira']) {

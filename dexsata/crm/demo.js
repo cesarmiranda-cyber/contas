@@ -871,8 +871,8 @@ function indicacoes(s, v) {
   c.lia2 = rev('Cliente respondeu NÃO', 'Lia S. Prates', CJ, EMP, 2);
   c.naos = [c.lia2, rev('Cliente respondeu NÃO', null, RM, VEI, 6)];
   c.recusados = [
-    rev('Orçamento recusado', 'Ivone C. Marques', NR, EXI, 14, { orcamento: 1900, motivo: 'Orçamento recusado pela parceira no Portal.' }),
-    def('Orçamento recusado', BC, 9, { autor: 'Loja Estrela Móveis Ltda.', acao: 'Cobrança', seq: 5011730, orcamento: 3600, campos: { MOTENC: 'Orçamento recusado pela parceira no Portal.' } }),
+    rev('Orçamento recusado', 'Ivone C. Marques', NR, EXI, 14, { orcamento: 1900, motivo: 'Recusa do orçamento: Preço' }),
+    def('Orçamento recusado', BC, 9, { autor: 'Loja Estrela Móveis Ltda.', acao: 'Cobrança', seq: 5011730, orcamento: 3600, campos: { MOTENC: 'Recusa do orçamento: Prazo — a audiência é antes da data proposta' } }),
   ];
   c.reprovadas = [
     rev('Reprovada', 'Wagner L. Sampaio', NR, VEI, 18, { adv: '910', motivo: 'Contrato quitado há mais de cinco anos: pretensão prescrita.' }),

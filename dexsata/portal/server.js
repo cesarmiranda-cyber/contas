@@ -6,11 +6,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
-const { soDigitos, docValido } = require('../lib/regras');
+const R = require('../lib/regras');
+const { soDigitos, docValido } = R;
 const Bitrix = require('./bitrix');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.3';
+const VERSAO = '0.3.4';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -39,6 +40,17 @@ function pdf(corpo) {
   if (b64.length * 0.75 > MAX_PDF) throw new Erro(413, 'O PDF passa de 10 MB.');
   return { nome, base64: b64 };
 }
+// Texto puro dos comunicados: sem caracteres de controle (só a quebra de linha e a tabulação ficam) nem marcas de direção do texto.
+// Nunca vira HTML: a tela escreve como texto.
+const textoPuro = (v, min, max, rotulo, linha) => {
+  let t = String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '');
+  if (linha) t = t.replace(/[\n\t]+/g, ' ');
+  t = t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (t.length < min) throw new Erro(400, `${rotulo}: escreva pelo menos ${min} caracteres.`);
+  if (t.length > max) throw new Erro(400, `${rotulo}: no máximo ${max} caracteres.`);
+  return t;
+};
+const COMUNICADO = { titulo: 120, texto: 4000 };
 const senhaForte = (s) => { if (typeof s !== 'string' || s.length < 10 || s.length > 200 || !/[a-zA-Z]/.test(s) || !/\d/.test(s)) throw new Erro(400, 'A senha precisa ter pelo menos 10 caracteres, com letras e números.'); };
 
 function criarApp(opcoes = {}) {
@@ -69,7 +81,16 @@ function criarApp(opcoes = {}) {
     CREATE TABLE IF NOT EXISTS aceites (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, negocio_id INTEGER NOT NULL, termo TEXT NOT NULL, quando TEXT NOT NULL, ip TEXT);
     CREATE TABLE IF NOT EXISTS auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, empresa_id INTEGER, usuario_id INTEGER, quem TEXT NOT NULL, acao TEXT NOT NULL, alvo TEXT, detalhe TEXT, ip TEXT);
     CREATE TABLE IF NOT EXISTS avisos (usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id), prefs TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS comunicados (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, chave TEXT UNIQUE, titulo TEXT NOT NULL, texto TEXT NOT NULL, alvo TEXT NOT NULL,
+      criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, expira_em TEXT, encerrado_em TEXT, encerrado_por TEXT
+    );
+    CREATE TABLE IF NOT EXISTS leituras (
+      comunicado_id INTEGER NOT NULL REFERENCES comunicados(id), usuario_id INTEGER NOT NULL REFERENCES usuarios(id), lido_em TEXT NOT NULL,
+      PRIMARY KEY (comunicado_id, usuario_id)
+    );
     CREATE INDEX IF NOT EXISTS auditoria_empresa ON auditoria (empresa_id, id);
+    CREATE INDEX IF NOT EXISTS comunicados_alvo ON comunicados (alvo, id);
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS aceites_sem_update BEFORE UPDATE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
@@ -235,8 +256,17 @@ function criarApp(opcoes = {}) {
       return r;
     }),
     'POST /api/caso/acao': async (u, corpo, _q, ctx) => {
-      const r = await bx.acaoCaso(u.empresaId, corpo.id, String(corpo.acao || ''), agora());
-      auditar(u, `caso.${corpo.acao}`, `negocio:${Number(corpo.id)}`, { numero: r.numero, etapa: r.etapa }, ctx.ip);
+      const acao = String(corpo.acao || '');
+      // Recusar o orçamento exige o motivo (com o texto, quando é "Outro"): vai ao Bitrix24 e o comercial da DEXSATA tenta recuperar.
+      let recusa = null;
+      if (acao === 'recusar-orcamento') {
+        const motivo = String(corpo.motivo || '');
+        if (!Bitrix.MOTIVOS_RECUSA.includes(motivo)) throw new Erro(400, 'Escolha o motivo da recusa.');
+        const detalhe = textoPuro(corpo.detalhe, motivo === 'Outro' ? 5 : 0, 300, motivo === 'Outro' ? 'Conte o motivo da recusa' : 'Detalhe', true);
+        recusa = { motivo, detalhe, autor: u.nome };
+      }
+      const r = await bx.acaoCaso(u.empresaId, corpo.id, acao, agora(), recusa ? { recusa } : {});
+      auditar(u, `caso.${acao}`, `negocio:${Number(corpo.id)}`, { numero: r.numero, etapa: r.etapa, ...(recusa ? { motivo: recusa.motivo } : {}) }, ctx.ip);
       return { ok: true, etapa: r.etapa };
     },
     'POST /api/caso/observacao': async (u, corpo, _q, ctx) => {
@@ -252,6 +282,33 @@ function criarApp(opcoes = {}) {
       if (![11, 14].includes(documento.length) || !docValido(documento)) throw new Erro(400, 'CPF ou CNPJ inválido.');
       await bx.incluirMonitorado(u.empresaId, { tipo: documento.length === 11 ? 'CPF' : 'CNPJ', documento, nome, papel });
       auditar(u, 'monitorado.incluido', null, { documento: `…${documento.slice(-4)}` }, ctx.ip);
+      return { ok: true };
+    },
+    // Só o administrador da empresa remove; sai da empresa da sessão (o documento de outra empresa não é achado: 404).
+    'POST /api/monitorados/remover': async (u, corpo, _q, ctx) => {
+      exigeAdmin(u);
+      const pedido = String(corpo.documento || '').trim(), ref = /^[0-9a-f]{16}$/.test(pedido) ? pedido : soDigitos(pedido);
+      if (!(ref.length === 16 || ref.length === 11 || ref.length === 14)) throw new Erro(400, 'Documento inválido.');
+      const r = await bx.removerMonitorado(u.empresaId, ref);
+      auditar(u, 'monitorado.removido', null, { documento: R.mascara(r.documento), tipo: r.tipo === 'CNPJ' || r.documento.length === 14 ? 'CNPJ' : 'CPF', nome: String(r.nome || '').slice(0, 120) }, ctx.ip);
+      return { ok: true };
+    },
+
+    // Comunicados da DEXSATA para a empresa da sessão (os para todas e os só para ela). naoLidos: os em vigor que esta pessoa
+    // ainda não marcou; anteriores: o resto (lidos, encerrados ou vencidos), do mais novo ao mais antigo.
+    'GET /api/comunicados': async (u) => {
+      const hoje = Bitrix.hojeBR();
+      const l = q(`SELECT c.id, c.titulo, c.texto, c.criado_em AS criadoEm, c.expira_em AS expiraEm, c.encerrado_em AS encerradoEm, l.lido_em AS lidoEm
+        FROM comunicados c LEFT JOIN leituras l ON l.comunicado_id = c.id AND l.usuario_id = ?
+        WHERE c.alvo = 'todas' OR c.alvo = ? ORDER BY c.id DESC LIMIT 100`).all(u.id, String(u.empresaId))
+        .map((c) => ({ id: c.id, titulo: c.titulo, texto: c.texto, criadoEm: c.criadoEm, expiraEm: c.expiraEm || '', lidoEm: c.lidoEm || '', ativo: !c.encerradoEm && (!c.expiraEm || c.expiraEm >= hoje) }));
+      return { naoLidos: l.filter((c) => c.ativo && !c.lidoEm), anteriores: l.filter((c) => !c.ativo || c.lidoEm).slice(0, 50) };
+    },
+    'POST /api/comunicados/lido': async (u, corpo, _q, ctx) => {
+      const c = q("SELECT id FROM comunicados WHERE id = ? AND (alvo = 'todas' OR alvo = ?)").get(Number(corpo.id) || 0, String(u.empresaId));
+      if (!c) throw new Erro(404, 'Comunicado não encontrado.');
+      const r = q('INSERT OR IGNORE INTO leituras (comunicado_id, usuario_id, lido_em) VALUES (?,?,?)').run(c.id, u.id, agora());
+      if (r.changes) auditar(u, 'comunicado.lido', `comunicado:${c.id}`, null, ctx.ip);
       return { ok: true };
     },
 
@@ -366,7 +423,13 @@ function criarApp(opcoes = {}) {
       auditar({ empresaId, ...CRM }, `parceira.${situacao}`, `empresa:${empresaId}`, { de: antes.situacao }, ctx.ip);
       return { ok: true, mudou: true };
     },
-    'POST /interno/auditoria': async (corpo) => q('SELECT id, quando, empresa_id AS empresaId, quem, acao, alvo, detalhe, ip FROM auditoria WHERE (? = 0 OR empresa_id = ?) ORDER BY id DESC LIMIT 500').all(Number(corpo.empresaId) || 0, Number(corpo.empresaId) || 0),
+    // acoes (opcional): só estas ações (ex.: ['monitorado.removido'] para o histórico de remoções do CRM), até 20 nomes.
+    'POST /interno/auditoria': async (corpo) => {
+      const acoes = Array.isArray(corpo.acoes) ? corpo.acoes.filter((x) => typeof x === 'string' && /^[a-z.-]{3,60}$/.test(x)).slice(0, 20) : [];
+      if (Array.isArray(corpo.acoes) && !acoes.length) return [];
+      return q(`SELECT id, quando, empresa_id AS empresaId, quem, acao, alvo, detalhe, ip FROM auditoria WHERE (? = 0 OR empresa_id = ?)${acoes.length ? ` AND acao IN (${acoes.map(() => '?').join(', ')})` : ''} ORDER BY id DESC LIMIT 500`)
+        .all(Number(corpo.empresaId) || 0, Number(corpo.empresaId) || 0, ...acoes);
+    },
     // Quem tem acesso: as empresas liberadas e os usuários delas. Sem senha, sem resumo, sem código de convite.
     'POST /interno/usuarios': async (corpo) => {
       const empresaId = corpo.empresaId === undefined || corpo.empresaId === null || corpo.empresaId === '' ? 0 : idPositivo(corpo.empresaId, 'empresaId');
@@ -379,6 +442,66 @@ function criarApp(opcoes = {}) {
         .map((u) => ({ id: u.id, empresaId: u.empresaId, nome: u.nome, email: u.email, papel: u.papel, ativo: !!u.ativo, criadoEm: u.criadoEm, comSenha: !!u.comSenha,
           ultimoAcesso: u.ultimoAcesso || '', convitePendente: !!u.conviteAte, conviteValidoAte: u.conviteAte || '' }));
       return { parceiras, usuarios };
+    },
+    // ---- comunicados às parceiras (mural) ----
+    // Criar: a chave (do CRM) faz o pedido repetido devolver o mesmo comunicado, sem criar outro (o CRM pode repetir com segurança).
+    'POST /interno/comunicado': async (corpo, ctx) => {
+      const chave = String(corpo.chave || '');
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(chave)) throw new Erro(400, 'Chave do comunicado inválida.');
+      const ja = q('SELECT id FROM comunicados WHERE chave = ?').get(chave);
+      if (ja) return { id: ja.id, criado: false };
+      const titulo = textoPuro(corpo.titulo, 3, COMUNICADO.titulo, 'Título', true), texto = textoPuro(corpo.texto, 10, COMUNICADO.texto, 'Texto');
+      let alvo = 'todas';
+      if (corpo.alvo !== 'todas') {
+        const empresaId = idPositivo(corpo.alvo, 'Parceira');
+        if (!q('SELECT 1 FROM parceiras WHERE empresa_id = ?').get(empresaId)) throw new Erro(404, 'Esta empresa ainda não tem acesso ao Portal.');
+        alvo = String(empresaId);
+      }
+      const hoje = Bitrix.hojeBR();
+      let expira = null;
+      if (corpo.expiraEm) {
+        expira = String(corpo.expiraEm);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(expira) || Number.isNaN(Date.parse(expira)) || expira < hoje || expira > `${Number(hoje.slice(0, 4)) + 1}${hoje.slice(4)}`) throw new Erro(400, 'Válido até: escolha uma data de hoje até um ano à frente.');
+      }
+      const por = textoPuro(corpo.criadoPor, 0, 120, 'Autor', true) || CRM.nome;
+      return emTransacao(() => {
+        const r = q('INSERT INTO comunicados (chave, titulo, texto, alvo, criado_em, criado_por, expira_em) VALUES (?,?,?,?,?,?,?)').run(chave, titulo, texto, alvo, agora(), por, expira);
+        const id = Number(r.lastInsertRowid);
+        auditar({ empresaId: alvo === 'todas' ? null : Number(alvo), ...CRM }, 'comunicado.criado', `comunicado:${id}`, { titulo, alvo, por }, ctx.ip);
+        return { id, criado: true };
+      });
+    },
+    // Lista com as leituras: por parceira (pessoas ativas e quantas leram) e cada leitor (nome, empresa, quando). Sem e-mail.
+    'POST /interno/comunicados': async (corpo) => {
+      const empresaId = corpo.empresaId ? idPositivo(corpo.empresaId, 'empresaId') : 0, hoje = Bitrix.hojeBR();
+      const parceiras = q('SELECT empresa_id AS empresaId, nome, situacao FROM parceiras ORDER BY nome').all();
+      const ativos = q('SELECT empresa_id AS empresaId, COUNT(*) AS n FROM usuarios WHERE ativo = 1 GROUP BY empresa_id').all();
+      const pessoas = new Map(ativos.map((a) => [a.empresaId, a.n])), nomeDe = new Map(parceiras.map((p) => [p.empresaId, p.nome]));
+      const lista = q(`SELECT id, titulo, texto, alvo, criado_em AS criadoEm, criado_por AS criadoPor, expira_em AS expiraEm, encerrado_em AS encerradoEm, encerrado_por AS encerradoPor
+        FROM comunicados WHERE (? = 0 OR alvo = 'todas' OR alvo = ?) ORDER BY id DESC LIMIT 200`).all(empresaId, String(empresaId));
+      const comunicados = lista.map((c) => {
+        const leitores = q(`SELECT l.usuario_id AS usuarioId, l.lido_em AS lidoEm, u.nome, u.empresa_id AS empresaId FROM leituras l JOIN usuarios u ON u.id = l.usuario_id
+          WHERE l.comunicado_id = ? ORDER BY l.lido_em`).all(c.id).filter((x) => !empresaId || x.empresaId === empresaId);
+        const destino = c.alvo === 'todas' ? parceiras.filter((p) => p.situacao === 'ativa' && (!empresaId || p.empresaId === empresaId)) : parceiras.filter((p) => String(p.empresaId) === c.alvo);
+        const porParceira = destino.map((p) => ({ empresaId: p.empresaId, nome: p.nome, pessoas: pessoas.get(p.empresaId) || 0, lidos: leitores.filter((x) => x.empresaId === p.empresaId).length }));
+        return {
+          id: c.id, titulo: c.titulo, texto: c.texto, alvo: c.alvo === 'todas' ? 'todas' : Number(c.alvo), alvoNome: c.alvo === 'todas' ? '' : nomeDe.get(Number(c.alvo)) || '',
+          criadoEm: c.criadoEm, criadoPor: c.criadoPor, expiraEm: c.expiraEm || '', encerradoEm: c.encerradoEm || '', encerradoPor: c.encerradoPor || '',
+          ativo: !c.encerradoEm && (!c.expiraEm || c.expiraEm >= hoje), porParceira,
+          leitores: leitores.map((x) => ({ usuarioId: x.usuarioId, nome: x.nome, empresaId: x.empresaId, empresa: nomeDe.get(x.empresaId) || '', lidoEm: x.lidoEm })),
+        };
+      });
+      return { comunicados };
+    },
+    // Encerrar tira o comunicado do mural das parceiras (fica nos anteriores). Repetir não muda nada.
+    'POST /interno/comunicado/encerrar': async (corpo, ctx) => {
+      const c = q('SELECT id, alvo, encerrado_em FROM comunicados WHERE id = ?').get(idPositivo(corpo.id, 'Comunicado'));
+      if (!c) throw new Erro(404, 'Comunicado não encontrado no Portal.');
+      if (c.encerrado_em) return { ok: true, mudou: false };
+      const por = textoPuro(corpo.por, 0, 120, 'Autor', true) || CRM.nome;
+      q('UPDATE comunicados SET encerrado_em = ?, encerrado_por = ? WHERE id = ?').run(agora(), por, c.id);
+      auditar({ empresaId: c.alvo === 'todas' ? null : Number(c.alvo), ...CRM }, 'comunicado.encerrado', `comunicado:${c.id}`, { por }, ctx.ip);
+      return { ok: true, mudou: true };
     },
     // Novo link de criação de senha: o anterior deixa de valer. Só para usuário ativo de empresa ativa.
     'POST /interno/convite': async (corpo, ctx) => {
