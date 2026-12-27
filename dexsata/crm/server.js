@@ -809,7 +809,8 @@ if (require.main === module) {
     console.error('CRM DEXSATA: PORT inválida.');
     process.exit(1);
   }
-  const app = criarApp();
+  // O modo de exemplo é só de desenvolvimento e dos testes (DX_DEMO=1): em produção a chave não aparece e o servidor o recusa.
+  const app = criarApp(process.env.DX_DEMO === '1' ? {} : { demo: false });
   // Promessa esquecida num módulo não derruba o servidor de todo mundo: fica no registro.
   process.on('unhandledRejection', (e) => registrar(new Date().toISOString(), 'promessa sem tratamento:', e));
   app.servidor.on('error', (e) => { registrar('CRM DEXSATA: o servidor não subiu —', e.message); process.exit(1); });

@@ -67,7 +67,7 @@ app.servidor   // http.Server ainda sem escutar
 app.db         // banco real
 app.fechar()
 ```
-Variáveis de ambiente do servidor: `PORT`, `DX_DATA_DIR`, `DX_BITRIX_WEBHOOK`, `DX_DEV` e, para a ligação com o Portal do Parceiro (aba "Acesso ao Portal", seção 9, **perfis**), `DX_PORTAL_URL` (endereço do Portal, `https://…`; `http://` só para 127.0.0.1/localhost) e `DX_INTERNO_TOKEN` (o segredo combinado, 32 caracteres ou mais, **o mesmo no servidor do Portal**). Sem as duas, a aba mostra "Ligação com o Portal não configurada" (as rotas respondem 503) e o resto do CRM segue igual.
+Variáveis de ambiente do servidor: `PORT`, `DX_DATA_DIR`, `DX_BITRIX_WEBHOOK`, `DX_DEV`, `DX_DEMO` (`1` liga o modo de exemplo; sem ela, como em produção, a chave "Dados de exemplo" não aparece e o servidor recusa o modo, e `demo.js` nem vai no pacote) e, para a ligação com o Portal do Parceiro (aba "Acesso ao Portal", seção 9, **perfis**), `DX_PORTAL_URL` (endereço do Portal, `https://…`; `http://` só para 127.0.0.1/localhost) e `DX_INTERNO_TOKEN` (o segredo combinado, 32 caracteres ou mais, **o mesmo no servidor do Portal**). Sem as duas, a aba mostra "Ligação com o Portal não configurada" (as rotas respondem 503) e o resto do CRM segue igual.
 `node crm/server.js` escuta em `PORT` (padrão 3000). `/saude` → `{ ok: true, versao }` sem identidade e **em qualquer método** (GET, POST, HEAD, PUT, DELETE, OPTIONS…), como na v0.1.0 e no Portal: é por ele que a hospedagem confere se o app está de pé, e a conferência não pode receber 405. Vale só o caminho exato, com ou sem consulta (`/saude?de=monitor`); `/saude/`, `/Saude` e afins são endereços comuns (404 no GET; 405 fora de GET e POST).
 
 ### Rotas dos módulos

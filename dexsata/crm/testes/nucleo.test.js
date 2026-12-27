@@ -2667,7 +2667,7 @@ module.exports = (app) => {
   fs.writeFileSync(path.join(crm, 'public', 'base.js'), '// base\n');
   fs.writeFileSync(path.join(crm, 'public', 'telas', 'eco.js'), '// tela eco\n');
 
-  const s = iniciarServidor(t, { PORT: '0', DX_DEV: '1', DX_DATA_DIR: path.join(raiz, 'dados') }, path.join(crm, 'server.js'));
+  const s = iniciarServidor(t, { PORT: '0', DX_DEV: '1', DX_DEMO: '1', DX_DATA_DIR: path.join(raiz, 'dados') }, path.join(crm, 'server.js'));
   const porta = await s.porta;
   const ola = await pedirEm(porta, 'GET', '/api/eco/ola');
   assert.deepEqual([ola.status, ola.corpo], [200, { nome: 'Desenvolvimento', bx: 'sem webhook', versao: '0.2.0', tipos: ['function', 'function'] }]);

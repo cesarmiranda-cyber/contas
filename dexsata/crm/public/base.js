@@ -1800,7 +1800,7 @@ document.addEventListener('visibilitychange', () => { if (eu && document.visibil
 let modoQueCaiu = null;                  // { demo, persona, como, motivo }
 function textosDaQueda(q) {
   return q.demo
-    ? ['Os dados de exemplo não abriram agora', `você está nos dados reais do Bitrix24 e o que fizer aqui vale de verdade. Motivo: ${q.motivo}`]
+    ? [eu.podeDemo ? 'Os dados de exemplo não abriram agora' : 'Os dados de exemplo foram retirados', `você está nos dados reais do Bitrix24 e o que fizer aqui vale de verdade. Motivo: ${q.motivo}`]
     : ['O "ver como" não abriu agora', `você está no seu próprio perfil (${eu.perfilNome || eu.perfil}). Motivo: ${q.motivo}`];
 }
 
