@@ -23,7 +23,7 @@ async function cena(t, opcoes = {}) {
 }
 const parametro = (a, k, v) => a.db.ins('config', { k, v: JSON.stringify(v) });
 const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|upload|uploadfile|addsubfolder)$/i.test(c.metodo)).length;
-const foto = (a) => [escritas(a), a.db.get('SELECT COUNT(*) n FROM auditoria').n, a.db.get('SELECT COUNT(*) n FROM anexos').n, a.f.negocios.size].join('|');
+const foto = (a) => [escritas(a), a.db.get("SELECT COUNT(*) n FROM auditoria WHERE acao <> 'arquivo.baixado'").n, a.db.get('SELECT COUNT(*) n FROM anexos').n, a.f.negocios.size].join('|');
 const negocio = (a, id) => a.f.negocios.get(Number(id));
 function nomeDaEtapa(a, d) {
   for (const funil of ['Despesas', 'Faturas']) for (const nome of ETAPAS[funil]) if (a.f.etapa(funil, nome) === d.STAGE_ID) return nome;

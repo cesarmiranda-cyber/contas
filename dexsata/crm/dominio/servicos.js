@@ -240,6 +240,13 @@ function negocioJaLido(d, id, funil) {
 // um evento) · 'negocio' (data do negócio) · 'bitrix' (comentário que alguém escreveu direto no Bitrix24). A cópia interna de um
 // evento nunca volta do Bitrix24. Com `negocio` (o negócio bruto já lido pelo módulo, como o `d` de D.casoPorId), o caso não é relido; quem
 // vê o histórico continua conferido do mesmo jeito.
+// Acordo e repasse têm permissão própria (lib/regras.js): advogado e comercial só veem os valores dos casos que são deles, também aqui.
+function podeVerAcordo(ctx, d) {
+  const n = ctx.nivel('acordos');
+  if (!n) return false;
+  return n !== 'proprios' || String(inteiro(d[dx(ctx.u.perfil === 'comercial' ? 'COMERCIAL' : 'ADVOGADO')])) === String(ctx.u.id);
+}
+const semValorDeAcordo = (i) => (/acordo|parcela|repasse/i.test(`${i.titulo} ${i.texto}`) && /R\$|\d\s*%/.test(i.texto) ? { ...i, texto: 'Valores visíveis só para quem acompanha o acordo.' } : i);
 async function historicoDoCaso(ctx, casoId, opcoes) {
   const o = corpo(opcoes), id = inteiro(casoId), bx = ctx.bx;
   if (!['indicacoes', 'leads', 'prazos'].some((m) => ctx.nivel(m))) throw new Erro(403, T.semAcesso);
@@ -296,7 +303,8 @@ async function historicoDoCaso(ctx, casoId, opcoes) {
   }
   // O Bitrix24 guarda a hora do comentário sem os milésimos: a ordem é pelo segundo e, no mesmo segundo, marco, evento, conversa.
   itens.sort((a, b) => Math.floor(a.t / 1000) - Math.floor(b.t / 1000));
-  return itens.map(({ t: _t, ...item }) => item);
+  const verAcordo = podeVerAcordo(ctx, d);
+  return itens.map(({ t: _t, ...item }) => (verAcordo ? item : semValorDeAcordo(item)));
 }
 
 // ================= Arquivos do caso =================

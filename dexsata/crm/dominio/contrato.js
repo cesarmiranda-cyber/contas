@@ -72,10 +72,11 @@ const paraXml = (t) => String(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001
 // O Word parte um campo em vários pedaços (<w:t>) quando a pessoa edita no meio dele. Junta-se o texto do parágrafo, acha-se o campo
 // e troca-se só o trecho dele: o valor entra no pedaço em que o campo começa, com a formatação de lá.
 function trocarNoParagrafo(xml, valorDe) {
-  const pedacos = [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => ({ ini: m.index, fim: m.index + m[0].length, texto: deXml(m[1]), tam: deXml(m[1]).length }));
+  const pedacos = [...xml.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>/g)].map((m) => ({ ini: m.index, fim: m.index + m[0].length, texto: deXml(m[1]), tam: deXml(m[1]).length }));
   const tudo = pedacos.map((p) => p.texto).join('');
   const achados = [...tudo.matchAll(/\{\{([^{}]{1,60})\}\}/g)];
   if (!achados.length) return xml;
+  if (achados.length > 300) throw new Erro(400, 'O modelo tem campos demais num parágrafo só.');
   let mexeu = false;
   for (const m of achados.reverse()) {
     const valor = valorDe(chaveDe(m[1]), m[1].trim());
@@ -97,12 +98,28 @@ function trocarNoParagrafo(xml, valorDe) {
   for (const p of pedacos) { saida += `${xml.slice(em, p.ini)}<w:t xml:space="preserve">${paraXml(p.texto)}</w:t>`; em = p.fim; }
   return saida + xml.slice(em);
 }
+// Parágrafo por parágrafo, numa passada só: um arquivo com milhares de parágrafos abertos e nunca fechados não prende o servidor.
+function porParagrafo(xml, fn) {
+  const partes = [], abre = /<w:p[ >]/g;
+  let em = 0;
+  for (let m = abre.exec(xml); m; m = abre.exec(xml)) {
+    const fim = xml.indexOf('</w:p>', m.index);
+    if (fim < 0) break;
+    partes.push(xml.slice(em, m.index), fn(xml.slice(m.index, fim + 6)));
+    em = abre.lastIndex = fim + 6;
+  }
+  return partes.join('') + xml.slice(em);
+}
 function preencher(bytes, valorDe) {
-  const itens = abrirZip(bytes);
+  const itens = abrirZip(bytes), comTexto = itens.filter((i) => COM_TEXTO.test(i.nome));
+  let lido = 0;
+  if (itens.length > 2000 || comTexto.length > 20) throw new Erro(400, RUIM);
   if (!itens.some((i) => i.nome === 'word/document.xml')) throw new Erro(400, RUIM);
   return fecharZip(itens.map((i) => {
     if (!COM_TEXTO.test(i.nome)) return i;
-    const xml = lerItem(i), novo = xml.replace(/<w:p[ >][\s\S]*?<\/w:p>/g, (p) => trocarNoParagrafo(p, valorDe));
+    const xml = lerItem(i);
+    if ((lido += xml.length) > 2 * MAX_XML) throw new Erro(400, RUIM);
+    const novo = porParagrafo(xml, (p) => trocarNoParagrafo(p, valorDe));
     return novo === xml ? i : novoItem(i.nome, novo);
   }));
 }

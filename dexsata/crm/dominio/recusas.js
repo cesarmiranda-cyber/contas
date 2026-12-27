@@ -150,7 +150,8 @@ function listar(ctx, { situacoes, casoIds, desde } = {}) {
 function porFollowup(ctx, ids) {
   const lista = [...new Set(ids.map(inteiro).filter(Boolean))];
   if (!lista.length) return new Map();
-  return new Map(ctx.db.all(`SELECT * FROM recusas WHERE followup_id IN (${lista.map(() => '?').join(', ')})`, ...lista).map((l) => [l.followup_id, mapa(l)]));
+  const dele = ctx.u.perfil === 'comercial' ? [String(ctx.u.id)] : [];
+  return new Map(ctx.db.all(`SELECT * FROM recusas WHERE followup_id IN (${lista.map(() => '?').join(', ')})${dele.length ? ' AND responsavel_id = ?' : ''}`, ...lista, ...dele).map((l) => [l.followup_id, mapa(l)]));
 }
 // Contagem por motivo das recusas entre `desde` e `ate` (instantes ISO; ate exclusivo): total e quantas foram recuperadas, perdidas, definitivas, abertas.
 function resumoPorMotivo(ctx, { desde, ate } = {}) {

@@ -86,7 +86,7 @@ function diligencia(a, casoId, o = {}) {
 const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|complete|uploadfile|addsubfolder)$/.test(c.metodo)).length;
 const foto = (a) => JSON.stringify({
   bitrix: escritas(a), negocios: [...a.f.negocios.values()], comentarios: a.f.comentarios.size, arquivos: a.f.arquivos.size, pastas: a.f.pastas.size,
-  banco: ['eventos', 'auditoria', 'prazos', 'ia_mensagens'].map((n) => a.db.get(`SELECT COUNT(*) AS n FROM ${n}`).n),
+  banco: ['eventos', 'auditoria', 'prazos', 'ia_mensagens'].map((n) => a.db.get(`SELECT COUNT(*) AS n FROM ${n}${n === 'auditoria' ? " WHERE acao <> 'arquivo.baixado'" : ''}`).n),
   conversas: a.db.all('SELECT id, estado, assumida_por_id FROM ia_conversas ORDER BY id'),
 });
 const bruto = (a, id) => a.f.negocios.get(id);
@@ -1208,7 +1208,7 @@ test('entrada maliciosa: protótipo, lista ou objeto no lugar de número e texto
 // O que mudou no banco, no Bitrix24 de mentira e no negócio do caso — sem contar a chamada que falhou (não gravou nada) e a
 // preparação da pasta do caso no Drive (achar ou criar a pasta é refeito igual na próxima tentativa).
 const rastro = (a, ids) => JSON.stringify({
-  banco: ['eventos', 'auditoria', 'prazos', 'ia_mensagens'].map((n) => a.db.get(`SELECT COUNT(*) AS n FROM ${n}`).n),
+  banco: ['eventos', 'auditoria', 'prazos', 'ia_mensagens'].map((n) => a.db.get(`SELECT COUNT(*) AS n FROM ${n}${n === 'auditoria' ? " WHERE acao <> 'arquivo.baixado'" : ''}`).n),
   bitrix: a.f.chamadas.filter((c) => !c.falha && /\.(add|update|delete|complete|uploadfile)$/.test(c.metodo) && !(c.metodo === 'crm.deal.update' && Object.keys(c.params.fields || {}).every((k) => k === dx('PASTA')))).length,
   comentarios: a.f.comentarios.size, arquivos: [...a.f.arquivos.values()].filter((f) => f.TYPE !== 'folder').length, negocios: a.f.negocios.size,
   casos: ids.map((id) => (({ [dx('PASTA')]: _p, DATE_MODIFY: _m, ...resto }) => resto)(bruto(a, id))),

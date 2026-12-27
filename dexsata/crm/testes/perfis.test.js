@@ -41,7 +41,7 @@ const resposta = (status, corpo) => ({ ok: status >= 200 && status < 300, status
 const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|complete)$/.test(c.metodo)).length;
 const foto = (a) => JSON.stringify({
   bitrix: escritas(a), colaboradores: a.db.all('SELECT * FROM colaboradores ORDER BY bitrix_id'), config: a.db.all('SELECT * FROM config ORDER BY k'),
-  auditoria: a.db.get('SELECT COUNT(*) AS n FROM auditoria').n,
+  auditoria: a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao <> 'arquivo.baixado'").n,
 });
 const colaborador = (a, id) => a.db.get('SELECT nome, perfil, ativo, criado_por, criado_em, alterado_em FROM colaboradores WHERE bitrix_id = ?', String(id));
 const auditoriaDe = (a, acao) => a.db.all('SELECT quem_id, quem_nome, alvo, detalhe FROM auditoria WHERE acao = ? ORDER BY id', acao).map((l) => ({ ...l, detalhe: JSON.parse(l.detalhe) }));

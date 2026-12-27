@@ -616,7 +616,7 @@ function telasDoRoteiro() {
 /* ───────────── Servidor de arquivos do teste ───────────── */
 
 // A mesma CSP do servidor do CRM (ARQUITETURA.md, seção 2): moldura só por endereço exato, nunca curinga.
-const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com";
+const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com";
 const SEGURANCA = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP };
 const ESTATICOS = { '/base.css': 'text/css; charset=utf-8', '/base.js': 'text/javascript; charset=utf-8', '/icone.svg': 'image/svg+xml' };
 const apiNoServidor = [];

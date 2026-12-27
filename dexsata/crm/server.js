@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const util = require('node:util');
 const R = require('../lib/regras');
+const { enderecoDe } = require('../lib/origem');
 const Banco = require('./banco');
 const Bitrix = require('./bitrix');
 // Cada pedido (e cada rotina) roda como um pedido do cliente do Bitrix24: raia própria na fila e desistência (crm/bitrix.js).
@@ -22,7 +23,7 @@ const CORPO_PADRAO = 262144, CORPO_TETO = 32 * 1024 * 1024;
 // quando a altura automática está ligada. Com "*.bitrix24.com.br" o portal de qualquer empresa e, com "*.bitrix24.com",
 // qualquer app do Vibe poderia emoldurar o CRM e roubar cliques de quem está logado.
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
-  + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
+  + "object-src 'none'; base-uri 'none'; form-action 'self'; " + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
 const SEGURANCA = Object.freeze({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP });
 const INICIO = { diretor: '#executiva', coord_tecnico: '#publicacoes', coord_adm: '#anuencias', financeiro: '#faturas', advogado: '#prazos', comercial: '#followup' };
 const ACOES = ['ver', 'editar', 'total'];
@@ -681,7 +682,7 @@ function criarApp(opcoes = {}) {
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new Erro(415, 'Formato não aceito: o envio tem de ser JSON.');
         corpo = objetoDoCorpo(await lerCorpo(req, rota.corpoMax));
       }
-      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60);
+      const ip = enderecoDe(req);
       // No modo de exemplo, Bitrix24 e banco são os da fábrica: nada do que o módulo faz chega aos reais.
       vigia = metodo === 'GET' ? vigiar(req, res) : null;
       const ctx = criarCtx({ u, real, bx: inst ? inst.bx : bx, db: inst ? inst.db : db, q: new URLSearchParams(consulta), corpo, ip, sinal: vigia && vigia.sinal });
@@ -691,6 +692,8 @@ function criarApp(opcoes = {}) {
       trabalho.then(() => { terminou = true; }, () => { terminou = true; });
       const r = await (vigia ? vigia.ate(trabalho) : trabalho);
       // Função que termina sem devolver nada fez o que tinha de fazer: a resposta é um objeto vazio (a casca trata "null" como erro).
+      // Todo arquivo que sai do CRM (documento de cliente, planilha, cópia do banco) fica na auditoria: quem, o quê e de qual registro.
+      if (ehAnexo(r)) ctx.auditar('arquivo.baixado', caminho.slice(5), { arquivo: nomeDeArquivo(r.arquivo.nome), ...Object.fromEntries([...ctx.q].slice(0, 8).map(([k, v]) => [k.slice(0, 40), v.slice(0, 80)])) });
       if (ehAnexo(r)) anexo(res, r.arquivo); else json(res, 200, r === undefined ? {} : r);
     } finally {
       if (vigia) vigia.fim();

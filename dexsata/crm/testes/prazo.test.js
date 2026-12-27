@@ -42,7 +42,7 @@ async function cena(t, opcoes = {}) {
   // Tudo o que uma ação poderia gravar, no Bitrix24 de mentira e no banco.
   const foto = () => JSON.parse(JSON.stringify({
     negocios: [...f.negocios.values()], comentarios: [...f.comentarios.values()], arquivos: [...f.arquivos.keys()], pastas: [...f.pastas.keys()],
-    ...Object.fromEntries(['prazos', 'eventos', 'consultas', 'consulta_msgs', 'auditoria'].map((n) => [n, db.all(`SELECT * FROM ${n} ORDER BY 1`)])),
+    ...Object.fromEntries(['prazos', 'eventos', 'consultas', 'consulta_msgs', 'auditoria'].map((n) => [n, db.all(`SELECT * FROM ${n} ORDER BY 1`).filter((l) => l.acao !== 'arquivo.baixado')])),
   }));
   async function recusa(pedido, status, trecho) {
     const antes = foto();

@@ -24,7 +24,7 @@ async function cena(t) {
     solta: f.arquivo(IDS.drive['Jurisprudências'], 'Sem pasta · decisão avulsa.pdf', PDF_BYTES),
     replica: f.arquivo(mod, 'Réplica · TJRS · contrato divergente.docx', DOCX_BYTES),
   };
-  const foto = () => JSON.parse(JSON.stringify({ arquivos: [...f.arquivos.keys()], pastas: [...f.pastas.keys()], auditoria: a.db.all('SELECT * FROM auditoria ORDER BY 1') }));
+  const foto = () => JSON.parse(JSON.stringify({ arquivos: [...f.arquivos.keys()], pastas: [...f.pastas.keys()], auditoria: a.db.all("SELECT * FROM auditoria WHERE acao <> 'arquivo.baixado' ORDER BY 1") }));
   async function recusa(pedido, status) {
     const antes = foto();
     const r = await pedido();

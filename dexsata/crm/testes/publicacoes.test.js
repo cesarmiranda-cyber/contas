@@ -69,7 +69,7 @@ const ligar = (a, chave, valor) => a.db.run('INSERT OR REPLACE INTO config (k, v
 
 const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|complete)$/.test(c.metodo)).length;
 const foto = (a) => JSON.stringify({
-  bitrix: escritas(a), prazos: a.db.all('SELECT * FROM prazos ORDER BY id'), eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n, auditoria: a.db.get('SELECT COUNT(*) AS n FROM auditoria').n,
+  bitrix: escritas(a), prazos: a.db.all('SELECT * FROM prazos ORDER BY id'), eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n, auditoria: a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao <> 'arquivo.baixado'").n,
   avisos: a.db.all('SELECT * FROM avisos ORDER BY id'), consultas: a.db.all('SELECT * FROM consultas ORDER BY id'), mensagens: a.db.get('SELECT COUNT(*) AS n FROM consulta_msgs').n,
 });
 const bruto = (a, id) => a.f.negocios.get(id);

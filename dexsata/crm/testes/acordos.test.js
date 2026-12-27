@@ -68,7 +68,7 @@ function cenario(a) {
 const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|upload|uploadfile|addsubfolder)$/i.test(c.metodo)).length;
 const foto = (a) => JSON.stringify({
   bitrix: escritas(a),
-  auditoria: a.db.get('SELECT COUNT(*) AS n FROM auditoria').n, eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n,
+  auditoria: a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao <> 'arquivo.baixado'").n, eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n,
   avisos: a.db.get('SELECT COUNT(*) AS n FROM avisos').n, anexos: a.db.get('SELECT COUNT(*) AS n FROM anexos').n,
 });
 const bruto = (a, id) => a.f.negocios.get(Number(id)) || a.f.negocios.get(String(id));

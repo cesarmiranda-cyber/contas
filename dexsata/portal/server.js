@@ -7,13 +7,14 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const R = require('../lib/regras');
+const { enderecoDe } = require('../lib/origem');
 const { soDigitos, docValido } = R;
 const Bitrix = require('./bitrix');
 const TOTP = require('./totp');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.9';
+const VERSAO = '0.4.0';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -26,17 +27,25 @@ const ESQUECI = { ipMax: 10, ipJanelaMs: 15 * 60000, emailMax: 3, emailJanelaMs:
 const RESPOSTA_ESQUECI = 'Se o e-mail estiver cadastrado, o administrador da sua empresa e a DEXSATA foram avisados e vão te mandar um novo link.';
 // Rotas internas (/interno/*): só com o segredo combinado com o CRM. Segredo vazio ou com menos de 32 caracteres = as rotas
 // não existem. Por endereço de origem, no máximo 20 tentativas recusadas por minuto; passou disso, 429 até a janela virar.
+// Entrada: por endereço de origem, até 20 erros (senha, código ou link inválido) a cada 15 minutos; passou disso, 429. Pega quem testa
+// a mesma senha em muitos e-mails, o que o bloqueio por e-mail não pega.
+const ENTRAR_IP = { max: 20, janelaMs: 15 * 60000 };
 const INTERNO_MIN = 32, INTERNO_MAX_FALHAS = 20, INTERNO_JANELA_MS = 60000;
 
 class Erro extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const agora = () => new Date().toISOString();
 const emHoras = (h) => new Date(Date.now() + h * 3600000).toISOString();
 const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
-const senhaHash = (senha, sal = crypto.randomBytes(16).toString('hex')) => `${sal}:${crypto.scryptSync(senha, sal, 64).toString('hex')}`;
+// Senha: scrypt com o custo recomendado pela OWASP (N=2^15, r=8, p=3), guardada como "s2:sal:resumo". O formato antigo ("sal:resumo",
+// custo menor) continua valendo e é trocado pelo novo na primeira entrada certa. Conta síncrona de propósito: entre conferir o
+// bloqueio e contar o erro nada mais roda, então pedidos simultâneos não furam o limite de tentativas.
+const CUSTO = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+const senhaHash = (senha, sal = crypto.randomBytes(16).toString('hex')) => `s2:${sal}:${crypto.scryptSync(senha, sal, 64, CUSTO).toString('hex')}`;
+const SENHA_NENHUMA = `s2:aa:${'00'.repeat(64)}`;      // e-mail que não existe ou conta sem senha: gasta o mesmo tempo e nunca confere
 const senhaConfere = (senha, guardado) => {
-  const [sal, h] = String(guardado || ':').split(':');
+  const nova = String(guardado || '').startsWith('s2:'), [sal, h] = String(guardado || ':').slice(nova ? 3 : 0).split(':');
   if (!sal || !h) return false;
-  const a = Buffer.from(h, 'hex'), b = crypto.scryptSync(senha, sal, 64);
+  const a = Buffer.from(h, 'hex'), b = crypto.scryptSync(senha.slice(0, 200), sal, 64, nova ? CUSTO : undefined);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 const emailOk = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
@@ -65,7 +74,11 @@ const textoPuro = (v, min, max, rotulo, linha) => {
   return t;
 };
 const COMUNICADO = { titulo: 120, texto: 4000 };
-const senhaForte = (s) => { if (typeof s !== 'string' || s.length < 10 || s.length > 200 || !/[a-zA-Z]/.test(s) || !/\d/.test(s)) throw new Erro(400, 'A senha precisa ter pelo menos 10 caracteres, com letras e números.'); };
+const senhaForte = (s) => { if (typeof s !== 'string' || s.length < 10 || s.length > 200 || !/[a-zA-Z]/.test(s) || !/\d/.test(s)) throw new Erro(400, 'A senha precisa ter pelo menos 10 caracteres, com letras e números.');
+  // tirando os pedaços que todo mundo usa, tem de sobrar senha: "Dexsata2026" e "senha12345" não passam
+  const resto = s.toLowerCase().replace(/dexsata|parceir[oa]|portal|bitrix|senha|password|mudar|trocar|admin|brasil|qwerty|asdfgh|abcdef|abc|0?123456789?0?|12345|1234|123|(?:19|20)\d\d/g, '').replace(/(.)\1+/g, '$1');
+  if (resto.length < 5) throw new Erro(400, 'Esta senha é fácil de adivinhar. Evite sequências, anos e palavras como "senha" ou "dexsata".');
+};
 
 // Tabela de usuários. O e-mail é único POR EMPRESA (a mesma pessoa pode estar em mais de uma parceira, uma conta em cada).
 // totp_segredo: a chave do app autenticador, cifrada (AES-256-GCM, chave do Portal); totp_pendente: a chave mostrada no QR e
@@ -125,6 +138,9 @@ function criarApp(opcoes = {}) {
   const arquivo = opcoes.banco || process.env.DX_DB || process.env.VIBE_DB_PATH || '/data/app.db';
   if (arquivo !== ':memory:') fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   const db = new DatabaseSync(arquivo);
+  // o banco (e-mails, resumos de senha, aceites) é só do usuário do serviço
+  const soDoDono = () => { if (arquivo !== ':memory:') for (const fim of ['', '-wal', '-shm']) try { fs.chmodSync(`${arquivo}${fim}`, 0o600); } catch { /* ainda não existe */ } };
+  soDoDono();
   const bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK);
   const TOKEN_INTERNO = String(opcoes.tokenInterno || process.env.DX_INTERNO_TOKEN || '');
   // O segredo é comparado pelo resumo SHA-256 (mesmo tamanho dos dois lados) em tempo constante: nem o conteúdo nem o tamanho vazam.
@@ -176,7 +192,7 @@ function criarApp(opcoes = {}) {
     CREATE TRIGGER IF NOT EXISTS aceites_sem_update BEFORE UPDATE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS aceites_sem_delete BEFORE DELETE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
   `);
-  migrar(db);
+  migrar(db); soDoDono();
   const q = (sql) => db.prepare(sql);
   // Grava tudo ou nada (a parceira nova não fica sem o usuário quando o e-mail é recusado; a senha nova e o pedido resolvido juntos).
   const emTransacao = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -347,17 +363,35 @@ function criarApp(opcoes = {}) {
     return true;
   }
 
+  // Erros de entrada por endereço de origem e, para e-mail que não existe, o mesmo bloqueio de 5 erros de quem existe: a resposta é
+  // igual nos dois casos e ninguém descobre quais e-mails têm conta.
+  const errosIp = new Map(), errosSemConta = new Map();
+  const ipPreso = (ctx) => { const j = errosIp.get(ctx.ip || '?'); if (j && Date.now() - j.inicio < ENTRAR_IP.janelaMs && j.n >= ENTRAR_IP.max) throw new Erro(429, 'Muitas tentativas deste endereço. Tente de novo em 15 minutos.'); };
+  const erroDoIp = (ctx) => contar(errosIp, ctx.ip || '?', ENTRAR_IP.janelaMs);
+  function semConta(email) {
+    const chave = email.slice(0, 260), j = errosSemConta.get(chave);
+    if (j && j.ate > Date.now()) throw new Erro(429, MSG_BLOQUEIO);
+    if (errosSemConta.size >= 5000) errosSemConta.delete(errosSemConta.keys().next().value);
+    const n = ((j && j.n) || 0) + 1;
+    errosSemConta.set(chave, n >= MAX_FALHAS ? { n: 0, ate: Date.now() + BLOQUEIO_MIN * 60000 } : { n, ate: 0 });
+  }
+
   // ---------- rotas públicas (sem sessão) ----------
   const publicas = {
     'POST /api/entrar': async (corpo, ctx) => {
       const email = String(corpo.email || '').trim().toLowerCase(); const senha = String(corpo.senha || '');
+      ipPreso(ctx);
       const contas = contasDoEmail(email);
       const falha = new Erro(401, 'E-mail ou senha incorretos.');
-      if (!contas.length) { senhaConfere(senha, 'aa:bb'); throw falha; }
+      if (!contas.length) { erroDoIp(ctx); semConta(email); senhaConfere(senha, SENHA_NENHUMA); throw falha; }
       if (bloqueado(email)) throw new Erro(429, MSG_BLOQUEIO);
       // a senha é conferida em cada conta do e-mail: valem só as contas em que ela confere
       const certas = contas.filter((c) => c.ativo && c.senha && senhaConfere(senha, c.senha));
-      if (!certas.length) { errou(email, contas, 'login.falha', ctx.ip); throw falha; }
+      if (!certas.length) {
+        if (!contas.some((c) => c.ativo && c.senha)) senhaConfere(senha, SENHA_NENHUMA);
+        erroDoIp(ctx); errou(email, contas, 'login.falha', ctx.ip); throw falha;
+      }
+      for (const c of certas) if (!c.senha.startsWith('s2:')) q('UPDATE usuarios SET senha = ? WHERE id = ? AND senha = ?').run(senhaHash(senha), c.id, c.senha);
       const ativas = certas.filter((c) => c.situacao === 'ativa');
       if (!ativas.length) throw new Erro(403, 'O acesso desta empresa ao portal está suspenso. Fale com a DEXSATA.');
       if (ativas.length > 1) {
@@ -377,6 +411,7 @@ function criarApp(opcoes = {}) {
     },
     // O código do app (ou um código de recuperação). Erro soma no bloqueio do e-mail.
     'POST /api/entrar/codigo': async (corpo, ctx) => {
+      ipPreso(ctx);
       const e = lerEntrada(corpo.entrada);
       if (!e.usuario_id) throw new Erro(400, 'Escolha a empresa primeiro.');
       const fim = () => q('DELETE FROM entradas WHERE token = ?').run(hash(corpo.entrada));
@@ -386,6 +421,7 @@ function criarApp(opcoes = {}) {
       if (!c.totp_segredo) { fim(); return seguirConta(c, ctx, { sessaoAntiga: e.sessao_antiga }); }   // os dois passos foram tirados no meio
       const como = conferirCodigo(c, corpo.codigo);
       if (!como) {
+        erroDoIp(ctx);
         if (errou(e.email, contasDoEmail(e.email), 'dois-passos.falha', ctx.ip)) { fim(); throw new Erro(429, MSG_BLOQUEIO); }
         throw new Erro(400, 'Código incorreto. Confira o código de 6 dígitos no app autenticador (ou use um código de recuperação).');
       }
@@ -399,7 +435,9 @@ function criarApp(opcoes = {}) {
       return abrirSessao(c, ctx);
     },
     'POST /api/convite': async (corpo, ctx) => {
+      ipPreso(ctx);
       const c = q('SELECT c.token, c.usuario_id, c.expira_em, c.usado_em, u.nome, u.email, u.empresa_id, u.senha IS NOT NULL AS comSenha FROM convites c JOIN usuarios u ON u.id = c.usuario_id WHERE c.token = ?').get(hash(String(corpo.token || '')));
+      if (!c || c.usado_em || c.expira_em < agora()) erroDoIp(ctx);
       if (!c || c.usado_em || c.expira_em < agora()) throw new Erro(400, 'Este link não vale mais. Peça um novo ao administrador da sua empresa.');
       // quem já tinha senha recebeu um link de redefinição: a tela diz "Crie uma nova senha"
       if (corpo.senha === undefined) return { nome: c.nome, redefinicao: !!c.comSenha };
@@ -462,8 +500,10 @@ function criarApp(opcoes = {}) {
       q('UPDATE usuarios SET email = ?, falhas = 0, bloqueado_ate = NULL WHERE id = ?').run(email, alvo.id);
       q('DELETE FROM sessoes WHERE usuario_id = ?').run(alvo.id);
       q('DELETE FROM entradas WHERE email = ?').run(alvo.email);
+      // o link de senha que foi para o e-mail antigo deixa de valer: quem o recebeu não entra na conta
+      const link = q('UPDATE convites SET usado_em = ? WHERE usuario_id = ? AND usado_em IS NULL AND expira_em > ?').run(agora(), alvo.id, agora()).changes > 0;
       auditar(quem, 'usuario.email', `usuario:${alvo.id}`, { de: alvo.email, para: email }, ctx.ip);
-      return { ok: true, mudou: true };
+      return { ok: true, mudou: true, ...(link ? { linkCancelado: true } : {}) };
     });
   }
 
@@ -518,7 +558,11 @@ function criarApp(opcoes = {}) {
     'POST /api/sair': async (u, _c, _q, ctx) => { q('DELETE FROM sessoes WHERE token = ?').run(u.tokenHash); ctx.cookie = cookie('', 0); return { ok: true }; },
     'POST /api/senha': async (u, corpo, _q, ctx) => {
       const atual = q('SELECT senha FROM usuarios WHERE id = ?').get(u.id);
-      if (!senhaConfere(String(corpo.atual || ''), atual.senha)) throw new Erro(400, 'A senha atual não confere.');
+      if (bloqueado(u.email)) throw new Erro(429, MSG_BLOQUEIO);
+      if (!senhaConfere(String(corpo.atual || ''), atual.senha)) {
+        if (errou(u.email, contasDoEmail(u.email), 'senha.falha', ctx.ip)) throw new Erro(429, MSG_BLOQUEIO);
+        throw new Erro(400, 'A senha atual não confere.');
+      }
       senhaForte(corpo.nova);
       q('UPDATE usuarios SET senha = ? WHERE id = ?').run(senhaHash(corpo.nova), u.id);
       q('DELETE FROM sessoes WHERE usuario_id = ? AND token <> ?').run(u.id, u.tokenHash);
@@ -633,7 +677,10 @@ function criarApp(opcoes = {}) {
       auditar(u, desfazer ? 'documento.reaberto' : 'documento.nao-se-aplica', `negocio:${Number(corpo.id)}`, { item: String(corpo.item) }, ctx.ip);
       return { checklist };
     },
-    'GET /api/caso/documento': async (u, _c, qs) => ({ arquivo: await bx.baixarDocumento(u.empresaId, qs.get('id'), String(qs.get('item') || ''), qs.get('n')) }),
+    'GET /api/caso/documento': async (u, _c, qs, ctx) => {
+      const arquivo = await bx.baixarDocumento(u.empresaId, qs.get('id'), String(qs.get('item') || ''), qs.get('n'));
+      auditar(u, 'documento.baixado', `negocio:${Number(qs.get('id'))}`, { arquivo: arquivo.nome }, ctx.ip); return { arquivo };
+    },
     'POST /api/indicacao/enviar': async (u, corpo, _q, ctx) => {
       const item = await bx.resumoCaso(u.empresaId, corpo.id);
       const marcados = Array.isArray(corpo.aceites) ? corpo.aceites : [];
@@ -714,7 +761,10 @@ function criarApp(opcoes = {}) {
     'GET /api/prazos': async (u) => bx.prazos(u.empresaId),
     'POST /api/prazo/ciencia': async (u, corpo, _q, ctx) => { await bx.ciencia(u.empresaId, corpo.id, u.nome, agora()); auditar(u, 'prazo.ciencia', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
     'GET /api/prazo': async (u, _c, qs) => { const mensagens = await bx.conversaPrazo(u.empresaId, qs.get('id')); viu(u, Number(qs.get('id')), mensagens); return { mensagens }; },
-    'GET /api/prazo/arquivo': async (u, _c, qs) => ({ arquivo: await bx.baixarDoPrazo(u.empresaId, qs.get('id'), qs.get('n')) }),
+    'GET /api/prazo/arquivo': async (u, _c, qs, ctx) => {
+      const arquivo = await bx.baixarDoPrazo(u.empresaId, qs.get('id'), qs.get('n'));
+      auditar(u, 'documento.baixado', `negocio:${Number(qs.get('id'))}`, { arquivo: arquivo.nome }, ctx.ip); return { arquivo };
+    },
     'POST /api/prazo/movimento': async (u, corpo, _q, ctx) => umaVez(u, 'movimento', corpo.chave, async () => {
       const mensagens = await bx.movimentar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 5, 2000, 'Escreva pelo menos 5 caracteres.'));
       auditar(u, 'prazo.movimento', `negocio:${Number(corpo.id)}`, null, ctx.ip); delete respostas[u.empresaId]; return { mensagens };
@@ -778,7 +828,10 @@ function criarApp(opcoes = {}) {
       exigeAdmin(u);
       const alvo = colegaDe(u, corpo.id, false);
       const acao = String(corpo.acao || '');
-      if (acao === 'bloquear') { q('UPDATE usuarios SET ativo = 0 WHERE id = ?').run(alvo.id); q('DELETE FROM sessoes WHERE usuario_id = ?').run(alvo.id); }
+      if (acao === 'bloquear') {
+        q('UPDATE usuarios SET ativo = 0 WHERE id = ?').run(alvo.id); q('DELETE FROM sessoes WHERE usuario_id = ?').run(alvo.id); q('DELETE FROM entradas WHERE usuario_id = ?').run(alvo.id);
+        q('UPDATE convites SET usado_em = ? WHERE usuario_id = ? AND usado_em IS NULL').run(agora(), alvo.id);
+      }
       else if (acao === 'reativar') q('UPDATE usuarios SET ativo = 1 WHERE id = ?').run(alvo.id);
       else if (acao === 'novo-link') {
         const convite = novoConvite(alvo.id), pedido = !!q('SELECT 1 FROM pedidos_senha WHERE usuario_id = ? AND resolvido_em IS NULL').get(alvo.id);
@@ -1030,11 +1083,15 @@ function criarApp(opcoes = {}) {
   // e não baixa de novo. "no-cache" = sempre confere com o servidor, então uma versão nova do portal chega na hora.
   // As linhas que são só comentário ficam no arquivo e não viajam pela rede.
   const PAGINA = Buffer.from(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replace(/^[ \t]*\/\/.*\n/gm, ''));
+  // Só roda o <script> que está na página, reconhecido pelo resumo do conteúdo: um texto que virasse HTML por defeito não executa nada.
+  // A moldura é por endereço exato: com curinga, o aplicativo ou o portal Bitrix24 de qualquer empresa poderia embrulhar este.
+  const ROTEIROS = [...PAGINA.toString('utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`).join(' ') || "'none'";
+  const FECHADO = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" };
   const PAGINA_BR = zlib.brotliCompressSync(PAGINA, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: PAGINA.length } });
   const PAGINA_GZ = zlib.gzipSync(PAGINA, { level: 9 });
   const PAGINA_ETAG = `"${crypto.createHash('sha256').update(PAGINA).digest('base64url').slice(0, 22)}"`;
   const CABECALHOS_PAGINA = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: PAGINA_ETAG, Vary: 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors https://dexsata.bitrix24.com.br https://*.bitrix24.com.br https://*.bitrix24.com" };
+    'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src ${ROTEIROS}; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com` };
   const aceita = (req, tipo) => String(req.headers['accept-encoding'] || '').toLowerCase().split(',').some((p) => { const [nome, ...par] = p.split(';').map((x) => x.trim()); const q = par.find((x) => x.startsWith('q=')); return nome === tipo && (!q || Number(q.slice(2)) > 0); });
   function pagina(req, res) {
     const etags = String(req.headers['if-none-match'] || '').split(',').map((e) => e.trim().replace(/^W\//, ''));
@@ -1051,7 +1108,7 @@ function criarApp(opcoes = {}) {
       if (aceita(req, 'br')) { bytes = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }); codif = 'br'; }
       else if (aceita(req, 'gzip')) { bytes = zlib.gzipSync(bytes, { level: 6 }); codif = 'gzip'; }
     }
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Accept-Encoding', 'Content-Length': bytes.length, ...(codif ? { 'Content-Encoding': codif } : {}), ...extra });
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...FECHADO, Vary: 'Accept-Encoding', 'Content-Length': bytes.length, ...(codif ? { 'Content-Encoding': codif } : {}), ...extra });
     res.end(bytes);
   };
   const lerCorpo = (req, limite) => new Promise((ok, falha) => {
@@ -1074,7 +1131,7 @@ function criarApp(opcoes = {}) {
   const LIVRES_SEM_DOIS_PASSOS = new Set(['GET /api/eu', 'POST /api/sair', 'POST /api/dois-passos/iniciar', 'POST /api/dois-passos/ativar', 'POST /api/trocar-empresa', 'POST /api/senha']);
   async function tratar(req, res) {
     let url, chave = `${req.method} ?`;
-    const ctx = { ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60), cookie: null };
+    const ctx = { ip: enderecoDe(req), cookie: null };
     try {
       try { url = new URL(req.url, 'http://local'); } catch { throw new Erro(400, 'Endereço inválido.'); }
       chave = `${req.method} ${url.pathname}`;
@@ -1102,7 +1159,7 @@ function criarApp(opcoes = {}) {
       } else throw new Erro(404, 'Endereço não encontrado.');
       if (resultado && resultado.arquivo) {
         const a = resultado.arquivo, nome = String(a.nome || 'arquivo').replace(/[^\w .()-]/g, '_');
-        res.writeHead(200, { 'Content-Type': /\.pdf$/i.test(nome) ? 'application/pdf' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="${nome}"`, 'Content-Length': a.bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.writeHead(200, { 'Content-Type': /\.pdf$/i.test(nome) ? 'application/pdf' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="${nome}"`, 'Content-Length': a.bytes.length, 'Cache-Control': 'no-store', ...FECHADO });
         return res.end(a.bytes);
       }
       return json(res, 200, resultado, ctx.cookie ? { 'Set-Cookie': ctx.cookie } : {});

@@ -266,6 +266,12 @@ function tipoDoFollowup(f) {
   return 'contato';
 }
 
+// Orçamento recusado (cliente, parceira e valor de uma Indicação): o comercial só vê e só mexe no que está com ele.
+const recusaAlheia = (ctx, f) => ctx.u.perfil === 'comercial' && f.oque === D.recusas.OQUE && String(f.responsavel_id) !== String(ctx.u.id);
+function followupMeu(ctx, id) {
+  const f = ctx.db.get('SELECT oque, responsavel_id FROM followups WHERE id = ?', id);
+  if (f && recusaAlheia(ctx, f)) throw new Erro(404, 'Follow-up não encontrado.');
+}
 async function agenda(ctx) {
   const hoje = ctx.hoje(), agoraMs = Date.parse(ctx.agora()), eu = String(ctx.u.id);
   const periodo = opcional(ctx.q.get('periodo')) ? 'hoje' : umDe(ctx.q.get('periodo'), PERIODOS, 'Período');
@@ -275,7 +281,7 @@ async function agenda(ctx) {
   const escopo = !podeTodos ? 'meus' : pedido || (ctx.u.perfil === 'comercial' ? 'meus' : 'todos');
   const ate = periodo === 'hoje' ? hoje : R.somaDias(hoje, 6);
 
-  const lista = D.followups.listar(ctx, { status: 'aberto', ate, ...(escopo === 'meus' ? { responsavelId: eu } : {}) });
+  const lista = D.followups.listar(ctx, { status: 'aberto', ate, ...(escopo === 'meus' ? { responsavelId: eu } : {}) }).filter((f) => !recusaAlheia(ctx, f));
   const linhas = lista.slice(0, MAX_LINHAS);
   // as colunas do quadro (indicadores, documentos e a lista de leads) e, fora delas, o caso de cada linha da agenda
   const casos = await colunasE(ctx, linhas.map((f) => f.caso_id).filter(Boolean));
@@ -473,14 +479,17 @@ module.exports = (app) => {
   });
   app.post('/api/funil/followup-concluir', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Follow-up'), nota = D.texto(ctx.corpo.nota, 'Nota', { max: 1000 });
+    followupMeu(ctx, id);
     return { ok: true, status: D.followups.concluir(ctx, id, { nota }) };
   });
   app.post('/api/funil/followup-adiar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Follow-up'), quando = quandoDe(ctx.corpo.quando, 'Nova data'), motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
+    followupMeu(ctx, id);
     return { ok: true, quando: D.followups.adiar(ctx, id, { quando, motivo }) };
   });
   app.post('/api/funil/followup-cancelar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const id = idDe(ctx.corpo.id, 'Follow-up'), motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 5, max: 500 });
+    followupMeu(ctx, id);
     return { ok: true, status: D.followups.cancelar(ctx, id, { motivo }) };
   });
 

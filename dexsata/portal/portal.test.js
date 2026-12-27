@@ -977,7 +977,8 @@ test('mesmo e-mail em duas empresas: escolhe a empresa (só as com a senha certa
   const e2 = await s.entrar('paula@x.test');
   const viaA = await s.publico('/api/entrar/empresa', { entrada: e2.corpo.entrada, conta: emA });
   assert.equal(viaA.corpo.etapa, 'codigo'); assert.equal(viaA.corpo.entrada, e2.corpo.entrada); assert.equal(viaA.cookie, '');
-  const okA = await s.publico('/api/entrar/codigo', { entrada: e2.corpo.entrada, codigo: s.codigoDe(chave, 1) });
+  const usado = s.codigoDe(chave, 1);
+  const okA = await s.publico('/api/entrar/codigo', { entrada: e2.corpo.entrada, codigo: usado });
   assert.equal(okA.corpo.ok, true);
   const e3 = await s.entrar('paula@x.test');
   assert.equal((await s.publico('/api/entrar/empresa', { entrada: e3.corpo.entrada, conta: emB })).corpo.ok, true, 'a conta B não pede código');
@@ -992,8 +993,8 @@ test('mesmo e-mail em duas empresas: escolhe a empresa (só as com a senha certa
   const paraA = await s.sessao(paraC.cookie).post('/api/trocar-empresa', { conta: emA, senha: 'SenhaForte123' });
   assert.equal(paraA.corpo.etapa, 'codigo'); assert.equal(paraA.cookie, '');
   assert.equal((await s.sessao(paraC.cookie).get('/api/eu')).status, 200, 'até o código, a sessão de C continua');
-  const fimA = await s.publico('/api/entrar/codigo', { entrada: paraA.corpo.entrada, codigo: s.codigoDe(chave, -1) === s.codigoDe(chave, 1) ? '' : s.codigoDe(chave, 1) });
-  // o passo +1 já foi usado na entrada anterior; o atual e o -1 são anteriores a ele: nenhum vale até o relógio andar
+  const fimA = await s.publico('/api/entrar/codigo', { entrada: paraA.corpo.entrada, codigo: usado });
+  // o mesmo código da entrada anterior: não vale outra vez, ande o relógio ou não
   assert.equal(fimA.status, 400, 'código de passo já usado (ou anterior) não vale');
   const rec = s.app.db.prepare('SELECT COUNT(*) AS n FROM recuperacao WHERE usuario_id = ?').get(emA).n;
   assert.equal(rec, 8);
@@ -1146,4 +1147,68 @@ test('cópia diária do banco: arquivo conferido, legível só pelo servidor e c
     const lido = new (require('node:sqlite').DatabaseSync)(arq, { readOnly: true });
     assert.equal(lido.prepare('SELECT nome FROM parceiras WHERE empresa_id = 7').get().nome, 'Parceira'); lido.close();
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ───────────── segurança (0.4.0) ─────────────
+test('origem: vale o endereço escrito pelo Gateway, nunca o que o visitante manda', async (t) => {
+  const app = await subir(Falso.criar().bx); t.after(app.fechar);
+  const ip = async (h) => { await app.chamar('/interno/nada', {}, h); return app.db.prepare("SELECT ip FROM auditoria WHERE acao = 'interno.recusado' ORDER BY id DESC").get().ip; };
+  assert.equal(await ip({ 'x-forwarded-for': '203.0.113.77, 198.51.100.9', 'x-real-ip': '198.51.100.9' }), '198.51.100.9');
+  assert.equal(await ip({ 'x-forwarded-for': '203.0.113.77, 198.51.100.10' }), '198.51.100.10');
+});
+
+test('entrada: limite por endereço, e e-mail sem conta responde igual a e-mail com conta', async (t) => {
+  const f = Falso.criar(), app = await subir(f.bx); t.after(app.fechar);
+  const emp = 10; await app.entrar(emp, 'ana@alfa.test');
+  const errar = (email, ip) => app.chamar('/api/entrar', { email, senha: 'errada00000' }, { 'x-real-ip': ip }).then((r) => [r.status, r.corpo.erro]);
+  const com = [], sem = [];
+  for (let i = 0; i < 6; i++) { com.push(await errar('ana@alfa.test', '198.51.100.1')); sem.push(await errar('ninguem@alfa.test', '198.51.100.2')); }
+  assert.deepEqual(com, sem); assert.equal(com[5][0], 429);
+  for (let i = 0; i < 20; i++) assert.equal((await errar(`p${i}@x.test`, '198.51.100.3'))[0], 401);
+  assert.equal((await errar('outro@x.test', '198.51.100.3'))[0], 429);
+  assert.equal((await app.chamar('/api/convite', { token: 'x' }, { 'x-real-ip': '198.51.100.3' })).status, 429);
+  assert.equal((await errar('outro@x.test', '198.51.100.4'))[0], 401, 'outro endereço não é afetado');
+});
+
+test('senha: formato antigo entra e é trocado pelo novo; senha fácil é recusada; trocar a senha com a atual errada bloqueia', async (t) => {
+  const f = Falso.criar(), app = await subir(f.bx); t.after(app.fechar);
+  const emp = 10; await app.entrar(emp, 'ana@alfa.test');
+  app.db.prepare('UPDATE usuarios SET senha = ?').run(senhaDe('SenhaForte123'));
+  const cookie = (await app.chamar('/api/entrar', { email: 'ana@alfa.test', senha: 'SenhaForte123' })).cookie;
+  assert.match(app.db.prepare('SELECT senha FROM usuarios').get().senha, /^s2:/);
+  assert.equal((await app.chamar('/api/entrar', { email: 'ana@alfa.test', senha: 'SenhaForte123' })).status, 200);
+  for (const nova of ['Dexsata2026', 'senha12345', 'aaaaaaaaaa1', 'Portal@2026!']) assert.equal((await app.chamar('/api/senha', { atual: 'SenhaForte123', nova }, { cookie })).status, 400, nova);
+  const r = []; for (let i = 0; i < 6; i++) r.push((await app.chamar('/api/senha', { atual: 'x', nova: 'OutraForte77' }, { cookie })).status);
+  assert.deepEqual(r, [400, 400, 400, 400, 429, 429]);
+});
+
+test('página: só roda o próprio script, moldura por endereço exato; API sem moldura', async (t) => {
+  const app = await subir(Falso.criar().bx); t.after(app.fechar);
+  const r = await fetch(app.base + '/'), csp = r.headers.get('content-security-policy'), html = await r.text();
+  const resumo = crypto.createHash('sha256').update(/<script>([\s\S]*?)<\/script>/.exec(html)[1]).digest('base64');
+  assert.ok(csp.includes(`script-src 'sha256-${resumo}';`)); assert.ok(!csp.includes('*')); assert.match(csp, /base-uri 'none'; form-action 'self'/);
+  assert.match((await fetch(app.base + '/api/eu')).headers.get('content-security-policy'), /default-src 'none'; frame-ancestors 'none'/);
+});
+
+test('trocar o e-mail ou bloquear a pessoa cancela o link de senha que já tinha saído', async (t) => {
+  const f = Falso.criar(), app = await subir(f.bx); t.after(app.fechar);
+  const emp = 10, cookie = await app.entrar(emp, 'ana@alfa.test');
+  const novo = async (email) => (await app.chamar('/api/equipe', { nome: 'Rui Prado', email }, { cookie })).corpo;
+  const a = await novo('errado@x.test'), b = await novo('b@x.test');
+  const e = await app.chamar('/api/equipe/email', { id: a.id, email: 'certo@x.test' }, { cookie }); assert.equal(e.corpo.linkCancelado, true);
+  await app.chamar('/api/equipe/situacao', { id: b.id, acao: 'bloquear' }, { cookie });
+  for (const c of [a, b]) assert.equal((await app.chamar('/api/convite', { token: c.convite, senha: 'RuiForte9988' })).status, 400);
+});
+
+test('CPF já cadastrado por outra parceira: o Portal não revela o nome; a equipe é avisada', async () => {
+  const f = Falso.criar(), a = 10, b = 20;
+  const d = { cpf: '11144477735', telefone: '11988887777', tese: 'Agronegócio', procedimento: '', resumo: 'x', urgente: false };
+  await f.bx.criarIndicacao(a, 'Ana <a@a.test>', { ...d, nome: 'Marina Segredo Lopes' });
+  const r = await f.bx.criarIndicacao(b, 'Bia <b@b.test>', { ...d, nome: 'Fulano Chute' });
+  const visto = JSON.stringify([await f.bx.casos(b), await f.bx.caso(b, r.id), await f.bx.cpfNaCarteira(b, d.cpf)]);
+  assert.ok(!visto.includes('Marina') && !visto.includes('diferente do cadastro')); assert.ok(visto.includes('Fulano Chute'));
+  await f.bx.editarRascunho(b, r.id, { ...d, cpf: '', nome: 'Fulano Chute', telefone: '' }, 'Bia');
+  assert.ok(!JSON.stringify(await f.bx.caso(b, r.id)).includes('Marina'));
+  assert.equal((await f.bx.casos(a))[0].cliente, 'Marina Segredo Lopes');
+  assert.ok(JSON.stringify(f.comentarios).includes('diferente do cadastro'));
 });

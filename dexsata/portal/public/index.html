@@ -654,8 +654,8 @@ const FM = {
     const c = campos(f), u = (S.equipe || []).find((x) => String(x.id) === String(c.id)); if (!u) return;
     if (c.email.toLowerCase() !== u.email && !confirm(`Trocar o e-mail de ${u.nome} para ${c.email}? As sessões abertas da pessoa são encerradas.`)) return;
     if (c.nome !== u.nome) await api('/api/equipe/nome', { id: u.id, nome: c.nome });
-    if (c.email.toLowerCase() !== u.email) await api('/api/equipe/email', { id: u.id, email: c.email });
-    AC.fechar(); aviso('Dados salvos.'); await redesenhar('equipe');
+    const troca = c.email.toLowerCase() !== u.email ? await api('/api/equipe/email', { id: u.id, email: c.email }) : {};
+    AC.fechar(); aviso(troca.linkCancelado ? 'Dados salvos. O link de senha enviado antes não vale mais: gere um novo.' : 'Dados salvos.'); await redesenhar('equipe');
   },
   buscar: async (f) => { S.f.carteira = { q: campos(f).q }; ir('carteira'); },
   fcarteira: async (f) => { S.f.carteira = campos(f); await rota(); },

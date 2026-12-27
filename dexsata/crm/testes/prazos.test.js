@@ -58,7 +58,7 @@ async function cena(t, opcoes = {}) {
   // Tudo o que uma ação poderia gravar: negócios, linha do tempo e tarefas do Bitrix24, e as tabelas do banco.
   const foto = () => {
     const partes = { negocios: [...f.negocios.values()], comentarios: [...f.comentarios.values()], arquivos: [...f.arquivos.keys()], tarefas: [...f.tarefas.values()] };
-    for (const n of TABELAS) partes[n] = a.db.all(`SELECT * FROM ${n} ORDER BY 1`);
+    for (const n of TABELAS) partes[n] = a.db.all(`SELECT * FROM ${n} ORDER BY 1`).filter((l) => l.acao !== 'arquivo.baixado');
     return Object.fromEntries(Object.entries(partes).map(([nome, v]) => [nome, JSON.stringify(v)]));
   };
   const mudou = (antes) => { const depois = foto(); return Object.keys(antes).filter((k) => antes[k] !== depois[k]); };

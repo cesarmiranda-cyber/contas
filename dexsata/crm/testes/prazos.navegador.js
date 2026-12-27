@@ -468,7 +468,7 @@ async function comercial() {
   try {
     const p = n.pagina, m = n.exemplo;
     await imagem(n, 'prazos-906.png');
-    const antes = JSON.stringify([conta(m, 'SELECT COUNT(*) AS n FROM agenda'), conta(m, 'SELECT COUNT(*) AS n FROM eventos'), conta(m, 'SELECT COUNT(*) AS n FROM auditoria')]);
+    const antes = JSON.stringify([conta(m, 'SELECT COUNT(*) AS n FROM agenda'), conta(m, 'SELECT COUNT(*) AS n FROM eventos'), conta(m, "SELECT COUNT(*) AS n FROM auditoria WHERE acao <> 'arquivo.baixado'")]);
     c.ok(await desligado(n, '[data-a="prazos.compromisso"]'), 'comercial: "+ Compromisso" desligado');
     c.igual(await atributo(n, '[data-a="prazos.compromisso"]', 'title'), 'Seu perfil só consulta os prazos.', 'comercial: o botão desligado diz o motivo');
     c.ok(await desligado(n, '[data-a="prazos.diligencia.nova"]'), 'comercial: "Novo prazo para parceira" desligado');
@@ -485,7 +485,7 @@ async function comercial() {
     await p.click('.dx-modal button[type=submit]');
     c.ok(await comTexto(n, '.prazos-calc-r', 'Vence em'), 'comercial: a calculadora funciona');
     await fechar(n);
-    c.igual(JSON.stringify([conta(m, 'SELECT COUNT(*) AS n FROM agenda'), conta(m, 'SELECT COUNT(*) AS n FROM eventos'), conta(m, 'SELECT COUNT(*) AS n FROM auditoria')]), antes, 'comercial: nada gravado');
+    c.igual(JSON.stringify([conta(m, 'SELECT COUNT(*) AS n FROM agenda'), conta(m, 'SELECT COUNT(*) AS n FROM eventos'), conta(m, "SELECT COUNT(*) AS n FROM auditoria WHERE acao <> 'arquivo.baixado'")]), antes, 'comercial: nada gravado');
     c.igual(await n.problemas(), [], 'comercial: sem erro de JavaScript nem violação de CSP');
   } finally { await n.fechar(); }
 }

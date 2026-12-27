@@ -67,7 +67,7 @@ const parcela = (a, casoId, o = {}) => a.f.novo('Faturas', o.etapa || 'A vencer'
 const escritas = (a) => a.f.chamadas.filter((c) => /\.(add|update|delete|complete|uploadfile|addsubfolder)$/.test(c.metodo)).length;
 const foto = (a) => JSON.stringify({
   bitrix: escritas(a), arquivos: a.f.arquivos.size,
-  eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n, auditoria: a.db.get('SELECT COUNT(*) AS n FROM auditoria').n,
+  eventos: a.db.get('SELECT COUNT(*) AS n FROM eventos').n, auditoria: a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao <> 'arquivo.baixado'").n,
   prazos: a.db.get('SELECT COUNT(*) AS n FROM prazos').n, mensagens: a.db.get('SELECT COUNT(*) AS n FROM ia_mensagens').n,
   conversas: a.db.all('SELECT id, estado, assumida_por_id FROM ia_conversas ORDER BY id'),
 });

@@ -27,7 +27,7 @@ const montar = (o, ...resto) => Apoio.montar(isolado(o), ...resto);
 
 // Moldura: só o portal da DEXSATA e o invólucro do Vibe (que embrulha o app quando a altura automática está ligada), por endereço exato.
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
-  + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
+  + "object-src 'none'; base-uri 'none'; form-action 'self'; " + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
 const SEGURANCA = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': CSP };
 const GENERICO = 'Não foi possível concluir. Tente de novo.';
 const SEM_ACESSO = 'Seu perfil não tem acesso a esta função.';
@@ -888,7 +888,7 @@ test('modo de exemplo: a instância trocada só fecha quando termina o último p
 test('ctx: o que o manipulador recebe', async (t) => {
   const relogio = relogioDeTeste('2026-12-12T02:30:00.000Z');       // 23:30 do dia 11 em Brasília
   const a = await subir(t, { relogio, modulosExtras: { ctx: moduloCtx() } });
-  const r = await a.get('/api/ctx/ver?a=1&a=2&nome=Jo%C3%A3o+Silva&vazio=&q=%26%3D', { usuario: 905, cabecalhos: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } });
+  const r = await a.get('/api/ctx/ver?a=1&a=2&nome=Jo%C3%A3o+Silva&vazio=&q=%26%3D', { usuario: 905, cabecalhos: { 'x-forwarded-for': '198.51.100.1, 203.0.113.7', 'x-real-ip': '203.0.113.7' } });
   assert.equal(r.status, 200);
   assert.deepEqual(r.corpo.u, { id: '905', nome: 'Dra. Beatriz Lopes', admin: false, perfil: 'advogado', perfilReal: 'advogado', demo: false, como: false, persona: '' });
   assert.equal(r.corpo.congelado, true, 'ctx.u não pode ser alterado por um manipulador');
@@ -2643,6 +2643,7 @@ test('node crm/server.js como programa principal: módulos, telas e dados de exe
   fs.mkdirSync(path.join(crm, 'public', 'telas'), { recursive: true });
   fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'regras.js'), path.join(raiz, 'lib', 'regras.js'));
   fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'copia.js'), path.join(raiz, 'lib', 'copia.js'));
+  fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'origem.js'), path.join(raiz, 'lib', 'origem.js'));
   for (const nome of ['server.js', 'banco.js']) fs.copyFileSync(path.join(__dirname, '..', nome), path.join(crm, nome));
   fs.writeFileSync(path.join(crm, 'bitrix.js'), "'use strict';\nexports.criar = (webhook) => ({ nome: webhook ? 'com webhook' : 'sem webhook', async dic() { return {}; }, async negocios() { return []; } });\n");
   fs.writeFileSync(path.join(crm, 'demo.js'), `'use strict';

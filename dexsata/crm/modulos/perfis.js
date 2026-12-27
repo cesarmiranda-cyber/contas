@@ -583,7 +583,7 @@ module.exports = (app) => {
     const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/email', { usuarioId, email }, { idempotente: true }));
     const mudou = !!(objeto(r) && r.mudou);
     if (mudou) ctx.auditar('portal.email', `portal-usuario:${usuarioId}`, { email });
-    return { ok: true, mudou, email };
+    return { ok: true, mudou, email, ...(objeto(r) && r.linkCancelado === true ? { linkCancelado: true } : {}) };
   });
 
   // ---------- Comunicados às parceiras (mural do Portal; só a diretoria) ----------

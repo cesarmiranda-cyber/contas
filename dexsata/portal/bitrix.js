@@ -196,10 +196,21 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     await chamar('crm.contact.update', { id: Number(contato.ID), fields: { PHONE: [{ VALUE: telefone, VALUE_TYPE: 'MOBILE' }] } });
     return `WhatsApp do cliente informado nesta indicação: (${telefone.slice(0, 2)}) ${telefone.slice(2, -4)}-${telefone.slice(-4)}.`;
   }
+  // O cliente é um só por CPF, mesmo quando mais de uma parceira o indica. Se o nome que esta parceira digitou (fica no título da
+  // indicação) é de outra pessoa que o do cadastro, ela continua vendo o que digitou: o Portal não revela o nome de um CPF alheio.
+  const pontas = (v) => { const p = String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter(Boolean); return `${p[0] || ''} ${p[p.length - 1] || ''}`; };
+  const mesmaPessoa = (a, b) => pontas(a) === pontas(b);
+  const nomeParaParceira = (titulo, cadastro) => {
+    const partes = String(titulo || '').split(' — '), tese = partes.pop();
+    return partes.length && TESES_PORTAL.includes(tese) && !mesmaPessoa(partes.join(' — '), cadastro) ? partes.join(' — ') : cadastro;
+  };
+  // Aviso só para a equipe: comentário sem a marca do Portal, que a parceira não vê e o CRM mostra no histórico.
+  const avisarEquipe = (id, texto) => (texto ? chamar('crm.timeline.comment.add', { fields: { ENTITY_ID: Number(id), ENTITY_TYPE: 'deal', COMMENT: texto } }).catch((e) => console.error('aviso à equipe', e.detalhe || e.message)) : null);
   async function clienteDaIndicacao(m, empresaId, dados, tese, menos) {
-    const achados = await contatosPorCpf(dados.cpf, ['ID', 'PHONE']);
+    const achados = await contatosPorCpf(dados.cpf, ['ID', 'PHONE', 'NAME', 'LAST_NAME']);
     await semRepetida(m, empresaId, achados.map((c) => Number(c.ID)), tese, menos);
-    if (achados[0]) return { contato: Number(achados[0].ID), recado: await somarTelefone(achados[0], dados.telefone) };
+    if (achados[0]) return { contato: Number(achados[0].ID), recado: await somarTelefone(achados[0], dados.telefone),
+      alerta: mesmaPessoa(dados.nome, [achados[0].NAME, achados[0].LAST_NAME].filter(Boolean).join(' ')) ? '' : `Confira o cliente: a parceira informou o nome "${dados.nome}", diferente do cadastro que já existe com este CPF.` };
     const p = dados.nome.split(/\s+/);
     return { contato: Number((await chamar('crm.contact.add', { fields: { NAME: p[0], LAST_NAME: p.slice(1).join(' '), [CPF]: dados.cpf, PHONE: [{ VALUE: dados.telefone, VALUE_TYPE: 'MOBILE' }], OPENED: 'Y' } })).result), recado: '' };
   }
@@ -230,7 +241,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   const publico = (c) => c.map((i) => ({ ...i, arquivos: i.arquivos.map((a) => ({ nome: a.nome, tamanho: a.tamanho, em: a.em })) }));
 
   function caso(m, d, cs, nm) {
-    const e = etapaDe(m, 'casos', d.STAGE_ID), tese = nomeDe(m, 'TESE', d[dx('TESE')]), c = cs.get(Number(d.CONTACT_ID)) || { nome: '', cpf: '' }, ck = lista(m, d);
+    const e = etapaDe(m, 'casos', d.STAGE_ID), tese = nomeDe(m, 'TESE', d[dx('TESE')]), ck = lista(m, d);
+    const contato = cs.get(Number(d.CONTACT_ID)) || { nome: '', cpf: '' }, c = { cpf: contato.cpf, nome: nomeParaParceira(d.TITLE, contato.nome) };
     return {
       id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, titulo: d.TITLE || '', defesa: tese === DEFESA, tese, procedimento: nomeDe(m, 'PROCED', d[dx('PROCED')]),
       origem: nomeDe(m, 'ORIGEM', d[dx('ORIGEM')]), etapa: e.nome, etapaTipo: e.tipo, cliente: c.nome, cpf: c.cpf, urgente: sim(d[dx('URGENTE')]), resumo: d[dx('RESUMO')] || '',
@@ -395,20 +407,21 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       if (!cont[0]) return { existe: false };
       const m = await dic(), l = await listar(empresaId, 'casos', { CONTACT_ID: Number(cont[0].ID) });
       if (!l.length) return { existe: false };
-      return { existe: true, nome: [cont[0].NAME, cont[0].LAST_NAME].filter(Boolean).join(' '), casos: l.map((d) => ({ id: Number(d.ID), aberto: etapaDe(m, 'casos', d.STAGE_ID).tipo === 'A', numero: d[dx('NUMERO')] || `#${d.ID}`, tese: nomeDe(m, 'TESE', d[dx('TESE')]), etapa: etapaDe(m, 'casos', d.STAGE_ID).nome })) };
+      return { existe: true, nome: nomeParaParceira(l[0].TITLE, [cont[0].NAME, cont[0].LAST_NAME].filter(Boolean).join(' ')), casos: l.map((d) => ({ id: Number(d.ID), aberto: etapaDe(m, 'casos', d.STAGE_ID).tipo === 'A', numero: d[dx('NUMERO')] || `#${d.ID}`, tese: nomeDe(m, 'TESE', d[dx('TESE')]), etapa: etapaDe(m, 'casos', d.STAGE_ID).nome })) };
     },
 
     criarIndicacao(empresaId, autor, dados) {
       return umPorVez(`indicacao:${Number(empresaId)}:${dados.casoOrigem ? `caso${dados.casoOrigem}` : dados.cpf}`, async () => {
-        const m = await dic(); let contato = 0, recado = '';
+        const m = await dic(); let contato = 0, recado = '', alerta = '';
         if (dados.casoOrigem) contato = Number((await bruto(empresaId, 'casos', dados.casoOrigem)).CONTACT_ID) || 0;
-        else ({ contato, recado } = await clienteDaIndicacao(m, empresaId, dados, dados.tese));
+        else ({ contato, recado, alerta } = await clienteDaIndicacao(m, empresaId, dados, dados.tese));
         const campos = {
           TITLE: `${dados.nome} — ${dados.tese}`, CATEGORY_ID: FUNIL.casos, STAGE_ID: idEtapa(m, 'casos', 'Rascunho'), COMPANY_ID: Number(empresaId), CONTACT_ID: contato, OPENED: 'Y', ...servico(m, dados),
           [dx('ORIGEM')]: idDe(m, 'ORIGEM', dados.casoOrigem ? 'Indicação incidental' : 'Indicação'), [dx('ENVPOR')]: autor, [dx('CASOORIG')]: dados.casoOrigem || '',
         };
         const r = await this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
         await recadoDaParceira(r.id, autor, recado);
+        await avisarEquipe(r.id, alerta);
         return r;
       });
     },
@@ -424,20 +437,20 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       return umPorVez(id, async () => {
         const m = await dic(), d = await bruto(empresaId, 'casos', id);
         if (etapaDe(m, 'casos', d.STAGE_ID).nome !== 'Rascunho') throw erro(409, 'Só é possível alterar enquanto for rascunho.');
-        const campos = { [dx('RESUMO')]: dados.resumo, [dx('URGENTE')]: dados.urgente ? 1 : 0 }, recados = [];
+        const campos = { [dx('RESUMO')]: dados.resumo, [dx('URGENTE')]: dados.urgente ? 1 : 0 }, recados = []; let alerta = '';
         if (dados.tese) {
           if (nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA) throw erro(409, 'Este rascunho é um pedido de defesa.');
           const incidental = !!Number(d[dx('CASOORIG')]);
           if (incidental && dados.resumo.length < 20) throw erro(400, 'Descreva o novo pedido em pelo menos 20 caracteres.');
-          const atual = (await chamar('crm.contact.get', { id: Number(d.CONTACT_ID) })).result || {}, nomeAtual = [atual.NAME, atual.LAST_NAME].filter(Boolean).join(' ');
+          const atual = (await chamar('crm.contact.get', { id: Number(d.CONTACT_ID) })).result || {}, nomeAtual = nomeParaParceira(d.TITLE, [atual.NAME, atual.LAST_NAME].filter(Boolean).join(' '));
           let nome = nomeAtual;
           if (!incidental) {
             nome = dados.nome || nomeAtual;
             const cpfAtual = String(atual[CPF] || '').replace(/\D/g, ''), cpf = dados.cpf || cpfAtual;
             if (cpf !== cpfAtual) {
               if (!dados.telefone) throw erro(400, 'Com outro CPF, informe também o WhatsApp do cliente.');
-              const r = await clienteDaIndicacao(m, empresaId, { ...dados, cpf }, dados.tese, id);
-              campos.CONTACT_ID = r.contato; recados.push(r.recado);
+              const r = await clienteDaIndicacao(m, empresaId, { ...dados, nome, cpf }, dados.tese, id);
+              alerta = r.alerta; campos.CONTACT_ID = r.contato; recados.push(r.recado);
             } else {
               await semRepetida(m, empresaId, [Number(d.CONTACT_ID)], dados.tese, id);
               if (dados.telefone) recados.push(await somarTelefone(atual, dados.telefone));
@@ -454,6 +467,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
         await mudar(id, campos);
         const recado = recados.filter(Boolean).join('\n');
         await recadoDaParceira(id, autor, recado);
+        await avisarEquipe(id, alerta);
         return { recado };
       });
     },

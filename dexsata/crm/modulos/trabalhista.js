@@ -252,7 +252,7 @@ module.exports = (app) => {
     const dias = Number.isInteger(diasTrab) && diasTrab >= 0 ? diasTrab : null;
     const gestorDePrazos = ['diretor', 'coord_tecnico'].includes(ctx.u.perfil);
     return {
-      caso: casoDaPastaResposta(caso),
+      caso: casoDaPastaResposta(verAcordo ? caso : { ...caso, trab: { ...caso.trab, acordo: { valor: 0, parcelas: 0, perc: 0 } } }),
       pode: {
         acoes: D.acoesPossiveis(ctx, caso).filter((a) => ACOES.includes(a)),
         editar,

@@ -481,8 +481,9 @@ async function auditoria(n) {
   await eRefaz(n, () => p.locator('main#tela a', { hasText: 'Limpar filtros' }).click());
   c.igual((await linhas(n, 'Registros')).length, 50, '#perfis/auditoria: "Limpar filtros" sai do filtro inválido');
   // planilha de tudo
+  const agora = m.db.get('SELECT COUNT(*) AS n FROM auditoria').n;   // a exportação de antes também ficou na auditoria
   const tudo = await n.baixar(() => p.click('[data-a="perfis.exportar"]'));
-  c.igual(tudo.bytes.toString('utf8').trim().split('\r\n').length, total + 1, '#perfis/auditoria: sem filtro, a planilha leva todos os registros');
+  c.igual(tudo.bytes.toString('utf8').trim().split('\r\n').length, agora + 1, '#perfis/auditoria: sem filtro, a planilha leva todos os registros');
 }
 
 // ───────────── Estrutura no Bitrix24 ─────────────

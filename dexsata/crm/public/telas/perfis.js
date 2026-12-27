@@ -919,6 +919,7 @@ DX.form('perfis.portal.editar', async (c, form) => {
   const nome = String(c.nome || '').trim().replace(/\s+/g, ' '), email = String(c.email || '').trim().toLowerCase();
   if (nome.split(' ').length < 2) return DX.erroCampo(form, 'nome', 'Informe nome e sobrenome.');
   const feito = [];
+  let linkCancelado = false;
   try {
     if (nome !== u.nome && (await comPortal(() => DX.api('/api/perfis/portal/nome', { usuarioId: u.id, nome }))).mudou) feito.push('nome');
   } catch (e) {
@@ -926,7 +927,9 @@ DX.form('perfis.portal.editar', async (c, form) => {
     throw e;
   }
   try {
-    if (email !== u.email && (await comPortal(() => DX.api('/api/perfis/portal/email', { usuarioId: u.id, email }))).mudou) feito.push('e-mail');
+    const r = email !== u.email ? await comPortal(() => DX.api('/api/perfis/portal/email', { usuarioId: u.id, email })) : {};
+    if (r.mudou) feito.push('e-mail');
+    linkCancelado = r.linkCancelado === true;
   } catch (e) {
     if ((e.status === 400 && /^E-mail/.test(e.message)) || (e.status === 409 && /e-mail/i.test(e.message))) {
       if (feito.length) await DX.recarregar();
@@ -935,6 +938,7 @@ DX.form('perfis.portal.editar', async (c, form) => {
     throw e;
   }
   DX.fecharModal();
+  if (linkCancelado) DX.aviso('O link de senha enviado antes não vale mais. Gere um novo convite.');
   DX.aviso(feito.length ? `${u.nome}: ${feito.join(' e ')} ${feito.length > 1 ? 'atualizados' : 'atualizado'} no Portal.` : 'Nada mudou.');
   await DX.recarregar();
 });

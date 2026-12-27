@@ -139,3 +139,41 @@ test('cópia do banco: uma por dia, conferida, 600, as 7 últimas; só a diretor
   assert.equal((await a.get('/api/perfis/copia?nome=x', { usuario: COORD_TEC })).status, 403);
   assert.equal((await a.get('/api/perfis/copia?nome=x', { usuario: DIRETOR })).status, 404);
 });
+
+// ---------- segurança: o que a revisão de permissões achou ----------
+test('valores do acordo: nem a pasta nem o histórico mostram a quem não acompanha o caso; o dono e a coordenação veem', async (t) => {
+  const a = await cena(t, ['trabalhista']), id = a.lead('Protocolada · processo ativo', { COMERCIAL: '907', ACVALOR: 30000, ACPARC: 3, ACPERC: 30 });
+  a.db.ins('eventos', { caso_id: id, quando: AGORA, quem_nome: 'Fin', tipo: 'processo', titulo: 'Acordo registrado', texto: 'R$ 30.000,00 em 3 parcelas; honorários de 30%' });
+  a.f.comentario(id, 'Cliente aceitou o acordo de R$ 30.000,00', { autorId: COORD_TEC });
+  const ver = async (usuario) => { const r = await a.get(`/api/trabalhista/pasta?id=${id}`, { usuario }); assert.equal(r.status, 200, JSON.stringify(r.corpo)); return JSON.stringify(r.corpo); };
+  const alheio = await ver(COMERCIAL);
+  assert.ok(!/30\.?000/.test(alheio), 'sem o valor'); assert.ok(alheio.includes('Acordo registrado'));
+  assert.match(await ver(COORD_TEC), /30\.000,00.*"valor":30000|"valor":30000.*30\.000,00/);
+});
+
+test('orçamento recusado de outra pessoa: o comercial não vê nem mexe no follow-up; o dele, sim', async (t) => {
+  const a = await cena(t, ['funil']), novo = (dono) => {
+    const id = a.fup(null, { oque: D.recusas.OQUE, detalhe: 'Parceira Tal recusou SOL-9 (R$ 7.777,00)', responsavel_id: String(dono) });
+    a.db.ins('recusas', { caso_id: 70 + id, numero: 'SOL-9', cliente: 'Ana', empresa: 'Parceira Tal', valor: 777700, recusado_em: AGORA, motivo: 'Preço', followup_id: id, responsavel_id: String(dono), situacao: 'aberta', criado_em: AGORA });
+    return id;
+  };
+  const alheio = novo(DIRETOR), agenda = async (usuario) => JSON.stringify((await a.get('/api/funil/followups?escopo=todos&periodo=semana', { usuario })).corpo);
+  assert.ok(!(await agenda(COMERCIAL)).includes('Parceira Tal')); assert.ok((await agenda(DIRETOR)).includes('Parceira Tal'));
+  for (const [rota, corpo] of [['cancelar', { motivo: 'Não quero' }], ['adiar', { quando: '2026-12-20', motivo: 'Depois eu vejo' }], ['concluir', {}]]) assert.equal((await a.post(`/api/funil/followup-${rota}`, { id: alheio, ...corpo }, { usuario: COMERCIAL })).status, 404, rota);
+  assert.equal(a.linha('followups', alheio).status, 'aberto');
+  novo(COMERCIAL); assert.ok((await agenda(COMERCIAL)).includes('Parceira Tal'));
+});
+
+test('arquivo que sai do CRM fica na auditoria', async (t) => {
+  const a = await cena(t, ['funil']);
+  assert.equal((await a.get('/api/funil/contrato-exemplo', { usuario: COMERCIAL })).status, 200);
+  const l = a.db.get("SELECT * FROM auditoria WHERE acao = 'arquivo.baixado'");
+  assert.deepEqual([l.quem_id, l.alvo, JSON.parse(l.detalhe).arquivo], [String(COMERCIAL), 'funil/contrato-exemplo', 'Exemplo de modelo de contrato.docx']);
+});
+
+test('modelo malicioso: milhares de marcas abertas não prendem o servidor', () => {
+  for (const x of ['<w:p '.repeat(200000), `<w:p>${'<w:t '.repeat(200000)}</w:p>`, '<w:p>'.repeat(200000)]) {
+    const t0 = Date.now(); try { D.contrato.camposDoModelo(trocarDocumento(D.contrato.exemplo(), x)); } catch { /* recusar também serve */ }
+    assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
+  }
+});
