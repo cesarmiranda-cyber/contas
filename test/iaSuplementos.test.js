@@ -14,7 +14,8 @@ const ok = (c, re) => c.checklist.find(x => re.test(x.t)).ok;
 test('suplemento: mudar a fórmula desatualiza os documentos, anula as aprovações e trava a notificação', async () => {
   const call = monta(), n = await call('POST', '/suplementos/negocios', { titulo: 'Creatina', empresaId: '5' }), P = `/suplementos/negocios/${n.id}`;
   await call('PUT', `${P}/formulacao`, F('1500')); await call('POST', `${P}/memorial`); for (const t of ['ordem', 'memorial', 'adequacao']) await call('GET', `${P}/doc/${t}`);
-  await call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }); let c = await call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }, bia);
+  await call('PUT', `${P}/campos`, { estabilidade: n.campos[0].opcoes[0] }); await call('POST', `${P}/link`, { nome: 'Relatório / dossiê', url: 'https://a.b/r' }); const nota = 'rótulo conferido à mão';
+  await call('POST', `${P}/aprovacao`, { decisao: 'aprovado', nota }); let c = await call('POST', `${P}/aprovacao`, { decisao: 'aprovado', nota }, bia);
   assert.equal(c.aprovadoresValidos, 2); assert.ok(c.docsGerados.adequacao); assert.ok(ok(c, /^Ordem de produção/) && ok(c, /^Memorial/) && ok(c, /requisitos regulatórios/)); assert.equal(c.checklist.find(x => /^Memorial/.test(x.t)).por, 'automático');
   c = await call('PUT', `${P}/formulacao`, F('1500')); assert.equal(c.aprovadoresValidos, 2); assert.ok(!c.desat || !Object.keys(c.desat).length);   // salvar sem mudar nada não mexe em nada
   c = await call('PUT', `${P}/formulacao`, F('1500', { fornecedor: 'Outro' })); assert.equal(c.aprovadoresValidos, 2); assert.ok(c.desat.ordem);   // fornecedor muda o documento, não a composição
