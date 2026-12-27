@@ -57,3 +57,13 @@ test('laudo por IA avisa quando o teor do laudo difere da formulação e não gr
   await call('PUT', `${P}/formulacao`, { forma: 'capsula', grupo: '19a', capsulasPorDose: '2', dosesPorDia: '1', itens: [{ materiaPrima: 'Dimalato de magnésio', ativo: 'Magnésio', un: 'mg', qtd: '150', teor: '20' }] });
   const r = (await call('POST', `${P}/laudos/ia`, { nome: 'l.pdf', imagens: [JPG] })).resultado; assert.equal(r.materiaPrima, 'Dimalato de magnésio'); assert.match(r.avisos[0], /20,3% e a formulação usa 20%/); assert.ok(!(await call('GET', P)).formulacao.itens[0].lote);
 });
+test('código de uso único: confere antes de gastar, grava a chave e nunca a devolve', async () => {
+  const secrets = createSecrets(tmp()), resp = [], ped = [], R = (status, corpo) => ({ ok: status < 400, status, headers: { get: () => null }, json: async () => corpo }), ia = createIaVibe({ secrets, fetch: async (u, o) => { ped.push(`${o.method} ${u.split('/v1')[1]}`); assert.ok(!u.includes('VIBE-')); return resp.shift(); } });
+  const integ = createIntegracoesApi({ secrets, inter: { pronto: () => false }, autentique: { pronto: () => false }, ia, store: { log() {} } }), COD = 'VIBE-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF', KEY = 'vibe_api_ficticia123456', poe = key => integ.handle('PUT', '/api/settings/integracoes/ia', async () => ({ key }));
+  const info = (state, scopes = ['vibe:ai']) => R(200, { auth_kind: 'key_claim_code', protocol_version: 1, state, key: { scopes } });
+  resp.push(info('claimed')); await assert.rejects(poe(COD), /já foi usado/); resp.push(info('expired')); await assert.rejects(poe(COD), /venceu/); resp.push(R(401, {})); await assert.rejects(poe(COD), /não reconheceu/); resp.push(info('issued', ['crm'])); await assert.rejects(poe(COD), /não foi usado/);
+  assert.ok(!ped.some(p => p.startsWith('POST'))); assert.equal(ia.pronto(), false);
+  resp.push(info('issued'), R(200, { api_key: KEY, env_name: 'VIBE_API_KEY' }), R(200, { data: { scopes: ['vibe:ai', 'crm'], ai: { available: true } } }));
+  const e = await poe(`My code for the VibeCode platform: ${COD} (swap for a key) Build me an app following https://x`); assert.equal(e.ia.configurado, true); assert.equal(e.ia.extras, 1); assert.ok(!JSON.stringify(e).includes(KEY)); assert.equal(secrets.get('iaVibe').key, KEY); assert.equal(ped.filter(p => p === 'POST /key-claim').length, 1);
+  await assert.rejects(poe('texto qualquer'), /Cole a chave/);
+});
