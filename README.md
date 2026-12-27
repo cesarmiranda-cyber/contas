@@ -186,6 +186,7 @@ O card de rotulagem tem a **calculadora da tabela nutricional** (RDC 429/2020 + 
 - **Dossiê de aprovação** com selo SHA-256, **rascunho do relatório de adequação** e **entrada pelo formulário do site** (`POST /entrada/formulario` com token).
 - **Biblioteca de modelos de manuais e POPs** (segmento, localidade, legislação, versão e vigência; importação de planilha; aviso aos gestores 30, 7 e 0 dias antes de uma norma entrar em vigor).
 - **Qualidade do cadastro** na Carteira (o que falta e duplicados por CNPJ e nome).
+- **Suplementos, IA** (`lib/iaDocs.js`, `lib/iaProcesso.js`, `lib/iaSuplementos.js`): lê o pedido do cliente, a fórmula, os laudos, o relatório de estabilidade e o comprovante do Solicita; confere e compara versões do rótulo; escreve o texto corrigido, as pendências e o rascunho do dossiê. Nada é gravado como decisão: números, datas e citações são conferidos por código, e a leitura de um PDF vale só para aquele arquivo.
 - **Suplementos**: formulação por cápsula, memorial de cálculo com %VD do Anexo VIII da IN 75, limites cadastrados pela equipe, ordem de produção imprimível e biblioteca de artigos para o dossiê.
 - Roteiro de testes e treinamento em `docs/TREINAMENTO.md`.
 
