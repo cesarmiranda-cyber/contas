@@ -389,7 +389,32 @@ async function semExemplo() {
     const parcela = [...r.f.negocios.values()].find((d) => Number(d[dx('CASO')]) === caso);
     c.ok(!!parcela && Number(parcela.OPPORTUNITY) === 4500 && parcela[dx('HONOR')] === '1125|BRL' && parcela[dx('PARCELA')] === '1/1', 'real: a parcela única tem o valor e os honorários de 25%');
     c.ok((await texto(r, 'main#tela')).includes('R$ 4.500 · à vista') || (await texto(r, 'main#tela')).includes('à vista'), 'real: acordo à vista aparece como "à vista"');
-    await sem(r, 'real com caso');
+    // recebimento a menor: a tela diz quanto falta e pede confirmação com motivo; depois, desfazer e cancelar o acordo
+    const pid = Number(parcela.ID), hoje = await p.evaluate(() => window.DX.hoje());
+    const janela = (t) => emJanela(r, t);
+    await abrirParcela(r, pid);
+    await p.click(`${MODAL} [data-a="acordos.receber"]`);
+    await responder(r, { pagoEm: hoje, valorPago: '4.000,00' });
+    c.ok(await janela('Falta R$\u00a0500,00') || await janela('Falta R$ 500,00'), 'a menor: a tela mostra quanto falta');
+    c.igual(etapa(r, pid), r.f.etapa('Faturas', 'A vencer'), 'a menor: nada gravado antes da confirmação');
+    await imagem(r, 'acordos-a-menor.png');
+    await responder(r, { motivo: 'A reclamada depositou menos.' });
+    c.ok(await esperar(r, () => !document.querySelector('.dx-modal') && document.body.dataset.pronto === '1'), 'a menor: confirmado, a janela fecha');
+    c.igual(etapa(r, pid), r.f.etapa('Faturas', 'Recebida · aguardando repasse'), 'a menor: recebida');
+    await r.ir(`#acordos?caso=${caso}`);
+    c.igual(await quantos(r, 'main#tela [data-a="acordos.cancelar"]'), 0, 'com parcela recebida, não há "Cancelar acordo"');
+    await abrirParcela(r, pid);
+    await p.click(`${MODAL} [data-a="acordos.desfazer"]`);
+    await janela('Desfazer recebimento');
+    await responder(r, { motivo: 'Registrado na parcela errada.' });
+    c.ok(await avisou(r, 'Recebimento desfeito'), 'desfazer recebimento: aviso');
+    c.igual(etapa(r, pid), r.f.etapa('Faturas', 'A vencer'), 'desfazer recebimento: a parcela volta a "A vencer"');
+    await r.ir(`#acordos?caso=${caso}`);
+    await p.click('main#tela [data-a="acordos.cancelar"]');
+    await responder(r, { motivo: 'Registrado com o valor errado.' });
+    c.ok(await avisou(r, 'Acordo cancelado'), 'cancelar acordo: aviso');
+    c.ok(etapa(r, pid) === r.f.etapa('Faturas', 'Cancelada') && !r.f.negocios.get(caso)[dx('ACVALOR')], 'cancelar acordo: parcela cancelada e caso sem acordo');
+    await sem(r, 'real com caso', [/409/]);
   } finally { await r.fechar(); }
   // Reclamada enorme gravada no Bitrix24 (o campo não tem limite de tamanho): a tela tira o sufixo societário em tempo linear e
   // abre sem travar o navegador de quem olha.

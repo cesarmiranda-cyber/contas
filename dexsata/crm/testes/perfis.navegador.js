@@ -140,7 +140,7 @@ async function colaboradores(n) {
   let com = await linhas(n, 'Quem tem acesso'), sem = await linhas(n, 'Usuários do Bitrix24 sem perfil');
   c.igual(com.length, comAcesso, '#perfis/colaboradores: "Quem tem acesso" lista quem tem perfil');
   const eu = com.find((l) => l.celulas[0].startsWith('Diretoria'));
-  c.ok(eu && eu.celulas[0].includes('você') && !eu.acoes.length && eu.celulas[4].includes('Outra pessoa da diretoria é quem muda o seu acesso.'), '#perfis/colaboradores: a própria linha diz "você" e não tem botão (ninguém muda o próprio acesso)');
+  c.ok(eu && eu.celulas[0].includes('você') && eu.acoes.every((a) => a.startsWith('perfis.atua:')) && eu.celulas[4].includes('Outra pessoa da diretoria é quem muda o seu acesso.'), '#perfis/colaboradores: a própria linha diz "você" e só tem a marca de advogado(a) (ninguém muda o próprio acesso)');
   c.ok(com.filter((l) => l !== eu).every((l) => l.acoes.some((a) => a.startsWith('perfis.trocar:')) && l.acoes.some((a) => a.startsWith('perfis.bloquear:'))), '#perfis/colaboradores: os demais têm "Trocar perfil" e "Bloquear"');
   c.igual(sem.map((l) => primeira(l.celulas[0])), ['Marina Duarte', 'Paulo Teixeira'], '#perfis/colaboradores: os usuários do Bitrix24 sem perfil, com "Dar perfil"');
   c.ok(sem.every((l) => l.acoes.some((a) => a.startsWith('perfis.dar:')) && l.acoes.some((a) => a.startsWith('perfis.bloquear:'))),
@@ -176,6 +176,24 @@ async function colaboradores(n) {
   c.ok(await avisou(n, 'Marina Duarte: perfil Comercial pós-venda.'), '#perfis/colaboradores: aviso de perfil trocado');
   a = ultimaAuditoria(m);
   c.ok(m.db.get("SELECT perfil FROM colaboradores WHERE bitrix_id = '921'").perfil === 'comercial' && a.acao === 'perfis.trocar' && a.detalhe.de === 'advogado' && a.detalhe.para === 'comercial', '#perfis/colaboradores: troca gravada e auditada de/para');
+
+  // também atua como advogado(a): marca e desmarca, sem mexer no perfil
+  await p.click('[data-a="perfis.atua"][data-id="902"]');
+  c.ok((await noModal(n)).includes('O perfil (Coordenador técnico) e as permissões não mudam.'), '#perfis/colaboradores: a marca de advogado(a) diz que o perfil não muda');
+  await eRefaz(n, () => sim(n));
+  c.ok(m.db.get("SELECT atua_advogado AS n FROM colaboradores WHERE bitrix_id = '902'").n === 1, '#perfis/colaboradores: marca gravada');
+  c.ok((await linhas(n, 'Quem tem acesso')).some((l) => l.celulas[1].includes('também atua como advogado(a)')), '#perfis/colaboradores: a linha mostra a marca');
+  await p.click('[data-a="perfis.atua"][data-id="902"]');
+  await eRefaz(n, () => sim(n));
+  c.ok(m.db.get("SELECT atua_advogado AS n FROM colaboradores WHERE bitrix_id = '902'").n === 0, '#perfis/colaboradores: marca retirada');
+  // quem tem prazos e casos: a confirmação diz quantos e onde transferir
+  await p.click('[data-a="perfis.bloquear"][data-id="905"]');
+  c.ok(/tem \d+ prazos em curso(,| e) \d+ casos abertos.*Redistribuir/s.test(await noModal(n)), `#perfis/colaboradores: o bloqueio avisa dos prazos e casos (veio ${await noModal(n)})`);
+  await nao(n);
+  await p.click('[data-a="perfis.trocar"][data-id="905"]');
+  c.ok(/prazos em curso/.test(await noModal(n)), '#perfis/colaboradores: trocar o perfil também avisa');
+  await nao(n);
+  await semModal(n);
 
   // bloquear: cancelar não grava; confirmar bloqueia; desbloquear devolve
   antes = retrato(m);

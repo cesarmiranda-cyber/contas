@@ -177,6 +177,8 @@ async function trafegoDoMes(ctx, mes) {
   return centavos(lidas.filter((d) => d.STAGE_ID !== cancelada).reduce((s, d) => s + (D.dinheiro(d[bx.dx('VLPAGO')]) || D.dinheiro(d.OPPORTUNITY)), 0));
 }
 
+// Quem pode receber caso: o perfil advogado ou a marca "também atua como advogado(a)".
+const advogados = (ctx) => ctx.db.all(`SELECT bitrix_id AS id, nome FROM colaboradores WHERE ${D.EH_ADVOGADO} AND ativo = 1 ORDER BY nome`).map((l) => ({ id: String(l.id), nome: l.nome || `Usuário ${l.id}` }));
 function colaboradores(ctx, perfis) {
   return ctx.db.all(`SELECT bitrix_id, nome, perfil FROM colaboradores WHERE ativo = 1 AND perfil IN (${perfis.map(() => '?').join(', ')}) ORDER BY nome`, ...perfis)
     .map((l) => ({ id: String(l.bitrix_id), nome: l.nome || `Usuário ${l.bitrix_id}`, perfil: l.perfil }));
@@ -245,7 +247,7 @@ async function painel(ctx) {
     colunas,
     fases: { total: protocoladas.length, itens: FASES.map((fase) => ({ fase, n: porFase.get(fase) })), semFase },
     desqualificados: { total: motivos.reduce((s, m) => s + m.n, 0), motivos },
-    advogados: colaboradores(ctx, ['advogado']).map(({ id, nome }) => ({ id, nome })),
+    advogados: advogados(ctx),
     motivos: MOTIVOS,
   };
 }
@@ -314,7 +316,7 @@ async function agenda(ctx) {
     leads: emAberto.map((x) => ({ id: x.caso.id, cliente: x.caso.cliente || x.caso.titulo, numero: x.caso.numero, etapa: x.caso.etapa }))
       .sort((a, b) => a.cliente.localeCompare(b.cliente, 'pt-BR') || a.id - b.id),
     responsaveis: podeTodos ? colaboradores(ctx, QUEM_AGENDA) : [{ id: eu, nome: ctx.u.nome, perfil: ctx.u.perfil }],
-    advogados: colaboradores(ctx, ['advogado']).map(({ id, nome }) => ({ id, nome })),
+    advogados: advogados(ctx),
     canais: CANAIS, agoraMs,
   };
 }
@@ -333,7 +335,9 @@ async function automatizar(ctx) {
   const conferir = D.followups.listar(ctx, { status: 'aberto' }).filter((f) => f.auto && f.oque === AUTO.conferir && f.caso_id).map((f) => f.caso_id);
   const casos = await colunasE(ctx, conferir);
   const ativos = new Set(colaboradores(ctx, R.INTERNOS).map((c) => c.id));
-  const comercialPadrao = (colaboradores(ctx, ['comercial'])[0] || {}).id || '';
+  // Sem comercial ativo, o follow-up vai para a diretoria, como na recusa de orçamento (D.recusas); sem ninguém, fica em `falhas`.
+  const comercialPadrao = (colaboradores(ctx, ['comercial'])[0] || {}).id || '', reserva = comercialPadrao ? '' : (colaboradores(ctx, ['diretor'])[0] || {}).id || '';
+  const semNinguem = new Set();
 
   const cuidar = (x) => {
     // caso a caso: a lista do banco inteiro para nos 5.000 follow-ups mais antigos, e o que a regra já agendou ficaria de fora
@@ -343,10 +347,12 @@ async function automatizar(ctx) {
     const depois = (iso) => fups.filter((f) => ms(f.criado_em) !== null && ms(iso) !== null && ms(f.criado_em) >= ms(iso));
     const daRegra = (lista, oque) => lista.filter((f) => f.auto && f.oque === oque);
     const aberto = (oque) => daRegra(fups, oque).some((f) => f.status === 'aberto');
-    const comercial = ativos.has(k.comercialId) ? k.comercialId : comercialPadrao;
+    const comercial = ativos.has(k.comercialId) ? k.comercialId : comercialPadrao || reserva;
     const agendar = (oque, detalhe, responsavelId, canal) => {
-      if (!responsavelId || aberto(oque)) return;
-      const id = D.followups.criar(ctx, { casoId: k.id, cliente: nomeNoFollowup(k), quando: hoje, oque, detalhe, responsavelId, canal });
+      if (aberto(oque)) return;
+      if (!responsavelId) { semNinguem.add(k.id); return; }
+      const daDiretoria = !!reserva && responsavelId === reserva && responsavelId !== k.comercialId && oque !== AUTO.conferir;
+      const id = D.followups.criar(ctx, { casoId: k.id, cliente: nomeNoFollowup(k), quando: hoje, oque, detalhe: daDiretoria ? `${detalhe} · sem comercial ativo no CRM: veio para a diretoria` : detalhe, responsavelId, canal });
       const f = { id, caso_id: k.id, oque, auto: 1, status: 'aberto', criado_em: ctx.agora(), quando: hoje };
       fups.push(f);
       criados.push({ casoId: k.id, oque, responsavelId });
@@ -392,6 +398,11 @@ async function automatizar(ctx) {
       console.error(`${ctx.agora()} funil: a rotina dos follow-ups pulou o lead ${x.caso.id} — ${erro}`);
     }
   }
+  if (semNinguem.size) {
+    const erro = 'Nenhum comercial nem diretor ativo no CRM para receber o follow-up.';
+    for (const casoId of semNinguem) falhas.push({ casoId, erro });
+    console.error(`${ctx.agora()} funil: ${semNinguem.size} ${semNinguem.size === 1 ? 'lead ficou' : 'leads ficaram'} sem follow-up automático — ${erro}`);
+  }
   return { motivo: '', criados, concluidos, falhas };
 }
 
@@ -406,6 +417,9 @@ module.exports = (app) => {
   app.post('/api/funil/transicao', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
     const b = ctx.corpo, id = idDe(b.id, 'Lead'), acao = umDe(b.acao, ACOES, 'Ação'), d = b.dados && typeof b.dados === 'object' && !Array.isArray(b.dados) ? b.dados : {};
     const dados = {};
+    // o dia do envio e o da assinatura são opcionais (sem eles, agora); D.transicao confere que não são futuros
+    if (acao === 'enviar-contrato' && !opcional(d.enviadoEm)) dados.enviadoEm = d.enviadoEm;
+    if (acao === 'contrato-assinado' && !opcional(d.assinadoEm)) dados.assinadoEm = d.assinadoEm;
     if (acao === 'contrato-assinado' && !opcional(d.reuniaoEm)) {
       const r = quandoDe(d.reuniaoEm, 'Reunião');
       if (r.length === 10) throw new Erro(400, 'Reunião: informe o dia e a hora.');

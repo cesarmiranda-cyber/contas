@@ -703,6 +703,26 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     if (Object.keys(fields).length) await noRegistro('crm.contact.update', { id: n, fields });
   }
 
+  // Corrige o telefone ou o e-mail principal (o primeiro da lista, que é o que as telas e as mensagens usam). O valor novo entra
+  // no lugar do primeiro; se ele já estava mais abaixo na lista, os dois trocam de lugar e nenhum se perde. Vazio não mexe.
+  // Devolve o que mudou: { telefone: true, email: true }.
+  async function corrigirContato(id, { telefone, email } = {}) {
+    const n = exigeId(id), novos = await dadosDoContato({ telefone, email }), mudou = {};
+    if (!Object.keys(novos).length) return mudou;
+    const c = (await todos('crm.contact.list', { filter: { ID: [n] }, select: SEL_CONTATO, order: { ID: 'ASC' } }, 50)).find((x) => Number(x.ID) === n);
+    if (!c) throw new Erro(404, SUMIU);
+    const fields = {}, igual = { PHONE: digitos, EMAIL: (v) => String(v).trim().toLowerCase() };
+    for (const [campo, [novo]] of Object.entries(novos)) {
+      const itens = [].concat(c[campo] || []).filter((x) => x && x.VALUE), mesmo = igual[campo];
+      if (itens.length && mesmo(itens[0].VALUE) === mesmo(novo.VALUE)) continue;
+      const outro = itens.slice(1).find((x) => mesmo(x.VALUE) === mesmo(novo.VALUE));
+      fields[campo] = !itens.length ? [novo] : [{ ID: itens[0].ID, ...novo }, ...(outro ? [{ ID: outro.ID, VALUE: String(itens[0].VALUE), VALUE_TYPE: itens[0].VALUE_TYPE }] : [])];
+      mudou[campo === 'PHONE' ? 'telefone' : 'email'] = true;
+    }
+    if (Object.keys(fields).length) await noRegistro('crm.contact.update', { id: n, fields });
+    return mudou;
+  }
+
   const empresaDe = (m, d) => ({
     id: Number(d.ID), nome: d.TITLE || '', tipo: d.COMPANY_TYPE || '', codigo: d[dx('CODIGO')] || '', cnpj: digitos(d[CNPJ]),
     pacote: dinheiro(d[dx('PACOTE')]), diaVenc: Number(d[dx('DIAVENC')]) || 0, finEmail: d[dx('FINEMAIL')] || '', finWhats: d[dx('FINWHATS')] || '',
@@ -924,7 +944,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     conectado: !!ligacao, dx, limparCache, gravacoes, juntos,
     chamar, todos, dic, campos, etapa, nomeEtapa, lista, nomeLista,
     negocios, contar, negocio, criarNegocio, mudarNegocio, moverNegocio, apagarNegocio,
-    usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, empresas, empresa, criarEmpresa, mudarEmpresa,
+    usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, corrigirContato, empresas, empresa, criarEmpresa, mudarEmpresa,
     comentarios, comentar,
     filhos, subpasta, enviar, baixar, dentroDe, arquivoDentro, apagarArquivo, pasta,
     criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa,

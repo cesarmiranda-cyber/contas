@@ -37,6 +37,7 @@ DX.css(`
 .trab-ia .trab-ia-pe p { margin: 0; color: var(--mt); font-size: 12.5px; line-height: 1.4; }
 .trab-ia .dx-nc, .trab-ia .dx-vazio { margin: 0 16px; }
 .trab-arqs { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.trab-arq { display: inline-flex; align-items: center; max-width: 100%; }
 .trab-arqs .dx-bt { max-width: 100%; justify-content: flex-start; text-align: left; white-space: normal; }
 .trab-arqs .dx-bt span { overflow-wrap: anywhere; }
 .trab-acoes-doc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
@@ -364,7 +365,11 @@ function itemDoChecklist(chave) { return p.checklist.find((i) => i.item === chav
 
 function arquivosDoItem(i, { anexar } = {}) {
   const arqs = i.arquivos.length
-    ? H`<div class="trab-arqs">${i.arquivos.map((a) => ui.botao({ rotulo: DX.juntar([a.nome, a.tamanho ? fmt.tamanho(a.tamanho) : ''], ' · '), icone: 'baixar', pequeno: true, tipo: 'texto', acao: 'trabalhista.baixar', dados: { item: i.item, n: a.n }, titulo: `Baixar ${a.nome}` }))}</div>`
+    ? H`<div class="trab-arqs">${i.arquivos.map((a) => {
+      const baixar = ui.botao({ rotulo: DX.juntar([a.nome, a.tamanho ? fmt.tamanho(a.tamanho) : ''], ' · '), icone: 'baixar', pequeno: true, tipo: 'texto', acao: 'trabalhista.baixar', dados: { item: i.item, n: a.n }, titulo: `Baixar ${a.nome}` });
+      if (!i.multiplo || !p.pode.editar) return baixar;
+      return H`<span class="trab-arq">${baixar}${ui.botao({ icone: 'lixeira', pequeno: true, tipo: 'texto', acao: 'trabalhista.remover', dados: { item: i.item, n: a.n }, titulo: `Remover este arquivo: ${a.nome}` })}</span>`;
+    })}</div>`
     : i.situacao === 'nao_aplica' ? H`<p class="dx-mt dx-pq">Não se aplica: ${i.justificativa}</p>` : H`<p class="dx-mt dx-pq">Nenhum PDF anexado.</p>`;
   const botao = anexar && p.pode.editar ? ui.botao({ rotulo: anexar, icone: 'anexo', pequeno: true, acao: 'trabalhista.anexar', dados: { item: i.item } }) : '';
   return H`${arqs}${botao ? H`<div>${botao}</div>` : ''}`;
@@ -647,7 +652,7 @@ DX.acao('trabalhista.encerrar', async () => {
   let r = null;
   const todos = p.opcoes.resultados.true.concat(p.opcoes.resultados.false);
   const ok = await DX.perguntar('Encerrar o caso', [
-    { nome: 'resultado', rotulo: 'Resultado', tipo: 'escolha', obrigatorio: true, opcoes: todos },
+    { nome: 'resultado', rotulo: 'Resultado', tipo: 'escolha', obrigatorio: true, opcoes: todos, ajuda: 'Para encerrar com "Acordo", registre antes o acordo em Acordos e repasses.' },
     { nome: 'motivo', rotulo: 'Motivo do encerramento', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3 },
   ], { botao: 'Encerrar o caso', perigo: true, texto: 'Com êxito ou acordo, o caso vai para "Encerrada com êxito ou acordo"; sem êxito, para "Encerrada sem êxito".',
     enviar: async (v) => { r = await transicao('encerrar', { exito: p.opcoes.resultados.true.includes(v.resultado), resultado: v.resultado, motivo: v.motivo }); } });
@@ -673,6 +678,15 @@ DX.acao('trabalhista.anexar', async ({ item }) => {
   if (!a) return;
   const r = await DX.api('/api/trabalhista/doc-enviar', { id: id(), item, arquivo: { nome: a.nome, base64: a.base64 } });
   await avisar(r, `${a.nome} anexado.`);
+});
+
+DX.acao('trabalhista.remover', async ({ item, n }) => {
+  const i = itemDoChecklist(item), a = i && i.arquivos.find((x) => String(x.n) === String(n));
+  if (!a) return;
+  const ultimo = i.arquivos.length === 1 ? ` É o único arquivo do item: "${i.nome}" volta a pendente.` : '';
+  if (!(await DX.confirmar(`Remover "${a.nome}" do checklist? O arquivo continua na pasta do caso no Drive.${ultimo}`, { titulo: 'Remover este arquivo', botao: 'Remover', perigo: true }))) return;
+  const r = await DX.api('/api/trabalhista/doc-remover', { id: id(), item, n: a.n, nome: a.nome, total: i.arquivos.length });
+  await avisar(r, `${a.nome} saiu do checklist.`);
 });
 
 DX.acao('trabalhista.naoAplica', async ({ item }) => {

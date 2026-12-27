@@ -451,3 +451,35 @@ test('materiais do Portal: a diretoria lista, envia (PDF ou Word), baixa e apaga
   assert.deepEqual(aud.map((l) => l.acao), ['portal.material-enviar', 'portal.material-enviar', 'portal.material-apagar']);
   assert.equal(aud[2].alvo, `drive:${antigo}`);
 });
+
+test('selo do menu: pedidos de "esqueci minha senha", só para a diretoria; guardado, sem esperar o Portal lento e sem erro com ele fora', async (t) => {
+  const relogio = { t: Date.parse('2026-12-14T15:00:00.000Z') };
+  const a = await cena(t, { relogio: () => new Date(relogio.t) });
+  const lista = LISTA(), selo = async (o) => { const r = await a.get('/api/selos', o); assert.equal(r.status, 200); return r.corpo.perfis || 0; };
+  lista.usuarios[0].pedidoSenhaEm = '2026-12-14T10:00:00.000Z';
+  lista.usuarios[2].pedidoSenhaEm = '2026-12-14T10:00:00.000Z';                 // bloqueada: não conta
+  let responde = async () => resp(200, lista);
+  const pedidos = roteiro([(...x) => responde(...x)]);
+  for (const usuario of [902, 903, 905, 906]) assert.equal(await selo({ usuario }), 0);
+  assert.equal(pedidos.length, 0, 'para os outros perfis o Portal nem é chamado');
+  assert.equal(await selo(), 1); assert.equal(await selo(), 1);
+  assert.equal(pedidos.length, 1, 'a segunda consulta usa o número guardado');
+  // Portal fora: o selo mantém o último número e não insiste a cada consulta
+  relogio.t += 6 * 60000; rede.totalMs = 60; rede.tempoMs = 30;
+  responde = async () => { throw new Error('fora'); };
+  await registrado(async () => { assert.equal(await selo(), 1); const n = pedidos.length; assert.equal(await selo(), 1); assert.equal(pedidos.length, n); });
+  // Portal que demora: os selos saem sem esperar por ele
+  relogio.t += 6 * 60000; rede.totalMs = 5000; rede.tempoMs = 4000;
+  let soltar; const presa = new Promise((ok) => { soltar = ok; });
+  responde = async () => { await presa; return resp(200, { ...lista, usuarios: [] }); };
+  const inicio = Date.now();
+  assert.equal(await selo(), 1);
+  assert.ok(Date.now() - inicio < 2500, `demorou ${Date.now() - inicio} ms`);
+  soltar(); await new Promise((ok) => setTimeout(ok, 30));
+  assert.equal(await selo(), 0, 'a leitura que seguiu sozinha vale na consulta seguinte');
+});
+test('selo do menu sem a ligação com o Portal configurada: 0, sem chamar nada', async (t) => {
+  const a = await cena(t, { config: false }), pedidos = roteiro([resp(200, LISTA())]);
+  assert.equal((await a.get('/api/selos')).corpo.perfis || 0, 0);
+  assert.equal(pedidos.length, 0);
+});

@@ -7,6 +7,7 @@
 const R = require('../../lib/regras');
 const D = require('../dominio');
 const IDS = require('../../bitrix/ids.json');
+const { contato: { telefoneDe, emailDe } } = require('./cadastro');
 const { Erro } = D;
 
 const FUNIL = 'Indicações';
@@ -70,9 +71,9 @@ const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, ''
 const cnj = (d) => `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d.slice(13, 14)}.${d.slice(14, 16)}.${d.slice(16)}`;
 const parceiraDe = (c) => c.empresa || (c.empresaId ? `Empresa ${c.empresaId}` : '');
 
-// Quem pode receber pasta e prazo: colaborador ativo com perfil advogado (a mesma regra que o domínio confere ao gravar).
+// Quem pode receber pasta e prazo: colaborador ativo com perfil advogado ou com a marca "também atua como advogado(a)" (a mesma regra que o domínio confere ao gravar).
 function advogadosAtivos(ctx) {
-  return ctx.db.all("SELECT bitrix_id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1 ORDER BY nome, bitrix_id")
+  return ctx.db.all(`SELECT bitrix_id, nome FROM colaboradores WHERE ${D.EH_ADVOGADO} AND ativo = 1 ORDER BY nome, bitrix_id`)
     .map((l) => ({ id: String(l.bitrix_id), nome: l.nome || `Usuário ${l.bitrix_id}` }));
 }
 // A carga de cada advogado, para quem distribui escolher: prazos em curso e, deles, os atrasados.
@@ -176,8 +177,16 @@ function previsaoDoAceite(ctx, caso) {
   return { diasProtocolo: dias, diasDefinido, limitePrevisto: pelaDefesa ? fatal : limite, pelaDefesa, prazoDoAceite: prazo };
 }
 // O que os formulários das ações precisam, só para as ações que este usuário pode fazer agora.
-async function apoioDasAcoes(ctx, caso, acoes, pode) {
+async function apoioDasAcoes(ctx, caso, acoes, pode, secao) {
   const a = {};
+  // Encerrar e reprovar perguntam se os prazos em curso e as diligências abertas do caso vão junto: só onde os botões aparecem.
+  if ((acoes.includes('encerrar') || acoes.includes('reprovar')) && ['resumo', 'processo', 'conferir'].includes(secao)) {
+    const diligencias = caso.empresaId ? await D.diligencias.listar(ctx, { casoId: caso.id }) : [];
+    a.emAberto = {
+      prazos: ctx.db.get("SELECT COUNT(*) AS n FROM prazos WHERE caso_id = ? AND status IN ('aberto', 'com_supervisor')", caso.id).n,
+      diligencias: diligencias.filter((g) => g.etapaTipo === 'A').length,
+    };
+  }
   if (acoes.includes('movimentar')) a.fases = ((await ctx.bx.dic()).listas.FASE || []).map((i) => i.nome);
   if (acoes.includes('distribuir') || acoes.includes('redistribuir') || (pode.prazo && !ctx.proprios('prazos'))) a.advogados = advogadosComCarga(ctx);
   if (acoes.includes('aceitar-pasta')) Object.assign(a, previsaoDoAceite(ctx, caso));
@@ -332,13 +341,13 @@ module.exports = (app) => {
       editar: R.pode(perfil, 'indicacoes', 'editar'),
       prazo: R.pode(perfil, 'prazos', 'editar') && (!ctx.proprios('prazos') || caso.advogadoId === String(ctx.u.id)),
       diligencia: R.pode(perfil, 'indicacoes', 'editar') && !!caso.empresaId,
-      mensagem: ATENDE.includes(perfil) && !!caso.empresaId,
+      mensagem: ATENDE.includes(perfil) && !!caso.empresaId, contato: ATENDE.includes(perfil) && !!caso.contatoId,
     };
     const arquivos = comBase || secao === 'documentos' || secao === 'conferir' ? D.arquivos.listar(ctx, d) : null;
     const [lista, jurisprudencias, apoio, parte] = await Promise.all([
       arquivos,
       comBase || secao === 'jurisprudencias' ? jurisprudenciasDaTese(ctx, caso.tese, secao === 'jurisprudencias') : undefined,
-      apoioDasAcoes(ctx, caso, acoes, pode),
+      apoioDasAcoes(ctx, caso, acoes, pode, secao),
       SECAO[secao]({ ctx, id, d, caso, pode, chamado, arquivos }),
     ]);
     const prazos = prazosDaPasta(ctx, id), emCurso = prazos.find((p) => EM_CURSO.includes(p.status));
@@ -377,6 +386,27 @@ module.exports = (app) => {
     await naPasta(ctx, id);
     const r = await D.transicao(ctx, id, acao, dados);
     return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
+  });
+
+  // Telefone ou e-mail errado no cadastro do cliente: o corrigido passa a ser o principal, na ficha do contato (vale para todos os
+  // casos dele). O histórico diz o que mudou sem repetir o dado: só o final do telefone.
+  app.post('/api/pastas/contato', { perfis: ATENDE }, async (ctx) => {
+    const c = ctx.corpo, id = idDe(c.id), telefone = vazio(c.telefone) ? '' : telefoneDe(c.telefone), email = vazio(c.email) ? '' : emailDe(c.email);
+    if (!telefone && !email) throw new Erro(400, 'Informe o telefone ou o e-mail corrigido.');
+    const { caso } = await naPasta(ctx, id);
+    if (!caso.contatoId) throw new Erro(409, 'Este caso não tem cliente cadastrado.');
+    return D.umPorVez(`contato:${caso.contatoId}`, async () => {
+      const mudou = await ctx.bx.corrigirContato(caso.contatoId, { telefone, email });
+      if (!mudou.telefone && !mudou.email) return { ok: true, mudou: false };
+      const texto = [mudou.telefone ? `telefone com final ${telefone.slice(-4)}` : '', mudou.email ? 'e-mail' : ''].filter(Boolean).join(' e ');
+      ctx.auditar('pastas.contato', `contato:${caso.contatoId}`, { caso: id, telefone: !!mudou.telefone, email: !!mudou.email });
+      const avisos = [];
+      try { await D.historico.registrar(ctx, { casoId: id, funil: FUNIL, tipo: 'cliente', titulo: 'Contato do cliente corrigido', texto: `Corrigido: ${texto}.` }); } catch (e) {
+        avisos.push('O contato foi corrigido, mas o registro no histórico não foi gravado.');
+        console.error(`${new Date().toISOString()} pastas: histórico da correção do contato do caso ${id} não foi gravado — ${String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 200)}`);
+      }
+      return { ok: true, mudou: true, avisos };
+    });
   });
 
   app.post('/api/pastas/prazo-novo', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {

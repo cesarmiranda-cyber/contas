@@ -89,7 +89,7 @@ async function recusa(a, caminho, corpo, status, trecho, o = {}) {
 
 const POSTS = [
   ['/api/publicacoes/registrar', { fonte: 'DJEN', data: HOJE, processo: cnj(1), texto: REPLICA }], ['/api/publicacoes/corrigir-processo', { id: 1, processo: cnj(2) }],
-  ['/api/publicacoes/distribuir', { id: 1 }], ['/api/publicacoes/ciente', { id: 1 }], ['/api/publicacoes/aceitar-todas', {}], ['/api/publicacoes/precificar', { id: 1, valor: '1.500,00' }],
+  ['/api/publicacoes/distribuir', { id: 1 }], ['/api/publicacoes/ciente', { id: 1 }], ['/api/publicacoes/reabrir', { id: 1, motivo: 'Marcada como ciente por engano.' }], ['/api/publicacoes/corrigir-orcamento', { id: 1, valor: '1.500,00' }], ['/api/publicacoes/aceitar-todas', {}], ['/api/publicacoes/precificar', { id: 1, valor: '1.500,00' }],
   ['/api/publicacoes/revisao', { id: 1, decisao: 'validar', nota: '' }], ['/api/publicacoes/andamento', { id: 1, data: dia(5) }], ['/api/publicacoes/chamado-responder', { id: 1, texto: 'Resposta.' }],
   ['/api/publicacoes/distribuir-pasta', { id: 1, advogadoId: String(BEATRIZ) }], ['/api/publicacoes/prazo-transferir', { id: 1, advogadoId: String(RENATA) }], ['/api/publicacoes/prazo-urgente', { id: 1 }],
   ['/api/publicacoes/consulta-responder', { id: 1, texto: 'Recorra dos dois.' }], ['/api/publicacoes/consulta-validar', { id: 1 }], ['/api/publicacoes/aviso', { texto: 'Priorizar as réplicas.', alvo: 'equipe' }],
@@ -265,6 +265,74 @@ test('sugestão por regra: prioridade sobe para P1 com "sob pena de" ou caso urg
   assert.match(semCaso.falta, /Processo não encontrado/);
   assert.match(regra(REPLICA, { advs: [] }).falta, /Não há advogado ativo/);
   assert.deepEqual([regra(JUNTADA, { forcar: { tipo: 'Manifestação' } }).tipo, regra(JUNTADA, { forcar: { tipo: 'Manifestação' } }).dias], ['Manifestação', 5]);
+});
+
+test('sugestão por regra: caso trabalhista é sempre incompleto, sem data pelo padrão do tipo; a escrita em dias no texto aparece para conferir', () => {
+  const trab = { ...CASO, trabalhista: true };
+  const s = regra('Julgo improcedentes os pedidos. Intimem-se.', { caso: trab });
+  assert.deepEqual([s.completa, s.semPrazo, s.dias, s.dataFatal, s.dataInterna], [false, false, null, '', '']);
+  assert.match(s.falta, /^Caso trabalhista: confira o tipo e o prazo\.$/);
+  const comDias = regra('Intime-se o reclamante para se manifestar no prazo de 8 dias.', { caso: trab });
+  assert.deepEqual([comDias.completa, comDias.dias, comDias.dataFatal], [false, 8, R.somaUteis(HOJE, 8)]);
+});
+
+test('sugestão por regra: prazo em horas, "dia" no singular ou por extenso deixa a sugestão incompleta; o número com o extenso entre parênteses é lido', () => {
+  for (const texto of ['Intime-se o autor para juntar a procuração no prazo de 48 horas.', 'Intime-se para manifestação em 24h.', 'Intime-se para manifestação no prazo de 1 dia.', 'Intime-se o autor para réplica no prazo de quinze dias.',
+    'Intime-se o autor para réplica no prazo legal de quinze (15) dias.', 'Manifeste-se a parte em cinco dias.', 'Fica a parte ciente do prazo de quarenta e oito horas para o depósito.', 'Intime-se: prazo de 15 (quinze) dias para réplica e prazo de 48 horas para as custas.']) {
+    const s = regra(texto);
+    assert.deepEqual([s.completa, s.semPrazo, s.dataFatal], [false, false, ''], texto);
+    assert.match(s.falta, /O texto traz um prazo que a regra não leu/, texto);
+  }
+  for (const texto of ['Intime-se o autor para réplica no prazo de 15 (quinze) dias.', 'Intime-se para manifestação no prazo comum de 10 dias úteis.', 'Intimem-se para especificar provas em 5 dias. Audiência às 14 horas.', 'Intime-se o autor para réplica no prazo legal.']) assert.equal(regra(texto).conferir, '', texto);
+  assert.equal(regra('Certidão: decorrido o prazo sem manifestação da parte ré.').semPrazo, true);
+});
+
+test('caso trabalhista e prazo não lido ficam fora do "Aceitar todas" e só são distribuídos com as datas informadas', async (t) => {
+  const a = await cena(t), tr = caso(a, { funil: TRAB }), ind = caso(a), p1 = pub(a, { processo: tr.processo, texto: REPLICA }), p2 = pub(a, { processo: ind.processo, texto: 'Intime-se o autor para réplica no prazo de quinze dias.' });
+  const r = await a.post('/api/publicacoes/aceitar-todas', {}, { usuario: COORD });
+  assert.equal(r.corpo.distribuidas, 0);
+  assert.deepEqual(r.corpo.fora.map((x) => x.id).sort(), [p1, p2].sort());
+  await recusa(a, '/api/publicacoes/distribuir', { id: p1 }, 409, /Caso trabalhista/);
+  await recusa(a, '/api/publicacoes/distribuir', { id: p2 }, 409, /regra não leu/);
+  const ok = await a.post('/api/publicacoes/distribuir', { id: p1, tipo: 'Manifestação', advogadoId: String(BEATRIZ), inicio: HOJE, dataInterna: dia(5), dataFatal: dia(7), prioridade: 'P2' }, { usuario: COORD });
+  assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+});
+
+test('distribuir grava a data da publicação como última movimentação do caso, só se for mais nova', async (t) => {
+  const a = await cena(t), velho = caso(a, { mov: dia(-90) }), novo = caso(a, { mov: HOJE });
+  const p1 = pub(a, { processo: velho.processo, data: dia(-3) }), p2 = pub(a, { processo: novo.processo, data: dia(-3) });
+  for (const id of [p1, p2]) assert.equal((await a.post('/api/publicacoes/distribuir', { id }, { usuario: COORD })).status, 200);
+  assert.deepEqual([velho.id, novo.id].map((id) => String(bruto(a, id)[dx('ULTMOVEM')]).slice(0, 10)), [dia(-3), HOJE]);
+});
+
+test('reabrir publicação: ciente ou distribuída volta para a caixa com motivo; com prazo em curso é recusada; o prazo cumprido não é reaproveitado', async (t) => {
+  const a = await cena(t), c = caso(a), p = pub(a, { processo: c.processo }), motivo = 'Marcada como ciente por engano.';
+  await recusa(a, '/api/publicacoes/reabrir', { id: p, motivo }, 409, /já está na caixa/);
+  await a.post('/api/publicacoes/ciente', { id: p }, { usuario: COORD });
+  await recusa(a, '/api/publicacoes/reabrir', { id: p, motivo: 'curto' }, 400, /Motivo/);
+  assert.deepEqual((await painel(a)).tratadas.map((x) => [x.id, x.etapa, x.prazoEmCurso]), [[p, 'Ciente · sem prazo', 0]]);
+  const dois = await Promise.all([1, 2].map(() => a.post('/api/publicacoes/reabrir', { id: p, motivo }, { usuario: COORD })));
+  assert.deepEqual(dois.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(etapaDe(a, PUB, p), 'Pendente');
+  const d = (await a.post('/api/publicacoes/distribuir', { id: p }, { usuario: COORD })).corpo;
+  await recusa(a, '/api/publicacoes/reabrir', { id: p, motivo }, 409, /prazo em curso/);
+  assert.equal((await painel(a)).tratadas[0].prazoEmCurso, d.prazoId);
+  a.db.run("UPDATE prazos SET status = 'cumprido' WHERE id = ?", d.prazoId);
+  assert.equal((await a.post('/api/publicacoes/reabrir', { id: p, motivo }, { usuario: DIRETOR })).status, 200);
+  const outra = (await a.post('/api/publicacoes/distribuir', { id: p }, { usuario: COORD })).corpo;
+  assert.deepEqual([outra.reaproveitado, outra.prazoId === d.prazoId], [false, false]);
+  assert.equal(eventosDe(a, c.id).filter((e) => e.titulo === 'Publicação reaberta').length, 2);
+  assert.equal(auditoriaDe(a, 'publicacoes.reabrir').length, 2);
+});
+
+test('corrigir o valor do orçamento que está com a parceira: a lista mostra, a parceira é avisada e o histórico guarda os dois valores', async (t) => {
+  const a = await cena(t), c = caso(a, { etapa: 'Orçamento para aprovar' });
+  bruto(a, c.id)[dx('ORCVALOR')] = '1500|BRL';
+  assert.deepEqual((await painel(a)).cartoes.precificar.orcados.map((x) => [x.id, x.valor]), [[c.id, 1500]]);
+  await recusa(a, '/api/publicacoes/corrigir-orcamento', { id: c.id, valor: '1.500,00' }, 400, /já tem/);
+  await recusa(a, '/api/publicacoes/corrigir-orcamento', { id: c.id, valor: '' }, 400);
+  assert.equal((await a.post('/api/publicacoes/corrigir-orcamento', { id: c.id, valor: '1.800,00' }, { usuario: COORD })).status, 200);
+  assert.match(eventosDe(a, c.id).pop().texto, /valor corrigido de R\$\s1\.500,00 para R\$\s1\.800,00/);
 });
 
 test('caixa: ordem de chegada, o caso achado pelo campo ou pelo número do processo, e a carga que cada sugestão soma', async (t) => {
@@ -1041,7 +1109,7 @@ test('identificador estranho em cada rota: negativo, zero, fração, texto, list
   pub(a, { processo: c.processo });
   const ESTRANHOS = [-1, 0, 1.5, '1.5', '-3', 'abc', '1e3', '0x10', ' ', [1], { id: 1 }, null, true, '__proto__', 'constructor', '9'.repeat(16)];
   const comId = POSTS.filter(([, corpo]) => 'id' in corpo);
-  assert.equal(comId.length, 13, 'as rotas que recebem o id de um registro');
+  assert.equal(comId.length, 15, 'as rotas que recebem o id de um registro');
   for (const [caminho, corpo] of comId) {
     for (const id of ESTRANHOS) await recusa(a, caminho, { ...corpo, id }, 400, /inválido/);
     const { id, ...resto } = corpo;

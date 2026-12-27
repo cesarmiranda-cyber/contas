@@ -757,8 +757,40 @@ async function falha() {
   } finally { console.error = original; await n.fechar(); }
 }
 
+// ---------- despesa agendada com o dia já passado e o estorno do pagamento ----------
+async function confirmarEDesfazer() {
+  const ontem = R.somaDias(HOJE, -1);
+  let id = 0;
+  const n = await abrir({ real: true, usuario: 904, rota: '#dre', modulos: MODULOS, antes: async (pagina, t) => {
+    id = t.f.novo('Despesas', 'Agendada', { TITLE: 'Internet da sede', OPPORTUNITY: 320, DESPCAT: 'Outras', VENCE: ontem, PAGOEM: ontem });
+  } });
+  try {
+    const p = n.pagina;
+    await p.selectOption('select[data-a="dre.mes"]', ontem.slice(0, 7));
+    const chip = p.locator(LINHAS, { hasText: 'Internet da sede' }).locator('.dx-chip', { hasText: 'Confirmar pagamento' });
+    await chip.waitFor({ timeout: 10000 }).catch(() => {});
+    c.ok(await chip.count() === 1 && (await chip.getAttribute('class')).includes('vermelho'), 'agendada vencida: "Confirmar pagamento" em vermelho');
+    c.igual(etapaDe(n.f, 'Despesas', id), 'Agendada', 'agendada vencida: a etapa não muda sozinha');
+    await imagem(n, 'dre-confirmar.png');
+    n.f.negocios.get(id).STAGE_ID = n.f.etapa('Despesas', 'Paga');
+    Object.assign(n.f.negocios.get(id), { UF_CRM_DX_PAGOEM: ontem, UF_CRM_DX_VLPAGO: '320|BRL' });
+    await n.ir('#dre');
+    await p.selectOption('select[data-a="dre.mes"]', ontem.slice(0, 7));
+    await p.click(`[data-a="dre.despesa"][data-id="${id}"]`);
+    await comModal(n, 'Internet da sede');
+    await p.click(`${MODAL} [data-a="dre.desfazer"]`);
+    await comModal(n, 'Desfazer pagamento ·');
+    await p.fill(`${MODAL} textarea[name=motivo]`, 'Registrado na despesa errada.');
+    await p.locator(`${MODAL} form.dx-pergunta button[type=submit]`).last().click();
+    c.ok(await avisou(n, 'desfeito'), 'desfazer pagamento: aviso');
+    c.ok(etapaDe(n.f, 'Despesas', id) === 'Atrasada' && !campo(n.f.negocios.get(id), 'PAGOEM'), 'desfazer pagamento: volta a "Atrasada", sem data de pagamento');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `confirmar e desfazer: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
+  } finally { await n.fechar(); }
+}
+
 (async () => {
-  for (const [nome, roteiro] of [['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso], ['injeção', injecao], ['corte', corte], ['falha', falha]]) {
+  for (const [nome, roteiro] of [['confirmar e desfazer', confirmarEDesfazer], ['financeiro', financeiro], ['diretoria', diretoria], ['vazio 904', () => vazio(904)], ['vazio 901', () => vazio(901)], ['sem acesso', semAcesso], ['injeção', injecao], ['corte', corte], ['falha', falha]]) {
     try { await roteiro(); } catch (e) { c.ok(false, `roteiro "${nome}" parou: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' ') : e}`); }
   }
   // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).

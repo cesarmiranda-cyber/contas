@@ -9,6 +9,7 @@ const IDS = require('../../bitrix/ids.json');
 const D = require('../dominio');
 const { Erro, dx } = D;
 
+const SELO_MS = 60000;
 const FUNIL = 'Faturas', FUNIS_DE_CASO = ['Indicações', 'Trabalhista'];
 const PACOTE = 'Pacote mensal', ORCAMENTO = 'Orçamento', ACORDO = 'Parcela de acordo', CANCELADA = 'Cancelada', REPASSE = 'Recebida · aguardando repasse';
 const TIPOS = { pacote: PACOTE, orcamento: ORCAMENTO, outras: '' };
@@ -174,21 +175,40 @@ async function ateOTeto(bx, filtro) {
   const l = await bx.negocios(FUNIL, filtro, { max: TETO + 1 });
   return { lista: l.slice(0, TETO), cortada: l.length > TETO };
 }
+// Os casos com orçamento aprovado pela parceira que não terminaram sem êxito nem foram cancelados: candidatos ao cartão "Orçamentos
+// aprovados sem fatura".
+const TIPO_PERDIDO = 'P';
+async function orcamentosAprovados(bx) {
+  const etapas = ((await bx.dic()).etapas['Indicações'] || []).filter((e) => e.tipo !== TIPO_PERDIDO).map((e) => e.id);
+  return bx.negocios('Indicações', { [dx('ORCSIT')]: await bx.lista('ORCSIT', 'Aprovado'), STAGE_ID: etapas }, { max: TETO });
+}
+// Destes, os que ainda não têm fatura de orçamento (cancelada não conta). Com as faturas encerradas cortadas pelo teto, as dos
+// casos que sobraram são procuradas pelo caso: fatura antiga não some e o mesmo orçamento não é cobrado de novo.
+async function semFatura(ctx, aprovados, brutas, cortada) {
+  if (!aprovados.length) return [];
+  const bx = ctx.bx, [orcamento, cancelada] = await Promise.all([bx.lista('FATTIPO', ORCAMENTO), bx.etapa(FUNIL, CANCELADA)]);
+  const comFatura = (faturas) => new Set(faturas.filter((d) => String(d[dx('FATTIPO')] ?? '') === String(orcamento) && d.STAGE_ID !== cancelada).map((d) => Number(d[dx('CASO')]) || 0));
+  const tem = comFatura(brutas), faltam = aprovados.filter((d) => !tem.has(Number(d.ID)));
+  if (!cortada || !faltam.length) return faltam;
+  const antigas = comFatura((await Promise.all(lotes(faltam.map((d) => Number(d.ID)), LOTE).map((lote) => bx.negocios(FUNIL, { [dx('CASO')]: lote, [dx('FATTIPO')]: orcamento })))).flat());
+  return faltam.filter((d) => !antigas.has(Number(d.ID)));
+}
 async function carregar(ctx) {
   const bx = ctx.bx, mes = ctx.hoje().slice(0, 7);
   const etapas = (await bx.dic()).etapas[FUNIL] || [], de = (quais) => etapas.filter(quais).map((e) => e.id);
   const noMes = (campo) => ({ [`>=${dx(campo)}`]: `${mes}-01`, [`<${dx(campo)}`]: `${somaMes(mes, 1)}-01` });
   // Os usuários (do contexto que vem depois) saem junto com as listas, e não numa rodada só deles.
-  const [parceiras, abertas, encerradas] = await Promise.all([
+  const [parceiras, abertas, encerradas, aprovados] = await Promise.all([
     bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira }), ateOTeto(bx, { STAGE_ID: de((e) => e.tipo === 'A') }), ateOTeto(bx, { STAGE_ID: de((e) => e.tipo !== 'A') }),
-    bx.usuarios(),
+    orcamentosAprovados(bx), bx.usuarios(),
   ]);
   const doMes = encerradas.cortada
     ? (await Promise.all([bx.negocios(FUNIL, { STAGE_ID: de((e) => e.nome === 'Paga'), ...noMes('PAGOEM') }), bx.negocios(FUNIL, noMes('REPEM'))])).flat()
     : [];
   const porId = new Map();
   for (const d of [...abertas.lista, ...encerradas.lista, ...doMes]) porId.set(Number(d.ID), d);
-  return { brutas: [...porId.values()], parceiras, cortado: { abertas: abertas.cortada, encerradas: encerradas.cortada } };
+  const brutas = [...porId.values()], pendentes = await semFatura(ctx, aprovados, brutas, abertas.cortada || encerradas.cortada);
+  return { brutas, parceiras, pendentes, cortado: { abertas: abertas.cortada, encerradas: encerradas.cortada } };
 }
 // Os casos das faturas que vão para a tela (as da tabela e as em aberto): número do caso, cliente e contato do cliente direto.
 // Só esses, de LOTE em LOTE, nos dois funis ao mesmo tempo (um id é de um funil só: o que um acha o outro não acha), na ordem
@@ -275,7 +295,7 @@ async function painel(ctx) {
     mes: vazio(q.get('mes')) ? '' : mesDe(q.get('mes'), 'Mês'),
   };
   const hoje = ctx.hoje(), aviso = avisoDias(ctx), mesAtual = hoje.slice(0, 7);
-  const { brutas, parceiras, cortado } = await carregar(ctx);
+  const { brutas, parceiras, pendentes, cortado } = await carregar(ctx);
   const porId = new Map(parceiras.map((p) => [p.id, p]));
   const montar = (c) => {
     const faturas = brutas.map((d) => D.fatura(c, d)), doEscritorio = faturas.filter((f) => f.tipo !== ACORDO);
@@ -288,7 +308,12 @@ async function painel(ctx) {
   // das faturas da tabela e das em aberto.
   const esboco = montar(await D.contexto(ctx, []));
   const casos = await casosDe(ctx, [...esboco.tabela.slice(0, MAX_LINHAS), ...esboco.linhas.filter((l) => l.contato)].map((l) => l.casoId));
-  const { faturas, doEscritorio, linhas, recorte, emitidas, tabela } = montar(await D.contexto(ctx, [...brutas, ...casos]));
+  const c = await D.contexto(ctx, [...brutas, ...casos, ...pendentes]);
+  const { faturas, doEscritorio, linhas, recorte, emitidas, tabela } = montar(c);
+  const semFaturaAinda = pendentes.map((d) => D.caso(c, d)).map((k) => ({
+    casoId: k.id, numero: k.numero, cliente: k.cliente || k.titulo, empresaId: k.empresaId || 0, empresa: k.empresa || '', tese: k.tese || '', etapa: k.etapa,
+    valor: (k.orcamento && k.orcamento.valor) || 0, enviadoEm: (k.orcamento && k.orcamento.em) || '',
+  })).sort((a, b) => (a.enviadoEm < b.enviadoEm ? -1 : a.enviadoEm > b.enviadoEm ? 1 : a.casoId - b.casoId));
   const acordos = faturas.filter((f) => f.tipo === ACORDO), doGrupo = (g) => recorte.filter((l) => l.grupo === g);
   const indicadores = {
     emitidas: emitidas.length, pacotes: emitidas.filter((l) => l.tipo === 'pacote').length,
@@ -344,6 +369,8 @@ async function painel(ctx) {
     cortado, corte: TETO,
     desatualizadas: linhas.filter((l) => l.desatualizada).length,
     separacao, geracao,
+    // orçamento aprovado pela parceira sem fatura de orçamento no caso: a tela oferece "Nova fatura" preenchida (nada é gerado sozinho)
+    orcamentosSemFatura: { total: semFaturaAinda.length, valor: soma(semFaturaAinda, (x) => x.valor), itens: semFaturaAinda.slice(0, MAX_LINHAS) },
     vazio: !doEscritorio.length,
   };
 }
@@ -410,13 +437,17 @@ module.exports = (app) => {
       const achado = (await bx.negocios(funil, { [dx('NUMERO')]: numero })).find((d) => String(d[dx('NUMERO')] || '').toUpperCase() === numero);
       if (!achado) throw new Erro(400, `Caso: nenhum caso com o número ${numero}.`);
       casoId = Number(achado.ID);
-      if (tipo === 'orcamento') {
+    }
+    const criar = () => D.faturas.criar(ctx, { empresaId, casoId, tipo: TIPOS[tipo], titulo: b.titulo, valor, vence, competencia });
+    // Um orçamento por caso: a conferência e a criação vão na mesma vez, para o clique dobrado não lançar duas faturas.
+    if (tipo === 'orcamento' && casoId) {
+      return umPorVez(`orcamento:${casoId}`, async () => {
         const [orcamento, cancelada] = await Promise.all([bx.lista('FATTIPO', ORCAMENTO), bx.etapa(FUNIL, CANCELADA)]);
         const ja = (await bx.negocios(FUNIL, { [dx('CASO')]: casoId })).find((d) => String(d[dx('FATTIPO')] ?? '') === String(orcamento) && d.STAGE_ID !== cancelada);
         if (ja) throw new Erro(409, `Este caso já tem a fatura do orçamento (nº ${ja.ID}).`);
-      }
+        return { ok: true, id: await criar() };
+      });
     }
-    const criar = () => D.faturas.criar(ctx, { empresaId, casoId, tipo: TIPOS[tipo], titulo: b.titulo, valor, vence, competencia });
     if (tipo !== 'pacote') return { ok: true, id: await criar() };
     if (!empresaId) throw new Erro(400, 'Parceira: o pacote mensal é de uma parceira.');
     // o mesmo cuidado da geração: um pacote por parceira e competência
@@ -431,7 +462,14 @@ module.exports = (app) => {
 
   app.post('/api/faturas/receber', { modulo: 'faturas', acao: 'total' }, async (ctx) => {
     const b = ctx.corpo, id = idDe(b.id, 'Fatura'), valorPago = D.reais(b.valorPago, 'Valor pago', true);   // vazio: o valor da fatura
-    return { ok: true, etapa: await D.faturas.receber(ctx, id, { pagoEm: b.pagoEm, valorPago }) };
+    // valor menor que o da fatura: o domínio exige `restante` ('nova' com venceRestante, ou 'desconto' com motivo); sem ele, 409 "Falta R$ …"
+    return { ok: true, etapa: await D.faturas.receber(ctx, id, { pagoEm: b.pagoEm, valorPago, restante: b.restante, venceRestante: b.venceRestante, motivo: b.motivo }) };
+  });
+
+  // Recebimento registrado por engano: a fatura volta a ficar em aberto (a do restante, se houver, é cancelada junto).
+  app.post('/api/faturas/desfazer', { modulo: 'faturas', acao: 'total' }, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Fatura');
+    return { ok: true, ...(await D.faturas.desfazerRecebimento(ctx, id, { motivo: ctx.corpo.motivo })) };
   });
 
   app.post('/api/faturas/cancelar', { modulo: 'faturas', acao: 'total' }, async (ctx) => {
@@ -468,6 +506,20 @@ module.exports = (app) => {
       }
       ctx.auditar('faturas.lembrete', `fatura:${id}`, detalhe);
       return { ok: true, passo, avisos };
+    });
+  });
+
+  // Selo do menu: as cobranças que pedem contato hoje — os mesmos "Lembretes de hoje" da tela. Só as em aberto que a régua já alcançou.
+  app.selo('faturas', { modulo: 'faturas' }, async (ctx) => {
+    const hoje = ctx.hoje();
+    return D.guardado(ctx, `selo:faturas:${hoje}`, SELO_MS, async () => {
+      const bx = ctx.bx, ate = R.somaDias(hoje, 1 - PASSOS[0][1]);        // o primeiro lembrete sai 3 dias antes do vencimento
+      const [acordo, ...abertas] = await Promise.all([bx.lista('FATTIPO', ACORDO), ...Object.values(ETAPA_DA_SITUACAO).map((nome) => bx.etapa(FUNIL, nome))]);
+      const l = await bx.negocios(FUNIL, { STAGE_ID: abertas, [`<${dx('VENCE')}`]: ate });
+      return l.filter((d) => String(d[dx('FATTIPO')] ?? '') !== String(acordo)).filter((d) => {
+        const r = reguaDe({ vence: D.dia(d[dx('VENCE')] || ''), regua: [].concat(d[dx('REGUA')] || []) }, hoje);
+        return !!(r && r.devido);
+      }).length;
     });
   });
 

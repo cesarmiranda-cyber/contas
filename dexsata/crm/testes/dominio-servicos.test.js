@@ -872,6 +872,40 @@ test('prazos.cancelar encerra o prazo e tira a tarefa; prazos.priorizar muda a p
   c.semAvisos();
 });
 
+test('prazos.corrigirFatal: coordenação técnica e diretoria, com motivo e histórico; a data interna nunca passa da fatal', async (t) => {
+  const c = await cena(t);
+  const { caso, id } = await c.novoPrazo(), tarefa = c.prazo(id).tarefa_id;             // interna 07/12, fatal 10/12
+  const bom = { data: '2026-12-15', motivo: 'A contagem saiu do dia errado.' };
+  for (const quem of [c.adm, c.fin, c.comercial, c.bia]) await c.recusa(() => S.prazos.corrigirFatal(quem, id, bom), 403, SEM_ACESSO);
+  await c.recusa(() => S.prazos.corrigirFatal(c.coord, 9999, bom), 404, 'Prazo não encontrado.');
+  for (const [dados, mensagem] of [[undefined, 'Nova data fatal: informe a data.'], [{ ...bom, data: '2026-02-30' }, 'Nova data fatal: data inválida.'], [{ ...bom, data: '2026-12-10' }, 'Nova data fatal: é a data que o prazo já tem.'],
+    [{ ...bom, motivo: 'curto' }, 'Motivo: escreva pelo menos 10 caracteres.']]) await c.recusa(() => S.prazos.corrigirFatal(c.coord, id, dados), 400, mensagem);
+  const cumprido = c.prazoNoBanco({ status: 'cumprido', caso_id: caso });
+  await c.recusa(() => S.prazos.corrigirFatal(c.coord, cumprido, bom), 409, 'Este prazo já foi cumprido ou cancelado.');
+
+  parte(await S.prazos.corrigirFatal(c.coord, id, bom), { data_fatal: '2026-12-15', data_interna: '2026-12-07', reagendamentos: 0 });
+  parte(c.eventos(caso).at(-1), { prazo_id: id, titulo: 'Data fatal corrigida', texto: 'Réplica: de 10/12/2026 para 15/12/2026 · motivo: A contagem saiu do dia errado.' });
+  assert.match(c.f.tarefas.get(tarefa).description, /Prazo fatal: 15\/12\/2026/);
+  // fatal antes da interna: a interna vem junto, e isso fica escrito
+  parte(await S.prazos.corrigirFatal(c.diretor, id, { ...bom, data: '2026-12-04' }), { data_fatal: '2026-12-04', data_interna: '2026-12-04' });
+  assert.match(c.eventos(caso).at(-1).texto, /data interna trazida de 07\/12\/2026 para 04\/12\/2026/);
+  assert.equal(c.f.tarefas.get(tarefa).deadline, '2026-12-04T18:00:00-03:00');
+  assert.equal(c.auditoria('prazos.corrigirFatal').length, 2);
+  c.semAvisos();
+});
+
+test('advogado: quem tem a marca "também atua como advogado(a)" recebe prazo e entra no índice; sem ela, não', async (t) => {
+  const c = await cena(t);
+  const { id } = await c.novoPrazo();
+  await c.recusa(() => S.prazos.transferir(c.coord, id, '902'), 400, 'Advogado: escolha um advogado ativo.');
+  c.db.run("UPDATE colaboradores SET atua_advogado = 1 WHERE bitrix_id = '902'");
+  parte(await S.prazos.transferir(c.coord, id, '902'), { advogado_id: '902' });
+  assert.ok(S.tempo.indice(c.diretor).some((a) => a.advogadoId === '902'));
+  const outro = (await c.novoPrazo()).id;
+  c.db.run("UPDATE colaboradores SET ativo = 0 WHERE bitrix_id = '902'");
+  await c.recusa(() => S.prazos.transferir(c.diretor, outro, '902'), 400, 'Advogado: escolha um advogado ativo.');
+});
+
 test('prazos.nivelDe: o nível de complexidade de cada tipo de prazo', () => {
   assert.equal(S.prazos.nivelDe('Recurso especial'), 'N1');
   assert.equal(S.prazos.nivelDe('Réplica'), 'N2');

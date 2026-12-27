@@ -106,7 +106,7 @@ function ehDono(ctx, d) {
 }
 function advogadoAtivo(ctx, v) {
   const id = inteiro(v);
-  const c = id ? ctx.db.get("SELECT bitrix_id, nome FROM colaboradores WHERE bitrix_id = ? AND perfil = 'advogado' AND ativo = 1", String(id)) : null;
+  const c = id ? ctx.db.get(`SELECT bitrix_id, nome FROM colaboradores WHERE bitrix_id = ? AND ${B.EH_ADVOGADO} AND ativo = 1`, String(id)) : null;
   if (!c) throw new Erro(400, T.advogado);
   return { id: String(c.bitrix_id), nome: c.nome || `Usuário ${c.bitrix_id}` };
 }
@@ -739,7 +739,9 @@ async function transferir(ctx, id, para) {
 
 // cancelar(ctx, id, motivo) → linha
 async function cancelar(ctx, id, porque) {
-  const p = prazoDoGestor(ctx, id);
+  return cancelarLinha(ctx, prazoDoGestor(ctx, id), porque);
+}
+async function cancelarLinha(ctx, p, porque) {
   exigeEmCurso(p);
   const motivo = texto(objeto(porque) ? porque.motivo : porque, 'Motivo', { min: 10, max: 500 });
   const evento = ctx.db.tx(() => {
@@ -749,6 +751,36 @@ async function cancelar(ctx, id, porque) {
     return ev;
   });
   await encerrarTarefa(ctx, p, (tarefa) => ctx.bx.apagarTarefa(tarefa), 'apagada');
+  await copiar(ctx, evento);
+  return prazoDeHoje(ctx, p.id);
+}
+
+// cancelarDoCaso(ctx, casoId, motivo) → quantos. Os prazos em curso de um caso que acabou de ser encerrado ou reprovado: só
+// D.transicao chama, depois de conferir quem pode fechar o caso (o advogado do caso pode, e o prazo cai com ele).
+async function cancelarDoCaso(ctx, casoId, motivo) {
+  const abertos = ctx.db.all("SELECT * FROM prazos WHERE caso_id = ? AND status IN ('aberto', 'com_supervisor') ORDER BY id", inteiro(casoId));
+  for (const p of abertos) await cancelarLinha(ctx, p, motivo);
+  return abertos.length;
+}
+
+// corrigirFatal(ctx, id, { data, motivo }) → linha. A data fatal foi lançada errada: só a coordenação técnica e a diretoria.
+// A data interna nunca fica depois da fatal: se a nova fatal é anterior a ela, a interna vem junto. A fatal pode estar no
+// passado: vale o que o juízo marcou.
+async function corrigirFatal(ctx, id, dados) {
+  const p = prazoDoGestor(ctx, id);
+  exigeEmCurso(p);
+  const e = corpo(dados), nova = data(e.data, 'Nova data fatal'), motivo = texto(e.motivo, 'Motivo', { min: 10, max: 500 });
+  if (nova === p.data_fatal) throw new Erro(400, 'Nova data fatal: é a data que o prazo já tem.');
+  const puxa = dataReal(p.data_interna) && nova < p.data_interna;
+  const evento = ctx.db.tx(() => {
+    ctx.db.upd('prazos', p.id, { data_fatal: nova, ...(puxa ? { data_interna: nova } : {}) });
+    const ev = gravarEvento(ctx, { casoId: p.caso_id, prazoId: p.id, tipo: 'prazo', titulo: 'Data fatal corrigida',
+      texto: `${p.tipo}: de ${dataReal(p.data_fatal) ? br(p.data_fatal) : 'sem data'} para ${br(nova)}${puxa ? ` · data interna trazida de ${br(p.data_interna)} para ${br(nova)}` : ''} · motivo: ${motivo}` });
+    ctx.auditar('prazos.corrigirFatal', `prazo:${p.id}`, { de: p.data_fatal, para: nova, motivo, ...(puxa ? { internaDe: p.data_interna } : {}) });
+    return ev;
+  });
+  const atual = lerPrazo(ctx, p.id);
+  await espelhar(ctx, atual, { descricao: tarefaDe(atual).descricao, ...(puxa ? { prazo: nova } : {}) });
   await copiar(ctx, evento);
   return prazoDeHoje(ctx, p.id);
 }
@@ -836,7 +868,7 @@ function indice(ctx, opcoes) {
     }
     return pessoas.get(k);
   };
-  for (const c of ctx.db.all("SELECT bitrix_id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1 ORDER BY bitrix_id")) pessoa(c.bitrix_id, c.nome);
+  for (const c of ctx.db.all(`SELECT bitrix_id, nome FROM colaboradores WHERE ${B.EH_ADVOGADO} AND ativo = 1 ORDER BY bitrix_id`)) pessoa(c.bitrix_id, c.nome);
 
   const contar = (a, p) => { const n = Number(p.reagendamentos) || 0; a.prazos++; a.reagendados += n; if (n > 0) a.comReagendamento++; };
   // cumprido_em é instante em UTC: a consulta traz um dia de folga e o dia de Brasília decide
@@ -958,7 +990,7 @@ function definirParam(ctx, chave, valor) {
 }
 
 module.exports = {
-  prazos: { criar: criarPrazo, listar: listarPrazos, obter: obterPrazo, ciencia, reagendar, cumprir, transferir, cancelar, priorizar, nivelDe },
+  prazos: { criar: criarPrazo, listar: listarPrazos, obter: obterPrazo, ciencia, reagendar, cumprir, transferir, cancelar, cancelarDoCaso, corrigirFatal, priorizar, nivelDe },
   historico: { registrar: registrarEvento, doCaso: historicoDoCaso, repetido: eventoRepetido, TIPOS: TIPOS_EVENTO, MARCA_INTERNA },
   tempo: { registrar: registrarTempo, indice, CATEGORIAS: CATEGORIAS_TEMPO },
   arquivos: { pasta: pastaDoCaso, listar: listarArquivos, enviar: enviarArquivo, baixar: baixarArquivo },

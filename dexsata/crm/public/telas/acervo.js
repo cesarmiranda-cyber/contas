@@ -77,7 +77,7 @@ function cartaoEnvio() {
 function cartaoComo() {
   return ui.cartao({ titulo: 'Como a sugestão usa o acervo', corpo: H`<p class="dx-pq">${juris()
     ? 'Na tela do prazo, as decisões da pasta da tese do caso aparecem primeiro: sobe a relevância quem cita o tribunal do caso (ou STJ e STF) e os termos do resumo. É uma regra fixa, não IA.'
-    : 'Na tela do prazo, os modelos são ordenados por aderência: mesma peça, mesma tese (a subpasta), mesmo tribunal, mesma parte contrária e assunto do caso, pelo nome do arquivo. É uma regra fixa, não IA.'}</p>`, rodape: l.podeEditar ? null : 'Só a diretoria e a coordenação técnica enviam e apagam arquivos do acervo.' });
+    : 'Na tela do prazo, os modelos são ordenados por aderência: mesma peça, mesma tese (a subpasta), mesmo tribunal, mesma parte contrária e assunto do caso, pelo nome do arquivo. É uma regra fixa, não IA.'} O que se envia ou apaga por aqui vale na hora; mudança feita direto no Drive aparece em até 10 minutos.</p>`, rodape: l.podeEditar ? null : 'Só a diretoria e a coordenação técnica enviam e apagam arquivos do acervo.' });
 }
 
 DX.form('acervo.buscar', (c) => DX.ir(DX.rota('acervo', l.classe, { busca: c.busca, categoria: l.categoria })));
@@ -90,14 +90,14 @@ DX.acao('acervo.enviar', async (dados, el) => {
   const arq = await DX.arquivo({ aceitar: juris() ? '.pdf' : '.docx', maxMB: MAX_MB });
   if (!arq) return;
   await DX.api('/api/acervo/enviar', { classe: l.classe, categoria, arquivo: { nome: arq.nome, base64: arq.base64 } });
-  DX.aviso(`${arq.nome} entrou no acervo, em “${categoria}”. As sugestões dos prazos o mostram em até 5 minutos.`);
+  DX.aviso(`${arq.nome} entrou no acervo, em “${categoria}”. As sugestões dos prazos já o mostram.`);
   await DX.recarregar();
 });
 
 DX.acao('acervo.apagar', async ({ arquivo }) => {
   const a = l.itens.find((x) => String(x.id) === String(arquivo));
   if (!a) return;
-  if (!(await DX.confirmar(`Apagar “${a.nome}” do acervo? O arquivo vai para a lixeira do Drive e sai das sugestões dos prazos em até 5 minutos.`, { perigo: true, botao: 'Apagar', titulo: 'Apagar do acervo' }))) return;
+  if (!(await DX.confirmar(`Apagar “${a.nome}” do acervo? O arquivo vai para a lixeira do Drive e sai na hora das sugestões dos prazos.`, { perigo: true, botao: 'Apagar', titulo: 'Apagar do acervo' }))) return;
   await DX.api('/api/acervo/apagar', { classe: l.classe, arquivo: a.id });
   DX.aviso(`${a.nome} foi para a lixeira do Drive.`);
   await DX.recarregar();

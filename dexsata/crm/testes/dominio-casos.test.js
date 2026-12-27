@@ -34,7 +34,10 @@ const CONTRATO = {
   'Indicações': {
     'anuencia-sim': { de: ['Aguardando anuência do cliente', 'Cliente respondeu NÃO'], quem: ANU },
     'anuencia-nao': { de: ['Aguardando anuência do cliente'], quem: ANU },
+    cancelar: { de: ['Aguardando anuência do cliente', 'Cliente respondeu NÃO'], quem: GES },
+    'desfazer-anuencia': { de: ['Aguardando precificação', 'Aguardando distribuição'], quem: GES },
     precificar: { de: ['Aguardando precificação'], quem: GES },
+    'corrigir-orcamento': { de: ['Orçamento para aprovar'], quem: GES },
     'recuperar-orcamento': { de: ['Orçamento recusado'], quem: COM },
     distribuir: { de: ['Aguardando distribuição'], quem: GES },
     'aceitar-pasta': { de: ['Com o advogado · conferência'], quem: TEC },
@@ -43,6 +46,8 @@ const CONTRATO = {
     protocolar: { de: ['Aprovada · em elaboração'], quem: TEC },
     movimentar: { de: ATIVAS, quem: TEC },
     encerrar: { de: ATIVAS, quem: TEC },
+    'corrigir-processo': { de: ATIVAS, quem: TEC },
+    'reabrir-caso': { de: ['Encerrada com êxito', 'Encerrada sem êxito', 'Reprovada'], quem: ['diretor'] },
     redistribuir: { de: ['Com o advogado · conferência', 'Aprovada · em elaboração', ...ATIVAS], quem: GES },
   },
   'Trabalhista': {
@@ -786,7 +791,7 @@ test('acoesPossiveis: só o que ESTE usuário pode fazer NESTA etapa', async (t)
   const encerrado = c.novoCaso({ etapa: 'Encerrada com êxito', advogado: BEATRIZ });
 
   assert.deepEqual(await acoes(COORD_ADM, anuencia), ['anuencia-sim', 'anuencia-nao']);
-  assert.deepEqual(await acoes(DIRETOR, anuencia), ['anuencia-sim', 'anuencia-nao']);
+  assert.deepEqual(await acoes(DIRETOR, anuencia), ['anuencia-sim', 'anuencia-nao', 'cancelar']);
   assert.deepEqual(await acoes(COORD_ADM, fila), [], 'a coordenação administrativa não distribui');
   assert.deepEqual(await acoes(COORD_TEC, fila), ['distribuir', 'reprovar']);
   assert.deepEqual(await acoes(BEATRIZ, conferencia), ['aceitar-pasta', 'devolver-pasta', 'reprovar'], 'a advogada do caso não redistribui');
@@ -794,7 +799,11 @@ test('acoesPossiveis: só o que ESTE usuário pode fazer NESTA etapa', async (t)
   assert.deepEqual(await acoes(COORD_ADM, conferencia), []);
   assert.deepEqual(await acoes(BEATRIZ, ativo), ['movimentar', 'encerrar']);
   assert.deepEqual(await acoes(COORD_TEC, ativo), ['movimentar', 'encerrar', 'redistribuir']);
-  for (const usuario of [DIRETOR, COORD_TEC, COORD_ADM, BEATRIZ]) assert.deepEqual(await acoes(usuario, encerrado), [], 'caso encerrado não tem ação');
+  for (const usuario of [COORD_TEC, COORD_ADM, BEATRIZ]) assert.deepEqual(await acoes(usuario, encerrado), [], 'caso encerrado não tem ação');
+  assert.deepEqual(await acoes(DIRETOR, encerrado), ['reabrir-caso'], 'só a diretoria reabre');
+  const comSim = c.novoCaso({ etapa: 'Aguardando distribuição', ANURESP: 'SIM', ANUEM: AGORA }), comNumero = c.novoCaso({ etapa: 'Protocolada · processo ativo', advogado: BEATRIZ, PROCESSO: CNJ });
+  assert.deepEqual(await acoes(COORD_TEC, comSim), ['desfazer-anuencia', 'distribuir', 'reprovar']);
+  assert.deepEqual(await acoes(BEATRIZ, comNumero), ['movimentar', 'encerrar', 'corrigir-processo']);
 
   const novo = c.novoCaso({ funil: 'Trabalhista', etapa: 'Novo lead' }), docs = c.novoCaso({ funil: 'Trabalhista', etapa: 'Documentos pendentes', comercial: COMERCIAL });
   const pasta = c.novoCaso({ funil: 'Trabalhista', etapa: 'Pasta com a advogada', advogado: BEATRIZ, comercial: COMERCIAL });
@@ -1357,6 +1366,9 @@ test('trabalhista: conferir e iniciar o prazo de protocolo, devolver ao comercia
     assert.equal(c.campo(id, 'FASEDET'), fase);
   }
   assert.equal(c.evento(id, 'Fase do processo: Acordo').texto, 'Proposta de R$ 18.000,00 em seis parcelas.');
+  // sem acordo registrado, "Acordo" é recusado (o acordo se registra em Acordos e repasses, só com o processo ativo)
+  assert.match(await c.recusa(409, BEATRIZ, 'transicao', id, 'encerrar', { exito: true, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' }), /Registre antes em Acordos e repasses/);
+  c.bruto(id)[dx('ACVALOR')] = '18000|BRL';
   const fim = await c.transita(BEATRIZ, id, 'encerrar', { exito: true, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' }, 'Encerrada com êxito ou acordo', T);
   assert.deepEqual(Object.keys(fim.campos).sort(), ['STAGE_ID', dx('MOTENC'), dx('RESULTADO')].sort());
   assert.deepEqual([c.campo(id, 'RESULTADO'), c.campo(id, 'MOTENC'), c.bruto(id).STAGE_SEMANTIC_ID], [f.lista('RESULTADO', 'Acordo'), 'Acordo homologado em audiência.', 'S']);
@@ -1624,4 +1636,115 @@ test('transição: relê a etapa depois de gravar e avisa quando alguém mudou o
   const r2 = await c.ok(DIRETOR, 'transicao', outro, 'distribuir', { advogadoId: String(BEATRIZ) });
   assert.deepEqual(r2, { etapa: 'Com o advogado · conferência' });
   assert.equal(c.auditoria('casos.distribuir', outro).pop().detalhe.etapaDivergente, undefined);
+});
+
+// ================= corrigir, desfazer, cancelar e reabrir =================
+const CNJ2 = '0005678-26.2026.8.21.0001';
+test('cancelar a indicação parada na anuência: motivo obrigatório, etapa Cancelada e mensagem à parceira', async (t) => {
+  const c = await cena(t), motivo = 'O cliente desistiu do pedido em 12/12.';
+  for (const etapa of ['Aguardando anuência do cliente', 'Cliente respondeu NÃO']) {
+    const id = c.novoCaso({ etapa });
+    for (const usuario of [COORD_ADM, BEATRIZ, COMERCIAL, FINANCEIRO]) await c.recusa(403, usuario, 'transicao', id, 'cancelar', { motivo });
+    for (const ruim of [{}, { motivo: 'curto' }, { motivo: texto(501) }]) await c.recusa(400, COORD_TEC, 'transicao', id, 'cancelar', ruim);
+    await c.transita(etapa === 'Cliente respondeu NÃO' ? DIRETOR : COORD_TEC, id, 'cancelar', { motivo }, 'Cancelada');
+    assert.equal(c.campo(id, 'MOTENC'), motivo);
+    assert.equal(c.evento(id, 'Indicação cancelada').texto, motivo);
+    assert.deepEqual(c.paraParceira(id), [`${B.MARCA_DEXSATA} A indicação foi cancelada. Motivo: ${motivo}`]);
+    assert.equal(await c.recusa(409, COORD_TEC, 'transicao', id, 'cancelar', { motivo }), MUDOU);
+  }
+});
+test('desfazer a anuência: só o SIM de caso sem orçamento; o caso volta a esperar o cliente', async (t) => {
+  const c = await cena(t), motivo = 'Quem respondeu foi outra pessoa.', SIM = { ANURESP: 'SIM', ANUEM: AGORA };
+  for (const etapa of ['Aguardando precificação', 'Aguardando distribuição']) {
+    const id = c.novoCaso({ etapa, ...SIM });
+    await c.recusa(403, COORD_ADM, 'transicao', id, 'desfazer-anuencia', { motivo });
+    await c.recusa(400, COORD_TEC, 'transicao', id, 'desfazer-anuencia', {});
+    await c.transita(COORD_TEC, id, 'desfazer-anuencia', { motivo }, 'Aguardando anuência do cliente');
+    assert.equal(c.campo(id, 'ANURESP'), c.f.lista('ANURESP', 'Sem resposta'));
+    assert.ok(!c.campo(id, 'ANUEM'));
+    assert.equal(c.evento(id, 'Anuência do cliente desfeita').texto, motivo);
+    // e a anuência pode ser registrada de novo
+    assert.equal((await c.ok(COORD_ADM, 'transicao', id, 'anuencia-nao', {})).etapa, 'Cliente respondeu NÃO');
+  }
+  // defesa e cadastro sem anuência, e caso que já teve orçamento, não têm o que desfazer
+  for (const campos of [{}, { ...SIM, ORCEM: AGORA, ORCVALOR: 1500 }]) {
+    const id = c.novoCaso({ etapa: 'Aguardando distribuição', ...campos });
+    assert.match(await c.recusa(409, DIRETOR, 'transicao', id, 'desfazer-anuencia', { motivo }), /ainda não teve orçamento/);
+  }
+});
+test('corrigir o valor do orçamento enquanto a parceira não respondeu: histórico de X para Y e mensagem à parceira', async (t) => {
+  const c = await cena(t), id = c.novoCaso({ etapa: 'Orçamento para aprovar', TESE: 'Agronegócio', ORCVALOR: 25000, ORCSIT: 'Enviado', ORCEM: AGORA });
+  await c.recusa(403, COORD_ADM, 'transicao', id, 'corrigir-orcamento', { valor: 2500 });
+  for (const ruim of [{}, { valor: 0 }, { valor: 'abc' }, { valor: 25000 }]) await c.recusa(400, COORD_TEC, 'transicao', id, 'corrigir-orcamento', ruim);
+  const { campos } = await c.transita(COORD_TEC, id, 'corrigir-orcamento', { valor: '2.500,00' }, 'Orçamento para aprovar');
+  assert.deepEqual(campos, { [dx('ORCVALOR')]: '2500|BRL' });
+  assert.equal(c.evento(id, 'Orçamento: valor corrigido').texto, 'valor corrigido de R$ 25.000,00 para R$ 2.500,00');
+  assert.match(c.paraParceira(id)[0], /corrigido: de R\$ 25\.000,00 para R\$ 2\.500,00/);
+  await c.recusa(400, COORD_TEC, 'transicao', id, 'corrigir-orcamento', { valor: 2500 });
+});
+test('corrigir o número do processo: CNJ conferido, o antigo no histórico e os prazos em curso com o número novo', async (t) => {
+  const c = await cena(t), id = c.novoCaso({ etapa: 'Protocolada · processo ativo', advogado: BEATRIZ, PROCESSO: CNJ });
+  const aberto = c.novoPrazo(id, { processo: CNJ }), cumprido = c.novoPrazo(id, { processo: CNJ, status: 'cumprido' });
+  await c.recusa(404, RENATA, 'transicao', id, 'corrigir-processo', { processo: CNJ2 });
+  await c.recusa(403, COORD_ADM, 'transicao', id, 'corrigir-processo', { processo: CNJ2 });
+  for (const ruim of [{}, { processo: '123' }, { processo: '0005678-00.2026.8.21.0001' }, { processo: CNJ.replace(/\D/g, '') }]) await c.recusa(400, BEATRIZ, 'transicao', id, 'corrigir-processo', ruim);
+  await c.transita(BEATRIZ, id, 'corrigir-processo', { processo: CNJ2 }, 'Protocolada · processo ativo');
+  assert.equal(c.campo(id, 'PROCESSO'), CNJ2);
+  assert.equal(c.evento(id, 'Número do processo corrigido').texto, `De ${CNJ} para ${CNJ2}`);
+  assert.deepEqual(c.prazosDe(id).map((p) => [p.id, p.processo]), [[aberto, CNJ2], [cumprido, CNJ]]);
+  const sem = c.novoCaso({ etapa: 'Em defesa · processo ativo', advogado: BEATRIZ });
+  await c.recusa(409, BEATRIZ, 'transicao', sem, 'corrigir-processo', { processo: CNJ2 });
+});
+test('encerrar e reprovar: com a marca, os prazos em curso e as diligências abertas são cancelados com o motivo; sem ela, ficam', async (t) => {
+  const c = await cena(t), motivo = 'Sentença transitada em julgado, sem recurso.';
+  const cenario = (etapa) => {
+    const id = c.novoCaso({ etapa, advogado: BEATRIZ });
+    c.novoPrazo(id); c.novoPrazo(id, { status: 'com_supervisor' }); c.novoPrazo(id, { status: 'cumprido' });
+    const d1 = c.f.novo('Diligências da parceira', 'Em andamento', { TITLE: 'Buscar extrato', CASO: id, COMPANY_ID: c.RM });
+    const d2 = c.f.novo('Diligências da parceira', 'Cumprido e baixado', { TITLE: 'Buscar contrato', CASO: id, COMPANY_ID: c.RM });
+    return { id, d1, d2 };
+  };
+  const estados = (id) => c.prazosDe(id).map((p) => p.status);
+  // a advogada do caso encerra e leva os prazos junto, ainda que cancelar prazo avulso seja da coordenação
+  const a = cenario('Protocolada · processo ativo');
+  await c.recusa(400, BEATRIZ, 'transicao', a.id, 'encerrar', { exito: true, motivo, cancelarPrazos: 'talvez' });
+  assert.deepEqual(await c.ok(BEATRIZ, 'transicao', a.id, 'encerrar', { exito: true, motivo, cancelarPrazos: true }), { etapa: 'Encerrada com êxito' });
+  assert.deepEqual(estados(a.id), ['cancelado', 'cancelado', 'cumprido']);
+  assert.equal(c.eventos(a.id).filter((e) => e.titulo === 'Prazo cancelado' && e.texto.endsWith(motivo)).length, 2);
+  c.naEtapa(a.d1, 'Diligências da parceira', 'Cancelado'); c.naEtapa(a.d2, 'Diligências da parceira', 'Cumprido e baixado');
+  const { detalhe } = c.auditoria('casos.encerrar', a.id)[0];
+  assert.deepEqual([detalhe.prazosCancelados, detalhe.diligenciasCanceladas], [2, 1]);
+  const b = cenario('Com o advogado · conferência');
+  await c.ok(COORD_TEC, 'transicao', b.id, 'reprovar', { motivo: 'Documentação incompatível com a tese.', cancelarPrazos: true });
+  assert.deepEqual(estados(b.id), ['cancelado', 'cancelado', 'cumprido']);
+  for (const sem of [{}, { cancelarPrazos: false }]) {
+    const x = cenario('Protocolada · processo ativo');
+    await c.ok(BEATRIZ, 'transicao', x.id, 'encerrar', { exito: false, motivo, ...sem });
+    assert.deepEqual(estados(x.id), ['aberto', 'com_supervisor', 'cumprido']);
+    c.naEtapa(x.d1, 'Diligências da parceira', 'Em andamento');
+  }
+  // o cancelamento falha no meio: o caso fica encerrado e quem encerrou é avisado
+  const y = cenario('Protocolada · processo ativo');
+  c.f.falhar('crm.deal.list');
+  const { r } = await calado(() => c.ok(BEATRIZ, 'transicao', y.id, 'encerrar', { exito: true, motivo, cancelarPrazos: true }));
+  assert.equal(r.etapa, 'Encerrada com êxito');
+  assert.match(r.avisos.join(' '), /diligências/);
+});
+test('reabrir o caso: só a diretoria, com motivo, e cada caso volta à etapa que faz sentido', async (t) => {
+  const c = await cena(t), motivo = 'Encerrado por engano na conferência.';
+  for (const [etapa, extra, para] of [
+    ['Encerrada com êxito', { advogado: BEATRIZ, RESULTADO: 'Com êxito', MOTENC: 'Sentença favorável.' }, 'Protocolada · processo ativo'],
+    ['Encerrada sem êxito', { advogado: BEATRIZ, TESE: 'Defesa da empresa' }, 'Em defesa · processo ativo'],
+    ['Reprovada', { advogado: BEATRIZ, MOTENC: 'Sem documentos.' }, 'Com o advogado · conferência'],
+    ['Reprovada', {}, 'Aguardando distribuição'],
+  ]) {
+    const id = c.novoCaso({ etapa, ...extra });
+    for (const usuario of [COORD_TEC, COORD_ADM, BEATRIZ]) await c.recusa(403, usuario, 'transicao', id, 'reabrir-caso', { motivo });
+    await c.recusa(400, DIRETOR, 'transicao', id, 'reabrir-caso', { motivo: 'curto' });
+    await c.transita(DIRETOR, id, 'reabrir-caso', { motivo }, para);
+    assert.deepEqual([c.campo(id, 'RESULTADO') || '', c.campo(id, 'MOTENC') || ''], ['', '']);
+    assert.match(c.evento(id, 'Caso reaberto').texto, new RegExp(`Estava em "${etapa}".*motivo: ${motivo}`));
+    assert.equal(c.paraParceira(id).length, 1);
+  }
+  await c.recusa(409, DIRETOR, 'transicao', c.novoCaso({ etapa: 'Cancelada' }), 'reabrir-caso', { motivo });
 });

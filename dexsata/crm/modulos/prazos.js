@@ -104,7 +104,7 @@ const etiqueta = (p) => (andamento(p) ? 'Auto' : p.prioridade || '');
 const nomeDoPrazo = (p) => [p.tipo || 'Prazo', p.cliente].filter(Boolean).join(' · ');
 
 function advogadosDoFiltro(ctx) {
-  return ctx.db.all("SELECT bitrix_id AS id, nome, ativo FROM colaboradores WHERE perfil = 'advogado' ORDER BY nome COLLATE NOCASE, bitrix_id")
+  return ctx.db.all(`SELECT bitrix_id AS id, nome, ativo FROM colaboradores WHERE ${D.EH_ADVOGADO} ORDER BY nome COLLATE NOCASE, bitrix_id`)
     .map((a) => ({ id: String(a.id), nome: a.ativo ? a.nome : `${a.nome} (inativo)` }));
 }
 // De quem é o que a tela mostra: com `proprios`, sempre de quem pede; senão, do advogado escolhido no filtro ('' = todos).
@@ -183,7 +183,7 @@ function cienciasDe(ctx, diligencias) {
   return (d) => dadas.get(`${d.id}/${d.recusas + 1}`) || '';
 }
 // Só o advogado do caso dá ciência; coordenação e diretoria abrem o retorno sem dar ciência por ele (como nos prazos).
-const cabeCiencia = (ctx, d) => d.coluna === 'validando' && ctx.u.perfil === 'advogado' && d.advogadoId === String(ctx.u.id) && !!d.casoId
+const cabeCiencia = (ctx, d) => d.coluna === 'validando' && d.advogadoId === String(ctx.u.id) && !!d.casoId
   && R.pode(ctx.u.perfil, 'prazos', 'editar') && R.pode(ctx.u.perfil, 'indicacoes', 'editar');
 function retornoDe(ctx, d, ciencia) {
   const entregues = d.itens.filter((i) => i.arquivo);
@@ -226,7 +226,7 @@ function avisosDa(ctx, desde, acao, id) {
 // juntaria o evento a um marco do mesmo tipo dado no mesmo meio minuto).
 const TITULO_PASTA = 'Ciência da pasta distribuída';
 const naConferencia = (k) => k.etapa === CONFERENCIA[k.funil] && !(k.funil === 'Trabalhista' && k.aceiteEm);
-const cabeCienciaDaPasta = (ctx, k) => naConferencia(k) && ctx.u.perfil === 'advogado' && k.advogadoId === String(ctx.u.id) && R.pode(ctx.u.perfil, 'prazos', 'editar');
+const cabeCienciaDaPasta = (ctx, k) => naConferencia(k) && k.advogadoId === String(ctx.u.id) && R.pode(ctx.u.perfil, 'prazos', 'editar');
 function cienciasDasPastas(ctx, casos) {
   const ids = [...new Set(casos.map((k) => k.id))], dadas = new Map();
   for (let i = 0; i < ids.length; i += 400) {
@@ -495,8 +495,8 @@ module.exports = (app) => {
   // validando") nos casos em que ele é o ADVOGADO: o retorno espera a validação dele. Os outros perfis seguem só com os prazos.
   app.selo('prazos', { modulo: 'prazos' }, async (ctx) => {
     const prazos = D.prazos.listar(ctx, { status: EM_CURSO, ate: ctx.hoje() }).length;
-    if (ctx.u.perfil !== 'advogado' || !ctx.nivel('indicacoes')) return prazos;
     const eu = String(ctx.u.id);
+    if (!ctx.nivel('indicacoes') || !ctx.db.get(`SELECT 1 AS ok FROM colaboradores WHERE bitrix_id = ? AND ${D.EH_ADVOGADO} AND ativo = 1`, eu)) return prazos;
     const retornos = await D.guardado(ctx, `selo:prazos-retornos:${eu}`, 60000,
       async () => (await D.diligencias.listar(ctx, { etapas: [VALIDANDO] })).filter((d) => String(d.advogadoId) === eu).length);
     return prazos + retornos;

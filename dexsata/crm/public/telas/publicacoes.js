@@ -141,7 +141,7 @@ function cartoes(d) {
     ui.cartao({
       etiqueta: 'Precificar pedidos', tom: pr.total ? 'azul' : null, titulo: pr.total ? `${pr.total} aguardando orçamento` : 'Nenhum pedido aguardando orçamento',
       corpo: pr.total ? H`${linhasDoPedido}${pr.total > 2 ? H`<p>+ ${pr.total - 2} na lista</p>` : ''}${ui.botao({ rotulo: 'Acusar recebimento e precificar', acao: 'publicacoes.precificar' })}`
-        : H`<p>Os pedidos de defesa e os de tese fora do pacote aparecem aqui quando a parceira envia, para receber o valor do orçamento.</p>`,
+        : H`<p>Os pedidos de defesa e os de tese fora do pacote aparecem aqui quando a parceira envia, para receber o valor do orçamento.</p>${pr.orcados.length ? ui.botao({ rotulo: 'Ver orçamentos com a parceira', acao: 'publicacoes.precificar' }) : ''}`,
     }),
     ui.cartao({
       etiqueta: 'Validar peças', titulo: va.total ? `${fmt.plural(va.total, 'peça pendente', 'peças pendentes')} com você` : 'Nenhuma peça para validar',
@@ -176,6 +176,7 @@ function resumoDaSugestao(p) {
 function explicacao(p) {
   const s = p.sugestao;
   if (s.semPrazo) return H`<p class="publicacoes-dica">Sugestão por regra: sem prazo. A regra não encontrou intimação nem prazo neste texto. Para criar um prazo mesmo assim, escolha o tipo, o advogado e as datas.</p>`;
+  if (s.conferir && !s.dataFatal) return H`<p class="publicacoes-dica">${s.conferir}${s.advogado ? ` Sugerido: ${s.advogado} — ${s.motivoAdvogado}.` : ''}</p>`;
   const fatal = s.dataFatal ? `prazo fatal calculado ${fmt.data(s.dataFatal)}${s.dias ? ` (${s.dias} dias úteis${s.diasDoTexto ? ', como está no texto' : `, padrão de ${s.tipo}`})` : ''}` : 'a regra não calcula a data deste tipo de prazo: informe as datas';
   const regra = DX.juntarTexto([
     s.pista ? `tipo pela expressão "${s.pista}" no texto` : 'tipo: intimação sem palavra-chave conhecida',
@@ -183,7 +184,7 @@ function explicacao(p) {
     s.folga ? `data interna ${fmt.plural(s.folga, 'dia útil', 'dias úteis')} antes do fatal` : '',
     'a conta usa dias úteis e feriados nacionais, sem recesso forense nem suspensões do tribunal: confira o fatal',
   ], ' · ');
-  return H`<p class="publicacoes-dica">Sugestão por regra: ${fatal}.${s.advogado ? ` Sugerido: ${s.advogado} — ${s.motivoAdvogado}.` : ''} ${ui.botao({ rotulo: 'Corrigir o prazo fatal', tipo: 'texto', pequeno: true, acao: 'publicacoes.fatal' })}</p><p class="publicacoes-regra">Como a regra decidiu: ${regra}.</p>`;
+  return H`<p class="publicacoes-dica">${s.conferir ? `${s.conferir} ` : ''}Sugestão por regra: ${fatal}.${s.advogado ? ` Sugerido: ${s.advogado} — ${s.motivoAdvogado}.` : ''} ${ui.botao({ rotulo: 'Corrigir o prazo fatal', tipo: 'texto', pequeno: true, acao: 'publicacoes.fatal' })}</p><p class="publicacoes-regra">Como a regra decidiu: ${regra}.</p>`;
 }
 const botaoCiente = (p) => ui.botao({ rotulo: 'Marcar ciente', acao: 'publicacoes.ciente', dados: { id: p.id }, confirma: 'Marcar como ciente, sem criar prazo? A publicação sai da caixa.' });
 
@@ -197,7 +198,7 @@ function publicacaoAberta(p) {
       { rotulo: 'Início', nome: 'inicio', tipo: 'data', valor: s.inicio, obrigatorio: true },
       { rotulo: 'Data limite interna', nome: 'dataInterna', tipo: 'data', valor: s.dataInterna, obrigatorio: true },
       { rotulo: 'Prioridade', nome: 'prioridade', tipo: 'selecao', opcoes: PRIORIDADES, valor: s.prioridade || 'P2', obrigatorio: true },
-    ], { colunas: 5 })}<div class="publicacoes-fatal"${DX.attrs({ hidden: !s.semPrazo })}>${ui.campo({ rotulo: 'Prazo fatal', nome: 'dataFatal', tipo: 'data', valor: s.dataFatal, ajuda: 'Em branco: sem prazo fatal.' })}</div>
+    ], { colunas: 5 })}<div class="publicacoes-fatal"${DX.attrs({ hidden: !s.semPrazo && !s.conferir })}>${ui.campo({ rotulo: 'Prazo fatal', nome: 'dataFatal', tipo: 'data', valor: s.dataFatal, ajuda: 'Em branco: sem prazo fatal.' })}</div>
     <div class="publicacoes-pe"><div>${explicacao(p)}</div>${ui.fila([s.semPrazo ? botaoCiente(p) : '', ui.botao({ rotulo: 'Distribuir', tipo: 'primario', enviar: true })])}</div></form>`;
   return H`<article class="publicacoes-item" id="publicacoes-pub-${p.id}" data-aberta="1"><div class="publicacoes-cab">${ui.chip(DX.juntarTexto([p.fonte || 'Sem fonte', p.publicadaEm && fmt.data(p.publicadaEm)], ' · '), 'azul')}<span>${DX.juntarTexto([p.processo, p.caso && p.caso.cliente, p.caso && p.caso.empresa], ' · ')}</span></div>
     <div class="publicacoes-texto">${p.texto ? `“${p.texto}”` : 'Publicação sem texto.'}</div>${corpo}</article>`;
@@ -225,6 +226,19 @@ function caixa(d) {
       ui.botao({ rotulo: 'Aceitar todas as sugestões', acao: 'publicacoes.aceitar-todas', desabilitado: !d.caixa.completas, titulo: d.caixa.completas ? null : 'Nenhuma publicação com sugestão completa para aceitar.' })],
     corpo: H`${DX.conexao('diarios') ? ui.nota('Captura dos diários conectada: as publicações chegam sozinhas a esta caixa.', 'verde')
       : ui.naoConectado('diarios', `${SEM_DIARIOS}${DX.eu.demo ? ' As publicações abaixo são dados de exemplo.' : ''}`)}<div class="publicacoes-itens" id="publicacoes-itens">${itensDaCaixa()}</div>`,
+  });
+}
+
+// As que já saíram da caixa no período: a tratada por engano volta com "Reabrir" (sem prazo em curso ligado a ela).
+function tratadas(d) {
+  if (!d.tratadas.length) return '';
+  return ui.cartao({
+    id: 'publicacoes-tratadas', titulo: 'Publicações já tratadas', sub: 'Do período escolhido, pela data da publicação. Reabrir devolve a publicação à caixa.',
+    corpo: H`<div class="publicacoes-itens">${d.tratadas.map((x) => H`<div class="publicacoes-item">${linha({
+      chip: ui.chip(x.fonte || 'Sem fonte', 'azul'), titulo: DX.juntarTexto([x.cliente || x.processo || 'Sem processo', x.publicadaEm && fmt.data(x.publicadaEm)], ' · '),
+      sub: DX.juntarTexto([x.etapa, x.advogado, x.prazoEmCurso ? 'prazo em curso: cancele o prazo para reabrir' : ''], ' · '),
+      botoes: [x.prazoEmCurso ? ui.botao({ rotulo: 'Abrir prazo', href: DX.rota('prazo', x.prazoEmCurso) }) : ui.botao({ rotulo: 'Reabrir', acao: 'publicacoes.reabrir', dados: { id: x.id } })],
+    })}</div>`)}</div>`,
   });
 }
 
@@ -295,12 +309,17 @@ function cartaoDosAvisos(d) {
 
 function listaDePedidos() {
   const itens = painel.cartoes.precificar.itens;
-  if (!itens.length) return ui.vazio('Nenhum pedido aguardando orçamento.', { icone: 'check' });
+  const orcados = painel.cartoes.precificar.orcados || [];
+  // os que esperam a parceira aprovar: enquanto ela não responde, dá para corrigir o valor
+  const enviados = orcados.length ? H`<h3>Orçamento para aprovar (com a parceira)</h3>${orcados.map((x) => H`<div class="publicacoes-bloco">${linha({
+    titulo: DX.juntarTexto([x.teseCurta, x.defesa ? x.empresa : x.cliente || x.empresa, fmt.dinheiro(x.valor)], ' · '), sub: DX.juntarTexto([x.numero, x.defesa ? '' : x.empresa], ' · '),
+    botoes: [ui.botao({ rotulo: 'Abrir pasta', tipo: 'texto', pequeno: true, href: DX.rota('pasta', x.id) }), ui.botao({ rotulo: 'Corrigir valor', pequeno: true, acao: 'publicacoes.orcamento', dados: { id: x.id } })] })}</div>`)}` : '';
+  if (!itens.length) return enviados || ui.vazio('Nenhum pedido aguardando orçamento.', { icone: 'check' });
   return H`${ui.nota('Ao enviar o valor, o pedido vai para "Orçamento para aprovar" e a parceira recebe o aviso no Portal, onde aprova ou recusa.')}${itens.map((x) => H`<div class="publicacoes-bloco">
     ${linha({ titulo: DX.juntarTexto([x.teseCurta, x.defesa ? x.empresa : x.cliente || x.empresa], ' · '), sub: DX.juntarTexto([x.numero, x.defesa ? '' : x.empresa, x.desde && `recebido ${fmt.dataHora(x.desde)}`], ' · '),
       botoes: [x.urgente ? ui.chip('Urgente', 'vermelho') : '', ui.botao({ rotulo: 'Abrir pasta', tipo: 'texto', pequeno: true, href: DX.rota('pasta', x.id) })] })}
     ${x.resumo ? H`<p>${x.resumo}</p>` : ''}
-    <form data-f="publicacoes.precificar">${ui.campo({ tipo: 'oculto', nome: 'id', valor: x.id })}${ui.campo({ rotulo: 'Valor do orçamento', nome: 'valor', tipo: 'dinheiro', obrigatorio: true, min: 0.01 })}${ui.botao({ rotulo: 'Enviar orçamento', tipo: 'primario', enviar: true })}</form></div>`)}`;
+    <form data-f="publicacoes.precificar">${ui.campo({ tipo: 'oculto', nome: 'id', valor: x.id })}${ui.campo({ rotulo: 'Valor do orçamento', nome: 'valor', tipo: 'dinheiro', obrigatorio: true, min: 0.01 })}${ui.botao({ rotulo: 'Enviar orçamento', tipo: 'primario', enviar: true })}</form></div>`)}${enviados}`;
 }
 
 function listaDePecas() {
@@ -384,6 +403,25 @@ DX.acao('publicacoes.ciente', async ({ id }) => {
   const r = await DX.api('/api/publicacoes/ciente', { id });
   if (String(aberta) === String(id)) aberta = 0;
   avisar('Publicação marcada como ciente, sem prazo.', r);
+  await DX.recarregar();
+});
+DX.acao('publicacoes.reabrir', async ({ id }) => {
+  let feito = null;
+  const r = await DX.perguntar('Reabrir publicação', [{ rotulo: 'Motivo', nome: 'motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3 }],
+    { botao: 'Reabrir', texto: 'A publicação volta para a caixa, para distribuir ou marcar como ciente de novo.', enviar: async (v) => { feito = await DX.api('/api/publicacoes/reabrir', { id, motivo: v.motivo }); } });
+  if (!r) return;
+  avisar('Publicação de volta na caixa.', feito);
+  await DX.recarregar();
+});
+DX.acao('publicacoes.orcamento', async ({ id }) => {
+  const x = achar(painel.cartoes.precificar.orcados, id);
+  if (!x) return;
+  DX.fecharModal();
+  let feito = null;
+  const r = await DX.perguntar('Corrigir valor do orçamento', [{ rotulo: 'Valor correto', nome: 'valor', tipo: 'dinheiro', obrigatorio: true, min: 0.01, max: 1e9 }],
+    { botao: 'Corrigir valor', texto: `${DX.juntarTexto([x.numero, x.cliente || x.empresa], ' · ')}. Valor atual: ${fmt.dinheiro(x.valor)}. A parceira é avisada do valor novo no Portal.`, enviar: async (v) => { feito = await DX.api('/api/publicacoes/corrigir-orcamento', { id, valor: v.valor }); } });
+  if (!r) return;
+  avisar('Valor do orçamento corrigido.', feito);
   await DX.recarregar();
 });
 DX.acao('publicacoes.corrigir', async ({ id }) => {
@@ -552,7 +590,7 @@ DX.tela('publicacoes', {
       ui.cabecalho({ sobre: SOBRE[DX.eu.perfil] || DX.eu.perfilNome, titulo: `Publicações ${NO_PERIODO[d.periodo].titulo} e distribuição de prazos`, acoes: ui.pilulas(PERIODOS, d.periodo, 'publicacoes.periodo') }),
       indicadores(d),
       cartoes(d),
-      ui.duas([caixa(d)], [cartaoDoTempo(d), cartaoDosAtrasados(d), cartaoDasConsultas(d), cartaoDosAvisos(d)]),
+      ui.duas([caixa(d), tratadas(d)], [cartaoDoTempo(d), cartaoDosAtrasados(d), cartaoDasConsultas(d), cartaoDosAvisos(d)]),
     ]);
   },
 });

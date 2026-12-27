@@ -116,10 +116,15 @@ async function comercialFunil() {
     c.igual(retrato(m), antes, 'Enviar contrato: cancelar não grava nada');
     await cartaoDe(n, 'Em qualificação', 'Ivan O. Cunha').locator('[data-acao="enviar-contrato"]').click();
     await comTexto(n, '.dx-modal h2', 'Registrar envio do contrato');
+    const hojeBr = await p.evaluate(() => window.DX.hoje()), ontemBr = new Date(Date.parse(`${hojeBr}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    c.igual([await p.inputValue('.dx-modal input[name="enviadoEm"]'), await p.getAttribute('.dx-modal input[name="enviadoEm"]', 'max')], [hojeBr, hojeBr], 'Enviar contrato: a data vem com hoje e não aceita futura');
+    await p.fill('.dx-modal input[name="enviadoEm"]', ontemBr);
     await p.click('.dx-modal button[type=submit]');
     c.ok(await avisou(n, 'Envio registrado'), 'Enviar contrato: aviso na tela');
     c.ok(await noQuadro(n, 'Contrato enviado', 'Ivan O. Cunha'), 'Enviar contrato: o cartão vai para "Contrato enviado"');
     c.ok(!!m.f.negocios.get(ivan).UF_CRM_DX_CONTENVEM && etapaDo(m, ivan) === etapa(m, 'Contrato enviado'), 'Enviar contrato: a data do envio e a etapa ficam no Bitrix24');
+
+    c.igual(Date.parse(m.f.negocios.get(ivan).UF_CRM_DX_CONTENVEM), Date.parse(`${ontemBr}T12:00:00-03:00`), 'Enviar contrato: vale a data informada');
 
     // ----- Contrato assinado, com a reunião -----
     const paulo = idDoLead(m, 'Paulo T. Ramos');
@@ -587,6 +592,7 @@ async function recusa() {
     const r = n.db.get('SELECT situacao, nota, decidido_por_id FROM recusas WHERE caso_id = ?', casoId);
     c.igual(r, { situacao: 'perdido', nota: 'A parceira fechou com outro escritório.', decidido_por_id: '906' }, 'recusa: a decisão fica no banco do CRM');
     c.igual(n.f.negocios.get(casoId).STAGE_ID, n.f.etapa('Indicações', 'Orçamento recusado'), 'recusa: Perdido não mexe no Bitrix24');
+    await esperar(n, () => !document.querySelector('[data-a="funil.recusa"]'));       // a janela fecha antes de a tela recarregar
     c.igual(await quantos(n, '[data-a="funil.recusa"]'), 0, 'recusa: decidida, os botões somem');
     c.igual(dialogos, 0, 'recusa: nenhum diálogo disparou');
     const problemas = await n.problemas();

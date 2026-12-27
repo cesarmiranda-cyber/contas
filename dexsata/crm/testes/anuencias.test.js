@@ -95,11 +95,11 @@ test('as rotas declaram quem entra: a tela para diretoria e coordenação admini
   const regras = Object.fromEntries(a.app.rotas.filter((r) => r.caminho.startsWith('/api/anuencias/')).map((r) => [`${r.metodo} ${r.caminho}`, r.regra]));
   assert.deepEqual(Object.keys(regras).sort(), [
     'GET /api/anuencias/chamado', 'GET /api/anuencias/mensagem', 'GET /api/anuencias/painel',
-    'POST /api/anuencias/anuencia', 'POST /api/anuencias/avisar-advogado', 'POST /api/anuencias/avisar-parceira', 'POST /api/anuencias/cobrar-comercial',
+    'POST /api/anuencias/anuencia', 'POST /api/anuencias/avisar-advogado', 'POST /api/anuencias/avisar-parceira', 'POST /api/anuencias/cancelar', 'POST /api/anuencias/cobrar-comercial',
     'POST /api/anuencias/mensagem-enviada', 'POST /api/anuencias/providencia', 'POST /api/anuencias/resolver-chamado', 'POST /api/anuencias/responder-chamado',
   ]);
   for (const [chave, regra] of Object.entries(regras)) {
-    const esperado = /anuencia$|mensagem/.test(chave) ? ['coord_adm', 'coord_tecnico', 'diretor'] : ['coord_adm', 'diretor'];
+    const esperado = /cancelar$/.test(chave) ? ['coord_tecnico', 'diretor'] : /anuencia$|mensagem/.test(chave) ? ['coord_adm', 'coord_tecnico', 'diretor'] : ['coord_adm', 'diretor'];
     assert.deepEqual([...regra.perfis].sort(), esperado, chave);
   }
 });
@@ -182,6 +182,7 @@ test('tabela de acesso: cada rota com os seis perfis e sem perfil; quem é barra
     ['POST', '/api/anuencias/responder-chamado', { id: ch, texto: 'Conferimos e respondemos por aqui.' }, TELA],
     ['POST', '/api/anuencias/resolver-chamado', { id: ch }, TELA],
     ['POST', '/api/anuencias/anuencia', { id, resposta: 'nao', como: '' }, ANUENCIA],
+    ['POST', '/api/anuencias/cancelar', { id, motivo: 'O cliente não quer a ação.' }, ['diretor', 'coord_tecnico']],
   ];
   const perfis = { [DIRETOR]: 'diretor', [COORD_TEC]: 'coord_tecnico', [COORD_ADM]: 'coord_adm', [FINANCEIRO]: 'financeiro', [BEATRIZ]: 'advogado', [COMERCIAL]: 'comercial', [SEM_PERFIL]: '' };
   // os barrados primeiro: o que eles tentam não pode ter gravado nada quando a vez de quem entra chegar
@@ -312,7 +313,7 @@ test('painel sem dados: indicadores zerados, listas e agenda vazias, nada gravad
   assert.equal(foto(a), antes);
 });
 
-test('anuências pendentes: horas desde a mensagem 1, lembretes, a resposta NÃO na lista e só o que passou de anuencia_aviso_h na agenda', async (t) => {
+test('anuências pendentes: horas desde a mensagem 1, lembretes, na agenda, o que passou de anuencia_aviso_h, a mensagem 1 por enviar e o NÃO a esclarecer', async (t) => {
   const a = await cena(t);
   const joao = pedido(a, { msg1Ha: 75, lembretes: 2 });
   const bruno = pedido(a, { cliente: 'Bruno C. Viana', empresa: RM, numero: 'SOL-2026-0983', msg1Ha: 26, lembretes: 1 });
@@ -323,15 +324,19 @@ test('anuências pendentes: horas desde a mensagem 1, lembretes, a resposta NÃO
   assert.deepEqual(p.anuencias.map((x) => [x.id, x.horas, x.lembretes, x.nao]), [[semMsg, 90, 0, false], [joao, 75, 2, false], [bruno, 26, 1, false], [lia, 100, 0, true]]);
   assert.equal(p.anuencias[1].parceira, CJ);
   assert.equal(p.indicadores.semAnuencia, 4);
-  // 75h atrás + 72h = 3h atrás, hoje; 90h atrás + 72h = ontem (atrasada). Bruno (26h) e a resposta NÃO não entram.
-  const iJoao = item(p, `anuencia:${joao}:${HOJE}`), iSem = item(p, `anuencia:${semMsg}:${dia(-1)}`);
+  // 75h atrás + 72h = 3h atrás, hoje. Sem a mensagem 1, entra no dia em que o pedido chegou (90h atrás), sem esperar as 72h. Bruno (26h) não entra.
+  const iJoao = item(p, `anuencia:${joao}:${HOJE}`), iSem = item(p, `anuencia:${semMsg}:${D.dia(new Date(ha(90)))}`);
   assert.ok(iJoao && iSem, JSON.stringify(p.agenda.itens.map((i) => i.chave)));
   assert.equal(p.agenda.itens.filter((i) => i.tipo === 'anuencia').length, 2);
   assert.deepEqual([iJoao.titulo, iJoao.cliente, iJoao.origem, iJoao.acao], ['Indicação sem anuência há 75h', 'João P. Lima', `IA Caroline · ${CJ}`, { tipo: 'avisar', rotulo: 'Avisar parceira', id: joao }]);
   // Sem parceira não há quem avisar: a ação é mandar a mensagem ao cliente.
   assert.deepEqual(iSem.acao, { tipo: 'mensagem', rotulo: 'Enviar mensagem', id: semMsg });
+  assert.equal(iSem.titulo, 'Enviar mensagem 1');
+  // O NÃO entra no dia útil seguinte ao da resposta.
+  const iLia = p.agenda.itens.find((i) => i.tipo === 'resposta-nao');
+  assert.deepEqual([iLia.titulo, iLia.cliente, iLia.acao], ['Cliente respondeu NÃO: esclarecer ou cancelar', 'Lia S. Prates', { tipo: 'anuencia', rotulo: 'Esclarecer', id: lia }]);
   assert.equal(iJoao.casoIds, undefined);
-  assert.deepEqual(p.agenda.contagem, { hoje: 2, amanha: 0, depois: 0, feitas: 0 });
+  assert.deepEqual(p.agenda.contagem, { hoje: 3, amanha: 0, depois: 0, feitas: 0 });
 });
 
 test('anuencia_aviso_h vem dos parâmetros: com 24h o Bruno também entra na agenda', async (t) => {
@@ -648,6 +653,29 @@ test('registrar SIM leva o pedido adiante pela tabela de transições; NÃO avis
   assert.equal((await a.post('/api/anuencias/anuencia', { id: sim, resposta: 'sim', como: 'Respondeu de novo pelo WhatsApp.' }, { usuario: COORD_ADM })).status, 409);
   assert.equal((await a.post('/api/anuencias/anuencia', { id: 999999, resposta: 'sim', como: 'Respondeu pelo WhatsApp.' }, { usuario: COORD_ADM })).status, 404);
   assert.equal(foto(a), antes);
+});
+
+test('mensagem 1 por enviar entra na agenda no próprio dia; o NÃO vence no dia útil seguinte à resposta', async (t) => {
+  const a = await cena(t);
+  const novo = pedido(a, { cliente: 'Carla M. Dias', entrouHa: 1 }), nao = pedido(a, { cliente: 'Lia S. Prates', etapa: 'Cliente respondeu NÃO', msg1Ha: 100 });
+  bruto(a, nao)[D.dx('ANUEM')] = `${HOJE}T12:00:00.000Z`;
+  const p = await painel(a);
+  assert.equal(item(p, `anuencia:${novo}:${HOJE}`).titulo, 'Enviar mensagem 1');
+  const chave = `resposta-nao:${nao}:${R.somaUteis(HOJE, 1)}`;
+  assert.ok(item(p, chave), JSON.stringify(p.agenda.itens.map((i) => i.chave)));
+  assert.equal((await a.post('/api/anuencias/providencia', { chave, feito: true }, { usuario: COORD_ADM })).status, 200);
+});
+
+test('cancelar o pedido: motivo obrigatório, etapa "Cancelada", mensagem à parceira; repetido ou fora da etapa é recusado', async (t) => {
+  const a = await cena(t);
+  const id = pedido(a, { msg1Ha: 30, etapa: 'Cliente respondeu NÃO' }), antes = foto(a);
+  assert.equal((await a.post('/api/anuencias/cancelar', { id, motivo: 'não' }, { usuario: DIRETOR })).status, 400);
+  assert.equal((await a.post('/api/anuencias/cancelar', { id, motivo: 'O cliente não quer a ação.' }, { usuario: COORD_ADM })).status, 403);
+  assert.equal(foto(a), antes);
+  const dois = await Promise.all([1, 2].map(() => a.post('/api/anuencias/cancelar', { id, motivo: 'O cliente não quer a ação.' }, { usuario: COORD_TEC })));
+  assert.deepEqual(dois.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(bruto(a, id).STAGE_ID, a.f.etapa('Indicações', 'Cancelada'));
+  assert.equal(comentariosDe(a, id).filter((c) => c.startsWith(B.MARCA_DEXSATA) && c.includes('O cliente não quer a ação.')).length, 1);
 });
 
 // ---------- mensagem 1 ----------

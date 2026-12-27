@@ -1061,3 +1061,15 @@ test('modo de exemplo: a Dra. Beatriz vê a página 11 (com o segundo cliente ag
   assert.equal(a.db.get('SELECT COUNT(*) AS n FROM agenda').n, 0, 'nada no banco de verdade');
   assert.equal(exemplo.db.get("SELECT estado FROM ia_conversas WHERE cliente = 'Luana T. Freitas'").estado, 'aguarda_humano');
 });
+
+test('diretoria com a marca "também atua como advogado(a)": recebe a diligência devolvida, dá ciência e entra no selo; sem a marca, não', async (t) => {
+  const c = await cena(t), diretor = String(c.db.get("SELECT bitrix_id FROM colaboradores WHERE perfil = 'diretor' AND ativo = 1").bitrix_id);
+  const caso = c.novoCaso({ advogado: diretor }), selo = async () => (await c.a.get('/api/selos', { usuario: diretor })).corpo.prazos || 0;
+  const { id } = await c.ok(diretor, '/api/prazos/diligencia-criar', { casoId: caso.id, ...DILIGENCIA });
+  await c.portal.ciencia(c.RM, id, 'Ana', AGORA);
+  await c.portal.anexarPrazo(c.RM, id, 1, 'crlv.pdf', PDF); await c.portal.anexarPrazo(c.RM, id, 2, 'contrato.pdf', PDF); await c.portal.entregar(c.RM, id);
+  const antes = await selo();
+  c.db.run('UPDATE colaboradores SET atua_advogado = 1 WHERE bitrix_id = ?', diretor);
+  assert.equal(await selo(), antes + 1);
+  assert.equal((await c.painel(diretor)).retornos.find((r) => r.id === id).daCiencia, true);
+});

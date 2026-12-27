@@ -122,6 +122,7 @@ async function recusa(a, status, fazer, rotulo) {
 const GETS = (id = 1) => ['/api/pastas/lista', `/api/pastas/abrir?id=${id}`, `/api/pastas/arquivo?id=${id}&arquivo=1`, `/api/pastas/diligencia-arquivo?id=${id}&diligencia=1&n=1`];
 const POSTS = (id = 1, o = {}) => [
   ['/api/pastas/transicao', { id, acao: 'movimentar', dados: { fase: 'Citação', detalhe: 'Carta de citação expedida.' } }],
+  ['/api/pastas/contato', { id, telefone: '(51) 98765-4321' }],
   ['/api/pastas/prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18', dataFatal: '2026-12-22' }],
   ['/api/pastas/diligencia-nova', { id, titulo: 'Comprovante de renda', pedido: 'Envie o comprovante de renda atualizado.', itens: ['Comprovante de renda'], vence: '2026-12-21' }],
   ['/api/pastas/enviar', { id, categoria: 'Peças do escritório', nome: 'peca.pdf', base64: PDF }],
@@ -170,7 +171,7 @@ test('coordenação administrativa só lê a pasta: não anota, não anexa, não
   const id = pasta(a), ch = chamado(a, id), aguardando = pasta(a, { etapa: 'Aguardando anuência do cliente', advogado: 0, ANURESP: 'Sem resposta' });
   const precificar = pasta(a, { etapa: 'Aguardando precificação', advogado: 0, tese: 'Agronegócio' });
   const p = await aberta(a, id, COORD_ADM, 'resumo');
-  assert.deepEqual(p.pode, { editar: false, prazo: false, diligencia: false, mensagem: true });
+  assert.deepEqual(p.pode, { editar: false, prazo: false, diligencia: false, mensagem: true, contato: true });
   assert.deepEqual(p.acoes, []);
   assert.deepEqual((await aberta(a, id, COORD_ADM, 'documentos')).envio, []);
   for (const [caminho, corpo] of POSTS(id).filter(([c]) => /prazo-novo|diligencia-nova|enviar|anotar/.test(c))) await recusa(a, 403, () => a.post(caminho, corpo, { usuario: COORD_ADM }), caminho);
@@ -352,8 +353,8 @@ test('abrir: o caso, as ações desta pessoa, os prazos, a contagem dos document
   assert.equal(p.caso.fase, 'Contestação e réplica');
   assert.equal(p.caso.valorCausa, 48600);
   assert.equal(p.caso.comOrcamento, false);
-  assert.deepEqual(p.acoes, ['movimentar', 'encerrar']);
-  assert.deepEqual(p.pode, { editar: true, prazo: true, diligencia: true, mensagem: true });
+  assert.deepEqual(p.acoes, ['movimentar', 'encerrar', 'corrigir-processo']);
+  assert.deepEqual(p.pode, { editar: true, prazo: true, diligencia: true, mensagem: true, contato: true });
   assert.deepEqual(p.apoio.fases, ['Distribuído', 'Citação', 'Contestação e réplica', 'Instrução e provas', 'Julgado procedente', 'Julgado improcedente', 'Em recurso', 'Acordo homologado', 'Arquivado']);
   assert.ok(!Object.hasOwn(p.apoio, 'advogados'), 'a carga dos advogados só vai para quem distribui');
   assert.deepEqual(p.prazos.map((x) => x.id), [emCurso, cumprido], 'em curso primeiro');
@@ -711,7 +712,7 @@ test('anuência registrada à mão: SIM segue para a distribuição (ou para a p
   const a = await cena(t);
   const nova = (extra = {}) => pasta(a, { etapa: 'Aguardando anuência do cliente', advogado: 0, ANURESP: 'Sem resposta', ...extra });
   const simples = nova(), comOrcamento = nova({ tese: 'Agronegócio' }), recusada = nova();
-  assert.deepEqual((await aberta(a, simples, COORD_TEC, 'ia')).acoes, ['anuencia-sim', 'anuencia-nao']);
+  assert.deepEqual((await aberta(a, simples, COORD_TEC, 'ia')).acoes, ['anuencia-sim', 'anuencia-nao', 'cancelar']);
   await recusa(a, 400, () => transita(a, DIRETOR, simples, 'anuencia-sim', { como: 'curto' }), 'sem dizer como');
   await transitou(a, DIRETOR, simples, 'anuencia-sim', { como: 'A cliente confirmou por telefone à coordenação.' }, 'Aguardando distribuição');
   assert.equal(bruto(a, simples)[dx('ANURESP')], String(a.f.lista('ANURESP', 'SIM')));
@@ -773,7 +774,7 @@ test('protocolar, movimentar e encerrar: o processo nasce com número do CNJ vá
   assert.equal(bruto(a, id)[dx('PROCESSO')], CNJ);
 
   const p = await aberta(a, id, BEATRIZ, 'processo');
-  assert.deepEqual(p.acoes, ['movimentar', 'encerrar']);
+  assert.deepEqual(p.acoes, ['movimentar', 'encerrar', 'corrigir-processo']);
   assert.deepEqual([p.caso.processo, p.caso.tribunal], [CNJ, 'TJRS · 3ª Vara Cível de Porto Alegre']);
   await transitou(a, BEATRIZ, id, 'movimentar', { fase: 'Citação', detalhe: 'Carta de citação expedida.', parteContraria: 'Banco X S.A.', valorCausa: 48600 }, 'Protocolada · processo ativo');
   const depois = await aberta(a, id, BEATRIZ, 'processo');
@@ -793,6 +794,62 @@ test('ação que não cabe na etapa, ou que não é deste perfil, é recusada se
   await recusa(a, 409, () => transita(a, DIRETOR, ativa, 'anuencia-sim', { como: 'Confirmou por telefone à coordenação.' }), 'anuência fora da etapa');
   await recusa(a, 403, () => transita(a, COORD_ADM, conferencia, 'aceitar-pasta', {}), 'coord. administrativa aceitando pasta');
   await recusa(a, 409, () => transita(a, DIRETOR, semDono, 'aceitar-pasta', {}), 'aceitar pasta sem advogado');
+});
+
+test('correções da pasta: cancelar, desfazer a anuência, corrigir o valor e o número do processo, reabrir — com o perfil, o motivo e o histórico', async (t) => {
+  const a = await cena(t), motivo = 'Registrado no caso errado pela recepção.';
+  const acoes = async (id, u) => (await aberta(a, id, u, 'resumo')).acoes;
+  const espera = pasta(a, { etapa: 'Aguardando anuência do cliente', advogado: 0, ANURESP: 'Sem resposta' });
+  assert.ok(!(await acoes(espera, COORD_ADM)).includes('cancelar'));
+  await recusa(a, 403, () => transita(a, COORD_ADM, espera, 'cancelar', { motivo }), 'coordenação administrativa não cancela');
+  await recusa(a, 400, () => transita(a, COORD_TEC, espera, 'cancelar', {}), 'sem motivo');
+  await transitou(a, COORD_ADM, espera, 'anuencia-sim', { como: 'A cliente confirmou por telefone.' }, 'Aguardando distribuição');
+  assert.ok((await acoes(espera, COORD_TEC)).includes('desfazer-anuencia'));
+  await transitou(a, COORD_TEC, espera, 'desfazer-anuencia', { motivo }, 'Aguardando anuência do cliente');
+  await transitou(a, COORD_TEC, espera, 'cancelar', { motivo }, 'Cancelada');
+  await recusa(a, 409, () => transita(a, COORD_TEC, espera, 'cancelar', { motivo }), 'cancelar de novo');
+
+  const orcado = pasta(a, { etapa: 'Orçamento para aprovar', advogado: 0, tese: 'Agronegócio', ORCVALOR: 2500, ORCSIT: 'Enviado' });
+  assert.deepEqual(await acoes(orcado, COORD_TEC), ['corrigir-orcamento']);
+  await transitou(a, COORD_TEC, orcado, 'corrigir-orcamento', { valor: 2800 }, 'Orçamento para aprovar');
+  await recusa(a, 400, () => transita(a, COORD_TEC, orcado, 'corrigir-orcamento', { valor: 2800 }), 'o mesmo valor');
+  assert.match(eventosDe(a, orcado).pop().texto, /valor corrigido de R\$\s2\.500,00 para R\$\s2\.800,00/);
+
+  const ativo = pasta(a, { PROCESSO: CNJ });
+  await recusa(a, 400, () => transita(a, BEATRIZ, ativo, 'corrigir-processo', { processo: '5001234-58.2026.8.21.0001' }), 'dígito errado');
+  await transitou(a, BEATRIZ, ativo, 'corrigir-processo', { processo: '0005678-26.2026.8.21.0001' }, 'Protocolada · processo ativo');
+  assert.match(eventosDe(a, ativo).pop().texto, new RegExp(CNJ.replace(/\./g, '\\.')));
+
+  // encerrar: a tela recebe quantos estão em aberto; marcada a caixa, vão junto; desmarcada, ficam
+  const prazo = prazoDe(a, ativo), dil = diligencia(a, ativo);
+  assert.deepEqual((await aberta(a, ativo, BEATRIZ, 'processo')).apoio.emAberto, { prazos: 1, diligencias: 1 });
+  await transitou(a, BEATRIZ, ativo, 'encerrar', { exito: false, motivo, cancelarPrazos: true }, 'Encerrada sem êxito');
+  assert.equal(a.db.get('SELECT status FROM prazos WHERE id = ?', prazo).status, 'cancelado');
+  naEtapa(a, dil, 'Cancelado', DILIG);
+  await recusa(a, 403, () => transita(a, COORD_TEC, ativo, 'reabrir-caso', { motivo }), 'só a diretoria reabre');
+  assert.deepEqual(await acoes(ativo, COORD_TEC), []);
+  await transitou(a, DIRETOR, ativo, 'reabrir-caso', { motivo }, 'Protocolada · processo ativo');
+  const outro = pasta(a, { PROCESSO: CNJ }), fica = prazoDe(a, outro);
+  await transitou(a, BEATRIZ, outro, 'encerrar', { exito: false, motivo, cancelarPrazos: false }, 'Encerrada sem êxito');
+  assert.equal(a.db.get('SELECT status FROM prazos WHERE id = ?', fica).status, 'aberto');
+});
+
+test('corrigir contato: o corrigido passa a ser o principal; o histórico não repete o dado; repetido não grava', async (t) => {
+  const a = await cena(t), contato = a.f.contato({ nome: 'Marcos V. Teles', telefone: '51999990000', email: 'errado@exemplo.test' }), id = pasta(a, { contato });
+  const corrigir = (corpo, usuario = COORD_ADM) => a.post('/api/pastas/contato', { id, ...corpo }, { usuario });
+  await recusa(a, 400, () => corrigir({}), 'sem nada');
+  await recusa(a, 400, () => corrigir({ telefone: '123' }), 'telefone curto');
+  await recusa(a, 400, () => corrigir({ email: 'a@b?c' }), 'e-mail inválido');
+  assert.deepEqual((await corrigir({ telefone: '(51) 98765-4321', email: 'Certo@Exemplo.test' })).corpo, { ok: true, mudou: true, avisos: [] });
+  const c = (await aberta(a, id, COORD_ADM, 'resumo')).caso;
+  assert.deepEqual([c.telefone.replace(/\D/g, ''), c.email], ['5551987654321', 'certo@exemplo.test']);
+  const e = eventosDe(a, id).pop();
+  assert.equal(e.titulo, 'Contato do cliente corrigido');
+  assert.ok(e.texto.includes('4321') && !/98765|exemplo\.test/.test(e.texto), e.texto);
+  assert.ok(!/98765|exemplo\.test/.test(JSON.stringify(auditoriaDe(a, 'pastas.contato'))));
+  const antes = foto(a);
+  assert.deepEqual((await corrigir({ telefone: '51987654321', email: 'certo@exemplo.test' })).corpo, { ok: true, mudou: false });
+  assert.equal(foto(a), antes);
 });
 
 // ---------- prazo, diligência, anexo e anotação ----------
@@ -1039,6 +1096,7 @@ test('tabela de acesso: cada rota com cada perfil, com a outra advogada, sem per
     'GET diligencia-arquivo':  [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
     // movimentar é dos técnicos: a coordenação administrativa passa pela rota e o domínio recusa
     'POST transicao':          [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
+    'POST contato':            [SIM, SIM, SIM, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
     'POST prazo-novo':         [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
     'POST diligencia-nova':    [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
     'POST enviar':             [SIM, SIM, NAO, NAO, SIM, NAO, SUMIU, NAO, ANONIMO],
@@ -1067,6 +1125,7 @@ test('tabela de acesso: cada rota com cada perfil, com a outra advogada, sem per
         'GET arquivo': () => a.get(`/api/pastas/arquivo?id=${id}&arquivo=${d.ids['protocolo.pdf']}`, o),
         'GET diligencia-arquivo': () => a.get(`/api/pastas/diligencia-arquivo?id=${id}&diligencia=${dil}&n=1`, o),
         'POST transicao': () => a.post('/api/pastas/transicao', { id, acao: 'movimentar', dados: { fase: 'Citação', detalhe: 'Carta de citação expedida.' } }, o),
+        'POST contato': () => a.post('/api/pastas/contato', { id, telefone: `(51) 98765-432${i}` }, o),
         'POST prazo-novo': () => a.post('/api/pastas/prazo-novo', { id, tipo: 'Réplica', dataInterna: '2026-12-18', dataFatal: '2026-12-22' }, o),
         'POST diligencia-nova': () => a.post('/api/pastas/diligencia-nova', { id, titulo: 'Extrato do financiamento', pedido: 'Envie o extrato atualizado do financiamento.', itens: ['Extrato'], vence: '2026-12-21' }, o),
         'POST enviar': () => a.post('/api/pastas/enviar', { id, categoria: 'Peças do escritório', nome: 'peca.pdf', base64: PDF }, o),

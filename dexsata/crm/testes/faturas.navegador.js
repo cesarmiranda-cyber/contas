@@ -570,6 +570,57 @@ async function semExemplo() {
       await semModal(n);
     }
 
+    // recebida a menor: a tela mostra o que falta e pede a escolha; o restante vira outra fatura; desfazer junta de novo
+    if (direta) {
+      const dId = Number(direta.ID), aberta = n.f.etapa('Faturas', 'A vencer');
+      const aMenor = async (valor) => {
+        await p.click(linha(dId));
+        await comModal(n, 'Consulta avulsa');
+        await p.click('.dx-modal [data-a="faturas.receber"]');
+        await comModal(n, 'Registrar recebimento');
+        await p.fill('.dx-modal input[name="valorPago"]', valor);
+        await p.click('.dx-modal form.dx-pergunta button[type=submit]');
+        return comModal(n, 'Recebido a menos');
+      };
+      c.ok(await aMenor('300,00'), 'a menor: a tela pergunta o que fazer com o restante');
+      c.ok((await modalTexto(n)).replace(/\u00a0/g, ' ').includes('Falta R$ 180,00'), 'a menor: o valor que falta aparece');
+      c.igual(n.f.negocios.get(dId).STAGE_ID, aberta, 'a menor: nada gravado antes da escolha');
+      await imagem(n, 'faturas-a-menor.png');
+      await p.check('.dx-modal input[name="restante"][value="nova"]');
+      await p.fill('.dx-modal input[name="venceRestante"]', somaDias(d.hoje, 20));
+      await p.click('.dx-modal form.dx-pergunta button[type=submit]');
+      c.ok(await avisou(n, 'o restante virou uma nova fatura'), 'a menor: aviso da fatura nova');
+      const restantes = () => [...n.f.negocios.values()].filter((x) => String(x.TITLE).startsWith('Restante'));
+      c.igual(restantes().map((x) => Number(x.OPPORTUNITY)), [180], 'a menor: uma fatura nova, com o que faltava');
+      await n.ir('#faturas');
+      await p.click(linha(dId));
+      await comModal(n, 'Consulta avulsa');
+      await p.click('.dx-modal [data-a="faturas.desfazer"]');
+      await comModal(n, 'Desfazer recebimento');
+      await p.fill('.dx-modal textarea[name="motivo"]', 'Registrado na fatura errada.');
+      await p.click('.dx-modal form.dx-pergunta button[type=submit]');
+      c.ok(await avisou(n, 'Recebimento desfeito'), 'desfazer: aviso');
+      c.igual([n.f.negocios.get(dId).STAGE_ID, Number(n.f.negocios.get(dId).OPPORTUNITY), restantes()[0].STAGE_ID], [aberta, 480, n.f.etapa('Faturas', 'Cancelada')], 'desfazer: volta a "A vencer" com o valor inteiro, e a do restante é cancelada');
+    }
+
+    // orçamento aprovado sem fatura: o cartão aparece, e o botão abre "Nova fatura" preenchida; nada é gerado sozinho
+    c.igual(await quantos(n, '#faturas-orcamentos'), 0, 'sem orçamento a faturar, o cartão não aparece');
+    const casoOrc = n.f.novo('Indicações', 'Protocolada · processo ativo', { TITLE: 'Teste', COMPANY_ID: id, CONTACT_ID: n.f.contato({ nome: 'Olga M. Pires' }), NUMERO: 'SOL-2026-0900', ORCSIT: 'Aprovado', ORCVALOR: 2750.5 });
+    const quantas = n.f.negocios.size;
+    await n.ir('#faturas');
+    const cartaoOrc = (await texto(n, '#faturas-orcamentos')).replace(/\u00a0/g, ' ');
+    c.ok(cartaoOrc.includes('Orçamentos aprovados sem fatura · 1') && cartaoOrc.includes('SOL-2026-0900') && cartaoOrc.includes('R$ 2.750,50'), `orçamentos sem fatura: o cartão mostra caso e valor (veio "${cartaoOrc.slice(0, 160)}")`);
+    c.igual(n.f.negocios.size, quantas, 'orçamentos sem fatura: nada é gerado sozinho');
+    await imagem(n, 'faturas-orcamentos.png');
+    await p.click('#faturas-orcamentos [data-a="faturas.nova"]');
+    await comModal(n, 'Nova fatura');
+    c.igual([await p.inputValue('.dx-modal [name="caso"]'), Number(await p.inputValue('.dx-modal [name="empresaId"]')), await p.inputValue('.dx-modal input[name="valor"]')], ['SOL-2026-0900', id, '2.750,50'], '"Nova fatura" abre com caso, parceira e valor');
+    await p.fill('.dx-modal input[name="vence"]', somaDias(d.hoje, 9));
+    await p.click('.dx-modal form.dx-pergunta button[type=submit]');
+    c.ok(await avisou(n, 'Fatura lançada'), 'orçamento: fatura lançada');
+    c.igual([...n.f.negocios.values()].filter((x) => Number(x[dx('CASO')]) === casoOrc).map((x) => Number(x.OPPORTUNITY)), [2750.5], 'orçamento: uma fatura ligada ao caso, com o valor aprovado');
+    c.ok(await esperar(n, () => !document.querySelector('#faturas-orcamentos')), 'orçamento faturado: o cartão some');
+
     // D+10: vencida há 12 dias, com D-3, D0 e D+3 já enviados. O texto avisa da suspensão; a tela diz que ela não sai do CRM.
     await p.context().route(/^https:\/\/wa\.me\//, (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<title>externo</title>' }));
     const d10 = n.f.novo('Faturas', 'Vencida', {
@@ -597,7 +648,7 @@ async function semExemplo() {
     c.ok(tela.includes('O Bitrix24 não respondeu') && tela.includes('Tentar de novo'), `Bitrix24 fora do ar: a tela diz o que houve e oferece "Tentar de novo" (veio: ${tela.replace(/\n+/g, ' / ').slice(0, 160)})`);
     await p.click('main#tela .dx-erro-cx button');
     c.ok(await esperar(n, () => !!document.querySelector('#faturas-lista') && document.body.dataset.pronto === '1'), 'Bitrix24 de volta: "Tentar de novo" abre a tela');
-    const problemas = await n.problemas([/502/]);
+    const problemas = await n.problemas([/502|409/]);
     c.ok(!problemas.length, `modo real: sem erro de JavaScript nem violação de CSP além da falha provocada: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }

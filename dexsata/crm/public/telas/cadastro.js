@@ -133,6 +133,14 @@ function notaDaConsulta(st) {
     ${casos.length ? ui.lista(casos.concat(mais > 0 ? [{ rotulo: `e mais ${fmt.plural(mais, 'caso')} na pasta` }] : [])) : ''}
   </div>`;
 }
+// A defesa segue pelo Portal (a parceira decide e aprova o orçamento lá): quem cadastra vê antes se ela consegue entrar.
+function notaDaParceira(id) {
+  const e = id ? painel.parceiras.find((x) => String(x.id) === String(id)) : null;
+  if (!e) return '';
+  if (e.situacao === 'Ativa') return ui.nota('Portal do Parceiro: ativo.', 'cinza');
+  const como = e.situacao ? `O acesso da ${e.nome} ao Portal está com a situação “${e.situacao}”` : `A ${e.nome} ainda não tem acesso ao Portal`;
+  return ui.nota(`${como}: ela não vai conseguir decidir sobre a defesa nem aprovar o orçamento por lá. Você pode cadastrar, mas avise a parceira por outro meio e peça à diretoria para liberar o acesso.`, 'laranja');
+}
 function notaDoPrazo(p) {
   if (!p) return ui.nota(`Informe o recebimento do AR: o prazo de defesa é contado dele (${painel.diasDefesa} dias úteis).`, 'cinza');
   if (p.futuro) return ui.nota('O AR não pode ter sido recebido depois de hoje: confira a data.', 'vermelho');
@@ -197,6 +205,7 @@ function tela(q) {
       { rotulo: 'Recebimento do AR', nome: 'arEm', tipo: 'data', obrigatorio: true, max: p.hoje },
       { rotulo: 'Audiência (se houver)', nome: 'audienciaEm', tipo: 'datahora', ajuda: 'Em branco: sem audiência marcada.' },
     ], { colunas: 2 })}
+    <div id="cadastro-situacao-portal" aria-live="polite"></div>
     <div id="cadastro-prazo" aria-live="polite">${notaDoPrazo(null)}</div>
   </div>`;
 
@@ -301,6 +310,7 @@ document.addEventListener('change', (ev) => {
   const el = ev.target, form = el instanceof Element ? el.closest('#cadastro-form') : null;
   if (!form || !painel) return;
   if (el.name === 'responsavelId') tocouResponsavel = true;
+  else if (el.name === 'empresaId') DX.montar('#cadastro-situacao-portal', notaDaParceira(el.value));
   else if (el.name === 'tese' || el.name === 'parceiraId' || el.name === 'origem') atualizar(form);
   else if (el.name === 'teseRevisional') {
     const proc = painel.procedimentoDaTese[el.value];

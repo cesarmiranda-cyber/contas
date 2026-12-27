@@ -399,6 +399,24 @@ test('selo do menu: chamados abertos, diligências para validar e pedidos aguard
   for (const u of [BEATRIZ, COMERCIAL, FINANCEIRO]) assert.ok(!ok(await a.get('/api/selos', { usuario: u })).indicacoes, `sem selo ${u}`);
 });
 
+test('selo e cartão: caso cuja última mensagem é da parceira conta uma vez, e sai da conta quando a DEXSATA responde', async (t) => {
+  const a = await cena(t), conversa = (id, ...textos) => textos.forEach((x) => a.f.comentario(id, x));
+  const pede = caso(a, 'Com o advogado · conferência'), respondido = caso(a, 'Aguardando distribuição'), preco = caso(a, 'Aguardando precificação', { TESE: 'Agronegócio' }), fechado = caso(a, 'Cancelada');
+  caso(a, 'Aguardando distribuição');
+  conversa(pede, '[Para a parceira] Olá', '[Portal do Parceiro] Camila\nQuando sai?', 'nota interna');
+  conversa(respondido, '[Portal do Parceiro] Camila\nOi', '[Para a parceira] Respondido');
+  conversa(preco, '[Portal do Parceiro] Camila\nE o preço?');
+  conversa(fechado, '[Portal do Parceiro] Camila\nObrigada');
+  assert.equal(ok(await a.get('/api/selos', { usuario: DIRETOR })).indicacoes, 2, 'o de precificação não conta duas vezes; o fechado não conta');
+  const chamadas = a.f.chamadas.length;
+  ok(await a.get('/api/selos', { usuario: COORD_TEC }));
+  assert.equal(a.f.chamadas.slice(chamadas).filter((x) => /timeline/.test(x.metodo) || /timeline/.test(JSON.stringify(x.params || ''))).length, 0, 'a segunda consulta usa a cópia guardada');
+  const k = cartoes(ok(await a.get('/api/indicacoes/painel', { usuario: DIRETOR })));
+  assert.deepEqual(k.filter((x) => x.mensagem).map((x) => x.id).sort(), [pede, preco].sort());
+  await a.f.bx.comentar(pede, '[Para a parceira] Sai na sexta.');
+  assert.equal(ok(await a.get('/api/selos', { usuario: DIRETOR })).indicacoes, 1, 'respondida, sai na hora');
+});
+
 test('modo de exemplo: a atividade vem do Portal de mentira, com os envios, chamados e diligências do exemplo', async (t) => {
   const a = await cena(t, { relogio: () => new Date() });
   const p = ok(await a.get('/api/indicacoes/painel?aba=atividade', { demo: true }));

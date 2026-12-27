@@ -91,7 +91,7 @@ function acaoDaProvidencia(i) {
 }
 
 // O que faz um item entrar na agenda (dito na agenda vazia).
-const AGENDA_VAZIA = 'Entram aqui, pelo vencimento: a indicação sem resposta do cliente além do prazo de aviso, os documentos e as diligências parados com a parceira, o follow-up atrasado do comercial, a fatura e a parcela de acordo vencidas, o chamado da parceira sem resposta, o repasse ao cliente e os termos de conformidade a vencer.';
+const AGENDA_VAZIA = 'Entram aqui, pelo vencimento: a indicação sem a mensagem 1, a que está sem resposta do cliente além do prazo de aviso, a resposta NÃO a esclarecer, os documentos e as diligências parados com a parceira, o follow-up atrasado do comercial, a fatura e a parcela de acordo vencidas, o chamado da parceira sem resposta, o repasse ao cliente e os termos de conformidade a vencer.';
 
 function cartaoDaAgenda(d) {
   const k = d.agenda.contagem;
@@ -212,6 +212,7 @@ DX.acao('anuencias.agir', ({ chave }) => {
   const a = i.acao;
   if (a.tipo === 'avisar') return avisarParceira(a.id, 'anuencia');
   if (a.tipo === 'mensagem') return abrirMensagem(a.id);
+  if (a.tipo === 'anuencia') return abrirAnuencia(a.id);
   if (a.tipo === 'documentos') {
     const [tipo, id] = i.chave.split(':');
     return avisarParceira(a.id, 'documentos', ((painel && painel.documentos) || []).find((g) => g.tipo === (tipo === 'diligencia' ? 'diligencia' : 'caso') && String(g.id) === id));
@@ -233,7 +234,8 @@ DX.acao('anuencias.documento', ({ id }) => {
 
 /* anuência: o pedido, a mensagem 1, o aviso à parceira e a resposta do cliente */
 
-DX.acao('anuencias.anuencia', ({ id }) => {
+const podeCancelar = () => ['diretor', 'coord_tecnico'].includes(DX.eu.perfil);
+function abrirAnuencia(id) {
   const a = achar('anuencias', id);
   if (!a) return;
   DX.modal(`Anuência · ${a.cliente || a.numero}`, H`<div class="dx-pilha">
@@ -244,13 +246,29 @@ DX.acao('anuencias.anuencia', ({ id }) => {
       { rotulo: 'Mensagem 1', valor: a.msg1Em ? fmt.dataHora(a.msg1Em) : 'não enviada', sub: a.lembretes ? fmt.plural(a.lembretes, 'lembrete') : '' },
       { rotulo: 'Parceira avisada', valor: a.avisadaEm ? fmt.dataHora(a.avisadaEm) : 'ainda não' },
     ])}
-    ${a.nao ? ui.nota('O NÃO não encerra o pedido: se o cliente esclarecer e concordar, registre o SIM. A parceira pode ser avisada para conversar com ele.', 'cinza') : ''}
+    ${a.nao ? ui.nota('O NÃO não encerra o pedido: se o cliente esclarecer e concordar, registre o SIM. A parceira pode ser avisada para conversar com ele. Se ele não quer mesmo, a diretoria ou a coordenação técnica cancela o pedido.', 'cinza') : ''}
     <div class="dx-modal-pe">
+      ${podeCancelar() ? ui.botao({ rotulo: 'Cancelar pedido', tipo: 'perigo', acao: 'anuencias.cancelar', dados: { id: a.id } }) : ''}
       ${a.nao ? '' : ui.botao({ rotulo: a.msg1Em ? 'Reenviar mensagem' : 'Enviar mensagem', acao: 'anuencias.mensagem', dados: { id: a.id } })}
       ${a.empresaId ? ui.botao({ rotulo: 'Avisar parceira', acao: 'anuencias.avisar', dados: { id: a.id } }) : ''}
       ${ui.botao({ rotulo: 'Registrar resposta', tipo: 'primario', acao: 'anuencias.resposta', dados: { id: a.id } })}
     </div>
   </div>`, { largura: 'media' });
+}
+DX.acao('anuencias.anuencia', ({ id }) => abrirAnuencia(id));
+DX.acao('anuencias.cancelar', async ({ id }) => {
+  const a = achar('anuencias', id);
+  if (!a) return;
+  DX.fecharModal();
+  let feito = null;
+  const r = await DX.perguntar('Cancelar pedido', [{ nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3, valor: a.nao ? 'O cliente respondeu que não autoriza a ação.' : '', ajuda: a.empresaId ? 'A parceira lê este motivo no Portal.' : null }], {
+    botao: 'Cancelar pedido', perigo: true, texto: `${DX.juntarTexto([a.numero, a.cliente, a.parceira], ' · ')}. O pedido sai da fila e não volta.`,
+    enviar: async (v) => { feito = await DX.api('/api/anuencias/cancelar', { id: a.id, motivo: v.motivo }); },
+  });
+  if (!r) return;
+  DX.aviso('Pedido cancelado.');
+  pendencias(feito);
+  await DX.recarregar();
 });
 DX.acao('anuencias.mensagem', ({ id }) => { DX.fecharModal(); return abrirMensagem(id); });
 DX.acao('anuencias.avisar', ({ id }) => { DX.fecharModal(); return avisarParceira(id, 'anuencia'); });

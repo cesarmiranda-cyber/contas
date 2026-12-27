@@ -172,7 +172,7 @@ async function diretoria() {
     c.ok(linhasA.length >= 10, `atividade: uma linha por ação das parceiras (${linhasA.length})`);
     c.ok(linhasA.some((t) => t.includes('espera a DEXSATA')), 'atividade: o que espera a DEXSATA tem o selo');
     c.ok(linhasA.some((t) => t.includes('Removeu um documento monitorado')), 'atividade: a remoção de documento monitorado aparece');
-    c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Ações das parceiras', 'Pedem ação da DEXSATA', 'Mensagens da parceira', 'Parceiras ativas'], 'atividade: os quatro indicadores');
+    c.igual(await p.locator('main#tela .dx-kpi-r').allInnerTexts(), ['Ações das parceiras', 'Ações que pediam a DEXSATA no período', 'Mensagens da parceira', 'Parceiras ativas'], 'atividade: os quatro indicadores');
     c.ok(await semLixo(n), 'atividade: nenhum "undefined" ou "NaN"');
     await imagem(n, 'indicacoes-atividade-901.png');
     await p.locator('main#tela .indicacoes-ativ tbody button[data-a="indicacoes.abrir"]').first().click();
@@ -208,7 +208,7 @@ async function coordenacaoAdm() {
 
 async function semExemplo() {
   const XSS = '<img src=x onerror=alert(1)>';
-  let recusadoId = 0;
+  let recusadoId = 0, novoId = 0;
   const n = await abrir({
     real: true, usuario: 901, rota: '#indicacoes', modulos: MODULOS,
     antes: async (_p, t) => {
@@ -219,6 +219,7 @@ async function semExemplo() {
       recusadoId = t.f.novo('Indicações', 'Orçamento recusado', { TITLE: 'Recusado', COMPANY_ID: empresa, CONTACT_ID: t.f.contato({ nome: 'Rui Recusa' }), TESE: 'Defesa da empresa', ORIGEM: 'Defesa captada', NUMERO: 'SOL-2026-0044', ORCVALOR: 1800, ORCSIT: 'Recusado', MOTENC: `Recusa do orçamento: Outro — ${XSS} parcelar`, COMERCIAL: '906' });
       t.db.run("INSERT OR REPLACE INTO config (k, v) VALUES ('auto_followups', 'true')");
       await t.rotina('indicacoes.recusas');
+      novoId = t.f.novo('Indicações', 'Orçamento recusado', { TITLE: 'Recusado novo', COMPANY_ID: empresa, CONTACT_ID: t.f.contato({ nome: 'Nina Nova' }), TESE: 'Defesa da empresa', NUMERO: 'SOL-2026-0045', ORCVALOR: 900, ORCSIT: 'Recusado', MOTENC: 'Recusa do orçamento: Preço' });
     },
   });
   try {
@@ -248,6 +249,23 @@ async function semExemplo() {
     c.igual(n.f.negocios.get(recusadoId).STAGE_ID, n.f.etapa('Indicações', 'Orçamento para aprovar'), 'recusa: o caso volta para a parceira aprovar no Bitrix24');
     c.igual(n.db.get('SELECT situacao FROM recusas WHERE caso_id = ?', recusadoId).situacao, 'recuperado', 'recusa: a decisão fica no banco do CRM');
     await n.ir('#indicacoes');
+    const abrirRecusados = async () => { const b = coluna(n, 'Orçamento recusado').locator('[data-a="indicacoes.expandir"]'); if (await b.count()) await b.click(); };
+    // recusa que a rotina não registrou: os botões estão lá; "Perdido" registra e "Reabrir" volta a aberta
+    await abrirRecusados();
+    await coluna(n, 'Orçamento recusado').locator('.dx-ficha', { hasText: 'SOL-2026-0045' }).click();
+    await p.click('.dx-modal [data-a="indicacoes.recusa"][data-decisao="perdido"]');
+    await comTexto(n, '.dx-modal', 'Orçamento perdido');
+    await p.click('.dx-modal button[type=submit]');
+    await semModal(n);
+    c.igual(n.db.get('SELECT situacao FROM recusas WHERE caso_id = ?', novoId).situacao, 'perdido', 'recusa nova: "Perdido" cria a linha com a decisão');
+    await n.ir('#indicacoes?periodo=90');
+    await abrirRecusados();
+    await coluna(n, 'Orçamento recusado').locator('.dx-ficha', { hasText: 'SOL-2026-0045' }).click();
+    await p.click('.dx-modal [data-a="indicacoes.reabrir"]');
+    await p.fill('.dx-modal [name="motivo"]', 'A parceira voltou a negociar.');
+    await p.locator('.dx-modal button[type=submit]').last().click();
+    await semModal(n);
+    c.igual(n.db.get('SELECT situacao FROM recusas WHERE caso_id = ?', novoId).situacao, 'aberta', 'recusa perdida: "Reabrir" volta a aberta');
     await n.ir('#indicacoes?aba=monitorados');
     const monit = await texto(n, '#indicacoes-monitorados');
     c.ok(monit.includes(`Parceira ${XSS}`) && monit.includes(`Sócio ${XSS}`) && monit.includes(`Autor ${XSS}`), 'HTML no dado: nome da parceira, do sócio e o autor aparecem como texto na aba de monitorados');

@@ -391,10 +391,15 @@ const CONDICOES = {
   defesa: (caso) => caso.defesa,
   exito: (caso, plano) => plano.exito === true,
   semAceite: (caso) => !caso.aceiteEm,
+  // a anuência ainda pode ser desfeita: há um SIM e o orçamento nunca foi enviado (nem precificado, nem distribuído)
+  soAnuencia: (caso) => !!caso.anuencia && caso.anuencia.resposta === 'SIM' && !(caso.orcamento && (caso.orcamento.em || caso.orcamento.valor > 0)),
+  comNumero: (caso) => !!String(caso.processo || '').trim(),
+  reprovadaComAdvogado: (caso) => caso.etapa === 'Reprovada' && !!caso.advogadoId,
+  reprovada: (caso) => caso.etapa === 'Reprovada',
 };
 
-// Advogado que pode receber caso e prazo: colaborador ativo com perfil advogado (a mesma regra do serviço de prazos).
-const linhaDoAdvogado = (ctx, id) => (id ? ctx.db.get("SELECT bitrix_id, nome FROM colaboradores WHERE bitrix_id = ? AND perfil = 'advogado' AND ativo = 1", String(id)) : null);
+// Advogado que pode receber caso e prazo: colaborador ativo com perfil advogado ou com a marca "também atua como" (a mesma regra do serviço de prazos).
+const linhaDoAdvogado = (ctx, id) => (id ? ctx.db.get(`SELECT bitrix_id, nome FROM colaboradores WHERE bitrix_id = ? AND ${B.EH_ADVOGADO} AND ativo = 1`, String(id)) : null);
 function advogadoAtivo(ctx, v) {
   const l = linhaDoAdvogado(ctx, inteiro(v));
   if (!l) throw new Erro(400, 'Advogado: escolha um advogado ativo.');
@@ -433,7 +438,28 @@ function encerramento(x) {
   const exito = simNao(x.dados.exito, 'Êxito'), opcoes = exito ? ['Com êxito', 'Acordo'] : ['Sem êxito', 'Sem resultado'];
   const resultado = vazio(x.dados.resultado) ? opcoes[0] : umDe(x.dados.resultado, opcoes, 'Resultado');
   const motivo = textoDe(x.dados.motivo, 'Motivo do encerramento', { min: 10, max: 500, linha: true });
-  return { exito, campos: { RESULTADO: resultado, MOTENC: motivo }, historico: { tipo: 'processo', titulo: `Caso encerrado: ${resultado.toLowerCase()}`, texto: motivo }, detalhe: { resultado } };
+  return { exito, campos: { RESULTADO: resultado, MOTENC: motivo }, historico: { tipo: 'processo', titulo: `Caso encerrado: ${resultado.toLowerCase()}`, texto: motivo }, detalhe: { resultado }, ...comPrazos(x, motivo) };
+}
+// Encerrar ou reprovar pode levar junto os prazos em curso e as diligências abertas do caso, com o mesmo motivo (só se a pessoa marcou).
+const comPrazos = (x, motivo) => (!vazio(x.dados.cancelarPrazos) && simNao(x.dados.cancelarPrazos, 'Cancelar os prazos abertos') ? { cancelarPrazos: motivo } : {});
+// Trabalhista: "Acordo" só com o acordo já registrado (o valor no caso ou alguma parcela em Faturas). Depois de encerrado, o caso não
+// recebe mais acordo, e as parcelas ficariam sem cobrança nem repasse.
+async function encerramentoTrabalhista(x) {
+  const plano = encerramento(x);
+  if (plano.campos.RESULTADO !== 'Acordo' || x.caso.trab.acordo.valor > 0) return plano;
+  const bx = x.ctx.bx, [parcela, cancelada] = await Promise.all([bx.lista('FATTIPO', 'Parcela de acordo'), bx.etapa('Faturas', 'Cancelada')]);
+  if ((await bx.negocios('Faturas', { [dx('CASO')]: x.caso.id, [dx('FATTIPO')]: parcela, '!STAGE_ID': cancelada }, { max: 1 })).length) return plano;
+  throw new Erro(409, 'Este caso não tem acordo registrado. Registre antes em Acordos e repasses e depois encerre o caso.');
+}
+// Dia informado de um fato que já aconteceu (envio e assinatura do contrato): vazio ou hoje → o instante de agora; dia passado →
+// o meio-dia de Brasília dele, nunca antes de `minimo` (o fato anterior). Data futura é recusada.
+function instanteDoDia(x, v, nome, minimo = '') {
+  const dia = vazio(v) ? x.hoje : dataDe(v, nome);
+  if (dia > x.hoje) throw new Erro(400, `${nome}: a data ainda não chegou.`);
+  if (minimo && dia < R.hojeBR(new Date(minimo))) throw new Erro(400, `${nome}: não pode ser antes do envio do contrato (${br(R.hojeBR(new Date(minimo)))}).`);
+  if (dia === x.hoje) return { em: x.agora, nota: '' };
+  const meioDia = new Date(`${dia}T12:00:00-03:00`).toISOString();
+  return { em: minimo && meioDia < minimo ? minimo : meioDia, nota: `Data informada: ${br(dia)}` };
 }
 // Aceite da pasta: começa a contar o limite de protocolo e nasce o prazo da peça. Na defesa, o limite nunca passa do prazo de defesa.
 function aceite(x, limite, tipo, fatal) {
@@ -467,6 +493,25 @@ const TRANSICOES = congelar({
         parceira: 'O cliente respondeu NÃO ao pedido de anuência. Sem a concordância dele a indicação não segue para o advogado. O pedido fica pendente: converse com o cliente e, se ele concordar, avise por aqui para registrarmos a anuência; se a indicação não for seguir, peça o cancelamento por aqui.',
       }),
     },
+    // O pedido parado (sem resposta, ou com o NÃO do cliente) que não vai seguir: "pendente até ser esclarecido ou cancelado".
+    cancelar: {
+      de: ['Aguardando anuência do cliente', 'Cliente respondeu NÃO'], para: 'Cancelada', quem: GESTAO,
+      dados: { motivo: 'texto, 10 a 500 caracteres (a parceira lê)' },
+      preparar: (x) => {
+        const motivo = textoDe(x.dados.motivo, 'Motivo', { min: 10, max: 500, linha: true });
+        return { campos: { MOTENC: motivo }, historico: { tipo: 'parceira', titulo: 'Indicação cancelada', texto: motivo }, parceira: `A indicação foi cancelada. Motivo: ${motivo}`, detalhe: { motivo } };
+      },
+    },
+    // O SIM registrado por engano: o caso volta a esperar o cliente. Depois do orçamento ou da distribuição, não se desfaz.
+    'desfazer-anuencia': {
+      de: ['Aguardando precificação', 'Aguardando distribuição'], para: 'Aguardando anuência do cliente', quem: GESTAO,
+      se: 'soAnuencia', seNao: 'Só dá para desfazer a anuência registrada de um caso que ainda não teve orçamento.',
+      dados: { motivo: 'texto, 10 a 500 caracteres' },
+      preparar: (x) => {
+        const motivo = textoDe(x.dados.motivo, 'Motivo', { min: 10, max: 500, linha: true });
+        return { campos: { ANURESP: 'Sem resposta', ANUEM: '' }, historico: { tipo: 'cliente', titulo: 'Anuência do cliente desfeita', texto: motivo }, detalhe: { motivo } };
+      },
+    },
     precificar: {
       de: ['Aguardando precificação'], para: 'Orçamento para aprovar', quem: GESTAO,
       dados: { valor: 'dinheiro, maior que zero' },
@@ -476,6 +521,20 @@ const TRANSICOES = congelar({
           campos: { ORCVALOR: valor, ORCSIT: 'Enviado', ORCEM: x.agora }, historico: { tipo: 'parceira', titulo: 'Orçamento enviado para aprovação', texto: reais(valor) },
           parceira: `O orçamento deste caso está disponível: ${reais(valor)}. Aprove ou recuse o orçamento no Portal para o caso seguir.`, detalhe: { valor },
           semParceira: 'Este caso não tem empresa parceira: não há quem aprove o orçamento pelo Portal.',
+        };
+      },
+    },
+    // Valor digitado errado, enquanto a parceira não respondeu: o orçamento continua na mão dela, com o valor certo.
+    'corrigir-orcamento': {
+      de: ['Orçamento para aprovar'], para: null, quem: GESTAO,
+      dados: { valor: 'dinheiro, maior que zero, diferente do atual' },
+      preparar: (x) => {
+        const valor = valorDe(x.dados.valor, 'Valor do orçamento'), antes = x.caso.orcamento.valor;
+        if (valor === antes) throw new Erro(400, 'Valor do orçamento: é o valor que o caso já tem.');
+        return {
+          campos: { ORCVALOR: valor }, historico: { tipo: 'parceira', titulo: 'Orçamento: valor corrigido', texto: `valor corrigido de ${reais(antes)} para ${reais(valor)}` },
+          parceira: `O valor do orçamento deste caso foi corrigido: de ${reais(antes)} para ${reais(valor)}. Aprove ou recuse o orçamento no Portal para o caso seguir.`,
+          semParceira: 'Este caso não tem empresa parceira: não há quem aprove o orçamento pelo Portal.', detalhe: { valorAnterior: antes, valor },
         };
       },
     },
@@ -529,10 +588,10 @@ const TRANSICOES = congelar({
     },
     reprovar: {
       de: ['Com o advogado · conferência', 'Aguardando distribuição'], para: 'Reprovada', quem: TECNICOS,
-      dados: { motivo: 'texto, 10 a 500 caracteres' },
+      dados: { motivo: 'texto, 10 a 500 caracteres', cancelarPrazos: 'sim ou não (opcional): cancelar também os prazos em curso e as diligências abertas do caso, com o mesmo motivo' },
       preparar: (x) => {
         const motivo = textoDe(x.dados.motivo, 'Motivo', { min: 10, max: 500, linha: true });
-        return { campos: { MOTENC: motivo }, historico: { tipo: 'parceira', titulo: 'Indicação reprovada', texto: motivo }, parceira: `A indicação foi reprovada pelo escritório. Motivo: ${motivo}`, detalhe: { motivo } };
+        return { campos: { MOTENC: motivo }, historico: { tipo: 'parceira', titulo: 'Indicação reprovada', texto: motivo }, parceira: `A indicação foi reprovada pelo escritório. Motivo: ${motivo}`, detalhe: { motivo }, ...comPrazos(x, motivo) };
       },
     },
     protocolar: {
@@ -554,8 +613,33 @@ const TRANSICOES = congelar({
     },
     encerrar: {
       de: ATIVAS, para: [{ se: 'exito', etapa: 'Encerrada com êxito' }, { etapa: 'Encerrada sem êxito' }], quem: TECNICOS,
-      dados: { exito: 'sim ou não (boolean)', motivo: 'texto, 10 a 500 caracteres', resultado: "opcional: com êxito, 'Com êxito' ou 'Acordo'; sem êxito, 'Sem êxito' ou 'Sem resultado'" },
+      dados: { exito: 'sim ou não (boolean)', motivo: 'texto, 10 a 500 caracteres', resultado: "opcional: com êxito, 'Com êxito' ou 'Acordo'; sem êxito, 'Sem êxito' ou 'Sem resultado'",
+        cancelarPrazos: 'sim ou não (opcional): cancelar também os prazos em curso e as diligências abertas do caso, com o mesmo motivo' },
       preparar: encerramento,
+    },
+    // Número digitado errado no protocolo: troca o número do caso e o que os prazos em curso guardaram. O antigo fica no histórico.
+    'corrigir-processo': {
+      de: ATIVAS, para: null, quem: TECNICOS, se: 'comNumero', seNao: 'Este caso ainda não tem número de processo.',
+      dados: { processo: 'número CNJ (20 dígitos, com ou sem pontuação), diferente do atual' },
+      preparar: (x) => {
+        const processo = cnjDe(x.dados.processo), antes = x.caso.processo;
+        if (R.soDigitos(processo) === R.soDigitos(antes)) throw new Erro(400, 'Número do processo: é o número que o caso já tem.');
+        return { campos: { PROCESSO: processo }, processo, historico: { tipo: 'processo', titulo: 'Número do processo corrigido', texto: `De ${antes} para ${processo}` }, detalhe: { processoAnterior: antes, processo } };
+      },
+    },
+    // Encerrado ou reprovado por engano (ou processo que voltou a andar). O encerrado volta ao processo ativo (Protocolada, ou Em
+    // defesa); o reprovado, à conferência do advogado que já tinha o caso, ou à fila da distribuição. Prazo cancelado não volta.
+    'reabrir-caso': {
+      de: ['Encerrada com êxito', 'Encerrada sem êxito', 'Reprovada'], quem: ['diretor'],
+      para: [{ se: 'reprovadaComAdvogado', etapa: 'Com o advogado · conferência' }, { se: 'reprovada', etapa: 'Aguardando distribuição' }, { se: 'defesa', etapa: 'Em defesa · processo ativo' }, { etapa: 'Protocolada · processo ativo' }],
+      dados: { motivo: 'texto, 10 a 500 caracteres' },
+      preparar: (x) => {
+        const motivo = textoDe(x.dados.motivo, 'Motivo', { min: 10, max: 500, linha: true });
+        return {
+          campos: { RESULTADO: '', MOTENC: '' }, historico: { tipo: 'coordenador', titulo: 'Caso reaberto', texto: `Estava em "${x.caso.etapa}"${x.caso.motivoEncerramento ? ` (${x.caso.motivoEncerramento})` : ''} · motivo: ${motivo}` },
+          parceira: 'Este caso foi reaberto pelo escritório e voltou a andar.', detalhe: { motivo },
+        };
+      },
     },
     redistribuir: {
       de: ['Com o advogado · conferência', 'Aprovada · em elaboração', ...ATIVAS], para: null, quem: GESTAO,
@@ -581,17 +665,22 @@ const TRANSICOES = congelar({
       },
     },
     'enviar-contrato': {
-      de: ['Em qualificação'], para: 'Contrato enviado', quem: COMERCIAIS, dados: {},
-      preparar: (x) => ({ campos: { CONTENVEM: x.agora }, historico: { tipo: 'cliente', titulo: 'Contrato enviado ao cliente', texto: '' } }),
+      de: ['Em qualificação'], para: 'Contrato enviado', quem: COMERCIAIS, dados: { enviadoEm: "dia do envio (opcional): 'AAAA-MM-DD', até hoje; sem ele, agora" },
+      preparar: (x) => {
+        const envio = instanteDoDia(x, x.dados.enviadoEm, 'Enviado em');
+        return { campos: { CONTENVEM: envio.em }, historico: { tipo: 'cliente', titulo: 'Contrato enviado ao cliente', texto: envio.nota }, detalhe: envio.nota ? { enviadoEm: x.dados.enviadoEm } : {} };
+      },
     },
     'contrato-assinado': {
       de: ['Contrato enviado'], para: 'Assinado · reunião', quem: COMERCIAIS,
-      dados: { reuniaoEm: "dia e hora da reunião (opcional): 'AAAA-MM-DDTHH:MM' no horário de Brasília, ou ISO com fuso" },
+      dados: { assinadoEm: "dia da assinatura (opcional): 'AAAA-MM-DD', do envio até hoje; sem ele, agora", reuniaoEm: "dia e hora da reunião (opcional): 'AAAA-MM-DDTHH:MM' no horário de Brasília, ou ISO com fuso" },
       preparar: (x) => {
         const reuniaoEm = vazio(x.dados.reuniaoEm) ? '' : instanteDe(x.dados.reuniaoEm, 'Reunião');
+        const assinatura = instanteDoDia(x, x.dados.assinadoEm, 'Assinado em', x.caso.trab.contratoEnviadoEm);
         return {
-          campos: { CONTASSEM: x.agora, ...(reuniaoEm ? { REUNIAOEM: reuniaoEm } : {}) },
-          historico: { tipo: 'cliente', titulo: 'Contrato assinado', texto: reuniaoEm ? `Reunião em ${diaEHoraBR(reuniaoEm)}` : '' }, detalhe: reuniaoEm ? { reuniaoEm } : {},
+          campos: { CONTASSEM: assinatura.em, ...(reuniaoEm ? { REUNIAOEM: reuniaoEm } : {}) },
+          historico: { tipo: 'cliente', titulo: 'Contrato assinado', texto: [assinatura.nota, reuniaoEm ? `Reunião em ${diaEHoraBR(reuniaoEm)}` : ''].filter(Boolean).join(' · ') },
+          detalhe: { ...(assinatura.nota ? { assinadoEm: x.dados.assinadoEm } : {}), ...(reuniaoEm ? { reuniaoEm } : {}) },
         };
       },
     },
@@ -656,7 +745,7 @@ const TRANSICOES = congelar({
     encerrar: {
       de: ['Protocolada · processo ativo'], para: [{ se: 'exito', etapa: 'Encerrada com êxito ou acordo' }, { etapa: 'Encerrada sem êxito' }], quem: TECNICOS,
       dados: { exito: 'sim ou não (boolean)', motivo: 'texto, 10 a 500 caracteres', resultado: "opcional: com êxito, 'Com êxito' ou 'Acordo'; sem êxito, 'Sem êxito' ou 'Sem resultado'" },
-      preparar: encerramento,
+      preparar: encerramentoTrabalhista,
     },
   },
 });
@@ -698,6 +787,12 @@ async function transicao(ctx, id, acao, dados) {
   const n = inteiro(id);
   if (!n) throw new Erro(404, T.sumiu);
   return umPorVez(`caso:${n}`, () => transitar(ctx, n, acao, dados, funis));
+}
+
+async function cancelarDiligencias(ctx, casoId, motivo) {
+  const { diligencias } = require('./operacoes'), abertas = (await diligencias.listar(ctx, { casoId })).filter((x) => x.etapaTipo === 'A');
+  for (const x of abertas) await diligencias.cancelar(ctx, x.id, { motivo });
+  return abertas.length;
 }
 
 async function transitar(ctx, n, acao, dados, funis) {
@@ -759,6 +854,11 @@ async function transitar(ctx, n, acao, dados, funis) {
       if (feito) transferidos++;
     }
     detalhe.prazosTransferidos = transferidos;
+  }
+  if (plano.processo) await depois('prazosSemNumero', 'Os prazos em curso continuam com o número antigo do processo.', () => { ctx.db.run("UPDATE prazos SET processo = ? WHERE caso_id = ? AND status IN ('aberto', 'com_supervisor')", plano.processo, n); });
+  if (plano.cancelarPrazos) {
+    detalhe.prazosCancelados = (await depois('prazosSemCancelar', 'Nem todos os prazos abertos do caso foram cancelados: confira os prazos do caso.', () => S().prazos.cancelarDoCaso(ctx, n, plano.cancelarPrazos))) || 0;
+    if (atual.funil === 'Indicações') detalhe.diligenciasCanceladas = (await depois('diligenciasSemCancelar', 'Nem todas as diligências abertas do caso foram canceladas: confira na pasta do cliente.', () => cancelarDiligencias(ctx, n, plano.cancelarPrazos))) || 0;
   }
   ctx.auditar(`casos.${acao}`, `caso:${n}`, detalhe);
   return avisos.length ? { etapa: para, avisos: [...new Set(avisos)] } : { etapa: para };

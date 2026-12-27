@@ -199,6 +199,11 @@ const ACOES = {
   movimentar: { rotulo: 'Movimentar fase', icone: 'atualizar', texto: 'Registra a nova fase do processo e o que aconteceu.' },
   encerrar: { rotulo: 'Encerrar caso', icone: 'check', texto: 'Processo terminado: registre o resultado e o motivo.' },
   redistribuir: { rotulo: 'Redistribuir', icone: 'pessoas', texto: 'Passa o caso a outro advogado. Os prazos abertos vão junto.' },
+  'corrigir-orcamento': { rotulo: 'Corrigir valor', icone: 'dinheiro', texto: 'O valor do orçamento saiu errado: troca o valor e avisa a parceira, que ainda não respondeu.' },
+  'corrigir-processo': { rotulo: 'Corrigir número', icone: 'documento', texto: 'O número do processo foi digitado errado: troca o número. O antigo fica no histórico.' },
+  'desfazer-anuencia': { rotulo: 'Desfazer anuência', icone: 'seta', texto: 'O SIM foi registrado por engano: o pedido volta a aguardar a resposta do cliente.' },
+  cancelar: { rotulo: 'Cancelar indicação', icone: 'fechar', tipo: 'perigo', texto: 'O cliente não vai seguir. O motivo vai para a parceira.' },
+  'reabrir-caso': { rotulo: 'Reabrir caso', icone: 'atualizar', texto: 'Encerrado ou reprovado por engano: o caso volta a andar. Os prazos cancelados não voltam.' },
 };
 function acoesDaPasta() {
   const lista = [];
@@ -339,6 +344,7 @@ function secaoResumo() {
   const c = caso(), d = c.defesaDados;
   const dados = ui.cartao({
     titulo: 'Dados do caso',
+    acoes: p.pode.contato ? ui.botao({ rotulo: 'Corrigir contato', icone: 'lapis', pequeno: true, acao: 'pastas.contato' }) : null,
     corpo: ui.pilha([
       ui.fatos([
         { rotulo: 'Número', valor: c.numero }, { rotulo: 'Tese', valor: c.tese }, { rotulo: 'Etapa', valor: c.etapa },
@@ -518,7 +524,7 @@ function secaoJurisprudencias() {
 
 function secaoProcesso() {
   const c = caso();
-  const acoes = ['protocolar', 'movimentar', 'encerrar'].filter(pode).map((a) => botaoDaAcao(a, { pequeno: true }));
+  const acoes = ['protocolar', 'movimentar', 'encerrar', 'corrigir-processo', 'reabrir-caso'].filter(pode).map((a) => botaoDaAcao(a, { pequeno: true }));
   const dados = c.processo
     ? ui.fatos([
       { rotulo: 'Número do processo', valor: c.processo }, { rotulo: 'Tribunal e vara', valor: c.tribunal }, { rotulo: 'Parte contrária', valor: c.parteContraria },
@@ -661,7 +667,36 @@ const advogadoComCarga = (x) => ({ valor: x.id, rotulo: x.nome, sub: `${fmt.plur
 // Texto puro: entra em `…` dos formulários, que escapam uma vez só (com DX.juntar, o nome "A & B" apareceria "A &amp; B").
 const linhaDoCaso = () => DX.juntarTexto([caso().numero, caso().cliente], ' · ');
 
+// Encerrar e reprovar: os prazos em curso e as diligências abertas vão junto, se a caixa ficar marcada.
+function caixaDosPrazos() {
+  const e = (p.apoio || {}).emAberto || {}, tem = [e.prazos ? fmt.plural(e.prazos, 'prazo em aberto', 'prazos em aberto') : '', e.diligencias ? fmt.plural(e.diligencias, 'diligência da parceira aberta', 'diligências da parceira abertas') : ''].filter(Boolean);
+  return tem.length ? [{ nome: 'cancelarPrazos', tipo: 'caixa', valor: true, rotulo: `Cancelar também: ${tem.join(' e ')}`, ajuda: 'Vai com o mesmo motivo. Desmarcada, ficam como estão.' }] : [];
+}
+const campoMotivo = (rotulo, daParceira) => ({ nome: 'motivo', rotulo, tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3, ajuda: daParceira && caso().parceira ? 'A parceira recebe o motivo no Portal.' : null });
 const FORMULARIOS = {
+  cancelar: () => ({
+    titulo: 'Cancelar indicação', botao: 'Cancelar indicação', perigo: true, texto: `${linhaDoCaso()}. O pedido sai da fila e não volta.`,
+    campos: [campoMotivo('Motivo do cancelamento', true)], enviar: (v) => transitar('cancelar', { motivo: v.motivo }),
+  }),
+  'desfazer-anuencia': () => ({
+    titulo: 'Desfazer anuência', botao: 'Desfazer anuência', perigo: true, texto: `${linhaDoCaso()}. O pedido volta para "Aguardando anuência do cliente".`,
+    campos: [campoMotivo('Motivo')], enviar: (v) => transitar('desfazer-anuencia', { motivo: v.motivo }),
+  }),
+  'corrigir-orcamento': () => ({
+    titulo: 'Corrigir valor do orçamento', botao: 'Corrigir valor',
+    texto: `${linhaDoCaso()}. Valor atual: ${fmt.dinheiro((caso().orcamento || {}).valor)}. A parceira é avisada do valor novo no Portal.`,
+    campos: [{ nome: 'valor', rotulo: 'Valor correto', tipo: 'dinheiro', obrigatorio: true, min: 0.01, max: 1e9 }],
+    enviar: (v) => transitar('corrigir-orcamento', { valor: v.valor }), feito: () => 'Valor do orçamento corrigido.',
+  }),
+  'corrigir-processo': () => ({
+    titulo: 'Corrigir número do processo', botao: 'Corrigir número', texto: `${linhaDoCaso()}. Número atual: ${caso().processo}.`,
+    campos: [{ nome: 'processo', rotulo: 'Número correto (CNJ)', obrigatorio: true, max: 30, dica: '0000000-00.0000.0.00.0000' }],
+    enviar: (v) => transitar('corrigir-processo', { processo: v.processo }), feito: () => 'Número do processo corrigido.',
+  }),
+  'reabrir-caso': () => ({
+    titulo: 'Reabrir caso', botao: 'Reabrir caso', texto: `${linhaDoCaso()} está em "${caso().etapa}". O caso volta a andar${caso().parceira ? ' e a parceira é avisada' : ''}. Os prazos cancelados não voltam: crie os que forem precisos.`,
+    campos: [campoMotivo('Motivo')], enviar: (v) => transitar('reabrir-caso', { motivo: v.motivo }), feito: (r) => `Caso reaberto: ele está em "${r.etapa}".`,
+  }),
   anuencia() {
     const c = caso(), opcoes = [];
     if (pode('anuencia-sim')) opcoes.push({ valor: 'anuencia-sim', rotulo: '1 - SIM', sub: c.comOrcamento ? 'autoriza a ação: o pedido segue para a precificação' : 'autoriza a ação: o pedido segue para a distribuição' });
@@ -706,8 +741,8 @@ const FORMULARIOS = {
   reprovar: () => ({
     titulo: 'Reprovar', botao: 'Reprovar', perigo: true,
     texto: `${linhaDoCaso()}. O caso não segue.`,
-    campos: [{ nome: 'motivo', rotulo: 'Motivo da reprovação', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 4, ajuda: caso().parceira ? 'A parceira recebe o motivo no Portal.' : null }],
-    enviar: (v) => transitar('reprovar', { motivo: v.motivo }),
+    campos: [{ nome: 'motivo', rotulo: 'Motivo da reprovação', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 4, ajuda: caso().parceira ? 'A parceira recebe o motivo no Portal.' : null }, ...caixaDosPrazos()],
+    enviar: (v) => transitar('reprovar', { motivo: v.motivo, cancelarPrazos: !!v.cancelarPrazos }),
   }),
   protocolar: () => ({
     titulo: 'Registrar protocolo', botao: 'Registrar protocolo',
@@ -741,8 +776,9 @@ const FORMULARIOS = {
         { valor: 'Com êxito', sub: 'encerrada com êxito' }, { valor: 'Acordo', sub: 'encerrada com êxito' },
         { valor: 'Sem êxito', sub: 'encerrada sem êxito' }, { valor: 'Sem resultado', sub: 'encerrada sem êxito' }] },
       { nome: 'motivo', rotulo: 'Motivo do encerramento', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3 },
+      ...caixaDosPrazos(),
     ],
-    enviar: (v) => transitar('encerrar', { exito: v.resultado === 'Com êxito' || v.resultado === 'Acordo', resultado: v.resultado, motivo: v.motivo }),
+    enviar: (v) => transitar('encerrar', { exito: v.resultado === 'Com êxito' || v.resultado === 'Acordo', resultado: v.resultado, motivo: v.motivo, cancelarPrazos: !!v.cancelarPrazos }),
   }),
 };
 
@@ -766,6 +802,20 @@ DX.acao('pastas.acao', async ({ acao }) => {
   await concluir(feito, f.feito ? f.feito(feito, v) : null);
 });
 
+DX.acao('pastas.contato', async () => {
+  let r = null;
+  const c = caso(), v = await DX.perguntar('Corrigir contato', [
+    { nome: 'telefone', rotulo: 'Telefone (WhatsApp), com DDD', tipo: 'tel', max: 24, valor: c.telefone ? fmt.telefone(c.telefone) : '' },
+    { nome: 'email', rotulo: 'E-mail', max: 120, valor: c.email || '' },
+  ], {
+    botao: 'Corrigir contato', texto: `${linhaDoCaso()}. O telefone e o e-mail corrigidos passam a ser os principais do cliente, em todos os casos dele. Campo em branco fica como está.`,
+    enviar: async (x) => { r = await DX.api('/api/pastas/contato', { id: p.id, telefone: x.telefone, email: x.email }); },
+  });
+  if (!v || !r) return;
+  DX.aviso(r.mudou ? 'Contato corrigido.' : 'Nada mudou: o contato já era esse.');
+  pendencias(r);
+  await recarregar();
+});
 DX.acao('pastas.prazo-novo', async () => {
   const c = caso(), advs = (p.apoio || {}).advogados;
   const campos = [

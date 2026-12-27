@@ -84,7 +84,8 @@ const POSTS = [
   ['/api/acordos/registrar', { casoId: 1, valor: '1.000,00', parcelas: 2, primeiroVencimento: '2027-01-10' }],
   ['/api/acordos/receber', { id: 1, valorPago: '100,00' }],
   ['/api/acordos/repassar', { id: 1, valor: '70,00', comprovante: COMPROVANTE }],
-  ['/api/acordos/avisar', { id: 1 }],
+  ['/api/acordos/avisar', { id: 1 }], ['/api/acordos/cancelar', { casoId: 1, motivo: 'Registrado com o valor errado.' }],
+  ['/api/acordos/desfazer-recebimento', { id: 1, motivo: 'Registrado por engano.' }], ['/api/acordos/desfazer-repasse', { id: 1, motivo: 'Registrado por engano.' }],
   ['/api/acordos/remuneracao', { mes: '2026-12', papel: 'advogado', pessoaId: '907', vence: '2027-01-05' }],
 ];
 
@@ -95,7 +96,7 @@ test('as rotas do módulo declaram o módulo "acordos": leitura para quem tem o 
   const regras = Object.fromEntries(a.app.rotas.filter((r) => r.caminho.startsWith('/api/acordos/')).map((r) => [`${r.metodo} ${r.caminho}`, r.regra]));
   assert.deepEqual(Object.keys(regras).sort(), [
     'GET /api/acordos/comprovante', 'GET /api/acordos/painel',
-    'POST /api/acordos/avisar', 'POST /api/acordos/receber', 'POST /api/acordos/registrar', 'POST /api/acordos/remuneracao', 'POST /api/acordos/repassar',
+    'POST /api/acordos/avisar', 'POST /api/acordos/cancelar', 'POST /api/acordos/desfazer-recebimento', 'POST /api/acordos/desfazer-repasse', 'POST /api/acordos/receber', 'POST /api/acordos/registrar', 'POST /api/acordos/remuneracao', 'POST /api/acordos/repassar',
   ]);
   for (const chave of ['GET /api/acordos/painel', 'GET /api/acordos/comprovante']) assert.equal(regras[chave].modulo, 'acordos', chave);
   for (const [chave, regra] of Object.entries(regras).filter(([k]) => k.startsWith('POST'))) assert.deepEqual([regra.modulo, regra.acao], ['acordos', 'total'], chave);
@@ -172,6 +173,9 @@ test('regra de acesso, rota a rota e perfil a perfil (6 perfis e sem perfil): 40
     ['POST', '/api/acordos/receber', { id: NAO, valorPago: '100,00' }, acao(404)],
     ['POST', '/api/acordos/repassar', { id: NAO, valor: '10,00', comprovante: COMPROVANTE }, acao(404)],
     ['POST', '/api/acordos/avisar', { id: NAO }, acao(404)],
+    ['POST', '/api/acordos/cancelar', { casoId: NAO, motivo: 'Registrado com o valor errado.' }, acao(404)],
+    ['POST', '/api/acordos/desfazer-recebimento', { id: NAO, motivo: 'Registrado por engano.' }, acao(404)],
+    ['POST', '/api/acordos/desfazer-repasse', { id: NAO, motivo: 'Registrado por engano.' }, acao(404)],
     ['POST', '/api/acordos/remuneracao', { mes: '2026-12', papel: 'advogado', pessoaId: '908', vence: '2027-01-05' }, acao(409)],
   ];
   const antes = foto(a);
@@ -852,4 +856,86 @@ test('modo de exemplo: o financeiro vê os acordos da vitrine; a Dra. Beatriz, q
   assert.equal(r.corpo.remuneracao.linhas.length, 2);
   const beatriz = (await a.get('/api/acordos/painel', { usuario: DIRETOR, demo: true, persona: BEATRIZ })).corpo;
   assert.deepEqual([beatriz.acordos, beatriz.calendario, beatriz.remuneracao.linhas], [[], [], []]);
+});
+
+// ---------- cancelar o acordo, valor a menor e desfazer ----------
+const MOTIVO = 'Registrado com o valor errado.';
+
+test('cancelar acordo sem parcela recebida: cancela as parcelas, limpa o caso e deixa registrar de novo; clique repetido é 409', async (t) => {
+  const a = await cena(t);
+  const { C } = cenario(a);
+  const corpo = { casoId: C, valor: '10.000,00', parcelas: 3, primeiroVencimento: '2027-01-10', honorariosPct: 30 };
+  const r = await a.post('/api/acordos/registrar', corpo, { usuario: FINANCEIRO });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal((await painel(a, FINANCEIRO, `?caso=${C}`)).foco.podeCancelar, true);
+  assert.equal((await painel(a, COORD_TEC, `?caso=${C}`)).foco.podeCancelar, false);
+  const antes = foto(a);
+  assert.equal((await a.post('/api/acordos/cancelar', { casoId: C, motivo: 'erro' }, { usuario: FINANCEIRO })).status, 400);
+  assert.equal(foto(a), antes);
+  const dois = await Promise.all([1, 2].map(() => a.post('/api/acordos/cancelar', { casoId: C, motivo: MOTIVO }, { usuario: FINANCEIRO })));
+  assert.deepEqual(dois.map((x) => x.status).sort(), [200, 409]);
+  for (const id of r.corpo.parcelas) assert.equal(etapaDe(a, id), a.f.etapa('Faturas', 'Cancelada'));
+  for (const c of ['ACVALOR', 'ACPARC', 'ACPERC']) assert.ok(!bruto(a, C)[dx(c)], c);
+  assert.equal(a.db.get("SELECT COUNT(*) AS n FROM eventos WHERE caso_id = ? AND titulo = 'Acordo cancelado'", C).n, 1);
+  assert.equal(auditoriaDe(a, 'acordos.cancelar').length, 1);
+  assert.equal((await a.post('/api/acordos/registrar', corpo, { usuario: FINANCEIRO })).status, 200, 'dá para registrar de novo');
+});
+
+test('cancelar acordo com parcela recebida é recusado com a explicação; falha no meio diz o que ficou e repetir termina', async (t) => {
+  const a = await cena(t);
+  const { A, D, C } = cenario(a);
+  const antes = foto(a);
+  const r = await a.post('/api/acordos/cancelar', { casoId: A, motivo: MOTIVO }, { usuario: FINANCEIRO });
+  assert.equal(r.status, 409);
+  assert.match(r.corpo.erro, /já tem parcela recebida \(1\/4\).*desfaça-o antes/);
+  assert.equal((await a.post('/api/acordos/cancelar', { casoId: D, motivo: MOTIVO }, { usuario: FINANCEIRO })).status, 409);
+  assert.equal((await a.post('/api/acordos/cancelar', { casoId: C, motivo: MOTIVO }, { usuario: FINANCEIRO })).status, 409);
+  assert.equal(foto(a), antes);
+  const E = caso(a, { cliente: 'Edu Lima', acordo: [2000, 2, 30] });
+  parcela(a, E, { p: 1, de: 2, valor: 1000, vence: '2027-01-10' }); parcela(a, E, { p: 2, de: 2, valor: 1000, vence: '2027-02-10' });
+  a.f.falhar('crm.deal.update');
+  const meio = await calado(() => a.post('/api/acordos/cancelar', { casoId: E, motivo: MOTIVO }, { usuario: FINANCEIRO }));
+  assert.equal(meio.status, 502);
+  assert.ok(bruto(a, E)[dx('ACVALOR')], 'o acordo continua no caso enquanto não termina');
+  assert.equal((await a.post('/api/acordos/cancelar', { casoId: E, motivo: MOTIVO }, { usuario: FINANCEIRO })).status, 200);
+  assert.ok(!bruto(a, E)[dx('ACVALOR')]);
+});
+
+test('parcela recebida a menor e repasse a menor: avisam o que falta, exigem confirmação e motivo, e não mexem nos honorários', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  const receber = (o) => a.post('/api/acordos/receber', { id: p.a2, valorPago: '2.500,10', ...o }, { usuario: FINANCEIRO });
+  const antes = foto(a), r = await receber({});
+  assert.equal(r.status, 409);
+  assert.match(r.corpo.erro, /^Falta R\$\s499,90 para o valor da parcela .*repasse ao cliente fica em R\$\s1\.600,10/);
+  assert.equal((await receber({ confirmaMenor: true, motivo: 'curto' })).status, 400);
+  assert.equal((await receber({ confirmaMenor: 'sim', motivo: 'A reclamada pagou menos.' })).status, 409);
+  assert.equal(foto(a), antes);
+  assert.equal((await receber({ confirmaMenor: true, motivo: 'A reclamada pagou menos.' })).corpo.etapa, 'Recebida · aguardando repasse');
+  assert.equal(Number(String(bruto(a, p.a2)[dx('HONOR')]).split('|')[0]), 900);
+  assert.equal(auditoriaDe(a, 'faturas.receber')[0].detalhe.aMenor, 499.9);
+  const repassar = (o) => a.post('/api/acordos/repassar', { id: p.a2, valor: '1.600,00', comprovante: COMPROVANTE, ...o }, { usuario: FINANCEIRO });
+  const s = await repassar({});
+  assert.equal(s.status, 409);
+  assert.match(s.corpo.erro, /^Falta R\$\s0,10 para o valor devido ao cliente/);
+  assert.equal(a.db.get('SELECT COUNT(*) AS n FROM anexos').n, 0);
+  assert.equal((await repassar({ confirmaMenor: true, motivo: 'Tarifa bancária descontada.' })).status, 200);
+});
+
+test('desfazer: primeiro o repasse, depois o recebimento; a parcela volta à etapa da data e a remuneração já lançada vira aviso', async (t) => {
+  const a = await cena(t);
+  const { p } = cenario(a);
+  assert.equal((await a.post('/api/acordos/repassar', { id: p.b1, valor: '2.100,00', comprovante: COMPROVANTE }, { usuario: FINANCEIRO })).status, 200);
+  assert.equal((await a.post('/api/acordos/remuneracao', { mes: '2026-12', papel: 'comercial', pessoaId: '906', vence: '2027-01-05' }, { usuario: DIRETOR })).status, 200);
+  const chamar = (rota, corpo) => a.post(`/api/acordos/${rota}`, { id: p.b1, motivo: 'Registrado na parcela errada.', ...corpo }, { usuario: FINANCEIRO });
+  assert.equal((await chamar('desfazer-recebimento')).status, 409, 'com o repasse feito, não');
+  assert.equal((await chamar('desfazer-repasse')).corpo.etapa, 'Recebida · aguardando repasse');
+  assert.equal((await chamar('desfazer-repasse')).status, 409);
+  assert.deepEqual([bruto(a, p.b1)[dx('REPEM')] || '', bruto(a, p.b1)[dx('REPVALOR')] || ''], ['', '']);
+  assert.equal((await a.get(`/api/acordos/comprovante?id=${p.b1}`, { usuario: FINANCEIRO })).status, 404);
+  const r = await chamar('desfazer-recebimento');
+  assert.equal(r.corpo.etapa, 'Vencida');
+  assert.match(r.corpo.avisos.join(' '), /remuneração de .* já foi lançada como despesa/);
+  for (const c of ['PAGOEM', 'RECEBEM', 'VLPAGO', 'MULTA']) assert.ok(!bruto(a, p.b1)[dx(c)], c);
+  assert.equal((await painel(a)).calendario.find((x) => x.id === p.b1).situacao, 'vencida');
 });

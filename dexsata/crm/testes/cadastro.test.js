@@ -140,6 +140,7 @@ test('painel: teses, origens, responsáveis ativos e parceiras vêm do CRM e do 
   assert.deepEqual(p.responsaveis.map((x) => x.id).sort(), ['901', '902', '903', '905', '906', '909', '910']);
   assert.deepEqual(p.responsaveis.find((x) => x.id === '906'), { id: '906', nome: 'Lúcia Andrade', perfil: 'comercial' });
   assert.deepEqual(p.parceiras.map((x) => [x.id, x.nome]), [[a.empresas[CJ], CJ], [a.empresas[RM], RM]]);
+  assert.ok(p.parceiras.every((x) => ['', 'Ativa', 'Suspensa', 'Encerrada'].includes(x.situacao)), 'a situação no Portal vai junto, para o aviso da defesa');
   assert.deepEqual(p.revisionais, ['Revisão de veículos', 'Revisão de empréstimos', 'Revisão de imóveis', 'Agronegócio']);
   assert.ok(p.procedimentos.includes('Financiamento veicular') && p.pedidos.includes('Horas extras') && p.contra.includes('Sócio'));
   assert.equal(p.diasDefesa, 15);

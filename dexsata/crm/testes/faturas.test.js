@@ -66,7 +66,7 @@ const painel = async (a, q = '', o = {}) => {
 
 const POSTS = [
   ['/api/faturas/gerar', { competencia: '2026-12', empresas: [1] }], ['/api/faturas/nova', { tipo: 'outras', empresaId: 1, titulo: 'Fatura avulsa', valor: '100,00', vence: '2026-12-20' }],
-  ['/api/faturas/receber', { id: 1 }], ['/api/faturas/cancelar', { id: 1, motivo: 'Lançada em duplicidade.' }], ['/api/faturas/sincronizar', {}], ['/api/faturas/lembrete', { id: 1, passo: 'D0' }],
+  ['/api/faturas/receber', { id: 1 }], ['/api/faturas/cancelar', { id: 1, motivo: 'Lançada em duplicidade.' }], ['/api/faturas/desfazer', { id: 1, motivo: 'Registrado por engano.' }], ['/api/faturas/sincronizar', {}], ['/api/faturas/lembrete', { id: 1, passo: 'D0' }],
 ];
 const GETS = ['/api/faturas/painel', '/api/faturas/previa'];
 
@@ -74,7 +74,7 @@ test('rotas: regra de acesso de cada uma e a rotina das etapas registrada', asyn
   const a = await cena(t);
   const regras = Object.fromEntries(a.app.rotas.filter((r) => r.caminho.startsWith('/api/faturas/')).map((r) => [`${r.metodo} ${r.caminho}`, r.regra]));
   assert.deepEqual(Object.keys(regras).sort(), [
-    'GET /api/faturas/painel', 'GET /api/faturas/previa', 'POST /api/faturas/cancelar', 'POST /api/faturas/gerar', 'POST /api/faturas/lembrete',
+    'GET /api/faturas/painel', 'GET /api/faturas/previa', 'POST /api/faturas/cancelar', 'POST /api/faturas/desfazer', 'POST /api/faturas/gerar', 'POST /api/faturas/lembrete',
     'POST /api/faturas/nova', 'POST /api/faturas/receber', 'POST /api/faturas/sincronizar',
   ]);
   assert.deepEqual(regras['GET /api/faturas/painel'], { modulo: 'faturas', acao: 'ver' });
@@ -554,7 +554,7 @@ test('acesso em tabela: cada rota × os seis perfis, sem perfil e sem identidade
   const esperado = {
     'GET /api/faturas/painel': [[DIRETOR, COORD_ADM, FINANCEIRO], 200], 'GET /api/faturas/previa': [tudo, 200],
     'POST /api/faturas/gerar': [tudo, 400], 'POST /api/faturas/nova': [tudo, 400], 'POST /api/faturas/receber': [tudo, 400],
-    'POST /api/faturas/cancelar': [tudo, 400], 'POST /api/faturas/lembrete': [tudo, 400], 'POST /api/faturas/sincronizar': [tudo, 200],
+    'POST /api/faturas/cancelar': [tudo, 400], 'POST /api/faturas/desfazer': [tudo, 400], 'POST /api/faturas/lembrete': [tudo, 400], 'POST /api/faturas/sincronizar': [tudo, 200],
   };
   assert.deepEqual(Object.keys(esperado).sort(), a.app.rotas.filter((r) => r.caminho.startsWith('/api/faturas/')).map((r) => `${r.metodo} ${r.caminho}`).sort(), 'a tabela cobre todas as rotas');
   const antes = foto(a);
@@ -778,4 +778,96 @@ test('clique duplo: dois "Marquei como enviado", dois recebimentos ou dois cance
   const cancelamentos = await Promise.all([1, 2].map(() => a.post('/api/faturas/cancelar', { id: outra, motivo: 'Lançada em duplicidade.' }, { usuario: FINANCEIRO })));
   assert.deepEqual(cancelamentos.map((r) => r.status).sort(), [200, 409]);
   assert.equal(auditoriaDe(a, 'faturas.cancelar').length, 1);
+});
+
+// ---------- valor a menor, desfazer, orçamentos sem fatura e selo ----------
+const valorDe = (a, id, c) => Number(String(bruto(a, id)[c === 'OPPORTUNITY' ? c : dx(c)] || 0).split('|')[0]);
+const receber = (a, corpo) => a.post('/api/faturas/receber', corpo, { usuario: FINANCEIRO });
+
+test('receber a menor sem escolher é 409 com o valor que falta e nada é gravado; escolha incompleta é 400', async (t) => {
+  const a = await cena(t), id = fatura(a, { valor: 2500, vence: '2026-12-10', etapa: 'Vencida' });
+  const antes = foto(a), corpo = { id, pagoEm: '2026-12-11', valorPago: '1.999,99' };
+  const r = await receber(a, corpo);
+  assert.equal(r.status, 409);
+  assert.match(r.corpo.erro, /^Falta R\$\s500,01 para o valor da fatura \(R\$\s2\.500,00\)/);
+  for (const ruim of [{ restante: 'outra' }, { restante: ['nova'] }, { restante: 'nova' }, { restante: 'nova', venceRestante: '2020-01-10' }, { restante: 'nova', venceRestante: '2027-02-30' }, { restante: 'desconto' }, { restante: 'desconto', motivo: 'curto' }]) {
+    assert.equal((await receber(a, { ...corpo, ...ruim })).status, 400, JSON.stringify(ruim));
+  }
+  assert.equal(foto(a), antes);
+});
+
+test('restante em nova fatura: divide o valor, clique dobrado não duplica, e desfazer junta de novo', async (t) => {
+  const a = await cena(t), casoId = caso(a), id = fatura(a, { tipo: 'Orçamento', caso: casoId, valor: 2500.1, vence: '2026-12-10', etapa: 'Vencida', compet: '2026-12' });
+  const n = doFunil(a).length, corpo = { id, pagoEm: '2026-12-11', valorPago: '1.000,05', restante: 'nova', venceRestante: '2027-01-20' };
+  const dois = await Promise.all([receber(a, corpo), receber(a, corpo)]);
+  assert.deepEqual(dois.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(doFunil(a).length, n + 1, 'uma fatura nova só');
+  const nova = Number(doFunil(a)[doFunil(a).length - 1].ID), d = bruto(a, nova);
+  assert.deepEqual([valorDe(a, id, 'OPPORTUNITY'), valorDe(a, id, 'VLPAGO'), valorDe(a, nova, 'OPPORTUNITY')], [1000.05, 1000.05, 1500.05]);
+  assert.deepEqual([d.COMPANY_ID, d[dx('CASO')], d[dx('FATTIPO')], d[dx('COMPET')], String(d[dx('VENCE')]).slice(0, 10)], [bruto(a, id).COMPANY_ID, String(casoId), bruto(a, id)[dx('FATTIPO')], '2026-12', '2027-01-20']);
+  assert.equal(etapaDe(a, id), a.f.etapa('Faturas', 'Paga'));
+  const desfazer = (x) => a.post('/api/faturas/desfazer', { id: x, motivo: 'Registrado na fatura errada.' }, { usuario: DIRETOR });
+  // com o restante já recebido, recusa; desfeito o do restante, vale
+  assert.equal((await receber(a, { id: nova, pagoEm: '2026-12-11' })).status, 200);
+  const r = await desfazer(id);
+  assert.equal(r.status, 409);
+  assert.match(r.corpo.erro, new RegExp(`nº ${nova}\\) já foi recebido`));
+  assert.equal((await desfazer(nova)).status, 200);
+  const ok = await desfazer(id);
+  assert.deepEqual([ok.status, ok.corpo.etapa, ok.corpo.novaCancelada, ok.corpo.avisos], [200, 'Vencida', nova, []]);
+  assert.deepEqual([valorDe(a, id, 'OPPORTUNITY'), bruto(a, id)[dx('PAGOEM')] || '', valorDe(a, id, 'VLPAGO')], [2500.1, '', 0]);
+  assert.equal(etapaDe(a, nova), a.f.etapa('Faturas', 'Cancelada'));
+  assert.equal((await desfazer(id)).status, 409, 'já em aberto');
+  // recebida por inteiro depois: o vínculo antigo não vale mais
+  assert.equal((await receber(a, { id, pagoEm: '2026-12-12' })).status, 200);
+  assert.equal((await desfazer(id)).corpo.novaCancelada, 0);
+});
+
+test('restante como desconto: quita, guarda o motivo e não cria fatura; fatura sem caso guarda na linha do tempo', async (t) => {
+  const a = await cena(t), id = fatura(a, { valor: 2500, vence: '2026-12-28' }), n = doFunil(a).length;
+  const r = await receber(a, { id, pagoEm: '2026-12-11', valorPago: '2.400,00', restante: 'desconto', motivo: 'Combinado com a diretoria.' });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(doFunil(a).length, n);
+  assert.equal(valorDe(a, id, 'OPPORTUNITY'), 2500);
+  assert.match(comentariosDe(a, id).join('\n'), /desconto de R\$\s100,00\. Motivo: Combinado com a diretoria\./);
+  assert.equal(auditoriaDe(a, 'faturas.receber')[0].detalhe.desconto, 100);
+  assert.equal((await a.post('/api/faturas/desfazer', { id, motivo: 'Registrado por engano.' }, { usuario: FINANCEIRO })).corpo.etapa, 'A vencer');
+});
+
+test('restante: se o recebimento falha no Bitrix24, a fatura nova é cancelada e a original fica como estava', async (t) => {
+  const a = await cena(t), id = fatura(a, { valor: 2500, vence: '2026-12-28' }), n = doFunil(a).length;
+  a.f.falhar('crm.deal.update');
+  const { r } = await calado(() => receber(a, { id, pagoEm: '2026-12-11', valorPago: '1.000,00', restante: 'nova', venceRestante: '2027-01-20' }));
+  assert.equal(r.status, 502);
+  const criadas = doFunil(a).slice(n);
+  assert.deepEqual(criadas.map((d) => d.STAGE_ID), [a.f.etapa('Faturas', 'Cancelada')]);
+  assert.deepEqual([etapaDe(a, id), valorDe(a, id, 'OPPORTUNITY')], [a.f.etapa('Faturas', 'A vencer'), 2500]);
+});
+
+test('orçamentos aprovados sem fatura: só os aprovados e vivos, sem fatura de orçamento; o botão dobrado cria uma só', async (t) => {
+  const a = await cena(t);
+  const orc = (numero, etapa, sit, valor) => { const id = caso(a, { numero, etapa }); Object.assign(bruto(a, id), { [dx('ORCSIT')]: String(a.f.lista('ORCSIT', sit)), [dx('ORCVALOR')]: `${valor}|BRL` }); return id; };
+  const falta = orc('SOL-2026-0001', 'Protocolada · processo ativo', 'Aprovado', 3200.5), cancelada = orc('SOL-2026-0002', 'Aguardando distribuição', 'Aprovado', 1000);
+  const com = orc('SOL-2026-0003', 'Aguardando distribuição', 'Aprovado', 900);
+  orc('SOL-2026-0004', 'Encerrada sem êxito', 'Aprovado', 800); orc('SOL-2026-0005', 'Orçamento para aprovar', 'Enviado', 700);
+  fatura(a, { tipo: 'Orçamento', caso: com }); fatura(a, { tipo: 'Orçamento', caso: cancelada, etapa: 'Cancelada' }); fatura(a, { tipo: '', caso: falta });
+  const o = (await painel(a)).orcamentosSemFatura;
+  assert.deepEqual([o.total, o.valor, o.itens.map((x) => x.casoId).sort()], [2, 4200.5, [falta, cancelada].sort()]);
+  const x = o.itens.find((i) => i.casoId === falta);
+  assert.deepEqual([x.numero, x.empresaId, x.valor], ['SOL-2026-0001', a.empresas[RM], 3200.5]);
+  const nova = () => a.post('/api/faturas/nova', { tipo: 'orcamento', caso: x.numero, empresaId: x.empresaId, titulo: 'Orçamento', valor: x.valor, vence: '2026-12-28' }, { usuario: FINANCEIRO });
+  assert.deepEqual((await Promise.all([nova(), nova()])).map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual((await painel(a)).orcamentosSemFatura.itens.map((i) => i.casoId), [cancelada]);
+});
+
+test('selo do menu: conta os lembretes de hoje, sem parcela de acordo, só para quem vê o módulo, e cai ao marcar como enviado', async (t) => {
+  const a = await cena(t), selo = async (usuario) => (await a.get('/api/selos', { usuario })).corpo.faturas;
+  const id = fatura(a, { vence: '2026-12-11', etapa: 'Vencida' });
+  fatura(a, { vence: '2027-01-28' }); fatura(a, { vence: '2026-12-11', etapa: 'Vencida', tipo: 'Parcela de acordo' }); fatura(a, { vence: '2026-12-01', etapa: 'Paga', pago: '2026-12-01' });
+  const p = await painel(a);
+  assert.equal(p.lembretes.length, 1);
+  assert.deepEqual([await selo(FINANCEIRO), await selo(DIRETOR), await selo(COORD_ADM)], [1, 1, 1]);
+  assert.ok(!(await selo(COMERCIAL)), 'sem o módulo, nada');
+  assert.equal((await a.post('/api/faturas/lembrete', { id, passo: p.lembretes[0].passo }, { usuario: FINANCEIRO })).status, 200);
+  assert.equal(await selo(FINANCEIRO), 0);
 });

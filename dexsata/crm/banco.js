@@ -6,12 +6,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-// colaboradores e auditoria: mesmas colunas da v0.1.0 (o CREATE não toca na tabela que já existe).
+// colaboradores (mais atua_advogado) e auditoria: mesmas colunas da v0.1.0 (o CREATE não toca na tabela que já existe).
 // NOT NULL só onde vazio nunca faz sentido: o SQLite não deixa tirar essa restrição depois sem refazer a tabela.
 const TABELAS = `
 CREATE TABLE IF NOT EXISTS colaboradores (
   bitrix_id TEXT PRIMARY KEY, nome TEXT NOT NULL, perfil TEXT NOT NULL, ativo INTEGER NOT NULL DEFAULT 1,
-  criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, alterado_em TEXT
+  criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, alterado_em TEXT, atua_advogado INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS auditoria (
   id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, quem_id TEXT NOT NULL, quem_nome TEXT NOT NULL,

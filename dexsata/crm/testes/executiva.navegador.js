@@ -114,7 +114,7 @@ async function diretoria() {
     const subs = await textos(n, 'main#tela .dx-kpi .dx-kpi-s');
     const v = i.faturado.variacao, mesAntes = (await fmt(n, 'mes', d.mesAnterior)).split(' ')[0];
     c.igual(subs[0], v === null ? `sem faturamento em ${mesAntes} para comparar` : `${v > 0 ? '+' : v < 0 ? '−' : ''}${await fmt(n, 'pct', Math.abs(v))} vs. ${mesAntes}`, '#executiva: "Faturado no mês" compara com o mês anterior');
-    c.igual(subs[1], `${await fmt(n, 'pct', i.recebido.pctDoFaturado)} do faturado`, '#executiva: "Recebido" em % do faturado');
+    c.igual(subs[1], `${await fmt(n, 'pct', i.recebido.pctDoFaturado)} do faturado · inclui multa e juros`, '#executiva: "Recebido" em % do faturado, dizendo que inclui multa e juros');
     c.igual(subs[2], `${await fmt(n, 'plural', i.inadimplencia.parceiras, 'parceira')} em mora`, '#executiva: "Inadimplência" diz quantas parceiras estão em mora');
     c.igual(subs[3], `${await fmt(n, 'pct', i.resultado.margem, 1)} · ver receitas e despesas`, '#executiva: "Resultado do mês" com a margem e o link');
     c.ok(i.inadimplencia.valor > 0 && (await p.locator('main#tela .dx-kpi').nth(2).getAttribute('class')).includes('t-vermelho'), '#executiva: inadimplência em vermelho');

@@ -2342,6 +2342,21 @@ test('rotinas: exceção vai para o console.error e não derruba nada; a rodada 
   assert.equal((await a.get('/api/eu')).status, 200);
 });
 
+test('rotinas: o que ela não conseguiu fazer (falhas) vai para o registro, uma linha por motivo', async (t) => {
+  const erros = escutarErros(t), tp = temporizadorDeTeste();
+  let falhas = [{ casoId: 7, erro: 'Ninguém para receber.' }, { casoId: 8, erro: 'Ninguém para receber.' }, { casoId: 9, erro: 'Outro motivo.' }];
+  await subir(t, { rotinas: true, temporizador: tp, modulosExtras: { fila: (app) => app.rotina('fila.parcial', { cadaMin: 1 }, async () => ({ falhas })) } });
+  tp.armados[0].fn();
+  await esperar(30);
+  assert.equal(erros.length, 2);
+  assert.match(erros[0], /rotina fila\.parcial: 2 itens não foram feitos — Ninguém para receber\./);
+  assert.match(erros[1], /rotina fila\.parcial: 1 item não foi feito — Outro motivo\./);
+  falhas = [];
+  tp.armados[0].fn();
+  await esperar(30);
+  assert.equal(erros.length, 2, 'sem falha, nada no registro');
+});
+
 test('rotinas: nunca no modo de exemplo — mesmo quando o primeiro pedido vem em modo de exemplo, a rotina usa banco e Bitrix24 reais', async (t) => {
   const tp = temporizadorDeTeste(), fab = fabricaDeExemplo(), bx = bitrixSimples(), fim = adiada();
   const a = await subir(t, { rotinas: true, temporizador: tp, demo: fab, bitrix: bx, modulosExtras: { fila: (app) => app.rotina('fila.marca', { cadaMin: 30 }, async (ctx) => {

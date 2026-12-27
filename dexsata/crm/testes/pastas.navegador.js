@@ -193,7 +193,7 @@ async function advogada() {
     c.ok(['Dados do caso', 'Ações nesta etapa', 'Datas', 'Orçamento', 'Outros casos do mesmo cliente'].every((t) => resumo.includes(t)), 'Resumo: dados, ações, datas, orçamento e outros casos do mesmo cliente');
     c.ok(['Enviado pela parceira', 'Anuência do cliente', 'Distribuído', 'Aceite da pasta', 'Limite de protocolo', 'Protocolo'].every((t) => resumo.includes(t)), 'Resumo: as seis datas do caso');
     c.ok(!resumo.includes('<') && semLixo(resumo), 'Resumo: sem e-mail entre <> nem undefined/null');
-    c.igual(await quantos(n, 'main#tela [data-a="pastas.acao"]'), 2, 'Resumo: as duas ações desta etapa para a advogada (movimentar e encerrar)');
+    c.igual(await quantos(n, 'main#tela [data-a="pastas.acao"]'), 3, 'Resumo: as três ações desta etapa para a advogada (movimentar, encerrar e corrigir o número)');
     c.ok(resumo.includes(`Nenhum outro caso de ${k.cliente}`), 'Resumo: sem outros casos do mesmo CPF, diz isso');
     await imagem(n, 'pasta-905-resumo-1500.png');
 
@@ -535,6 +535,47 @@ async function coordenacaoTecnica() {
     await enviar(n);
     await feito(n, 'Anuência registrada: o pedido seguiu para "Aguardando distribuição"', 'Anuência SIM');
     c.ok(naEtapa(m, 1005, 'Aguardando distribuição'), 'Anuência SIM: a etapa muda no Bitrix24');
+
+    // desfazer a anuência e cancelar, pelo Resumo
+    await n.ir('#pasta/1005/resumo');
+    await p.click(acao('desfazer-anuencia'));
+    await preencher(n, 'motivo', 'O SIM era de outro cliente.');
+    await enviar(n);
+    await feito(n, 'A pasta está em "Aguardando anuência do cliente"', 'Desfazer anuência');
+    await p.click(acao('cancelar'));
+    await preencher(n, 'motivo', 'O cliente desistiu de entrar com a ação.');
+    await enviar(n);
+    await feito(n, 'A pasta está em "Cancelada"', 'Cancelar indicação');
+    c.ok(naEtapa(m, 1005, 'Cancelada'), 'Cancelar indicação: a etapa muda no Bitrix24');
+    // corrigir o valor do orçamento (1013, precificado acima)
+    await n.ir('#pasta/1013/resumo');
+    await p.click(acao('corrigir-orcamento'));
+    await preencher(n, 'valor', '2.700,00');
+    await enviar(n);
+    await feito(n, 'Valor do orçamento corrigido.', 'Corrigir valor');
+    c.igual((await api(n, '/api/pastas/abrir?id=1013&secao=resumo')).caso.orcamento.valor, 2700, 'Corrigir valor: o valor novo está gravado');
+    // corrigir o contato (1039)
+    await n.ir('#pasta/1039/resumo');
+    await p.click('main#tela [data-a="pastas.contato"]');
+    await preencher(n, 'telefone', '(51) 98765-4321');
+    await enviar(n);
+    await feito(n, 'Contato corrigido.', 'Corrigir contato');
+    c.ok((await texto(n, 'main#tela')).includes('98765-4321'), 'Corrigir contato: o telefone novo aparece na ficha');
+    // corrigir o número do processo e encerrar com os prazos em aberto (a pasta da Dra. Beatriz)
+    await n.ir(`#pasta/${V.casoId}/processo`);
+    await p.click(acao('corrigir-processo'));
+    await preencher(n, 'processo', '0005678-26.2026.8.21.0001');
+    await enviar(n);
+    await feito(n, 'Número do processo corrigido.', 'Corrigir número');
+    c.ok((await texto(n, 'main#tela')).includes('0005678-26.2026.8.21.0001'), 'Corrigir número: o processo mostra o número novo');
+    await p.click(acao('encerrar'));
+    c.ok(await comTexto(n, MODAL, 'Cancelar também:') && await p.isChecked(`${MODAL} input[name="cancelarPrazos"]`), 'Encerrar: diz quantos prazos estão em aberto, com a caixa marcada');
+    await escolher(n, 'resultado', 'Sem êxito');
+    await preencher(n, 'motivo', 'Sentença de improcedência transitada em julgado.');
+    await enviar(n);
+    await feito(n, 'A pasta está em "Encerrada sem êxito"', 'Encerrar');
+    c.igual(m.db.get("SELECT COUNT(*) AS n FROM prazos WHERE caso_id = ? AND status IN ('aberto', 'com_supervisor')", V.casoId).n, 0, 'Encerrar: nenhum prazo do caso ficou em aberto');
+    c.igual(await quantos(n, acao('reabrir-caso')), 0, 'Reabrir caso: a coordenação técnica não vê');
 
     // id de pasta trabalhista: vai para a tela dela; id que não existe: "Pasta não encontrada"
     await n.ir('#pasta/1002');

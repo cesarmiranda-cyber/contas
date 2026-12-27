@@ -92,6 +92,7 @@ app.selo('prazos', { modulo: 'prazos' }, async (ctx) => 12);      // número do 
 app.rotina('faturas.situacao', { cadaMin: 60 }, async (ctx) => { … });
 // rotina: roda sozinha enquanto o servidor está acordado (e uma vez logo depois de acordar), nunca no modo de exemplo.
 // ctx.u = { id: '0', nome: 'Automação', perfil: 'diretor', sistema: true }. Tem de ser idempotente e conferir a própria chave em Parâmetros.
+// O que a rotina devolve em `falhas` ([{ …, erro }]) vai para o log do servidor, uma linha por motivo ("rotina X: N itens não foram feitos — motivo").
 ```
 
 ### O `ctx` que o manipulador recebe
@@ -204,6 +205,7 @@ await bx.contatos(ids) → Map(id → { id, nome, cpf(dígitos), telefone, email
 await bx.contatoPorDoc(doc) → contato | null        // CPF (11 dígitos) ou CNPJ (14), com ou sem pontuação; outro tamanho → null sem pedido
 await bx.criarContato({ nome, cpf, telefone, email, lgpdEm }) → id   // lgpdEm: consentimento, com o acerto de fuso de bx.campos
 await bx.mudarContato(id, { telefone, email, lgpdEm })   // grava só o que vier; telefone e e-mail entram como mais um; lgpdEm '' ou null apaga; 404 se não existe
+await bx.corrigirContato(id, { telefone, email }) → { telefone: true, email: true }   // só o que mudou. O valor novo passa a ser o principal, no lugar do primeiro; se já estava mais abaixo na lista, troca de lugar; igual ou vazio não grava; 404 se não existe
 await bx.empresas(filtro={}, { ordem, max = 3000, monitorados }) → [{ id, nome, tipo, codigo, cnpj, pacote, diaVenc, finEmail, finWhats, sitPortal, termosEm, termosVenc }]   // ordem padrão { TITLE: 'ASC' }; monitorados: true junta `monitorados` (itens brutos de DOCSMONIT, com CPF inteiro: quem pede mascara antes de responder)
 await bx.empresa(id) → idem | null                  await bx.criarEmpresa({ nome, cnpj, tipo }) → id       await bx.mudarEmpresa(id, campos)
 // linha do tempo do negócio
@@ -245,23 +247,28 @@ Funil Indicações:
 |---|---|---|---|---|
 | `anuencia-sim` | Aguardando anuência do cliente; Cliente respondeu NÃO (o cliente esclareceu e concordou) | tese com orçamento → Aguardando precificação; senão → Aguardando distribuição | diretor, coord_adm, coord_tecnico | ANURESP=SIM, ANUEM; `dados.como` (texto ≥ 10) vai para o histórico |
 | `anuencia-nao` | Aguardando anuência do cliente | Cliente respondeu NÃO | idem | ANURESP=NÃO, ANUEM; comentário para a parceira. Como na página 24 do layout, o NÃO não encerra: o pedido fica pendente nessa etapa até o cliente esclarecer (aí vale `anuencia-sim`) ou a parceira pedir o cancelamento; as telas de anuência listam esses pedidos como "Cliente respondeu NÃO · aguardando esclarecimento" |
+| `cancelar` | Aguardando anuência do cliente; Cliente respondeu NÃO | Cancelada | diretor, coord_tecnico | MOTENC=`dados.motivo` (≥ 10); comentário para a parceira |
+| `desfazer-anuencia` | Aguardando precificação; Aguardando distribuição (com ANURESP=SIM e sem orçamento; senão 409) | Aguardando anuência do cliente | diretor, coord_tecnico | ANURESP=Sem resposta, ANUEM vazio; `dados.motivo` (≥ 10) no histórico |
 | `precificar` | Aguardando precificação | Orçamento para aprovar | diretor, coord_tecnico | ORCVALOR (`dados.valor` > 0), ORCSIT=Enviado, ORCEM; comentário para a parceira |
+| `corrigir-orcamento` | Orçamento para aprovar | (mesma) | diretor, coord_tecnico | ORCVALOR (`dados.valor` > 0 e diferente do atual); histórico "valor corrigido de X para Y" e comentário para a parceira |
 | `recuperar-orcamento` | Orçamento recusado | Orçamento para aprovar | comercial, coord_tecnico, diretor | ORCVALOR (o mesmo; `dados.valor` > 0 só coord_tecnico e diretor), ORCSIT=Enviado, ORCEM, MOTENC limpo; `dados.nota` (até 500) vai para o histórico e para a parceira; comentário para a parceira. Ação **interna** (`interna: true`): só `D.recusas.decidir` a chama (crm/dominio/recusas.js); `acoesPossiveis` não a lista e a pasta não a aceita |
 | `distribuir` | Aguardando distribuição | Com o advogado · conferência | diretor, coord_tecnico | ADVOGADO=`dados.advogadoId`, ASSIGNED_BY_ID, DISTEM |
 | `aceitar-pasta` | Com o advogado · conferência | Aprovada · em elaboração | advogado do caso, coord_tecnico, diretor | ACEITEEM, LIMPROT = hoje + `dias_protocolo` úteis; cria prazo "Petição inicial" (defesa: "Contestação", fatal = PRZDEFESA) |
 | `devolver-pasta` | Com o advogado · conferência | Devolvida · complementar documentos | idem | `dados.orientacao` (≥ 10) como comentário para a parceira |
-| `reprovar` | Com o advogado · conferência, Aguardando distribuição | Reprovada | idem | MOTENC=`dados.motivo` (≥ 10); comentário para a parceira |
+| `reprovar` | Com o advogado · conferência, Aguardando distribuição | Reprovada | idem | MOTENC=`dados.motivo` (≥ 10); comentário para a parceira; `dados.cancelarPrazos` (sim/não, opcional) cancela também os prazos em curso e as diligências abertas do caso, com o mesmo motivo |
 | `protocolar` | Aprovada · em elaboração | defesa → Em defesa · processo ativo; senão → Protocolada · processo ativo | idem | PROTEM, PROCESSO (CNJ, 20 dígitos), TRIBUNAL, FASE=Distribuído, FASEEM, ULTMOVEM |
 | `movimentar` | Protocolada · processo ativo, Em defesa · processo ativo | (mesma) | idem | FASE, FASEDET, FASEEM, ULTMOVEM, e opcionais TRIBUNAL, PARTECONT, VLCAUSA |
-| `encerrar` | Protocolada · processo ativo, Em defesa · processo ativo | Encerrada com êxito \| Encerrada sem êxito (`dados.exito`) | idem | RESULTADO, MOTENC |
+| `encerrar` | Protocolada · processo ativo, Em defesa · processo ativo | Encerrada com êxito \| Encerrada sem êxito (`dados.exito`) | idem | RESULTADO, MOTENC; `dados.cancelarPrazos`, como em `reprovar` |
+| `corrigir-processo` | Protocolada · processo ativo, Em defesa · processo ativo (com número) | (mesma) | idem | PROCESSO=`dados.processo` (CNJ válido, diferente do atual), também nos prazos em curso; o número antigo fica no histórico |
+| `reabrir-caso` | Encerrada com êxito, Encerrada sem êxito, Reprovada | encerrada → Em defesa · processo ativo (defesa) ou Protocolada · processo ativo; reprovada → Com o advogado · conferência (se já tinha advogado) ou Aguardando distribuição | só diretor | limpa RESULTADO e MOTENC; `dados.motivo` (≥ 10) no histórico; comentário para a parceira. Prazo cancelado não volta |
 | `redistribuir` | Com o advogado · conferência, Aprovada · em elaboração, Protocolada · processo ativo, Em defesa · processo ativo | (mesma) | diretor, coord_tecnico | ADVOGADO, ASSIGNED_BY_ID, DISTEM; prazos abertos do caso passam ao novo advogado |
 
 Funil Trabalhista:
 | ação | de | para | quem | grava |
 |---|---|---|---|---|
 | `qualificar` | Novo lead | Em qualificação | comercial, coord_tecnico, diretor | COMERCIAL (se vazio) |
-| `enviar-contrato` | Em qualificação | Contrato enviado | idem | CONTENVEM |
-| `contrato-assinado` | Contrato enviado | Assinado · reunião | idem | CONTASSEM, REUNIAOEM (`dados.reuniaoEm`, opcional) |
+| `enviar-contrato` | Em qualificação | Contrato enviado | idem | CONTENVEM (`dados.enviadoEm`, AAAA-MM-DD, opcional; não futura; sem ela, agora) |
+| `contrato-assinado` | Contrato enviado | Assinado · reunião | idem | CONTASSEM (`dados.assinadoEm`, como `enviadoEm`, e nunca antes do envio), REUNIAOEM (`dados.reuniaoEm`, opcional) |
 | `pedir-documentos` | Assinado · reunião | Documentos pendentes | idem | — |
 | `enviar-pasta` | Documentos pendentes, Assinado · reunião | Pasta com a advogada | idem | ADVOGADO=`dados.advogadoId`, DISTEM; exige checklist trabalhista sem pendência |
 | `devolver-comercial` | Pasta com a advogada | Documentos pendentes | advogado do caso, coord_tecnico, diretor | `dados.motivo` (≥ 10) no histórico |
@@ -270,7 +277,7 @@ Funil Trabalhista:
 | `movimentar` | Protocolada · processo ativo | (mesma) | idem | FASEDET (um de FASES_TRAB), FASEEM, ULTMOVEM |
 | `desqualificar` | Novo lead, Em qualificação, Contrato enviado, Assinado · reunião, Documentos pendentes | Desqualificado | comercial, advogado, coord_tecnico, diretor | MOTDESQ |
 | `reabrir-lead` | Desqualificado | Em qualificação | advogado, coord_tecnico, diretor | limpa MOTDESQ |
-| `encerrar` | Protocolada · processo ativo | Encerrada com êxito ou acordo \| Encerrada sem êxito | advogado do caso, coord_tecnico, diretor | RESULTADO, MOTENC |
+| `encerrar` | Protocolada · processo ativo | Encerrada com êxito ou acordo \| Encerrada sem êxito | advogado do caso, coord_tecnico, diretor | RESULTADO, MOTENC; resultado "Acordo" exige acordo registrado (ACVALOR ou parcela não cancelada), senão 409 "… Registre antes em Acordos e repasses…" |
 
 ## 5. Domínio (`crm/dominio.js`) — o que os módulos chamam
 
@@ -334,8 +341,12 @@ await D.juntos(ctx, fn) → o que fn devolveu; as leituras de listas que fn faz 
 await D.guardado(ctx, chave, ms, carregar, { gravacoes = true }) → o que carregar() devolveu, guardado `ms` (relógio do app) por cliente do Bitrix24.
     // gravacoes: qualquer gravação deste cliente (bx.gravacoes) descarta na próxima leitura. A carga é um pedido à parte: quem desiste sai com o motivo do
     // seu sinal e a carga só é cancelada quando ninguém espera por ela; falha não fica guardada. Só o que não depende de quem pede (a permissão vem antes).
-    // Em uso: 'executiva:<mês>:<dia>' (3 min), 'selo:publicacoes' (1 min), 'selo:indicacoes' (1 min), 'acervo:<classe>' (10 min, sem gravacoes: enviar e apagar descartam)
+    // Em uso: 'executiva:<mês>:<dia>' (3 min), 'selo:publicacoes' (1 min), 'selo:indicacoes' (1 min), 'selo:perfis' (5 min, sem gravacoes), 'acervo:<classe>' (10 min, sem gravacoes: enviar e apagar descartam)
 D.esquecer(ctx, prefixo)                                    // descarta o guardado com chave que começa com o prefixo
+await D.noMaximo(promessa, ms, senao)                      // o que a promessa der em até `ms`, senão `senao` (selo que não pode esperar um serviço lento)
+D.EH_ADVOGADO                                              // condição SQL de quem recebe caso e prazo: perfil 'advogado' ou a marca atua_advogado. Toda lista de advogados usa esta
+await D.recusas.decidirCaso(ctx, casoId, …)                // decide o orçamento recusado que a rotina não registrou (automação desligada): cria a linha já decidida
+await D.recusas.reabrir(ctx, id, { motivo })               // perdida ou definitiva volta a aberta, com follow-up novo e os 15 dias recontados; só diretor e coord_tecnico
 
 // prazos: valem os do banco do app; cada prazo tem uma tarefa-espelho no Bitrix24 (se a criação da tarefa falhar, o prazo vale do mesmo jeito)
 await D.prazos.criar(ctx, { casoId, tipo, prioridade, advogadoId, inicio, dataInterna, dataFatal, publicacaoId, auto }) → id
@@ -345,6 +356,8 @@ D.prazos.listar(ctx, { advogadoId, status, de, ate, casoId }) → linhas        
 await D.prazos.ciencia(ctx, id)        await D.prazos.reagendar(ctx, id, { data, motivo })   // nunca além do prazo fatal
 await D.prazos.cumprir(ctx, id, { arquivo:{nome, base64} } | { semProtocolo:'justificativa ≥ 10' })
 await D.prazos.transferir(ctx, id, advogadoId)     await D.prazos.cancelar(ctx, id, motivo)     // só diretor e coord_tecnico
+await D.prazos.corrigirFatal(ctx, id, { data, motivo })   // só diretor e coord_tecnico; se a nova fatal é anterior à data interna, a interna vem junto
+await D.prazos.cancelarDoCaso(ctx, casoId, motivo) → quantos   // só para D.transicao (encerrar e reprovar): quem pode já foi conferido lá
 await D.prazos.priorizar(ctx, id, 'P1'|'P2'|'P3')                                               // só diretor e coord_tecnico
 D.prazos.nivelDe(tipo) → 'N1'|'N2'|'N3'            // regras.TIPOS_PRAZO
 
@@ -458,8 +471,14 @@ D.followups.concluir(ctx, id, { nota })      D.followups.adiar(ctx, id, { quando
 
 // Faturas (funil 29) e despesas (funil 31). O valor fica em OPPORTUNITY (é onde o Portal lê).
 await D.faturas.criar(ctx, { empresaId, casoId, tipo /* 'Pacote mensal' | 'Orçamento' | 'Parcela de acordo' | '' (outras receitas) */, titulo, valor, vence, competencia /* AAAA-MM */, parcela, honorarios }) → id
-await D.faturas.receber(ctx, id, { pagoEm, valorPago })      // → 'Paga'; parcela de acordo com repasse ao cliente → 'Recebida · aguardando repasse'
-await D.faturas.repassar(ctx, id, { repasseEm, valor, comprovante: { nome, base64 } }) → 'Paga'
+await D.faturas.receber(ctx, id, { pagoEm, valorPago, restante, venceRestante, motivo, confirmaMenor })      // → 'Paga'; parcela de acordo com repasse ao cliente → 'Recebida · aguardando repasse'
+    // valorPago menor que o valor nunca quita calado: sem a escolha, 409 "Falta R$ …" (a tela reconhece por esse começo e pergunta). Fatura: restante 'nova' (exige
+    // venceRestante; cria outra com a mesma empresa, caso, tipo e competência e DIVIDE o valor: OPPORTUNITY da original passa a ser o pago) ou 'desconto' (exige motivo).
+    // Parcela de acordo: confirmaMenor: true + motivo; os honorários (HONOR) não mudam, a diferença sai do repasse. O vínculo com a nova fica no detalhe da auditoria faturas.receber
+await D.faturas.desfazerRecebimento(ctx, id, { motivo }) → { etapa, novaCancelada, avisos }     // volta a 'A vencer', 'Vence em breve' ou 'Vencida' pela data e limpa data, valor e multa;
+    // a fatura do restante em aberto é cancelada e o valor original volta; já recebida → 409. Parcela com repasse feito → 409 (desfaça o repasse antes)
+await D.faturas.desfazerRepasse(ctx, id, { motivo }) → 'Recebida · aguardando repasse'     // o comprovante sai de anexos (o arquivo fica no Drive, com o id na auditoria)
+await D.faturas.repassar(ctx, id, { repasseEm, valor, comprovante: { nome, base64 }, confirmaMenor, motivo }) → 'Paga'     // valor menor que o devido: 409 "Falta R$ …" sem confirmaMenor: true + motivo
 await D.faturas.cancelar(ctx, id, { motivo })
 D.faturas.situacao(fatura, hoje, avisoDias) → 'a_vencer' | 'vence_em_breve' | 'vencida' | 'aguardando_repasse' | 'paga' | 'cancelada'   // pela data e pela etapa
 D.faturas.encargos(ctx, fatura, hoje) → { dias, multa, juros, jurosDia, total } | null       // null enquanto multa e juros não forem definidos em Parâmetros;
@@ -467,6 +486,7 @@ D.faturas.encargos(ctx, fatura, hoje) → { dias, multa, juros, jurosDia, total 
 await D.faturas.sincronizarEtapas(ctx) → quantas mudaram     // põe cada fatura aberta na etapa que a data pede; idempotente (é o que a automação chama)
 await D.despesas.criar(ctx, { titulo, valor, vence, categoria, favorecido, recorrencia, competencia, origem }) → id
 await D.despesas.pagar(ctx, id, { pagoEm, valorPago, comprovante })      await D.despesas.agendar(ctx, id, { para })      await D.despesas.cancelar(ctx, id, { motivo })
+await D.despesas.desfazerPagamento(ctx, id, { motivo }) → 'A pagar' | 'Atrasada'     // como o da fatura; o comprovante sai de anexos
 await D.despesas.sincronizarEtapas(ctx) → quantas mudaram    // como a das faturas: entre 'A pagar' e 'Atrasada' pelo vencimento ('Agendada' fica como está);
     // exige 'dre' total; cada registro é relido na vez dele (o que alguém pagou nesse meio-tempo não volta); audita despesas.sincronizarEtapas quando muda algo
     // quem: faturas → módulo 'faturas' total (diretor, financeiro); despesas → módulo 'dre' total
@@ -499,7 +519,7 @@ D.avisos.encerrar(ctx, id) → 'encerrado'    // 404 "Aviso não encontrado." ·
 Todas as tabelas já existem; módulo não cria tabela. Datas `AAAA-MM-DD`; instantes em ISO.
 
 ```sql
-colaboradores(bitrix_id TEXT PK, nome, perfil, ativo INT, criado_em, criado_por, alterado_em)
+colaboradores(bitrix_id TEXT PK, nome, perfil, ativo INT, criado_em, criado_por, alterado_em, atua_advogado INT /*1 = também atua como advogado(a)*/)
 auditoria(id PK, quando, quem_id, quem_nome, acao, alvo, detalhe)                                  -- só inclusão
 config(k TEXT PK, v TEXT)                                                                          -- parâmetros (JSON)
 prazos(id PK, caso_id INT, funil TEXT, cliente, processo, parceira, tese,                          -- cópias para listar rápido
@@ -680,6 +700,10 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `POST /api/perfis/bloquear` de quem não tem linha: a pessoa tem de estar entre os usuários ativos do Bitrix24 (senão 404); a linha nasce com `perfil: ''`, `ativo: 0` e o nome do Bitrix24 (auditoria `perfis.bloquear` com `perfil: null`). É assim que a diretoria tira o acesso do administrador do Bitrix24 sem perfil. `POST /api/perfis/desbloquear` devolve essa linha a "sem perfil".
 - `GET /api/perfis/painel?aba=colaboradores` traz `diretoria` (quem pede é diretor de verdade), e a tela esconde o que o servidor recusaria. A `situacao` de cada pessoa é `bloqueado` (linha com `ativo = 0`, com ou sem perfil) antes de `sem_perfil` e de `ativo`.
 - Aba `parametros`: cada automação traz `aviso` com o que a impede de gravar mesmo ligada, lido dos mesmos parâmetros que a rotina confere. Hoje só `auto_andamento` tem: `dias_andamento` ou `parado_dias` sem um inteiro maior que zero, ou `dias_andamento` que leva a data interna a mais de um ano — os motivos `sem dias_andamento`, `sem parado_dias` e `dias_andamento passa de um ano` da rotina `publicacoes.andamento`.
+- `GET /api/perfis/pendencias?id=` (gestão) → `{ prazos, followups, casos, leads }` da pessoa (casos e leads `null` sem o Bitrix24). A tela mostra na confirmação de bloquear, trocar o perfil e tirar a marca de advogado(a), com onde transferir; avisa, não impede.
+- `POST /api/perfis/atua-advogado { id, atua }` (gestão): marca "também atua como advogado(a)", desligada por padrão. Só para diretor e coord_tecnico (os outros perfis não abrem prazos e pastas) → 400. O perfil continua mandando nas permissões; trocar para um perfil que não pode ter a marca a apaga.
+- Selo do menu (`app.selo('perfis')`, só diretor): pedidos de "Esqueci minha senha" de usuários ativos do Portal. Espera o Portal no máximo 1,2 s; sem resposta, vale o último número lido.
+- `auto_followups` também tem `aviso`: sem comercial nem diretor ativo em Colaboradores (ou sem diretor), a recuperação de orçamento recusado não tem a quem agendar.
 
 - **Acesso ao Portal** (`#perfis/portal`, aba "Acesso ao Portal", só aparece para quem está com o perfil `diretor` em uso): libera o acesso de uma empresa parceira ao Portal do Parceiro, que tem login próprio (e-mail e senha; usuário do Bitrix24 não entra no Portal). Rotas com a regra `{ perfis: ['diretor'] }` (quem "vê como" outro perfil, a persona de outro perfil e o administrador do Bitrix24 com outro perfil → 403), cada uma pelo cliente `D.portal` (seção 5):
   - `GET /api/perfis/portal` → `{ exemplo, portal, bitrix: { ok, erro }, empresas: [{ id, nome, parceiro, liberada, situacao, exigeDoisPassos, usuarios }], usuarios: [{ id, empresaId, empresa, empresaSituacao, nome, email, paraEmail, papel, ativo, comSenha, criadoEm, ultimoAcesso, convitePendente, conviteValidoAte, doisPassos, pedidoSenhaEm, situacao: 'ativo'|'aguardando'|'bloqueado' }], resumo: { liberadas, suspensas, ativos, aguardando, bloqueados, pedidosSenha, doisPassos } }`. `pedidoSenhaEm`: o "Esqueci minha senha" do Portal em aberto (some quando a pessoa cria a nova senha); `pedidosSenha` conta os de quem está ativo e vira o KPI "Pediram nova senha", o selo da aba e o chip "pediu nova senha" na linha (a ação é o "Novo convite", que no Portal vira um link de redefinição: "Crie uma nova senha"). A mesma pessoa pode ter conta em mais de uma parceira (e-mail único por empresa no Portal): cada conta é uma linha. Do Bitrix24 só sai id e nome das empresas `COMPANY_TYPE = PARTNER` (`bx.empresas`); empresa liberada no Portal que deixou de ser Parceiro aparece com `parceiro: false`. Bitrix24 fora do ar: a lista do Portal aparece, com `bitrix.ok: false`. Cada campo vindo do Portal é conferido (formato, tamanho); `paraEmail` só com o padrão estrito do princípio 6.
@@ -697,6 +721,7 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `GET /api/prazo/abrir?aba=jurisprudencias` (ou com `busca`) lê o acervo de jurisprudências; nas outras abas vai o que já está guardado (`D.acervo.listar` com `soGuardado`) e, sem nada guardado, `jurisprudencias.carregar: true` (a tela mostra o atalho para a aba, sem número). Os modelos de peça vêm sempre (guardados 10 min).
 - `GET /api/prazo/pacote`: até 120 documentos (mais → 413 "São mais de 120 documentos para um arquivo só: baixe um a um.") e até 60 MB juntos, conferidos pela soma dos tamanhos da lista e de novo pelos bytes de verdade, baixados de 4 em 4 (passou → 413 "Os documentos passam de 60 MB juntos: baixe um a um."). O que a listagem da pasta do caso trouxe sai por `ctx.bx.baixar`; o id que só o checklist cita passa por `D.arquivos.baixar` (confere que está debaixo da pasta do caso). Documento que saiu da pasta recusa o pacote inteiro com 404 dizendo qual ("… não está mais na pasta do caso. Atualize a tela e baixe os outros um a um."): nunca sai .zip pela metade. Nome do arquivo: `Documentos para <tipo> - <cliente>.zip`.
 - Além do funil gravado no prazo (`D.prazos.obter`), o caso é conferido pelo funil em que o negócio está agora (`CATEGORY_ID`): num funil cujo módulo o perfil não tem → 404 "Prazo não encontrado." (`abrir`, `cumprir`, `devolver`, `documento`, `arquivo` e `pacote`). Negócio que não existe mais (ou saiu dos funis de caso): `abrir` mostra o prazo sem o caso; `devolver`, `documento`, `arquivo` e `pacote` → 409 "O caso deste prazo não está mais no Bitrix24.".
+- `POST /api/prazo/cancelar { id, motivo }` e `/corrigir-fatal { id, data, motivo }` (`prazos: total`): só com o prazo em curso; `acoes.cancelar` e `acoes.corrigirFatal` dizem à tela se mostra os botões.
 
 **prazos**
 - "Conferir pasta" (cartão das pastas distribuídas): `POST /api/prazos/pasta-ciencia { id }` (`prazos: editar`) grava a ciência da pasta — evento `prazo` "Ciência da pasta distribuída" no histórico do caso e auditoria `prazos.pasta-ciencia` — só quando quem pede é o advogado do caso (perfil `advogado`), com a pasta na conferência (Indicações em "Com o advogado · conferência"; Trabalhista em "Pasta com a advogada", sem aceite), uma vez por distribuição (vale a ciência dada desde `distribuidoEm`: a redistribuição pede outra). O caso é conferido antes pelo módulo de prazos e pelo do funil (404). Devolve `{ ok, ciencia }` (o instante ISO da ciência, ou `''` sem ela). No painel, cada item de `pastas` traz `ciencia` e `daCiencia`; a tela chama a rota só com `daCiencia` e abre `#pasta/<id>/conferir` (Indicações) ou `#trabalhista/<id>`; quem não edita prazos vê "Ver pasta".
@@ -710,6 +735,8 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - **Conversa com a parceira** (seção Histórico): `GET /api/pastas/abrir?secao=historico` traz `conversaParceira: { comParceira, total, aguarda, ultima: { quem, quando, texto (até 300), daParceira } }` — as mensagens que ela escreveu no Portal (`caso.observacao`, comentário com a marca do Portal) e as que a DEXSATA mandou para ela; `aguarda` quando a última é dela (ordem pela hora inteira: a resposta gravada no mesmo segundo vem depois). `pode.mensagem` = perfil que atende a pasta (`diretor`, `coord_tecnico`, `coord_adm`, `advogado` do caso) e caso com empresa parceira. `POST /api/pastas/mensagem-parceira { id, texto }` (regra `{ perfis: ATENDE }`; 2 a 4.000 caracteres que se leem) → `D.historico.registrar({ tipo: 'parceira', titulo: 'Mensagem para a parceira', paraParceira: true })`: evento no histórico e comentário `[Para a parceira] <texto>` no negócio, que o Portal mostra na conversa do caso. Um por vez por caso (`D.umPorVez('parceira:<id>')`); a mesma mensagem a menos de 10 minutos → 409 (`D.historico.repetido`); caso sem empresa → 409; auditoria `pastas.mensagem-parceira`. É a resposta geral às mensagens que a parceira escreve no caso (Anuências só avisa sobre anuência e documentos; chamado responde-se no chamado).
 - `POST /api/pastas/ia-responder` devolve `enviada: false` (a resposta fica no banco e no histórico); a tela só diz "Resposta enviada." com `enviada === true`.
 - A busca de `GET /api/pastas/lista` precisa de 2 caracteres que se leem (`D.oQueSeLe`); senão 400 "Busca: escreva pelo menos 2 caracteres.".
+- `POST /api/pastas/contato { id, telefone, email }` (diretor, coord_tecnico, coord_adm e o advogado do caso): `bx.corrigirContato`, com as regras de telefone e e-mail do cadastro. O histórico e a auditoria não repetem o dado: só o final do telefone.
+- Com `encerrar` ou `reprovar` possível, `apoio.emAberto` traz `{ prazos, diligencias }` em aberto (seções resumo, processo e conferir): o formulário mostra a caixa marcada "Cancelar também".
 
 **indicacoes** (`#indicacoes`, Funil de indicações)
 - Só lê: tudo o que as parceiras mandam pelo Portal do Parceiro (`portal/bitrix.js`) e vira negócio no Bitrix24 — funil Indicações (17) em todas as etapas, inclusive Rascunho, "Captado · novo", "Cliente respondeu NÃO", "Não reconheço" e "Arquivado"; Chamados (25); Diligências da parceira (23). Nenhuma rota grava, e a etapa não anda aqui: cada painel traz os atalhos para a tela que age naquele passo (Anuências, IA Caroline, Publicações e distribuição, as seções da Pasta do cliente) e "Abrir no Bitrix24" (`https://dexsata.bitrix24.com.br/crm/deal/details/<id>/`, outra aba, `rel="noopener noreferrer"`).
@@ -719,7 +746,8 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `GET /api/indicacoes/caso?id=` (o caso, o procedimento `PROCED`, a captação `CAPTFORMA`, o caso de origem `CASOORIG`, a data dos aceites `ACEITESEM`, checklist com os arquivos, pastas do Drive, histórico com a conversa do Portal, diligências e chamados do caso, `proximo`, `atalhos`, `bitrix`); `GET /api/indicacoes/chamado?id=` e `/diligencia?id=` (só a contagem das tentativas de contato, nunca os dados delas); `GET /api/indicacoes/arquivo?id=&arquivo=` (`D.arquivos.baixar`: só arquivo debaixo da pasta do caso, senão 404).
 - Aba `monitorados` (Documentos monitorados): `colunas: []` e `monitorados: { limite: 20, parceiras: [{ id, nome, total, invalidos, captadas, itens: [{ tipo, documento, nome, papel, captadas: { total, casos: [{ id, numero, autor, etapa, criadoEm }] } }], semVinculo: { total, casos } }] }`. Lê o DOCSMONIT das empresas PARTNER na mesma leitura da lista de parceiras (`bx.empresas(…, { monitorados: true })`) e, das defesas captadas, só os negócios do funil Indicações com `DOCMONIT` preenchido (`'!UF_CRM_DX_DOCMONIT': false`, das parceiras no filtro, criados no período), com `select` dos campos mostrados. Item "tipo|documento|nome|papel" (o que `portal/bitrix.js` `incluirMonitorado` grava): documento de 11 (CPF) ou 14 (CNPJ) dígitos válidos, tipo coerente, até 4 partes, sem repetição; o resto é ignorado e contado em `invalidos`, nunca mostrado. Documento sempre por `R.mascara` (a máscara do Portal: CPF `***.ddd.ddd-**`). A defesa liga ao documento pelos dígitos do `DOCMONIT` (com ou sem pontuação) ou, se ele vier mascarado, pelos 6 dígitos do meio do CPF; a que não casa com nenhum fica em `semVinculo`. Até 10 defesas listadas por documento (cada uma abre o painel do caso). Parceira sem documento válido aparece com `total: 0` ("sem monitoramento"). Busca: nome da parceira (traz a parceira inteira), nome, papel, tipo ou dígitos do documento (conferidos no servidor). Selo da aba: documentos válidos (da parceira filtrada). Indicadores: `parceiras` (com monitoramento; sub: quantas sem), `documentos` (sub: itens inválidos), `captadas` (no período; sub: sem documento correspondente). Só leitura: a inclusão é da parceira, no Portal (`POST /api/monitorados`).
 - Aba `atividade` (Atividade no Portal): o que as parceiras fizeram no Portal, lido da auditoria do Portal por `D.portal.cliente(ctx).chamar('/interno/auditoria', { empresaId? }, { idempotente: true })` (os 500 registros mais recentes; com o filtro de parceira, só os dela). `colunas: []` e `atividade: { conectado, exemplo, erro, total, limite: 200, itens: [{ id, quando, quem, empresaId, empresa, acao, rotulo, tipo: 'caso'|'chamado'|'diligencia'|'monitorado', negocio, numero, espera }] }`. Só as ações de trabalho da tabela `REGRAS.ATIVIDADE` (indicação, defesa, documento, ações do caso, mensagem no caso, chamado, diligência, monitorado); login, senha, equipe, avisos e recusas internas ficam de fora. Cada registro é conferido (data ISO, empresa > 0, alvo `negocio:<id>`, número SOL-/CH- no formato); o `ip` e o `detalhe` cru nunca saem (do detalhe só o número). `espera` = a ação pede alguém da DEXSATA (envio, mensagem, entrega, pedido de baixa ou de mais prazo, orçamento aprovado, documentos enviados). Sem `DX_PORTAL_URL`/`DX_INTERNO_TOKEN` → `conectado: false` (a tela diz o que falta); Portal fora do ar → `erro` com a mensagem, e o resto do painel abre. Filtros: parceira, período (data da ação), busca (ação, pessoa, número). Indicadores: `eventos`, `espera`, `mensagens`, `parceiras`. O registro abre o painel do caso, chamado ou diligência (ou a aba de monitorados). No modo de exemplo, o Portal de mentira monta a auditoria a partir dos negócios do exemplo.
-- Selo do menu (`app.selo('indicacoes')`, mesma regra das rotas, `D.guardado('selo:indicacoes')` 1 min): chamados em "Aberto" + diligências em "Com o advogado · validando" + casos em "Aguardando precificação" — o que a parceira mandou e espera a DEXSATA e que nenhum outro selo conta (anuências ficam na agenda de Anuências; "Aguardando distribuição" no selo de Publicações).
+- Selo do menu (`app.selo('indicacoes')`, mesma regra das rotas, `D.guardado('selo:indicacoes')` 1 min): chamados em "Aberto" + diligências em "Com o advogado · validando" + casos em "Aguardando precificação" — o que a parceira mandou e espera a DEXSATA e que nenhum outro selo conta (anuências ficam na agenda de Anuências; "Aguardando distribuição" no selo de Publicações). Soma também os casos cuja última mensagem da conversa é da parceira (lidos em lote, guardados 10 min; o caso já contado em "Aguardando precificação" não conta de novo); no quadro, o cartão traz `mensagem: true`.
+- `POST /api/indicacoes/recusa` aceita `{ caso, … }` sem `id` quando a rotina ainda não registrou a recusa (automação desligada); `POST /api/indicacoes/recusa/reabrir { id, motivo }` reabre a perdida ou definitiva. As duas exigem diretor ou coord_tecnico.
 - O caminho Portal → Bitrix24 → CRM é conferido em `crm/testes/indicacoes-ponta.test.js` (o Portal de verdade com o cliente dele no mesmo Bitrix24 de mentira do CRM), inclusive o documento monitorado incluído no Portal aparecendo mascarado na aba do CRM; e a ida e volta com a ligação configurada: mensagem no caso → atividade e pasta → "Mensagem para a parceira" → Portal; chamado → selo → Anuências → Portal → réplica; diligência pedida na pasta → ciência, anexo e entrega no Portal → selo → recusa em Prazos → orientação no Portal; defesa enviada → selo → precificação em Publicações → aprovação no Portal; material enviado em Perfis → baixado no Portal → apagado.
 
 **publicacoes**
@@ -729,18 +757,25 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - `POST /api/publicacoes/aceitar-todas { vistos }` vai em rodadas: no máximo 10 publicações ou 15 s por POST, e devolve `restantes` (quantas completas ainda esperam) e `vistos` (os ids que ficaram de fora nesta rodada e seguem na caixa). A tela chama de novo com os `vistos` somados até `restantes` ser 0, mostrando "Distribuindo: x de y". O selo de publicações é só contagem (`bx.contar`), guardada 1 min para todos (`D.guardado`, descartada quando o CRM grava).
 - `POST /api/publicacoes/aceitar-todas`: erro que não é 4xx para a rodada (as publicações seguintes vão para `fora` como "Não processada…"); a mensagem dele vai para `fora` quando ele tem status (o "O prazo foi criado…, mas…" inclusive) e, sem status, sai "O Bitrix24 não respondeu ao distribuir esta publicação. Tente de novo.".
 - A regra de citação casa a palavra inteira (`cite-se`, `citem-se`, `citação`, `citado`, `citada`), nunca "cit" solto ("explicitar", "solicitação", "licitação").
+- Sugestão com `conferir` (caso trabalhista, ou prazo no texto que a regra não leu: em horas, "dia" no singular, por extenso) é sempre incompleta: fica fora do "Aceitar todas", não preenche data pelo padrão do tipo, e `distribuir` sem `dataInterna` → 409.
+- `POST /api/publicacoes/distribuir` grava ULTMOVEM do caso com a data da publicação, se for mais nova que a que ele tem.
+- `POST /api/publicacoes/reabrir { id, motivo }`: distribuída ou ciente volta para "Pendente"; com prazo em curso ligado a ela → 409. O prazo já cumprido fica no caso, sem `publicacao_id`. O painel traz `tratadas` (até 30, do período) com `prazoEmCurso`.
+- `POST /api/publicacoes/corrigir-orcamento { id, valor }`: transição `corrigir-orcamento`; `cartoes.precificar.orcados` lista os que estão com a parceira.
 
 **anuencias**
 - `GET /api/anuencias/painel`: a agenda traz o que venceu e o que vence até o 2º dia útil depois de hoje (`periodo=hoje`, por `R.somaUteis`: na sexta-feira, o que vence na segunda não some) ou até 30 dias corridos (`periodo=mes`).
 - O repasse do dia: "Repasse a N cliente(s)", com "trabalhista(s)" quando todos os casos do dia são do funil Trabalhista.
 - O e-mail do financeiro da parceira (`finEmail`) fora do padrão estrito (princípio 6) sai `''`.
 - `POST /api/anuencias/avisar-parceira`, `/cobrar-comercial` e `/avisar-advogado`: um pedido de cada vez por caso, follow-up ou fatura; a mesma mensagem sobre o mesmo item a menos de 10 minutos da anterior não sai de novo → 409 ("Esta mensagem já foi enviada à parceira há instantes. Atualize a tela.", "Esta cobrança já foi enviada há instantes. …", "Este aviso já foi enviado ao advogado há instantes. …"). Texto diferente é outra mensagem; passados os 10 minutos, a mesma sai de novo. `responder-chamado` tem a conferência de `D.chamados.responder` (seção 5).
+- Agenda: pedido sem a mensagem 1 entra no dia em que chegou ("Enviar mensagem 1"), sem esperar `anuencia_aviso_h`; "Cliente respondeu NÃO: esclarecer ou cancelar" (tipo `resposta-nao`) vence no dia útil seguinte à resposta.
+- `POST /api/anuencias/cancelar { id, motivo }` (diretor, coord_tecnico): transição `cancelar`. Na tela só a diretoria vê o botão; a coordenação técnica cancela pela pasta.
 
 **cadastro**
 - E-mail fora do padrão estrito → 400 "E-mail: confira o endereço." (o que passa é gravado em minúsculas).
 - `GET /api/cadastro/painel` do comercial (que só cadastra trabalhista): `parceiras: []`, sem ler as empresas.
 - Falha 5xx do Bitrix24 ao criar o negócio depois do contato gravado: o mesmo status, com a mensagem de que o contato já foi criado (ou atualizado) e de que tentar de novo é seguro; a defesa tem a sua.
 - Cliente que já tem cadastro só ganha o WhatsApp e o e-mail que faltam; `GET /api/cadastro/consulta` diz o que ele já tem (`temWhatsapp`, `temEmail`) e a tela avisa o que fica como está.
+- Defesa: ao escolher a parceira, a tela mostra a situação dela no Portal; suspensa, encerrada ou sem Portal, em laranja (avisa, não impede).
 
 **funil** (`#funil` e `#followup`)
 - O funil trabalhista é lido por grupo de etapas, cada leitura até `CORTE` (3000; seção 11). `GET /api/funil/painel` lê as etapas em andamento (tipo `A`) à parte das encerradas e devolve `cortado` (uma das leituras bateu no teto) e `corte`; a tela avisa a leitura parcial.
@@ -748,30 +783,39 @@ O que cada módulo garante além das seções acima; o porquê de cada regra est
 - Os follow-ups de um caso são lidos por caso (seção 5: o teto de 5 000): o painel conta os avisos já mandados só em "Documentos pendentes" e só nos cartões que vão à tela (até 60); o resto do painel usa só os follow-ups em aberto. A rotina relê cada caso do mesmo jeito.
 - A rotina `funil.followups` devolve `{ motivo, criados, concluidos, falhas: [{ casoId, erro }] }`: o caso que o domínio recusa (4xx) é pulado e anotado no registro; erro sem status ou 5xx para a rodada.
 - O cliente gravado no follow-up é cortado em 120 caracteres (com "…"), o tamanho que `D.followups.criar` aceita.
+- Follow-up automático de lead sem comercial ativo vai para o comercial ativo do CRM e, sem nenhum, para a diretoria (o primeiro diretor ativo; o detalhe diz por quê). Sem ninguém: `falhas` ganha "Nenhum comercial nem diretor ativo no CRM para receber o follow-up." e o registro do servidor, uma linha.
 - `POST /api/funil/transicao` com `followupId`: depois de a etapa mudar, a falha ao concluir o follow-up vira o aviso "O follow-up não foi marcado como feito: marque à mão na agenda." — nunca erro.
 
 **trabalhista**
 - `GET /api/trabalhista/lista` lê as etapas em andamento à parte das encerradas, cada leitura até 3000, e devolve `cortado` e `corte`; a tela avisa que a lista e a busca alcançam os mais recentes de cada grupo.
 - Checklist: a auditoria `trabalhista.checklist` só entra depois de o Bitrix24 aceitar o JSON. Em `POST /api/trabalhista/doc-enviar`, PDF guardado e checklist não gravado → 502 dizendo que o PDF está em "Outros arquivos da pasta" e que o item continua como estava.
+- `POST /api/trabalhista/doc-remover { id, item, n, nome, total }` (`editar`): tira um arquivo de item com vários; o PDF fica no Drive. Item de um arquivo só → 400; lista que mudou (nome na posição ou total) → 409; sem nenhum arquivo, o item volta a pendente.
 - `POST /api/trabalhista/qualificacao` e `/reuniao`: uma de cada vez por caso, com o caso relido na vez dele; o mesmo dado de novo responde `mudou: false`, sem gravar nem registrar (a tela diz que a reunião já estava marcada).
 - Exemplo: `crm/demo/trabalhista.js` deixa `ativa` a conversa da IA Fernanda da pasta da vitrine (`VITRINE.conversaTrabId`, do caso `VITRINE.casoTrabId`), como na página 19; se a conversa não for desse caso, lança erro.
 
 **acordos**
 - Cada linha de `remuneracao.linhas` do painel traz `lancado` (a soma das despesas não canceladas dessa pessoa e mês na categoria "Remuneração sobre honorários") e `falta` (o que a remuneração de agora passa disso); `despesa` é a mais recente.
+- `POST /api/acordos/cancelar { casoId, motivo }` (`total`; só com o processo ativo): cancela as parcelas em aberto e limpa o acordo do caso; dá para registrar de novo. Parcela já recebida → 409. Parou no meio: o acordo continua no caso e repetir termina.
+- `POST /api/acordos/desfazer-recebimento` e `/desfazer-repasse { id, motivo }` (`total`): seção 5. Remuneração do mês já lançada como despesa não muda sozinha: volta em `avisos`.
 - `POST /api/acordos/remuneracao`: a pessoa nunca recebe mais que a remuneração do mês. Já lançada e sem `falta` → 409; com `falta` maior que zero, lança a diferença como complemento (título terminado em " · complemento", valor = `falta`, origem "Diferença de …") e devolve `{ ok, id, valor, complemento }`; a auditoria leva `total` e `jaLancado`. A tela oferece "Lançar a diferença".
 
 **executiva**
 - `GET /api/executiva/painel` lê só a janela dos 6 meses ou as etapas em aberto, cada lista só com os campos que as contas usam (`select`), e guarda a leitura por 3 min por mês e dia (`D.guardado`, descartada quando o CRM grava no Bitrix24; a produtividade, do banco, é sempre a de agora). Cada leitura até `CORTE` (3000), e devolve `cortes` (os rótulos das leituras que bateram no teto) e `corte`; a tela diz quais números podem estar incompletos.
 - Cada item de `parceiras` traz `seisMeses` (indicações recebidas na janela), `ativos` (casos dela hoje numa etapa em andamento; rascunho e captado não contam) e `nova` (primeiras indicações no mês: nenhuma antes, nem na janela nem antes dela).
+- "Recebido" soma o valor pago, com multa e juros; a tela e a planilha dizem isso.
 - Funil das indicações: das recebidas no mês, quantas já passaram de cada passo (anuência, aceite, protocolo); cada passo cabe no anterior, nunca passa de 100%.
 
 **dre**
 - `GET /api/dre/painel` lê Faturas e Despesas só na janela que a tela usa, pelo dia em que o dinheiro se moveu (`PAGOEM`, ou `RECEBEM` quando só ele foi preenchido; `REPEM`), pelo que vence no mês dos lançamentos (`VENCE`) e, pela etapa, pelo que está em aberto; cada leitura até `TETO` (3000). Devolve `corte: { ate, mes, abertos, leads, teto, periodo }` (até que dia os valores podem estar incompletos e o que mais foi cortado) ou `null`, e `vazio` (nada nos dois funis, por uma sonda de um registro quando a janela e o em aberto vêm vazios).
+- Despesa "Agendada" com a data já passada: `situacao: 'confirmar'` ("Confirmar pagamento", em vermelho), sem mudar a etapa; a executiva a conta em atraso. `POST /api/dre/desfazer-pagamento { id, motivo }` (`total`). `POST /api/dre/receber` a menor segue a regra de `faturas.receber`.
 - `GET /api/dre/recorrentes` lê só as despesas dos dois meses (por `COMPET` ou por `VENCE`); com uma leitura cortada, `cortado: true` e `itens: []`, e o `POST` → 409. Parou no meio: o erro diz quantas já foram geradas ("N de M despesas foram geradas antes da falha… Abra a prévia de novo…"), e as geradas não se repetem.
 - `regras` (para os testes) exporta também `janelasDe` e `TETO`.
 
 **faturas**
 - `GET /api/faturas/painel`: as em aberto (etapas tipo `A`) e as encerradas em leituras separadas, cada uma até `TETO` (3000); com as encerradas cortadas, as pagas (`PAGOEM`) e as repassadas (`REPEM`) no mês são lidas à parte, pelas datas. Devolve `cortado: { abertas, encerradas }` e `corte`. Os casos são lidos só para as faturas da tabela e as em aberto, de 50 em 50.
+- `orcamentosSemFatura: { total, valor, itens }`: casos do funil Indicações com ORCSIT "Aprovado", fora das etapas perdidas (tipo `P`), sem fatura de orçamento não cancelada. O botão abre "Nova fatura" preenchida; nada é gerado sozinho. `POST /api/faturas/nova` de orçamento com caso vai em `D.umPorVez('orcamento:<casoId>')`: o clique dobrado recebe 409.
+- `POST /api/faturas/desfazer { id, motivo }` (`total`): `D.faturas.desfazerRecebimento`.
+- Selo do menu (`app.selo('faturas')`): os "Lembretes de hoje" da régua, os mesmos do painel (parcela de acordo não conta).
 - `opcoes.parceiras[].parceira` é `false` para empresa que só aparece em fatura antiga (vale no filtro; a fatura nova só oferece as parceiras). `POST /api/faturas/nova` com `empresaId` que não é parceira do cadastro → 400 "Parceira: escolha uma parceira do cadastro.".
 - `lembretes` trazem a linha inteira, com `passo`: o lembrete do dia abre com qualquer filtro na tabela.
 - `POST /api/faturas/gerar { competencia, empresas }` vai em rodadas: no máximo 10 faturas criadas ou 15 s por POST; as parceiras que não couberam voltam em `restantes` e a tela as manda de novo, mostrando "Gerando: x de y".

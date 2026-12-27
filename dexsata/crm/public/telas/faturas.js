@@ -10,6 +10,7 @@ const H = DX.H, ui = DX.ui, fmt = DX.fmt;
 const paraMailto = (email) => encodeURIComponent(String(email || '')).replace(/%40/g, '@');
 
 DX.css(`
+.faturas-orc { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .faturas-nc { color: #b54708; }
 .faturas-topo { margin-top: -6px; }
 .faturas-barra { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; }
@@ -66,6 +67,8 @@ function subDaFatura(f) {
   if (!f.empresaId && f.cliente) partes.push(f.cliente);
   return DX.juntarTexto(partes, ' · ');
 }
+const duasCasas = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const noCampo = (v) => duasCasas.format(v);              // dinheiro como se digita: 2.500,50
 const quandoFoi = (iso) => (!iso ? '' : fmt.relativo(iso) === 'Hoje' ? `hoje ${fmt.hora(iso)}` : fmt.dataHora(iso));
 function situacaoChip(f) {
   if (f.situacao === 'vencida') return ui.chip('Vencida', 'vermelho');
@@ -194,6 +197,21 @@ function cartaoDasFaturas(d) {
   return ui.cartao({ id: 'faturas-lista', titulo, acoes: pilulas, corpo: H`${corte(d)}${barra(d)}${tabelaDeFaturas(d)}`, rodape: rodapeDaTabela(d) });
 }
 
+// Orçamento que a parceira aprovou e que ninguém faturou ainda. Só aparece quando há algum; nada é gerado sozinho.
+function cartaoDosOrcamentos(d) {
+  const o = d.orcamentosSemFatura;
+  if (!o || !o.total) return '';
+  return ui.cartao({
+    id: 'faturas-orcamentos', titulo: `Orçamentos aprovados sem fatura · ${o.total}`, tom: 'laranja',
+    sub: `${fmt.dinheiro(o.valor)} aprovados pelas parceiras e ainda não faturados.${o.total > o.itens.length ? ` Mostrando os ${o.itens.length} mais antigos.` : ''}`,
+    corpo: ui.lista(o.itens.map((x) => ({
+      rotulo: `${x.empresaId ? curto(x.empresa) : 'Cliente direto'} · ${x.cliente || x.numero}`,
+      sub: DX.juntarTexto([x.numero, x.tese, x.etapa, x.enviadoEm ? `orçamento enviado em ${fmt.data(x.enviadoEm)}` : ''], ' · '),
+      valor: H`<span class="faturas-orc"><b class="faturas-curto">${x.valor ? fmt.dinheiro(x.valor) : 'sem valor no caso'}</b>${d.pode.editar ? ui.botao({ rotulo: 'Nova fatura', icone: 'mais', pequeno: true, acao: 'faturas.nova', dados: { caso: x.casoId } }) : ''}</span>`,
+    })), { linhas: true }),
+  });
+}
+
 function cartaoDaRegua(d) {
   const hoje = d.lembretes.length
     ? H`<div class="faturas-hoje"><h3>Lembretes de hoje · ${d.lembretes.length}</h3>${d.lembretes.map((l) => ui.ficha({
@@ -237,6 +255,7 @@ DX.tela('faturas', {
     const d = painel;
     return H`${cabecalho(d)}
       ${indicadores(d)}
+      ${cartaoDosOrcamentos(d)}
       ${cartaoDasFaturas(d)}
       ${ui.grade([cartaoDaRegua(d), cartaoDaSeparacao(d)], { min: 400 })}`;
   },
@@ -310,7 +329,7 @@ function detalhe(f, pode) {
     f.regua && f.regua.devido ? ui.botao({ rotulo: `Enviar lembrete ${f.regua.devido}`, icone: 'enviar', acao: 'faturas.lembrete', dados: { id: f.id } }) : '',
     ui.botao({ rotulo: 'Cancelar fatura', tipo: 'perigo', acao: 'faturas.cancelar', dados: { id: f.id } }),
     ui.botao({ rotulo: 'Registrar recebimento', tipo: 'primario', icone: 'check', acao: 'faturas.receber', dados: { id: f.id } }),
-  ].filter(Boolean) : [];
+  ].filter(Boolean) : pode && f.grupo === 'pagas' ? [ui.botao({ rotulo: 'Desfazer recebimento', tipo: 'perigo', acao: 'faturas.desfazer', dados: { id: f.id } })] : [];
   return H`<div class="faturas-det" id="faturas-detalhe">
     ${ui.fatos([
       { rotulo: f.empresaId ? 'Parceira' : 'Cliente', valor: f.empresa || f.cliente || 'Cliente direto', sub: f.numeroCaso ? `caso ${f.numeroCaso}${f.empresaId && f.cliente ? ` · ${f.cliente}` : ''}` : '' },
@@ -348,21 +367,60 @@ async function copiar(texto, campo) {
 function fecharDetalhe() { if (document.getElementById('faturas-detalhe')) DX.fecharModal(); }
 
 /* ---------- recebimento e cancelamento ---------- */
+// Valor menor que o da fatura: o servidor recusa com "Falta R$ …" (409) e a tela pergunta o que fazer com o que falta. Devolve a
+// resposta do servidor ou null (a pessoa desistiu).
+const ehFalta = (e) => !!e && e.status === 409 && /^Falta R\$/.test(e.message);
+async function perguntarRestante(corpo, falta, hoje) {
+  let feito = null;
+  await DX.perguntar('Recebido a menos: o que fazer com o restante?', [
+    { nome: 'restante', rotulo: 'O que falta', tipo: 'escolha', obrigatorio: true, opcoes: [
+      { valor: 'nova', rotulo: 'Lançar o restante como nova fatura' }, { valor: 'desconto', rotulo: 'Dar como desconto' }] },
+    { nome: 'venceRestante', rotulo: 'Vencimento da nova fatura', tipo: 'data', min: hoje, ajuda: 'Só para "nova fatura". Ela sai com a mesma parceira, o mesmo caso e o mesmo tipo.' },
+    { nome: 'motivo', rotulo: 'Motivo do desconto', tipo: 'area', min: 10, max: 500, linhas: 2, ajuda: 'Só para "desconto". Fica no histórico.' },
+  ], {
+    botao: 'Registrar recebimento', texto: falta.replace(/ Escolha: .*$/, ''),
+    enviar: async (v) => { feito = await DX.api('/api/faturas/receber', Object.assign({}, corpo, { restante: v.restante }, v.restante === 'nova' ? { venceRestante: v.venceRestante } : { motivo: v.motivo })); feito.escolha = v.restante; },
+  });
+  return feito;
+}
 DX.acao('faturas.receber', async ({ id }) => {
   const f = linhaDe(id);
   if (!f) return;
+  let feito = null, falta = null, corpo = null;
   const r = await DX.perguntar('Registrar recebimento', [
     { nome: 'pagoEm', rotulo: 'Pago em', tipo: 'data', valor: painel.hoje, max: painel.hoje, obrigatorio: true },
-    { nome: 'valorPago', rotulo: 'Valor recebido', tipo: 'dinheiro', valor: fmt.numero(f.valor).includes(',') ? fmt.numero(f.valor) : `${fmt.numero(f.valor)},00`, min: 0.01, obrigatorio: true,
-      ajuda: f.encargos ? `Com multa e juros, o valor de hoje é ${fmt.dinheiro(f.encargos.total)}. O que passar do valor da fatura fica registrado como multa.` : 'O que passar do valor da fatura fica registrado como multa e juros.' },
+    { nome: 'valorPago', rotulo: 'Valor recebido', tipo: 'dinheiro', valor: noCampo(f.valor), min: 0.01, obrigatorio: true,
+      ajuda: f.encargos ? `Com multa e juros, o valor de hoje é ${fmt.dinheiro(f.encargos.total)}. O que passar do valor da fatura fica registrado como multa.` : 'O que passar do valor da fatura fica registrado como multa e juros. Se for menos, você escolhe o que fazer com o restante.' },
   ], {
     botao: 'Registrar recebimento',
     texto: `${f.titulo} · ${f.empresa || f.cliente || 'Cliente direto'} · ${fmt.dinheiro(f.valor)}, vencimento ${fmt.data(f.vencimento)}. Sem o Asaas, o pagamento é conferido no extrato do banco e registrado aqui.`,
-    enviar: (v) => DX.api('/api/faturas/receber', { id: f.id, pagoEm: v.pagoEm, valorPago: v.valorPago }),
+    enviar: async (v) => {
+      corpo = { id: f.id, pagoEm: v.pagoEm, valorPago: v.valorPago };
+      try { feito = await DX.api('/api/faturas/receber', corpo); } catch (e) { if (!ehFalta(e)) throw e; falta = e.message; }
+    },
   });
   if (!r) return;
+  if (falta) feito = await perguntarRestante(corpo, falta, painel.hoje);
+  if (!feito) return;
   fecharDetalhe();
-  DX.aviso('Recebimento registrado: a fatura está paga.');
+  DX.aviso(feito.escolha === 'nova' ? 'Recebimento registrado: o restante virou uma nova fatura.' : feito.escolha === 'desconto' ? 'Recebimento registrado com desconto.' : 'Recebimento registrado: a fatura está paga.');
+  await DX.recarregar();
+});
+DX.acao('faturas.desfazer', async ({ id }) => {
+  const f = linhaDe(id);
+  if (!f) return;
+  let feito = null;
+  await DX.perguntar('Desfazer recebimento', [
+    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', min: 10, max: 1000, obrigatorio: true, ajuda: 'Fica no histórico do caso ou, sem caso, na linha do tempo da fatura no Bitrix24.' },
+  ], {
+    botao: 'Desfazer recebimento', perigo: true, cancelar: 'Voltar',
+    texto: `${f.titulo} · ${f.empresa || f.cliente || 'Cliente direto'} · ${fmt.dinheiro(f.valorPago || f.valor)}${f.pagoEm ? ` recebidos em ${fmt.data(f.pagoEm)}` : ''}. A fatura volta a ficar em aberto, a vencer ou vencida pela data, sem data nem valor de pagamento. Se o restante tinha virado outra fatura, ela é cancelada junto.`,
+    enviar: async (v) => { feito = await DX.api('/api/faturas/desfazer', { id: f.id, motivo: v.motivo }); },
+  });
+  if (!feito) return;
+  fecharDetalhe();
+  DX.aviso(`Recebimento desfeito: a fatura voltou para "${feito.etapa}".${feito.novaCancelada ? ` A fatura do restante (nº ${feito.novaCancelada}) foi cancelada.` : ''}`);
+  pendencias(feito);
   await DX.recarregar();
 });
 DX.acao('faturas.cancelar', async ({ id }) => {
@@ -489,14 +547,17 @@ DX.form('faturas.gerar.enviar', async (c) => {
 });
 
 /* ---------- nova fatura avulsa ---------- */
-DX.acao('faturas.nova', async () => {
-  const d = painel, hoje = d.hoje;
+// Com o caso do cartão "Orçamentos aprovados sem fatura", abre preenchida: falta só o vencimento.
+DX.acao('faturas.nova', async ({ caso }) => {
+  const d = painel, hoje = d.hoje, o = caso ? d.orcamentosSemFatura.itens.find((x) => String(x.casoId) === String(caso)) : null;
+  if (caso && !o) return;
+  const parceira = o && d.opcoes.parceiras.some((p) => p.parceira && p.id === o.empresaId) ? o.empresaId : '';
   const r = await DX.perguntar('Nova fatura', [
     { nome: 'tipo', rotulo: 'Tipo', tipo: 'escolha', valor: 'orcamento', obrigatorio: true, opcoes: [{ valor: 'orcamento', rotulo: 'Orçamento aprovado' }, { valor: 'outras', rotulo: 'Outras receitas' }, { valor: 'pacote', rotulo: 'Pacote mensal' }] },
-    { nome: 'caso', rotulo: 'Número do caso', dica: 'SOL-2026-0981', max: 20, ajuda: 'No orçamento, o número do caso: a parceira vem do caso. Deixe em branco nos outros tipos.' },
-    { nome: 'empresaId', rotulo: 'Parceira', tipo: 'selecao', vazio: 'Sem parceira (cliente direto ou a do caso)', opcoes: d.opcoes.parceiras.filter((p) => p.parceira).map((p) => ({ valor: p.id, rotulo: p.nome })) },
-    { nome: 'titulo', rotulo: 'Título', obrigatorio: true, min: 3, max: 200, dica: 'Orçamento · revisão imobiliária' },
-    { nome: 'valor', rotulo: 'Valor', tipo: 'dinheiro', obrigatorio: true, min: 0.01 },
+    { nome: 'caso', rotulo: 'Número do caso', valor: o ? o.numero : '', dica: 'SOL-2026-0981', max: 20, ajuda: 'No orçamento, o número do caso: a parceira vem do caso. Deixe em branco nos outros tipos.' },
+    { nome: 'empresaId', rotulo: 'Parceira', tipo: 'selecao', valor: parceira, vazio: 'Sem parceira (cliente direto ou a do caso)', opcoes: d.opcoes.parceiras.filter((p) => p.parceira).map((p) => ({ valor: p.id, rotulo: p.nome })) },
+    { nome: 'titulo', rotulo: 'Título', valor: o ? DX.juntarTexto(['Orçamento', o.tese, o.cliente], ' · ').slice(0, 200) : '', obrigatorio: true, min: 3, max: 200, dica: 'Orçamento · revisão imobiliária' },
+    { nome: 'valor', rotulo: 'Valor', tipo: 'dinheiro', valor: o && o.valor ? noCampo(o.valor) : '', obrigatorio: true, min: 0.01 },
     { nome: 'vence', rotulo: 'Vencimento', tipo: 'data', obrigatorio: true, min: hoje },
     { nome: 'competencia', rotulo: 'Competência', tipo: 'selecao', vazio: 'A do vencimento', opcoes: d.opcoes.competencias.concat(d.opcoes.meses.filter((m) => !d.opcoes.competencias.includes(m)).slice(0, 4)).map((m) => ({ valor: m, rotulo: fmt.mes(m) })),
       ajuda: 'Só faz diferença no pacote mensal (uma fatura por parceira e mês).' },

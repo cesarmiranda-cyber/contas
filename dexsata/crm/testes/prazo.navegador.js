@@ -379,6 +379,20 @@ async function supervisor(n) {
   const l2 = db.get('SELECT status, revisao FROM prazos WHERE id = ?', V.prazoRevisaoId);
   c.ok(l2.status === 'aberto' && l2.revisao === 'ajuste', `902 · com o ajuste pedido, o prazo volta para a advogada (${JSON.stringify(l2)})`);
   c.ok((await cartao(n, 'Revisão da peça pelo supervisor').innerText()).includes('Rever o cálculo'), '902 · a revisão mostra o ajuste pedido');
+
+  // corrigir a data fatal e cancelar, num prazo só para isso
+  const { id: _, tarefa_id: __, ...igual } = db.get('SELECT * FROM prazos WHERE id = ?', V.prazoRevisaoId);
+  const novo = db.ins('prazos', { ...igual, revisao: '' });
+  await n.ir(`#prazo/${novo}`);
+  await n.pagina.click('main#tela [data-a="prazo.corrigir-fatal"]');
+  c.ok(await comModal(n, 'Corrigir data fatal'), '902 · "Corrigir data fatal" abre o formulário');
+  await feito(n, () => preencher(n, { data: '2027-01-20', motivo: 'A publicação dizia outra data.' }), 'Data fatal corrigida', '902 · corrigir a data fatal');
+  c.igual(db.get('SELECT data_fatal FROM prazos WHERE id = ?', novo).data_fatal, '2027-01-20', '902 · a data fatal nova está gravada');
+  await n.pagina.click('main#tela [data-a="prazo.cancelar"]');
+  c.ok(await comModal(n, 'Cancelar prazo'), '902 · "Cancelar prazo" pede o motivo');
+  await feito(n, () => preencher(n, { motivo: 'Prazo lançado em duplicidade.' }), 'Prazo cancelado.', '902 · cancelar o prazo');
+  c.igual(db.get('SELECT status FROM prazos WHERE id = ?', novo).status, 'cancelado', '902 · o prazo fica cancelado');
+  c.igual(await quantos(n, 'main#tela [data-a="prazo.cancelar"]'), 0, '902 · prazo cancelado não oferece cancelar de novo');
 }
 
 // ---------- 905 · cumprir: com comprovante, protocolando o caso, falha no meio; devolver a pasta ----------

@@ -49,9 +49,9 @@ const painel = async (a, aba, o) => { const r = await a.get(`/api/perfis/painel?
 const registro = (a, o = {}) => a.db.ins('auditoria', { quando: AGORA, quem_id: '901', quem_nome: 'Diretoria', acao: 'prazos.criar', alvo: 'prazo:1', detalhe: null, ...o });
 
 const ABAS = ['permissoes', 'colaboradores', 'termos', 'parametros', 'auditoria', 'estrutura', 'consultas', 'conexoes'];
-const GETS = ['/api/perfis/painel', ...ABAS.map((aba) => `/api/perfis/painel?aba=${aba}`), '/api/perfis/auditoria-exportar', '/api/perfis/cnpj?n=11222333000181', '/api/perfis/cep?n=90010000'];
+const GETS = ['/api/perfis/painel', ...ABAS.map((aba) => `/api/perfis/painel?aba=${aba}`), '/api/perfis/auditoria-exportar', '/api/perfis/cnpj?n=11222333000181', '/api/perfis/cep?n=90010000', '/api/perfis/pendencias?id=905'];
 const POSTS = [
-  ['/api/perfis/colaborador', { id: '999', perfil: 'advogado' }], ['/api/perfis/bloquear', { id: '905' }], ['/api/perfis/desbloquear', { id: '905' }],
+  ['/api/perfis/colaborador', { id: '999', perfil: 'advogado' }], ['/api/perfis/bloquear', { id: '905' }], ['/api/perfis/desbloquear', { id: '905' }], ['/api/perfis/atua-advogado', { id: '902', atua: true }],
   ['/api/perfis/termos-vencimento', { id: 501, vencimento: '2027-06-30' }], ['/api/perfis/parametro', { chave: 'multa_pct', valor: 2 }],
 ];
 
@@ -60,9 +60,9 @@ test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da
   const a = await cena(t);
   const rotas = a.app.rotas.filter((r) => r.modulo === 'perfis');
   assert.deepEqual(rotas.map((r) => `${r.metodo} ${r.caminho}`).sort(), [
-    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel', 'GET /api/perfis/portal',
+    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel', 'GET /api/perfis/pendencias', 'GET /api/perfis/portal',
     'GET /api/perfis/portal/comunicados', 'GET /api/perfis/portal/materiais', 'GET /api/perfis/portal/material',
-    'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
+    'POST /api/perfis/atua-advogado', 'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
     'POST /api/perfis/portal/comunicado', 'POST /api/perfis/portal/comunicado-encerrar', 'POST /api/perfis/portal/convite',
     'POST /api/perfis/portal/dois-passos-empresa', 'POST /api/perfis/portal/dois-passos-usuario', 'POST /api/perfis/portal/email', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar',
     'POST /api/perfis/portal/material-apagar', 'POST /api/perfis/portal/material-enviar', 'POST /api/perfis/portal/nome', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
@@ -173,11 +173,51 @@ test('colaboradores: usuários ativos do Bitrix24 cruzados com a tabela; quem sa
   assert.equal(d.pessoas.length, 12);
   assert.deepEqual(d.pessoas.map((p) => p.situacao), [...Array(10).fill('ativo'), 'bloqueado', 'sem_perfil']);
   const de = (id) => d.pessoas.find((p) => p.id === String(id));
-  assert.deepEqual(de(901), { id: '901', nome: 'Diretoria', cargo: 'Diretoria', noBitrix: true, perfil: 'diretor', perfilNome: 'Diretoria', situacao: 'ativo', desde: AGORA, alteradoEm: '', voce: true });
+  assert.deepEqual(de(901), { id: '901', nome: 'Diretoria', cargo: 'Diretoria', noBitrix: true, perfil: 'diretor', perfilNome: 'Diretoria', situacao: 'ativo', desde: AGORA, alteradoEm: '', voce: true, podeAtuar: true, atuaAdvogado: false });
   assert.deepEqual([de(905).perfil, de(905).voce, de(905).noBitrix], ['advogado', false, true]);
   assert.deepEqual([de(950).situacao, de(950).noBitrix, de(950).nome], ['bloqueado', false, 'Dr. Fábio Nunes']);
   assert.deepEqual([de(999).situacao, de(999).perfil, de(999).perfilNome, de(999).desde], ['sem_perfil', '', '', '']);
   assert.equal(de(951), undefined, 'usuário inativo no Bitrix24 e sem linha no CRM não aparece');
+});
+
+test('também atua como advogado(a): marca opcional da diretoria e da coordenação técnica; entra nas listas, sem mudar permissão nenhuma', async (t) => {
+  const a = await cena(t), pedir = (corpo, o) => a.post('/api/perfis/atua-advogado', corpo, o), marca = (id) => a.db.get('SELECT atua_advogado AS n FROM colaboradores WHERE bitrix_id = ?', String(id)).n;
+  assert.equal(marca(902), 0, 'nasce desligada');
+  const antes = foto(a);
+  for (const [corpo, status] of [[{ id: '902' }, 400], [{ id: '902', atua: 'sim' }, 400], [{ id: 'x', atua: true }, 400], [{ id: '999', atua: true }, 404], [{ id: '905', atua: true }, 400], [{ id: '906', atua: true }, 400], [{ id: '903', atua: true }, 400], [{ id: '904', atua: true }, 400]]) {
+    assert.equal((await pedir(corpo)).status, status, JSON.stringify(corpo));
+  }
+  assert.equal(foto(a), antes);
+  const eu = (await a.get('/api/eu', { usuario: 902 })).corpo;
+  assert.deepEqual((await pedir({ id: '902', atua: true })).corpo, { ok: true, mudou: true });
+  assert.deepEqual((await pedir({ id: '902', atua: true })).corpo, { ok: true, mudou: false }, 'clique repetido');
+  assert.equal(marca(902), 1);
+  assert.equal(auditoriaDe(a, 'perfis.atua-advogado').length, 1);
+  const depois = (await a.get('/api/eu', { usuario: 902 })).corpo;
+  assert.deepEqual([depois.perfil, depois.niveis], [eu.perfil, eu.niveis], 'o perfil principal manda');
+  assert.equal((await painel(a, 'colaboradores')).pessoas.find((p) => p.id === '902').atuaAdvogado, true);
+  // a diretoria pode marcar a si mesma; o administrador com outro perfil não marca quem é da diretoria
+  assert.equal((await pedir({ id: '901', atua: true })).status, 200);
+  assert.equal((await pedir({ id: '901', atua: false }, { usuario: 905, papel: 'ADMIN' })).status, 403);
+  // quem passa a um perfil que não abre prazos e pastas perde a marca
+  await a.post('/api/perfis/colaborador', { id: '902', perfil: 'financeiro' });
+  assert.equal(marca(902), 0);
+});
+
+test('pendências de quem vai sair ou mudar de perfil: prazos em curso, casos abertos, leads e follow-ups; só informa', async (t) => {
+  const a = await cena(t), prazo = (status) => a.db.ins('prazos', { caso_id: 1, funil: 'Indicações', tipo: 'Réplica', advogado_id: '905', status, criado_em: AGORA });
+  prazo('aberto'); prazo('com_supervisor'); prazo('cumprido');
+  a.f.novo('Indicações', 'Aprovada · em elaboração', { TITLE: 'a', ADVOGADO: '905' }); a.f.novo('Indicações', 'Reprovada', { TITLE: 'b', ADVOGADO: '905' });
+  a.f.novo('Trabalhista', 'Pasta com a advogada', { TITLE: 'c', ADVOGADO: '905', COMERCIAL: '906' });
+  a.db.ins('followups', { quando: HOJE, oque: 'Ligar', responsavel_id: '906', status: 'aberto', criado_em: AGORA });
+  const de = async (id) => (await a.get(`/api/perfis/pendencias?id=${id}`)).corpo;
+  assert.deepEqual(await de(905), { prazos: 2, followups: 0, casos: 2, leads: 0 });
+  assert.deepEqual(await de(906), { prazos: 0, followups: 1, casos: 0, leads: 1 });
+  assert.equal((await a.get('/api/perfis/pendencias?id=999')).status, 404);
+  assert.equal((await a.get('/api/perfis/pendencias?id=x')).status, 400);
+  a.f.falhar('crm.deal.list', 5);
+  assert.deepEqual(await calado(() => de(905)), { prazos: 2, followups: 0, casos: null, leads: null });
+  assert.equal((await a.post('/api/perfis/bloquear', { id: '905' })).status, 200, 'avisa, não impede');
 });
 
 test('dar perfil: grava a linha com o nome do Bitrix24 (o que o navegador mandar é ignorado), audita e a pessoa passa a entrar', async (t) => {
@@ -621,6 +661,17 @@ test('automação "Dar andamento": o aviso diz o que falta para ela gravar, pelo
   await definir('auto_andamento', true);
   assert.equal(await aviso(), longe);
   for (const x of (await painel(a, 'parametros')).automacoes.filter((y) => y.chave !== 'auto_andamento')) assert.equal(x.aviso, '', x.chave);
+});
+
+test('automação dos follow-ups: o aviso diz quando não há quem receba a recuperação do orçamento recusado', async (t) => {
+  const a = await cena(t);
+  const aviso = async (o) => (await painel(a, 'parametros', o)).automacoes.find((x) => x.chave === 'auto_followups').aviso;
+  assert.equal(await aviso(), '');
+  const adm = { usuario: 999, papel: 'ADMIN' };        // o administrador do Bitrix24, sem linha no CRM
+  a.db.run("DELETE FROM colaboradores WHERE perfil = 'diretor'");
+  assert.match(await aviso(adm), /^Nenhum diretor cadastrado/);
+  a.db.run('DELETE FROM colaboradores');
+  assert.match(await aviso(adm), /^Nenhum comercial ou diretor cadastrado/);
 });
 
 test('definir parâmetro: grava pela regra do domínio e audita; vazio volta ao padrão; valor inválido e chave desconhecida não gravam', async (t) => {

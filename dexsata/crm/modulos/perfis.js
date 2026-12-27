@@ -22,6 +22,7 @@ const NIVEIS = [
 const AVISO_TERMOS = 30;                      // dias antes do vencimento em que o termo aparece como "vencendo"
 const POR_PAGINA = 50, MAX_EXPORTAR = 50000;
 const DIA_MS = 86400000;
+const SELO_MS = 5 * 60000, SELO_ESPERA = 1200;
 
 // ---------- entrada do navegador ----------
 const vazio = (v) => v === null || v === undefined || v === '';
@@ -63,7 +64,23 @@ const mapa = () => ({
 
 // ---------- colaboradores ----------
 const perfilValido = (p) => (R.INTERNOS.includes(p) ? p : '');
-const linhaDe = (ctx, id) => ctx.db.get('SELECT bitrix_id, nome, perfil, ativo FROM colaboradores WHERE bitrix_id = ?', id);
+// "Também atua como advogado(a)": só para o perfil que já abre e altera prazos e pastas. Marcar outro perfil poria caso e prazo no
+// nome de quem não consegue abri-los (a marca não dá permissão nenhuma).
+const podeAtuar = (perfil) => perfil !== 'advogado' && R.pode(perfil, 'prazos', 'editar') && R.pode(perfil, 'indicacoes', 'editar');
+// O que fica no nome da pessoa se ela sair ou mudar de perfil: prazos em curso (do banco) e casos abertos (do Bitrix24, como
+// advogado(a) ou comercial). Só informa: não impede nada. Sem o Bitrix24, casos vem null.
+async function pendencias(ctx, id) {
+  const prazos = ctx.db.get("SELECT COUNT(*) AS n FROM prazos WHERE advogado_id = ? AND status IN ('aberto', 'com_supervisor')", id).n;
+  const followups = ctx.db.get("SELECT COUNT(*) AS n FROM followups WHERE responsavel_id = ? AND status = 'aberto'", id).n;
+  const lidos = await doBitrix(async () => {
+    const { etapas } = await ctx.bx.dic(), abertas = (funil) => (etapas[funil] || []).filter((e) => e.tipo === 'A').map((e) => e.id);
+    const conta = (funil, campo) => ctx.bx.contar(funil, { STAGE_ID: abertas(funil), [ctx.bx.dx(campo)]: id });
+    const [indicacoes, trabalhista, comercial] = await Promise.all([conta('Indicações', 'ADVOGADO'), conta('Trabalhista', 'ADVOGADO'), conta('Trabalhista', 'COMERCIAL')]);
+    return { indicacoes, trabalhista, comercial };
+  });
+  return { prazos, followups, casos: lidos.ok ? lidos.dados.indicacoes + lidos.dados.trabalhista : null, leads: lidos.ok ? lidos.dados.comercial : null };
+}
+const linhaDe = (ctx, id) => ctx.db.get('SELECT bitrix_id, nome, perfil, ativo, atua_advogado FROM colaboradores WHERE bitrix_id = ?', id);
 const outrosDiretores = (ctx, id) => ctx.db.get("SELECT COUNT(*) AS n FROM colaboradores WHERE perfil = 'diretor' AND ativo = 1 AND bitrix_id <> ?", id).n;
 const ULTIMO_DIRETOR = 'Tem de restar ao menos uma pessoa ativa na diretoria: dê o perfil de diretoria a outra pessoa antes.';
 // A gestão (rota { gestao: true }) é da diretoria e do administrador do Bitrix24; a diretoria em si, só de quem é diretor de verdade
@@ -80,7 +97,7 @@ const SO_DIRETORIA_BLOQUEADO = 'Só a diretoria dá perfil a quem foi bloqueado 
 
 async function colaboradores(ctx) {
   const eu = String(ctx.u.id);
-  const linhas = ctx.db.all('SELECT bitrix_id, nome, perfil, ativo, criado_em, alterado_em FROM colaboradores');
+  const linhas = ctx.db.all('SELECT bitrix_id, nome, perfil, ativo, atua_advogado, criado_em, alterado_em FROM colaboradores');
   const bitrix = await doBitrix(() => ctx.bx.usuarios());
   const doBanco = new Map(linhas.map((l) => [String(l.bitrix_id), l])), vistos = new Set();
   // Bloqueado vem antes de "sem perfil": a linha bloqueada sem perfil (POST /api/perfis/bloquear de quem não tinha linha) não entra.
@@ -89,6 +106,7 @@ async function colaboradores(ctx) {
     return {
       id, nome: (u && u.nome) || (l && l.nome) || `Usuário ${id}`, cargo: u ? u.cargo : '', noBitrix: !!u, perfil, perfilNome: perfil ? R.PERFIS[perfil] : '',
       situacao: l && !l.ativo ? 'bloqueado' : !perfil ? 'sem_perfil' : 'ativo', desde: l ? l.criado_em : '', alteradoEm: (l && l.alterado_em) || '', voce: id === eu,
+      podeAtuar: podeAtuar(perfil), atuaAdvogado: !!(l && l.atua_advogado) && podeAtuar(perfil),
     };
   };
   const pessoas = [];
@@ -177,6 +195,13 @@ const AUTOMACOES = {
 // publicacoes.andamento não faz nada sem os dois números (inteiros maiores que zero) nem com a data interna a mais de um ano.
 const positivo = (ctx, chave) => { const v = D.param(ctx, chave); return Number.isInteger(v) && v > 0 ? v : 0; };
 const IMPEDIMENTOS = {
+  // A recuperação do orçamento recusado (indicacoes.recusas) precisa de quem receba o follow-up: o comercial do caso ou a diretoria.
+  auto_followups: (ctx) => {
+    const tem = (perfil) => !!ctx.db.get('SELECT 1 AS ok FROM colaboradores WHERE perfil = ? AND ativo = 1 LIMIT 1', perfil);
+    if (tem('diretor')) return '';
+    return tem('comercial') ? 'Nenhum diretor cadastrado em Colaboradores. O orçamento recusado de um caso sem comercial não ganha o follow-up de recuperação, mesmo com ela ligada.'
+      : 'Nenhum comercial ou diretor cadastrado em Colaboradores. Sem isso, mesmo ligada, ela não agenda a recuperação dos orçamentos recusados.';
+  },
   auto_andamento: (ctx) => {
     const faltam = ['dias_andamento', 'parado_dias'].filter((k) => !positivo(ctx, k));
     if (faltam.length) return `Falta definir acima ${faltam.map(rotuloDe).join(' e ')}, com um número maior que zero. Sem isso, mesmo ligada, ela não cria nenhum prazo.`;
@@ -623,6 +648,43 @@ module.exports = (app) => {
     });
   });
 
+  // Selo do menu: quem pediu "Esqueci minha senha" no Portal. O Portal pode estar dormindo ou fora do ar: os selos não esperam por
+  // ele mais que SELO_ESPERA; a leitura segue sozinha, vale SELO_MS (também quando falha) e, até lá, conta o último número lido.
+  const ultimos = new WeakMap();
+  app.selo('perfis', DIRETORIA, async (ctx) => {
+    if (!ctx.u.demo && !D.portal.configurado()) return 0;
+    const bx = ctx.bx, solto = Object.create(ctx, { sinal: { value: null } }), cli = D.portal.cliente(solto);
+    return D.noMaximo(D.guardado(solto, 'selo:perfis', SELO_MS, async () => {
+      try { ultimos.set(bx, listaDoPortal(await cli.chamar('/interno/usuarios', {}, { idempotente: true })).usuarios.filter((u) => u.pedidoSenhaEm && u.ativo).length); }
+      catch (e) { if (!e || !(e.status >= 400)) throw e; }
+      return ultimos.get(bx) || 0;
+    }, { gravacoes: false }), SELO_ESPERA, ultimos.get(bx) || 0);
+  });
+
+  // O que está no nome da pessoa, para a confirmação de bloquear, trocar o perfil ou tirar a marca de advogado(a).
+  app.get('/api/perfis/pendencias', GESTAO, async (ctx) => {
+    const id = idDe(ctx.q.get('id'), 'Pessoa');
+    if (!linhaDe(ctx, id)) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
+    return pendencias(ctx, id);
+  });
+
+  // Marca "também atua como advogado(a)": a pessoa passa a poder receber casos e prazos e aparece nas listas de advogados. O perfil
+  // e as permissões não mudam.
+  app.post('/api/perfis/atua-advogado', GESTAO, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Pessoa'), { atua } = ctx.corpo;
+    if (typeof atua !== 'boolean') throw new Erro(400, 'Também atua como advogado(a): informe sim ou não.');
+    return ctx.db.tx(() => {
+      const c = linhaDe(ctx, id);
+      if (!c) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
+      if (talvezDiretoria(c) && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA_ACESSO);
+      if (atua && !podeAtuar(c.perfil)) throw new Erro(400, c.perfil === 'advogado' ? 'Esta pessoa já tem o perfil de advogado.' : 'Só quem é da diretoria ou da coordenação técnica pode atuar também como advogado(a): os outros perfis não abrem os prazos e as pastas que receberiam.');
+      if (!!c.atua_advogado === atua) return { ok: true, mudou: false };
+      ctx.db.upd('colaboradores', id, { atua_advogado: atua, alterado_em: ctx.agora() });
+      ctx.auditar('perfis.atua-advogado', `colaborador:${id}`, { nome: c.nome, atua });
+      return { ok: true, mudou: true };
+    });
+  });
+
   // Dar ou trocar o perfil de um usuário ativo do Bitrix24. O nome vem do Bitrix24, nunca do navegador; quem está bloqueado
   // continua bloqueado (desbloquear é outra ação). A diretoria só a diretoria dá ou tira, e ninguém troca o próprio perfil:
   // só quem ainda não tem perfil do escritório (o administrador do Bitrix24, que entra como diretoria) se cadastra. Quem foi
@@ -641,7 +703,7 @@ module.exports = (app) => {
         throw new Erro(400, de === 'diretor' ? 'Você não pode tirar o seu próprio perfil de diretoria. Peça a outra pessoa da diretoria.' : 'Você não pode trocar o seu próprio perfil. Peça à diretoria.');
       }
       if (de === 'diretor' && antes.ativo && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
-      if (antes) ctx.db.upd('colaboradores', id, { nome: pessoa.nome, perfil, alterado_em: ctx.agora() });
+      if (antes) ctx.db.upd('colaboradores', id, { nome: pessoa.nome, perfil, alterado_em: ctx.agora(), ...(podeAtuar(perfil) ? {} : { atua_advogado: 0 }) });
       else ctx.db.ins('colaboradores', { bitrix_id: id, nome: pessoa.nome, perfil, ativo: 1, criado_em: ctx.agora(), criado_por: ctx.u.nome });
       ctx.auditar(de ? 'perfis.trocar' : 'perfis.conceder', `colaborador:${id}`, { nome: pessoa.nome, de, para: perfil });
       return { ok: true, mudou: true };

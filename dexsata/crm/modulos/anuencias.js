@@ -19,6 +19,8 @@ const emailDe = (v) => { const s = String(v || '').trim(); return s.length <= 20
 const TELA = ['diretor', 'coord_adm'];
 // Os perfis que a tabela de transições deixa registrar a resposta do cliente (anuencia-sim e anuencia-nao).
 const ANUENCIA = ['diretor', 'coord_adm', 'coord_tecnico'];
+// Quem cancela o pedido na tabela de transições (cancelar). A coordenação técnica cancela pela pasta do cliente.
+const CANCELA = ['diretor', 'coord_tecnico'];
 const IND = 'Indicações', TRAB = 'Trabalhista', FAT = 'Faturas';
 const AGUARDANDO = 'Aguardando anuência do cliente', NAO = 'Cliente respondeu NÃO';
 const COM_A_PARCEIRA = ['Devolvida · complementar documentos', 'Aprovado · enviar documentos'];
@@ -34,7 +36,7 @@ const TITULO_DOCS = 'Cobrança à parceira: documentos pendentes';
 // "Em 2 dias"; contado em dias corridos, na sexta-feira (ou na véspera de feriado) a agenda pararia no fim de semana e o que
 // vence na segunda sumiria da agenda de quem fecha a semana. "Mês": os próximos 30 dias corridos.
 const HORIZONTE = { hoje: (hoje) => R.somaUteis(hoje, 2), mes: (hoje) => R.somaDias(hoje, 30) };
-const TIPOS = ['anuencia', 'documentos', 'diligencia', 'followup', 'parcela', 'fatura', 'chamado', 'repasse', 'termos'];
+const TIPOS = ['anuencia', 'resposta-nao', 'documentos', 'diligencia', 'followup', 'parcela', 'fatura', 'chamado', 'repasse', 'termos'];
 const CHAVE = new RegExp(`^(${TIPOS.join('|')}):([1-9]\\d{0,14}):(\\d{4}-\\d{2}-\\d{2})$`);
 const dx = D.dx;
 
@@ -157,7 +159,7 @@ function montar(ctx, dados, periodo) {
     return {
       id: caso.id, numero: caso.numero, cliente: caso.cliente, parceira: caso.empresa, empresaId: caso.empresaId, tese: caso.tese, etapa: caso.etapa,
       nao: caso.etapa === NAO, desde, horas: horasEntre(desde, agoraMs), msg1Em: caso.anuencia.msg1Em, lembretes: caso.anuencia.lembretes || 0,
-      respondeuEm: caso.anuencia.em, avisadaEm: avisadas.get(caso.id) || '', ia: daIa.has(caso.id),
+      entrouEm: entrouEm({ caso }), respondeuEm: caso.anuencia.em, avisadaEm: avisadas.get(caso.id) || '', ia: daIa.has(caso.id),
     };
   }).sort((a, b) => a.nao - b.nao || b.horas - a.horas || a.id - b.id);
 
@@ -220,12 +222,25 @@ function montar(ctx, dados, periodo) {
   const itens = [];
   const incluir = (tipo, id, vence, o) => { if (vence && vence <= ate) itens.push({ chave: `${tipo}:${id}:${vence}`, tipo, vence, ...o }); };
   for (const a of anuencias) {
-    const desde = Date.parse(a.desde);
-    if (a.nao || p.avisoH === null || a.horas < p.avisoH || !Number.isFinite(desde)) continue;
+    const desde = Date.parse(a.desde), origem = [a.ia ? 'IA Caroline' : 'Indicação', a.parceira].filter(Boolean).join(' · ');
+    // O NÃO não fica parado: no dia útil seguinte alguém esclarece com o cliente (ou pela parceira) ou cancela o pedido.
+    if (a.nao) {
+      incluir('resposta-nao', a.id, R.somaUteis(diaDe(a.respondeuEm) || diaDe(a.entrouEm) || hoje, 1), {
+        titulo: 'Cliente respondeu NÃO: esclarecer ou cancelar', cliente: a.cliente || a.numero, origem, casoIds: [a.id],
+        acao: { tipo: 'anuencia', rotulo: CANCELA.includes(ctx.u.perfil) ? 'Esclarecer ou cancelar' : 'Esclarecer', id: a.id },
+      });
+      continue;
+    }
+    // Sem a mensagem 1 o cliente nem sabe que precisa responder: entra no dia em que o pedido chegou, sem esperar o prazo de aviso.
+    if (!a.msg1Em) {
+      incluir('anuencia', a.id, diaDe(a.desde) || hoje, { titulo: 'Enviar mensagem 1', cliente: a.cliente || a.numero, origem, casoIds: [a.id], acao: { tipo: 'mensagem', rotulo: 'Enviar mensagem', id: a.id } });
+      continue;
+    }
+    if ( p.avisoH === null || a.horas < p.avisoH || !Number.isFinite(desde)) continue;
     const vence = diaDe(new Date(desde + p.avisoH * 36e5).toISOString());
     incluir('anuencia', a.id, vence, {
-      titulo: `Indicação sem anuência há ${a.horas}h`, cliente: a.cliente, origem: [a.ia ? 'IA Caroline' : 'Indicação', a.parceira].filter(Boolean).join(' · '), casoIds: [a.id],
-      acao: a.empresaId ? { tipo: 'avisar', rotulo: 'Avisar parceira', id: a.id } : { tipo: 'mensagem', rotulo: a.msg1Em ? 'Reenviar mensagem' : 'Enviar mensagem', id: a.id },
+      titulo: `Indicação sem anuência há ${a.horas}h`, cliente: a.cliente, origem, casoIds: [a.id],
+      acao: a.empresaId ? { tipo: 'avisar', rotulo: 'Avisar parceira', id: a.id } : { tipo: 'mensagem', rotulo: 'Reenviar mensagem', id: a.id },
     });
   }
   for (const g of documentos) {
@@ -388,6 +403,14 @@ module.exports = (app) => {
     const como = D.texto(ctx.corpo.como, 'Como o cliente respondeu', { min: resposta === 'sim' ? 10 : 0, max: 1000 });
     await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
     const r = await D.transicao(ctx, id, resposta === 'sim' ? 'anuencia-sim' : 'anuencia-nao', { como });
+    return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
+  });
+
+  // Cancelar o pedido que espera o cliente ou que recebeu o NÃO: a parceira lê o motivo.
+  app.post('/api/anuencias/cancelar', { perfis: CANCELA }, async (ctx) => {
+    const id = idDe(ctx.corpo.id);
+    await D.casoPorId(ctx, id, { modulo: 'indicacoes', funil: IND });
+    const r = await D.transicao(ctx, id, 'cancelar', { motivo: ctx.corpo.motivo });
     return { ok: true, etapa: r.etapa, avisos: r.avisos || [] };
   });
 

@@ -528,7 +528,13 @@ function criarApp(opcoes = {}) {
     if (!r.emCurso) r.emCurso = noPedido(null, () => r.fn(ctxSistema())).finally(() => { r.emCurso = null; });
     return r.emCurso;
   }
-  const disparar = (r) => rodar(r).then(() => {}, (e) => registrar(agoraISO(), `rotina ${r.nome}:`, e));
+  // O que a rotina não conseguiu fazer item a item (falhas: [{ casoId…, erro }]) vai para o registro: uma linha por motivo.
+  const anotarFalhas = (r, feito) => {
+    const falhas = feito && Array.isArray(feito.falhas) ? feito.falhas : [], porErro = new Map();
+    for (const f of falhas) { const erro = String((f && f.erro) || 'falha sem descrição').slice(0, 200); porErro.set(erro, (porErro.get(erro) || 0) + 1); }
+    for (const [erro, n] of porErro) registrar(agoraISO(), `rotina ${r.nome}: ${n} ${n === 1 ? 'item não foi feito' : 'itens não foram feitos'} —`, erro);
+  };
+  const disparar = (r) => rodar(r).then((feito) => anotarFalhas(r, feito), (e) => registrar(agoraISO(), `rotina ${r.nome}:`, e));
   function armarRotinas() {
     if (!rotinasSozinhas) return;
     for (const r of rotinas) {

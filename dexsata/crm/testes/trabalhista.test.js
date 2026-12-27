@@ -86,6 +86,7 @@ const POSTS = (id, conversaId = 1) => [
   ['/api/trabalhista/doc-enviar', { id, item: 'ctps', arquivo: { nome: 'ctps.pdf', base64: PDF64 } }],
   ['/api/trabalhista/doc-situacao', { id, item: 'rescisao', situacao: 'nao_aplica', justificativa: 'Pediu demissão: não há termo de rescisão.' }],
   ['/api/trabalhista/prazo-novo', { id, tipo: 'Manifestação', dataInterna: '2026-12-18' }],
+  ['/api/trabalhista/doc-remover', { id, item: 'holerites', n: 0, nome: '06 - holerite.pdf', total: 1 }],
   ['/api/trabalhista/ia-assumir', { id, conversa: conversaId }], ['/api/trabalhista/ia-devolver', { id, conversa: conversaId }],
   ['/api/trabalhista/ia-responder', { id, conversa: conversaId, texto: 'Bom dia!' }],
 ];
@@ -99,7 +100,7 @@ test('as rotas declaram a regra do módulo "leads": ler para quem vê, mudar par
   const esperado = {
     'GET /api/trabalhista/lista': ver, 'GET /api/trabalhista/pasta': ver, 'GET /api/trabalhista/doc': ver, 'GET /api/trabalhista/docs-zip': ver, 'GET /api/trabalhista/arquivo': ver,
     'POST /api/trabalhista/acao': editar, 'POST /api/trabalhista/qualificacao': editar, 'POST /api/trabalhista/reuniao': editar, 'POST /api/trabalhista/doc-enviar': editar,
-    'POST /api/trabalhista/doc-situacao': editar, 'POST /api/trabalhista/prazo-novo': editar,
+    'POST /api/trabalhista/doc-remover': editar, 'POST /api/trabalhista/doc-situacao': editar, 'POST /api/trabalhista/prazo-novo': editar,
     'POST /api/trabalhista/ia-assumir': { modulo: 'leads', acao: 'ver' }, 'POST /api/trabalhista/ia-devolver': { modulo: 'leads', acao: 'ver' }, 'POST /api/trabalhista/ia-responder': { modulo: 'leads', acao: 'ver' },
   };
   assert.deepEqual(Object.keys(regras).sort(), Object.keys(esperado).sort());
@@ -533,6 +534,13 @@ test('protocolar, movimentar a fase e encerrar com acordo: cada passo grava no B
   await passo('movimentar', { fase: 'Audiência inicial', detalhe: 'Audiência marcada para 10/02.' });
   assert.equal(bruto(a, id)[dx('FASEDET')], 'Audiência inicial');
   assert.equal((await pastaDe(a, id)).corpo.caso.fase, 'Audiência inicial');
+  const semAcordo = await a.post('/api/trabalhista/acao', { id, acao: 'encerrar', dados: { exito: true, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' } }, { usuario: RENATA });
+  assert.equal(semAcordo.status, 409);
+  assert.match(semAcordo.corpo.erro, /Registre antes em Acordos e repasses/);
+  // vale também a parcela lançada sem o valor no caso; a cancelada não conta
+  const parcela = a.f.novo('Faturas', 'Cancelada', { TITLE: 'Parcela 1/1', OPPORTUNITY: 5000, FATTIPO: 'Parcela de acordo', CASO: id, PARCELA: '1/1', VENCE: '2027-01-10' });
+  assert.equal((await a.post('/api/trabalhista/acao', { id, acao: 'encerrar', dados: { exito: true, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' } }, { usuario: RENATA })).status, 409);
+  bruto(a, parcela).STAGE_ID = a.f.etapa('Faturas', 'A vencer');
   assert.equal((await passo('encerrar', { exito: true, resultado: 'Acordo', motivo: 'Acordo homologado em audiência.' })).etapa, 'Encerrada com êxito ou acordo');
   assert.equal(etapaDe(a, id), a.f.etapa(FUNIL, 'Encerrada com êxito ou acordo'));
   assert.deepEqual(eventosDe(a, id).map((e) => e.titulo), ['Petição inicial protocolada', 'Fase do processo: Audiência inicial', 'Caso encerrado: acordo']);
@@ -1114,4 +1122,28 @@ test('baixar um documento com o Bitrix24 falhando na conferência: 502 (falha) o
     status.push([r.status, r.corpo.erro]);
   }
   assert.deepEqual(status.map((x) => x[0]), [502, 503], JSON.stringify(status));
+});
+
+test('remover um arquivo de item com vários: sai só ele, o PDF fica no Drive, clique repetido é 409 e sem nenhum o item volta a pendente', async (t) => {
+  const a = await cena(t);
+  const id = caso(a, { faltam: ['ctps', 'holerites'] });
+  const enviar = (item, nome) => a.post('/api/trabalhista/doc-enviar', { id, item, arquivo: { nome, base64: pdf(nome).toString('base64') } }, { usuario: RENATA });
+  for (const n of ['h1.pdf', 'h2.pdf', 'h3.pdf']) assert.equal((await enviar('holerites', n)).status, 200);
+  await enviar('ctps', 'ctps.pdf');
+  const drive = a.f.arquivos.size;
+  const remover = (corpo, usuario = RENATA) => a.post('/api/trabalhista/doc-remover', { id, item: 'holerites', ...corpo }, { usuario });
+  const antes = foto(a);
+  assert.equal((await remover({ n: 1, nome: '06 - h2.pdf', total: 3 }, BEATRIZ)).status, 404, 'caso de outra advogada');
+  assert.equal((await remover({ n: 1, nome: '06 - h1.pdf', total: 3 })).status, 409, 'o nome não é o da posição');
+  assert.equal((await remover({ item: 'ctps', n: 0, nome: '03 - ctps.pdf', total: 1 })).status, 400, 'item de um arquivo só');
+  for (const ruim of [{ n: -1 }, { n: '1x' }, { nome: 5 }, { total: 'a' }]) assert.equal((await remover({ n: 1, nome: '06 - h2.pdf', total: 3, ...ruim })).status, 400, JSON.stringify(ruim));
+  assert.equal(foto(a), antes);
+  const dois = await Promise.all([1, 2].map(() => remover({ n: 1, nome: '06 - h2.pdf', total: 3 })));
+  assert.deepEqual(dois.map((r) => r.status).sort(), [200, 409], 'clique dobrado tira um arquivo só');
+  assert.deepEqual(checklistGravado(a, id).holerites.arquivos.map((x) => x.nome), ['06 - h1.pdf', '06 - h3.pdf']);
+  assert.equal((await remover({ n: 0, nome: '06 - h1.pdf', total: 2 })).corpo.restam, 1);
+  assert.equal((await remover({ n: 0, nome: '06 - h3.pdf', total: 1 })).corpo.restam, 0);
+  assert.equal(checklistGravado(a, id).holerites, undefined, 'sem arquivo, pendente');
+  assert.equal(a.f.arquivos.size, drive, 'nada sai do Drive');
+  assert.equal(eventosDe(a, id).filter((e) => e.titulo === 'Arquivo removido do checklist').length, 3);
 });

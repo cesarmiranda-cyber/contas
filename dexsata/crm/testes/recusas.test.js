@@ -169,3 +169,71 @@ test('15 dias sem recuperar: definitivo (só no CRM) e o follow-up sai da agenda
   const p = ok(await a.get('/api/indicacoes/painel', { usuario: DIRETOR }));
   assert.equal(p.colunas.flatMap((x) => x.cartoes).find((x) => x.id === c).recusa.situacao, 'definitivo');
 });
+
+test('automação desligada: a diretoria e a coordenação técnica decidem direto pelo caso, e a linha da recusa nasce com a decisão', async (t) => {
+  const a = await cena(t);
+  const c1 = recusado(a), c2 = recusado(a, { cliente: 'Carla Dias', recusadoHa: 24 * 30 }), outro = a.f.novo('Indicações', 'Aguardando distribuição', { TITLE: 'Outro', TESE: 'Agronegócio' });
+  const p = ok(await a.get('/api/indicacoes/painel', { usuario: COORD_TEC }));
+  assert.equal(p.colunas.flatMap((x) => x.cartoes).find((x) => x.id === c1).recusa.situacao, 'nova');
+  const pedir = (corpo, usuario) => a.post('/api/indicacoes/recusa', corpo, { usuario });
+  for (const u of [COORD_ADM, COMERCIAL, BEATRIZ]) assert.equal((await pedir({ caso: c1, decisao: 'perdido' }, u)).status, 403, String(u));
+  assert.equal((await pedir({ caso: 999999, decisao: 'perdido' }, DIRETOR)).status, 404);
+  assert.equal((await pedir({ decisao: 'perdido' }, DIRETOR)).status, 400);
+  assert.equal((await pedir({ caso: c1, decisao: 'talvez' }, DIRETOR)).status, 400);
+  assert.equal((await pedir({ caso: outro, decisao: 'perdido' }, DIRETOR)).status, 409);
+  assert.equal((await pedir({ caso: c2, decisao: 'recuperado', valor: 'abc' }, DIRETOR)).status, 400);
+  assert.deepEqual(recusas(a), [], 'recusa do pedido não deixa linha');
+  // dois cliques: uma linha só
+  const [x, y] = await Promise.all([pedir({ caso: c1, decisao: 'perdido', nota: 'Desistiu.' }, COORD_TEC), pedir({ caso: c1, decisao: 'perdido', nota: 'Desistiu.' }, COORD_TEC)]);
+  assert.deepEqual([x.status, y.status].sort(), [200, 409]);
+  assert.deepEqual(ok(await pedir({ caso: c2, decisao: 'recuperado', valor: '1.500,00' }, DIRETOR)), { ok: true, situacao: 'recuperado', avisos: [] });
+  assert.equal(a.f.negocios.get(c2).STAGE_ID, a.f.etapa('Indicações', 'Orçamento para aprovar'));
+  assert.deepEqual(recusas(a).map((l) => [l.caso_id, l.situacao, l.motivo, l.valor, l.followup_id, l.decidido_por_id]), [[c1, 'perdido', 'Preço', 180000, null, String(COORD_TEC)], [c2, 'recuperado', 'Preço', 180000, null, String(DIRETOR)]]);
+  // a rotina, ligada depois, não registra de novo
+  parametro(a, 'auto_followups', true);
+  assert.deepEqual((await a.rotina('indicacoes.recusas')).criadas, []);
+  assert.equal(recusas(a).length, 2);
+});
+
+test('Reabrir: a recusa perdida ou definitiva volta a aberta, com follow-up novo, e os 15 dias recomeçam', async (t) => {
+  const a = await cena(t);
+  parametro(a, 'auto_followups', true);
+  const velho = recusado(a, { cliente: 'Dora Velha', recusadoHa: 24 * 20 }), motivo = 'A parceira pediu para negociar de novo.';
+  await a.rotina('indicacoes.recusas');
+  const { id } = recusas(a)[0];
+  assert.equal(recusas(a)[0].situacao, 'definitivo');
+  const pedir = (corpo, usuario) => a.post('/api/indicacoes/recusa/reabrir', corpo, { usuario });
+  for (const u of [COORD_ADM, COMERCIAL, BEATRIZ]) assert.equal((await pedir({ id, motivo }, u)).status, 403, String(u));
+  assert.equal((await pedir({ id, motivo: 'curto' }, DIRETOR)).status, 400);
+  assert.equal((await pedir({ id: 999, motivo }, DIRETOR)).status, 404);
+  assert.equal((await a.post('/api/indicacoes/recusa/reabrir', { id, motivo }, { usuario: DIRETOR, cabecalhos: { 'x-dx': null } })).status, 403, 'sem X-DX');
+  assert.equal(recusas(a)[0].situacao, 'definitivo');
+  assert.deepEqual(ok(await pedir({ id, motivo }, COORD_TEC)), { ok: true, situacao: 'aberta', avisos: [] });
+  assert.equal((await pedir({ id, motivo }, COORD_TEC)).status, 409, 'já aberta');
+  const l = recusas(a)[0];
+  assert.deepEqual([l.situacao, l.decidido_em, l.responsavel_id], ['aberta', null, String(COMERCIAL)]);
+  assert.deepEqual(followups(a).map((f) => [f.id, f.status, f.quando.slice(0, 10)]), [[l.followup_id, 'aberto', R.somaUteis(HOJE, 2)]]);
+  assert.ok(a.db.get("SELECT 1 AS ok FROM eventos WHERE caso_id = ? AND titulo = 'Recusa do orçamento reaberta'", velho));
+  await a.rotina('indicacoes.recusas');
+  assert.equal(recusas(a)[0].situacao, 'aberta', 'a rotina não fecha de novo no dia seguinte');
+  a.relogio.ir('2026-12-31T15:00:00.000Z');
+  await a.rotina('indicacoes.recusas');
+  assert.equal(recusas(a)[0].situacao, 'definitivo', '15 dias depois da reabertura, sim');
+  // o caso que já saiu de "Orçamento recusado" não se reabre
+  a.f.negocios.get(velho).STAGE_ID = a.f.etapa('Indicações', 'Cancelada');
+  assert.equal((await pedir({ id, motivo }, DIRETOR)).status, 409);
+});
+
+test('sem ninguém cadastrado: a diretoria pelo administrador decide e reabre mesmo com colaboradores vazios', async (t) => {
+  const a = await cena(t), c = recusado(a, { comercial: null });
+  a.db.run('DELETE FROM colaboradores');
+  parametro(a, 'auto_followups', true);
+  const r = await a.rotina('indicacoes.recusas');
+  assert.equal(r.falhas.length, 1); assert.deepEqual(recusas(a), []);
+  const adm = { usuario: DIRETOR, papel: 'ADMIN' };
+  ok(await a.post('/api/indicacoes/recusa', { caso: c, decisao: 'perdido' }, adm));
+  const [l] = recusas(a);
+  const reaberta = ok(await a.post('/api/indicacoes/recusa/reabrir', { id: l.id, motivo: 'A parceira pediu para negociar de novo.' }, adm));
+  assert.match(reaberta.avisos[0], /sem follow-up/);
+  assert.equal(recusas(a)[0].situacao, 'aberta');
+});

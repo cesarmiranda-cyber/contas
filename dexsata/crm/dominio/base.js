@@ -18,9 +18,20 @@ class Erro extends Error { constructor(status, mensagem) { super(mensagem); this
 
 const MARCA_DEXSATA = '[Para a parceira]', MARCA_PARCEIRA = '[Portal do Parceiro]';
 const FUNIS = Object.freeze(Object.keys(IDS.funis));
+// Quem pode ser o advogado de um caso ou prazo (WHERE da tabela colaboradores): o perfil advogado, ou outro perfil com a marca
+// "também atua como advogado(a)". Só decide quem pode ser escolhido: a permissão continua sendo a do perfil principal.
+const EH_ADVOGADO = "(perfil = 'advogado' OR atua_advogado = 1)";
 const CATEGORIAS_DRIVE = Object.freeze(['Pedido da parceira', 'Retornos da parceira', 'Juízo e decisões', 'Protocolos', 'Peças do escritório', 'Indicação e termos aceitos', 'Documentos do cliente']);
 const PREFIXO_NUMERO = { 'Indicações': 'SOL', 'Trabalhista': 'TRB', 'Chamados': 'CH' };
 const MAX_ARQUIVO = 10 * 1024 * 1024;
+
+// O que a promessa devolver, se vier em até `ms`; depois disso, `senao` (ela continua sozinha, e uma falha tardia não derruba nada).
+function noMaximo(promessa, ms, senao) {
+  let relogio;
+  const limite = new Promise((ok) => { relogio = setTimeout(() => ok(senao), ms); });
+  promessa.catch(() => {});
+  return Promise.race([promessa, limite]).finally(() => clearTimeout(relogio));
+}
 
 // ---------- formatos do Bitrix24 ----------
 const dx = (c) => `UF_CRM_DX_${c}`;
@@ -219,6 +230,6 @@ function zipPartes(arquivos, quando) {
 const juntos = (ctx, fn) => (ctx && ctx.bx && typeof ctx.bx.juntos === 'function' ? ctx.bx.juntos(fn) : Promise.resolve().then(fn));
 
 module.exports = {
-  juntos, Erro, dx, sim, dinheiro, moeda, dia, ler, pdf, word, MARCA_DEXSATA, MARCA_PARCEIRA, FUNIS, CATEGORIAS_DRIVE, numeroCaso, nomeArquivo, cnjValido,
+  juntos, noMaximo, Erro, dx, sim, dinheiro, moeda, dia, ler, pdf, word, MARCA_DEXSATA, MARCA_PARCEIRA, EH_ADVOGADO, FUNIS, CATEGORIAS_DRIVE, numeroCaso, nomeArquivo, cnjValido,
   cnj, oQueSeLe, texto, reais, zip, zipPartes,
 };

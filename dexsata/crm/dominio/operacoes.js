@@ -843,6 +843,12 @@ async function guardarComprovante(ctx, prefixo, dia, pdf) {
 }
 const descartar = (ctx, arquivo) => ctx.bx.apagarArquivo(arquivo.id).catch((e) => anotar(`o comprovante ${arquivo.id} ficou sem lançamento no Drive`, e));
 const anexar = (ctx, tipo, negocioId, arquivo) => ctx.db.ins('anexos', { tipo, negocio_id: negocioId, arquivo_id: arquivo.id, nome: arquivo.nome, tamanho: arquivo.tamanho, criado_em: ctx.agora(), criado_por: ctx.u.nome });
+// Pagamento ou repasse desfeito: o comprovante deixa de valer no CRM (o arquivo continua no Drive). Devolve os ids dos arquivos.
+function soltarAnexos(ctx, tipo, negocioId) {
+  const ids = ctx.db.all('SELECT arquivo_id FROM anexos WHERE tipo = ? AND negocio_id = ? ORDER BY id', tipo, negocioId).map((a) => a.arquivo_id);
+  ctx.db.run('DELETE FROM anexos WHERE tipo = ? AND negocio_id = ?', tipo, negocioId);
+  return ids;
+}
 
 // Outro módulo que mostra o comprovante, com a conferência dele no lugar da do módulo do comprovante.
 const OUTRO_MODULO_DO_ANEXO = { acordos: ['comprovante_repasse'] };
@@ -937,6 +943,42 @@ function honorariosDe(ctx, informado, valor, caso) {
   return centavos(valor * pct / 100);
 }
 
+// ---------- valor recebido ou repassado menor que o devido ----------
+// Nunca fecha a conta calado: sem a escolha de quem registra, 409 "Falta R$ …" (a tela mostra a frase e pergunta). Na fatura, a
+// escolha é `restante`: 'nova' (o que falta vira outra fatura, com venceRestante) ou 'desconto' (com motivo). Na parcela de acordo
+// e no repasse ao cliente não há rateio automático: só `confirmaMenor: true` com motivo.
+const RESTANTE = ['nova', 'desconto'];
+const MOTIVO_MENOR = { min: 10, max: 500 };
+function escolhaDoRestante(ctx, p, acordo) {
+  if (acordo) return p.confirmaMenor === true ? { tipo: 'acordo', motivo: texto(p.motivo, 'Motivo', MOTIVO_MENOR) } : null;
+  if (vazio(p.restante)) return null;
+  const tipo = umDe(p.restante, RESTANTE, 'O que falta');
+  if (tipo === 'desconto') return { tipo, motivo: texto(p.motivo, 'Motivo do desconto', MOTIVO_MENOR) };
+  const vence = data(p.venceRestante, 'Vencimento do restante');
+  if (vence < ctx.hoje()) throw new Erro(400, 'Vencimento do restante: a data já passou.');
+  return { tipo, vence };
+}
+// A fatura do que faltou: mesma parceira, caso, tipo e competência, direto no funil (o registro de origem já passou pelas
+// conferências de faturas.criar quando nasceu).
+async function criarRestante(ctx, d, valor, vence) {
+  const bx = ctx.bx, etapa = etapaDaFatura(vence, ctx.hoje(), avisoDias(ctx)), empresaId = inteiro(d.COMPANY_ID), casoId = casoDe(d), tipo = await tipoDaFatura(bx, d);
+  const id = await bx.criarNegocio(F.faturas, etapa, {
+    TITLE: cortar(`Restante · ${d.TITLE || 'fatura'}`, 200), OPPORTUNITY: valor, CURRENCY_ID: 'BRL', ...(empresaId ? { COMPANY_ID: empresaId } : {}),
+    ...(await bx.campos({ FATTIPO: tipo, COMPET: String(d[dx('COMPET')] || '') || vence.slice(0, 7), VENCE: vence, CASO: casoId || '' })),
+  });
+  ctx.auditar('faturas.criar', alvoFatura(id), { tipo, valor, vence, empresaId, casoId, etapa, restanteDe: inteiro(d.ID) });
+  return id;
+}
+// O último recebimento desta fatura feito pelo CRM (a auditoria é só inclusão): com restante em nova fatura, traz valorOriginal e
+// novaFatura. Depois de desfeito, não vale mais.
+function ultimoRecebimento(ctx, numero) {
+  const l = ctx.db.get("SELECT acao, detalhe FROM auditoria WHERE alvo = ? AND acao IN ('faturas.receber', 'faturas.desfazerRecebimento') ORDER BY id DESC LIMIT 1", alvoFatura(numero));
+  const x = l && l.acao === 'faturas.receber' ? B.ler(l.detalhe, null) : null;
+  return objeto(x) ? x : {};
+}
+// Fatura e despesa sem caso guardam o motivo na própria linha do tempo; com caso, no histórico dele.
+const notaSemCaso = async (ctx, d, nota) => (casoDe(d) ? {} : notaInterna(ctx, d.ID, nota));
+
 const faturas = {
   async criar(ctx, p) {
     ctx.exige('faturas', 'total');
@@ -984,9 +1026,39 @@ const faturas = {
       // Parcela de acordo: o que passa dos honorários é do cliente e fica aguardando o repasse.
       const acordo = (await tipoDaFatura(bx, d)) === ACORDO, repasse = acordo ? centavos(pago - B.dinheiro(d[dx('HONOR')])) : 0;
       const etapa = repasse > 0 ? FAT.repasse : FAT.paga;
-      await bx.moverNegocio(d.ID, F.faturas, etapa, await bx.campos({ PAGOEM: pagoEm, VLPAGO: pago, MULTA: pago > valor ? centavos(pago - valor) : '', ...(acordo ? { RECEBEM: pagoEm } : {}) }), { negocio: d });
-      await depois(ctx, 'faturas.receber', alvoFatura(numero), { pagoEm, valorPago: pago, etapa, ...(repasse > 0 ? { repasse } : {}) },
-        eventoDaFatura(d, acordo ? 'Parcela de acordo recebida' : 'Fatura recebida', `${d.TITLE} — ${reais(pago)} em ${br(pagoEm)}${repasse > 0 ? `; repasse ao cliente de ${reais(repasse)}` : ''}`));
+      const falta = Math.max(0, centavos(valor - pago)), escolha = falta > 0 ? escolhaDoRestante(ctx, p, acordo) : null;
+      if (falta > 0 && !escolha) {
+        throw new Erro(409, acordo
+          ? `Falta ${reais(falta)} para o valor da parcela (${reais(centavos(valor))}). Os honorários da parcela não mudam: ${repasse > 0 ? `o repasse ao cliente fica em ${reais(repasse)}` : 'não sobra valor para o repasse ao cliente'}. Confirme e escreva o motivo.`
+          : `Falta ${reais(falta)} para o valor da fatura (${reais(centavos(valor))}). Escolha: lançar o restante como nova fatura ou dar como desconto.`);
+      }
+      // O restante em nova fatura divide o valor: a original fica com o que foi pago e a nova com o que falta — o faturado do
+      // escritório não muda. A nova nasce antes; se a original não puder ser gravada, a nova é cancelada.
+      const nova = escolha && escolha.tipo === 'nova' ? await criarRestante(ctx, d, falta, escolha.vence) : 0;
+      try {
+        await bx.moverNegocio(d.ID, F.faturas, etapa, {
+          ...(nova ? { OPPORTUNITY: pago } : {}),
+          ...(await bx.campos({ PAGOEM: pagoEm, VLPAGO: pago, MULTA: pago > valor ? centavos(pago - valor) : '', ...(acordo ? { RECEBEM: pagoEm } : {}) })),
+        }, { negocio: d });
+      } catch (e) {
+        if (!nova) throw e;
+        try {
+          await bx.moverNegocio(nova, F.faturas, FAT.cancelada, {});
+          ctx.auditar('faturas.cancelar', alvoFatura(nova), { motivo: 'O recebimento da fatura de origem não foi gravado.', restanteDe: numero });
+        } catch (e2) {
+          anotar(`a fatura do restante ${nova} ficou em aberto sem o recebimento da fatura ${numero}`, e2);
+          throw new Erro(502, `O recebimento não foi gravado no Bitrix24, e a nova fatura do restante (nº ${nova}) ficou em aberto: cancele a nº ${nova} antes de registrar de novo.`);
+        }
+        throw e;
+      }
+      const sobra = !escolha ? '' : nova ? `; o restante de ${reais(falta)} virou a fatura nº ${nova}, que vence em ${br(escolha.vence)}`
+        : acordo ? `; ${reais(falta)} a menos que o valor da parcela. Motivo: ${escolha.motivo}` : `; desconto de ${reais(falta)}. Motivo: ${escolha.motivo}`;
+      const oQueHouve = `${reais(pago)} em ${br(pagoEm)}${repasse > 0 ? `; repasse ao cliente de ${reais(repasse)}` : ''}${sobra}`;
+      const nota = escolha ? await notaSemCaso(ctx, d, `Recebimento registrado por ${ctx.u.nome}: ${oQueHouve}`) : {};
+      await depois(ctx, 'faturas.receber', alvoFatura(numero), {
+        pagoEm, valorPago: pago, etapa, ...(repasse > 0 ? { repasse } : {}),
+        ...(nova ? { valorOriginal: centavos(valor), restante: falta, novaFatura: nova } : escolha ? { [acordo ? 'aMenor' : 'desconto']: falta, motivo: escolha.motivo } : {}), ...nota,
+      }, eventoDaFatura(d, acordo ? 'Parcela de acordo recebida' : 'Fatura recebida', `${d.TITLE} — ${oQueHouve}`));
       return etapa;
     });
   },
@@ -1010,6 +1082,8 @@ const faturas = {
       if (valor > recebido) throw new Erro(400, `Valor do repasse: não pode passar do valor recebido (${reais(recebido)}).`);
       const recebidoEm = B.dia(d[dx('RECEBEM')] || '') || B.dia(d[dx('PAGOEM')] || '');
       if (recebidoEm && repasseEm < recebidoEm) throw new Erro(400, `Repasse em: não pode ser antes do recebimento (${br(recebidoEm)}).`);
+      const devido = Math.max(0, centavos(recebido - B.dinheiro(d[dx('HONOR')]))), falta = Math.max(0, centavos(devido - valor)), menor = falta > 0 ? escolhaDoRestante(ctx, p, true) : null;
+      if (falta > 0 && !menor) throw new Erro(409, `Falta ${reais(falta)} para o valor devido ao cliente (${reais(devido)}). Confirme e escreva o motivo.`);
       const arquivo = await guardarComprovante(ctx, `Repasse - fatura ${numero}`, repasseEm, pdf);
       try {
         const agora = await ler();                           // o envio do arquivo demora: a fatura pode ter mudado no Bitrix24 nesse meio-tempo
@@ -1019,9 +1093,72 @@ const faturas = {
         throw e;
       }
       anexar(ctx, 'comprovante_repasse', numero, arquivo);
-      await depois(ctx, 'faturas.repassar', alvoFatura(numero), { repasseEm, valor, arquivo: arquivo.id },
-        eventoDaFatura(d, 'Repasse ao cliente feito', `${d.TITLE} — ${reais(valor)} em ${br(repasseEm)}, com comprovante`));
+      await depois(ctx, 'faturas.repassar', alvoFatura(numero), { repasseEm, valor, arquivo: arquivo.id, ...(menor ? { aMenor: falta, motivo: menor.motivo } : {}) },
+        eventoDaFatura(d, 'Repasse ao cliente feito', `${d.TITLE} — ${reais(valor)} em ${br(repasseEm)}, com comprovante${menor ? `; ${reais(falta)} a menos que o devido. Motivo: ${menor.motivo}` : ''}`));
       return FAT.paga;
+    });
+  },
+
+  // Desfaz um recebimento registrado por engano: a fatura volta a ficar em aberto, na etapa que a data pede. Se o recebimento
+  // dividiu a fatura, a original volta ao valor inteiro e a nova é cancelada — a não ser que já tenha sido recebida (409).
+  // Parcela com repasse já feito: primeiro se desfaz o repasse. Devolve { etapa, novaCancelada, avisos }.
+  async desfazerRecebimento(ctx, id, p) {
+    ctx.exige('faturas', 'total');
+    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 }), numero = idDe(id), bx = ctx.bx;
+    return umPorVez(alvoFatura(numero), async () => {
+      const d = await bx.negocio(numero, F.faturas), atual = await etapaDe(bx, F.faturas, d);
+      if (atual !== FAT.paga && atual !== FAT.repasse) throw new Erro(409, 'Esta fatura não está recebida.');
+      const acordo = (await tipoDaFatura(bx, d)) === ACORDO;
+      if (B.dia(d[dx('REPEM')] || '')) throw new Erro(409, 'O repasse ao cliente desta parcela já foi registrado: desfaça o repasse antes.');
+      const antes = ultimoRecebimento(ctx, numero), nova = inteiro(antes.novaFatura), original = Number(antes.valorOriginal) || 0;
+      const vence = B.dia(d[dx('VENCE')] || ''), etapa = vence ? etapaDaFatura(vence, ctx.hoje(), avisoDias(ctx)) : FAT.aVencer;
+      const voltar = async (dn) => {
+        await bx.moverNegocio(numero, F.faturas, etapa, { ...(nova && original > 0 ? { OPPORTUNITY: original } : {}), ...(await bx.campos({ PAGOEM: '', VLPAGO: '', MULTA: '', ...(acordo ? { RECEBEM: '' } : {}) })) }, { negocio: d });
+        const avisos = [];
+        let novaCancelada = 0;
+        if (dn) {
+          try {
+            await bx.moverNegocio(nova, F.faturas, FAT.cancelada, {}, { negocio: dn });
+            novaCancelada = nova;
+            ctx.auditar('faturas.cancelar', alvoFatura(nova), { motivo, restanteDe: numero });
+          } catch (e) {
+            anotar(`a fatura do restante ${nova} não foi cancelada ao desfazer o recebimento da ${numero}`, e);
+            avisos.push(`O recebimento foi desfeito, mas a fatura do restante (nº ${nova}) não pôde ser cancelada: cancele-a em Faturas e cobrança, para não cobrar em dobro.`);
+          }
+        }
+        const pago = B.dinheiro(d[dx('VLPAGO')]), pagoEm = B.dia(d[dx('PAGOEM')] || '') || B.dia(d[dx('RECEBEM')] || '');
+        const oQueHouve = `${reais(pago)}${pagoEm ? ` de ${br(pagoEm)}` : ''}${novaCancelada ? `; a fatura do restante (nº ${nova}) foi cancelada` : ''}. Motivo: ${motivo}`;
+        const nota = await notaSemCaso(ctx, d, `Recebimento desfeito por ${ctx.u.nome}: ${oQueHouve}`);
+        await depois(ctx, 'faturas.desfazerRecebimento', alvoFatura(numero), { motivo, valorPago: pago, pagoEm, etapa, ...(novaCancelada ? { novaCancelada } : {}), ...(avisos.length ? { novaNaoCancelada: nova } : {}), ...nota },
+          eventoDaFatura(d, acordo ? 'Recebimento da parcela desfeito' : 'Recebimento da fatura desfeito', `${d.TITLE} — ${oQueHouve}`));
+        return { etapa, novaCancelada, avisos };
+      };
+      if (!nova) return voltar(null);
+      // A trava da nova entra depois da original, sempre nesta ordem (a nova tem o número maior): ninguém a recebe no meio.
+      return umPorVez(alvoFatura(nova), async () => {
+        let dn = null;
+        try { dn = await bx.negocio(nova, F.faturas); } catch (e) { if (!e || e.status !== 404) throw e; }
+        const en = dn ? await etapaDe(bx, F.faturas, dn) : FAT.cancelada;
+        if (en !== FAT.cancelada && !FAT_ABERTAS.includes(en)) throw new Erro(409, `O restante desta fatura (nº ${nova}) já foi recebido: desfaça o recebimento da nº ${nova} antes.`);
+        return voltar(en === FAT.cancelada ? null : dn);
+      });
+    });
+  },
+
+  // Desfaz o repasse registrado por engano: a parcela volta a aguardar o repasse. O comprovante sai do CRM, mas o arquivo continua
+  // no Drive (o número dele está na auditoria).
+  async desfazerRepasse(ctx, id, p) {
+    ctx.exige('faturas', 'total');
+    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 }), numero = idDe(id), bx = ctx.bx;
+    return umPorVez(alvoFatura(numero), async () => {
+      const d = await bx.negocio(numero, F.faturas), repasseEm = B.dia(d[dx('REPEM')] || '');
+      if ((await etapaDe(bx, F.faturas, d)) !== FAT.paga || !repasseEm || (await tipoDaFatura(bx, d)) !== ACORDO) throw new Erro(409, 'Esta parcela não tem repasse registrado.');
+      const valor = B.dinheiro(d[dx('REPVALOR')]);
+      await bx.moverNegocio(numero, F.faturas, FAT.repasse, await bx.campos({ REPEM: '', REPVALOR: '' }), { negocio: d });
+      const arquivos = soltarAnexos(ctx, 'comprovante_repasse', numero);
+      await depois(ctx, 'faturas.desfazerRepasse', alvoFatura(numero), { motivo, valor, repasseEm, arquivos },
+        eventoDaFatura(d, 'Repasse ao cliente desfeito', `${d.TITLE} — ${reais(valor)} de ${br(repasseEm)}. Motivo: ${motivo}`));
+      return FAT.repasse;
     });
   },
 
@@ -1145,6 +1282,24 @@ const despesas = {
       const nota = await notaInterna(ctx, numero, `Despesa cancelada por ${ctx.u.nome}. Motivo: ${motivo}`);
       await depois(ctx, 'despesas.cancelar', alvoDespesa(numero), { motivo, ...nota });
       return DESP.cancelada;
+    });
+  },
+
+  // Desfaz um pagamento registrado por engano: volta a "A pagar" ou "Atrasada", pelo vencimento, sem data nem valor pagos. O
+  // comprovante sai do CRM; o arquivo continua no Drive.
+  async desfazerPagamento(ctx, id, p) {
+    ctx.exige('dre', 'total');
+    const motivo = texto(corpo(p).motivo, 'Motivo', { min: 10, max: 1000 }), numero = idDe(id), bx = ctx.bx;
+    return umPorVez(alvoDespesa(numero), async () => {
+      const d = await bx.negocio(numero, F.despesas);
+      if ((await etapaDe(bx, F.despesas, d)) !== DESP.paga) throw new Erro(409, 'Esta despesa não está paga.');
+      const vence = B.dia(d[dx('VENCE')] || ''), etapa = vence && vence < ctx.hoje() ? DESP.atrasada : DESP.aPagar;
+      const valorPago = B.dinheiro(d[dx('VLPAGO')]), pagoEm = B.dia(d[dx('PAGOEM')] || '');
+      await bx.moverNegocio(numero, F.despesas, etapa, await bx.campos({ PAGOEM: '', VLPAGO: '' }), { negocio: d });
+      const arquivos = soltarAnexos(ctx, 'comprovante_despesa', numero);
+      const nota = await notaInterna(ctx, numero, `Pagamento desfeito por ${ctx.u.nome}: ${reais(valorPago)}${pagoEm ? ` de ${br(pagoEm)}` : ''}. Motivo: ${motivo}`);
+      await depois(ctx, 'despesas.desfazerPagamento', alvoDespesa(numero), { motivo, valorPago, pagoEm, etapa, arquivos, ...nota });
+      return etapa;
     });
   },
 

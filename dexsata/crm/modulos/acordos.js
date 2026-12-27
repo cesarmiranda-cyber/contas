@@ -244,6 +244,7 @@ async function montarPainel(ctx, mes, casoPedido) {
       caso: { id: k.id, numero: k.numero, cliente: k.cliente || k.titulo, reclamada: k.trab.reclamada, etapa: k.etapa, advogado: k.advogado },
       acordo: temAcordo, parcelas: parcelas.filter((p) => p.casoId === k.id),
       podeRegistrar: podeRegistrar && !temAcordo && k.etapa === ATIVO,
+      podeCancelar: podeRegistrar && !!temAcordo && k.etapa === ATIVO && !temAcordo.recebidas,
     };
   }
   return {
@@ -273,6 +274,18 @@ async function parcelaVisivel(ctx, v) {
   return { fatura, caso: achado.caso };
 }
 
+// A remuneração do mês que já virou despesa contando esta parcela: desfeito o recebimento, alguém precisa conferir a despesa. É só
+// aviso: a leitura que falha não impede de desfazer.
+async function remuneracaoLancada(ctx, fatura, caso) {
+  const mes = (fatura.recebidoEm || fatura.pagoEm || '').slice(0, 7);
+  if (!mes) return [];
+  try {
+    const { remuneracao } = await montarPainel(ctx, mes, 0);
+    return remuneracao.linhas.filter((l) => l.despesa && ((l.papel === 'advogado' && l.pessoaId === caso.advogadoId) || (l.papel === 'comercial' && l.pessoaId === caso.comercialId)))
+      .map((l) => `A remuneração de ${l.nome} em ${porExtenso(mes)} já foi lançada como despesa contando esta parcela: confira em Receitas e despesas.`);
+  } catch (e) { return []; }
+}
+
 // ---------- registro do acordo ----------
 // Valores em centavos inteiros: a última parcela leva a sobra da divisão, para a soma bater com o acordo e com os honorários.
 function planoDeParcelas(valor, quantas, perc, primeiro) {
@@ -288,14 +301,19 @@ function planoDeParcelas(valor, quantas, perc, primeiro) {
   return plano;
 }
 // Uma parcela falhou: as já lançadas são canceladas pelo domínio e o acordo sai do caso. O que não deu para desfazer vai na mensagem.
-async function desfazer(ctx, casoId, criadas, total, erro) {
-  const falhou = `${criadas.length + 1}/${total}`, motivo = `Registro do acordo interrompido: a parcela ${falhou} não foi lançada no Bitrix24.`;
+async function cancelarParcelas(ctx, parcelas, motivo) {
   const ficaram = [];
-  for (const x of criadas) {
+  for (const x of parcelas) {
     try { await D.faturas.cancelar(ctx, x.id, { motivo }); } catch (e) { ficaram.push(x.parcela); }
   }
+  return ficaram;
+}
+const limparAcordo = async (ctx, casoId) => ctx.bx.mudarNegocio(casoId, await ctx.bx.campos({ ACVALOR: '', ACPARC: '', ACPERC: '' }));
+async function desfazer(ctx, casoId, criadas, total, erro) {
+  const falhou = `${criadas.length + 1}/${total}`, motivo = `Registro do acordo interrompido: a parcela ${falhou} não foi lançada no Bitrix24.`;
+  const ficaram = await cancelarParcelas(ctx, criadas, motivo);
   let acordoFicou = false;
-  try { await ctx.bx.mudarNegocio(casoId, await ctx.bx.campos({ ACVALOR: '', ACPARC: '', ACPERC: '' })); } catch (e) { acordoFicou = true; }
+  try { await limparAcordo(ctx, casoId); } catch (e) { acordoFicou = true; }
   ctx.auditar('acordos.registrar', `caso:${casoId}`, { interrompido: true, parcelaQueFalhou: falhou, criadas: criadas.map((x) => x.id), naoCanceladas: ficaram, acordoFicou });
   const motivoDoErro = erro && erro.status >= 400 && erro.status < 500 && erro.message ? ` (${erro.message})` : '';
   let msg = `A parcela ${falhou} não foi lançada no Bitrix24${motivoDoErro}.`;
@@ -304,6 +322,38 @@ async function desfazer(ctx, casoId, criadas, total, erro) {
   else msg += ` Foram criadas as parcelas ${criadas.map((x) => x.parcela).join(', ')}; ${ficaram.join(', ')} não ${ficaram.length > 1 ? 'puderam' : 'pôde'} ser cancelada${ficaram.length > 1 ? 's' : ''}: cancele em Faturas e cobrança antes de registrar de novo.`;
   msg += acordoFicou ? ' O valor do acordo ficou gravado no caso: confira o caso no Bitrix24.' : ' O acordo não ficou registrado: tente de novo.';
   return new Erro(erro && erro.status === 400 ? 400 : 502, msg);
+}
+
+// "Cancelar acordo": o que foi registrado errado ou não vingou. Só sem parcela recebida: as parcelas em aberto são canceladas e, por
+// último, o acordo sai do caso — se algo falhar no meio, o acordo continua lá e repetir termina o que faltou. Depois dá para
+// registrar de novo.
+async function cancelarAcordo(ctx) {
+  ctx.exige('faturas', 'total');
+  const casoId = idDe(ctx.corpo.casoId, 'Caso'), motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 10, max: 500 });
+  return umPorVez(`acordo:${casoId}`, async () => {
+    const bx = ctx.bx, { caso } = await D.casoPorId(ctx, casoId, { modulo: 'acordos', funil: FUNIL });
+    const [tipoParcela, cancelada] = await Promise.all([bx.lista('FATTIPO', ACORDO), bx.etapa('Faturas', CANCELADA)]);
+    const brutas = await bx.negocios('Faturas', { [dx('CASO')]: casoId, [dx('FATTIPO')]: tipoParcela, '!STAGE_ID': cancelada });
+    if (!brutas.length && !(caso.trab.acordo.valor > 0)) throw new Erro(409, 'Este caso não tem acordo registrado.');
+    if (caso.etapa !== ATIVO) throw new Erro(409, `O acordo só é cancelado com o processo ativo ("${ATIVO}"); este caso está em "${caso.etapa}".`);
+    const c = await D.contexto(ctx, brutas), parcelas = brutas.map((d) => D.fatura(c, d)), hoje = ctx.hoje(), aviso = parametros(ctx).avisoDias;
+    const recebidas = parcelas.filter((f) => RECEBIDAS.includes(D.faturas.situacao(f, hoje, aviso))).map((f) => f.parcela || `nº ${f.id}`);
+    if (recebidas.length) {
+      throw new Erro(409, `Este acordo já tem parcela recebida (${recebidas.join(', ')}) e não pode ser cancelado. Se o recebimento foi registrado por engano, desfaça-o antes, na própria parcela.`);
+    }
+    const ficaram = await cancelarParcelas(ctx, parcelas.map((f) => ({ id: f.id, parcela: f.parcela || `nº ${f.id}` })), `Acordo cancelado: ${motivo}`);
+    if (ficaram.length) {
+      ctx.auditar('acordos.cancelar', `caso:${casoId}`, { interrompido: true, motivo, naoCanceladas: ficaram });
+      throw new Erro(502, `O acordo não foi cancelado por inteiro: ${ficaram.length === 1 ? 'a parcela' : 'as parcelas'} ${ficaram.join(', ')} não ${ficaram.length === 1 ? 'pôde ser cancelada' : 'puderam ser canceladas'}. Atualize a tela e tente de novo.`);
+    }
+    if (caso.trab.acordo.valor > 0 || caso.trab.acordo.parcelas > 0 || caso.trab.acordo.perc > 0) await limparAcordo(ctx, casoId);
+    const avisos = [], quais = parcelas.length === 1 ? 'a parcela foi cancelada' : `as ${parcelas.length} parcelas foram canceladas`;
+    try {
+      await D.historico.registrar(ctx, { casoId, funil: FUNIL, tipo: 'processo', titulo: 'Acordo cancelado', texto: `${caso.trab.acordo.valor > 0 ? `Acordo de ${reais(caso.trab.acordo.valor)}` : 'Acordo'}${parcelas.length ? `; ${quais}` : ''}. Motivo: ${motivo}` });
+    } catch (e) { avisos.push('O acordo foi cancelado, mas o registro no histórico do caso não foi gravado.'); }
+    ctx.auditar('acordos.cancelar', `caso:${casoId}`, { motivo, valor: caso.trab.acordo.valor, faturas: parcelas.map((f) => f.id) });
+    return { ok: true, canceladas: parcelas.length, avisos };
+  });
 }
 
 async function registrar(ctx) {
@@ -353,6 +403,7 @@ module.exports = (app) => {
   });
 
   app.post('/api/acordos/registrar', { modulo: 'acordos', acao: 'total' }, registrar);
+  app.post('/api/acordos/cancelar', { modulo: 'acordos', acao: 'total' }, cancelarAcordo);
 
   app.post('/api/acordos/receber', { modulo: 'acordos', acao: 'total' }, async (ctx) => {
     ctx.exige('faturas', 'total');
@@ -360,7 +411,21 @@ module.exports = (app) => {
     if (pagoEm > hoje) throw new Erro(400, 'Recebido em: a data ainda não chegou.');
     const valorPago = D.reais(ctx.corpo.valorPago, 'Valor recebido');
     const { fatura } = await parcelaVisivel(ctx, ctx.corpo.id);
-    return { ok: true, etapa: await D.faturas.receber(ctx, fatura.id, { pagoEm, valorPago }) };
+    return { ok: true, etapa: await D.faturas.receber(ctx, fatura.id, { pagoEm, valorPago, confirmaMenor: ctx.corpo.confirmaMenor === true, motivo: ctx.corpo.motivo }) };
+  });
+
+  // Recebimento ou repasse registrado por engano. Repasse primeiro: com ele feito, o recebimento não se desfaz.
+  app.post('/api/acordos/desfazer-recebimento', { modulo: 'acordos', acao: 'total' }, async (ctx) => {
+    ctx.exige('faturas', 'total');
+    const motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 10, max: 1000 }), { fatura, caso } = await parcelaVisivel(ctx, ctx.corpo.id);
+    const lancadas = await remuneracaoLancada(ctx, fatura, caso);
+    const r = await D.faturas.desfazerRecebimento(ctx, fatura.id, { motivo });
+    return { ok: true, etapa: r.etapa, avisos: [...r.avisos, ...lancadas] };
+  });
+  app.post('/api/acordos/desfazer-repasse', { modulo: 'acordos', acao: 'total' }, async (ctx) => {
+    ctx.exige('faturas', 'total');
+    const motivo = D.texto(ctx.corpo.motivo, 'Motivo', { min: 10, max: 1000 }), { fatura } = await parcelaVisivel(ctx, ctx.corpo.id);
+    return { ok: true, etapa: await D.faturas.desfazerRepasse(ctx, fatura.id, { motivo }), avisos: [] };
   });
 
   app.post('/api/acordos/repassar', { modulo: 'acordos', acao: 'total', corpoMax: 14_500_000 }, async (ctx) => {
@@ -371,7 +436,7 @@ module.exports = (app) => {
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Erro(400, 'Comprovante: anexe o PDF do repasse.');
     const comprovante = D.pdf(a.nome, a.base64);
     const { fatura } = await parcelaVisivel(ctx, ctx.corpo.id);
-    return { ok: true, etapa: await D.faturas.repassar(ctx, fatura.id, { repasseEm, valor, comprovante }) };
+    return { ok: true, etapa: await D.faturas.repassar(ctx, fatura.id, { repasseEm, valor, comprovante, confirmaMenor: ctx.corpo.confirmaMenor === true, motivo: ctx.corpo.motivo }) };
   });
 
   // Comprovante do repasse: sai daqui, para quem enxerga a parcela no módulo de acordos (a mesma conferência das outras rotas:

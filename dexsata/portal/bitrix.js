@@ -584,7 +584,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       });
     },
     // Sem lista de documentos, a entrega é a resposta escrita: ela vai para a conversa antes de o prazo mudar de etapa.
-    entregar(empresaId, id, autor, texto) {
+    entregar(empresaId, id, autor, texto = '') {
       return umPorVez(id, async () => {   // depois dos anexos em curso neste prazo
         const { m, d, extra } = await this._prazo(empresaId, id, ['andamento']);
         const itens = [].concat(d[dx('ITENS')] || []).filter(Boolean), falta = itens.filter((_, i) => !(extra.itens || {})[i + 1]).length;

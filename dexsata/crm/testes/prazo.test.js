@@ -755,6 +755,29 @@ test('caso movido à mão para outro funil: vale o funil de agora do negócio, n
 // só vê prazos, e todas essas rotas pedem edição (a do arquivo da revisão, no domínio): ele é recusado antes, esteja o caso
 // onde estiver. Se o mapa de permissões um dia der edição de prazos a quem tem um funil só, o teste falha: essas rotas passam a
 // precisar da regra de casoDoPrazo (o funil de agora do negócio).
+test('cancelar o prazo e corrigir a data fatal: só a coordenação técnica e a diretoria, com motivo, e uma vez só', async (t) => {
+  const c = await cena(t), casoId = c.caso(), p = c.prazo(casoId), motivo = 'A publicação era de outro processo.';
+  for (const usuario of [903, 904, 905, 906, 999]) {
+    await c.recusa(() => c.post('cancelar', { id: p, motivo }, usuario), 403);
+    await c.recusa(() => c.post('corrigir-fatal', { id: p, data: '2026-12-15', motivo }, usuario), 403);
+  }
+  const acoes = async (usuario) => { const a = (await c.abrir(p, { usuario })).corpo.acoes; return [a.cancelar, a.corrigirFatal]; };
+  assert.deepEqual([await acoes(905), await acoes(902)], [[false, false], [true, true]]);
+  await c.recusa(() => c.post('cancelar', { id: p }, 902), 400, /Motivo/);
+  await c.recusa(() => c.post('corrigir-fatal', { id: p, data: '2026-12-15' }, 902), 400, /Motivo/);
+  await c.recusa(() => c.post('corrigir-fatal', { id: p, data: '2026-02-30', motivo }, 902), 400);
+  await c.recusa(() => c.post('corrigir-fatal', { id: p, data: '2026-12-10', motivo }, 902), 400, /já tem/);
+  assert.deepEqual((await c.post('corrigir-fatal', { id: p, data: '2026-12-15', motivo }, 902)).corpo, { ok: true, dataFatal: '2026-12-15', dataInterna: '2026-12-07' });
+  // a fatal corrigida para antes da interna traz a interna junto
+  assert.deepEqual((await c.post('corrigir-fatal', { id: p, data: '2026-12-04', motivo }, 901)).corpo, { ok: true, dataFatal: '2026-12-04', dataInterna: '2026-12-04' });
+  const dois = await Promise.all([1, 2].map(() => c.post('cancelar', { id: p, motivo }, 902)));
+  assert.deepEqual(dois.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(c.linha(p).status, 'cancelado');
+  assert.deepEqual(c.titulos(casoId), ['Data fatal corrigida', 'Data fatal corrigida', 'Prazo cancelado']);
+  assert.deepEqual(await acoes(902), [false, false]);
+  await c.recusa(() => c.post('corrigir-fatal', { id: p, data: '2026-12-20', motivo }, 902), 409);
+});
+
 test('rotas que só passam pelo domínio: quem edita prazos alcança os dois funis, e o comercial é recusado nelas antes e depois de o caso mudar de funil', async (t) => {
   const R = require('../../lib/regras');
   const funis = (perfil) => ['indicacoes', 'leads'].filter((m) => R.nivel(perfil, m)).length;

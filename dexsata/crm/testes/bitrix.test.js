@@ -69,7 +69,7 @@ describe('sem webhook', () => {
   });
   test('a interface do contrato está toda lá, com ou sem conexão', () => {
     const contrato = ['chamar', 'todos', 'dic', 'dx', 'campos', 'limparCache', 'etapa', 'nomeEtapa', 'lista', 'nomeLista', 'negocios', 'negocio', 'criarNegocio', 'mudarNegocio', 'moverNegocio', 'apagarNegocio',
-      'usuarios', 'nomeUsuario', 'contatos', 'contatoPorDoc', 'criarContato', 'mudarContato', 'empresas', 'empresa', 'criarEmpresa', 'mudarEmpresa', 'comentarios', 'comentar',
+      'usuarios', 'nomeUsuario', 'contatos', 'contatoPorDoc', 'criarContato', 'mudarContato', 'corrigirContato', 'empresas', 'empresa', 'criarEmpresa', 'mudarEmpresa', 'comentarios', 'comentar',
       'filhos', 'subpasta', 'enviar', 'baixar', 'dentroDe', 'arquivoDentro', 'apagarArquivo', 'pasta', 'criarTarefa', 'mudarTarefa', 'concluirTarefa', 'apagarTarefa',
       'contar', 'gravacoes'];
     for (const bx of [Bitrix.criar(''), Falso.criar().bx]) for (const nome of contrato) assert.equal(typeof bx[nome], 'function', nome);
@@ -751,6 +751,21 @@ describe('pessoas', () => {
     // Bitrix24 fora do ar não é "contato não existe"
     f.falhar('crm.contact.update', 1);
     await recusa(() => f.bx.mudarContato(id, { telefone: '51977776666' }), 502, FORA);
+  });
+  test('corrigirContato: o valor corrigido vira o principal; o que já estava mais abaixo troca de lugar; igual ou vazio não grava', async () => {
+    const f = Falso.criar(), id = f.contato({ nome: 'Rui Souza', cpf: '98765432100', telefone: '51911112222' });
+    await f.bx.mudarContato(id, { telefone: '51933334444' });
+    const fones = () => f.contatos.get(id).PHONE.map((x) => x.VALUE);
+    assert.deepEqual(await f.bx.corrigirContato(id, { telefone: '(51) 95555-6666', email: 'rui@novo.invalid' }), { telefone: true, email: true });
+    assert.deepEqual(fones(), ['51955556666', '51933334444'], 'o errado sai, o outro fica');
+    assert.deepEqual((await f.bx.contatos([id])).get(id).email, 'rui@novo.invalid', 'sem e-mail, entra como o primeiro');
+    assert.deepEqual(await f.bx.corrigirContato(id, { telefone: '51933334444' }), { telefone: true });
+    assert.deepEqual(fones(), ['51933334444', '51955556666'], 'número que já estava na lista é promovido e nenhum se perde');
+    const antes = f.contatos.get(id).DATE_MODIFY, chamadas = pedidos(f, 'crm.contact.update').length;
+    assert.deepEqual(await f.bx.corrigirContato(id, { telefone: '51 93333-4444', email: 'RUI@novo.invalid' }), {});
+    assert.deepEqual(await f.bx.corrigirContato(id, {}), {});
+    assert.equal(pedidos(f, 'crm.contact.update').length, chamadas); assert.equal(f.contatos.get(id).DATE_MODIFY, antes);
+    await recusa(() => f.bx.corrigirContato(999999, { telefone: '51988887777' }), 404, SUMIU);
   });
   test('empresas e empresa: registro já convertido', async () => {
     const f = Falso.criar();

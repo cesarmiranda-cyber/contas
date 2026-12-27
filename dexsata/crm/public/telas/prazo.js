@@ -335,6 +335,8 @@ function cartaoAcoes() {
     ${botaoDeAcao(a.devolver.modo === 'pasta' ? 'Devolver a pasta à parceira' : 'Devolver à parceira (pedir documentos)', 'prazo.devolver', a.devolver)}
     ${botaoDeAcao('Enviar peça para revisão do supervisor', 'prazo.revisao', a.revisao)}
     ${botaoDeAcao('Consultar coordenador (@)', 'prazo.consultar', a.consultar)}
+    ${a.corrigirFatal ? botaoDeAcao('Corrigir data fatal', 'prazo.corrigir-fatal', { pode: true }) : ''}
+    ${a.cancelar ? H`<div class="prazo-acao">${ui.botao({ rotulo: 'Cancelar prazo', tipo: 'perigo', acao: 'prazo.cancelar', largo: true })}</div>` : ''}
     ${juris}</div>${consultas}` });
 }
 
@@ -413,6 +415,23 @@ DX.acao('prazo.reagendar', async () => {
   ], { botao: 'Reagendar', texto: 'Muda só a data interna, que organiza a sua fila. O prazo fatal não muda. O reagendamento vai para o histórico do cliente.',
     enviar: (v) => DX.api('/api/prazo/reagendar', { id: idDoPrazo(), data: v.data, motivo: v.motivo }) });
   if (r) await depois(`Data interna reagendada para ${fmt.data(r.data)}.`);
+});
+
+DX.acao('prazo.corrigir-fatal', async () => {
+  const p = d.prazo;
+  let feito = null;
+  const r = await DX.perguntar('Corrigir data fatal', [
+    { nome: 'data', rotulo: 'Data fatal correta', tipo: 'data', obrigatorio: true, valor: p.dataFatal || '' },
+    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500 },
+  ], { botao: 'Corrigir data', texto: `${p.dataFatal ? `Hoje o prazo fatal é ${fmt.data(p.dataFatal)}. ` : ''}Se a data nova for anterior à data interna, a interna passa para o mesmo dia. A correção vai para o histórico do cliente.`,
+    enviar: async (v) => { feito = await DX.api('/api/prazo/corrigir-fatal', { id: idDoPrazo(), data: v.data, motivo: v.motivo }); } });
+  if (r) await depois(`Data fatal corrigida para ${fmt.data(feito.dataFatal)}. Data interna: ${fmt.data(feito.dataInterna)}.`);
+});
+DX.acao('prazo.cancelar', async () => {
+  const r = await DX.perguntar('Cancelar prazo', [{ nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500 }],
+    { botao: 'Cancelar prazo', perigo: true, texto: 'O prazo sai da fila do advogado e não volta. O motivo vai para o histórico do cliente.',
+      enviar: (v) => DX.api('/api/prazo/cancelar', { id: idDoPrazo(), motivo: v.motivo }) });
+  if (r) await depois('Prazo cancelado.');
 });
 
 DX.acao('prazo.devolver', async () => {

@@ -103,7 +103,7 @@ function indicadores(d) {
       sub: v === null ? `sem faturamento em ${antes} para comparar` : `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt.pct(Math.abs(v))} vs. ${antes}`,
       subTom: v > 0 ? 'verde' : v < 0 ? 'vermelho' : null },
     { rotulo: 'Recebido', valor: reais(i.recebido.valor), href: DX.rota('faturas'),
-      sub: i.recebido.pctDoFaturado === null ? 'nada faturado no mês ainda' : `${fmt.pct(i.recebido.pctDoFaturado)} do faturado` },
+      sub: i.recebido.pctDoFaturado === null ? 'nada faturado no mês ainda' : `${fmt.pct(i.recebido.pctDoFaturado)} do faturado · inclui multa e juros` },
     { rotulo: d.emCurso ? 'Inadimplência' : 'Inadimplência hoje', valor: reais(inad.valor), tom: inad.valor > 0 ? 'vermelho' : null, sub: mora, href: DX.rota('faturas') },
     // este não é um cartão-link: o link é o da página, dentro da linha de baixo
     { rotulo: 'Resultado do mês', valor: reais(i.resultado.valor), tom: i.resultado.valor < 0 ? 'vermelho' : null,
@@ -415,7 +415,7 @@ DX.acao('executiva.exportar', umaVez(() => {
   const i = d.indicadores, p = d.provisao, c = d.concentracao, t = d.trabalhista, pr = d.produtividade;
   if (d.cortes && d.cortes.length) por('Aviso', 'Leituras cortadas', '', textoDoCorte(d));
   por('Indicadores', 'Faturado no mês', i.faturado.valor, i.faturado.variacao === null ? '' : `${i.faturado.variacao}% sobre ${nomeDoMes(d.mesAnterior)} (${fmt.dinheiro(i.faturado.anterior)})`);
-  por('Indicadores', 'Recebido', i.recebido.valor, i.recebido.pctDoFaturado === null ? '' : `${i.recebido.pctDoFaturado}% do faturado`);
+  por('Indicadores', 'Recebido', i.recebido.valor, i.recebido.pctDoFaturado === null ? '' : `${i.recebido.pctDoFaturado}% do faturado; inclui multa e juros`);
   por('Indicadores', `Inadimplência em ${fmt.data(d.hoje)}`, i.inadimplencia.valor, `${fmt.plural(i.inadimplencia.faturas, 'fatura vencida', 'faturas vencidas')} · ${fmt.plural(i.inadimplencia.parceiras, 'parceira')} em mora`);
   por('Indicadores', 'Despesas do mês', i.resultado.despesas);
   por('Indicadores', 'Resultado do mês', i.resultado.valor, i.resultado.margem === null ? '' : `margem de ${fmt.pct(i.resultado.margem, 1)}`);

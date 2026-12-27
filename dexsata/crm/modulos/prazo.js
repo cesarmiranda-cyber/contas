@@ -160,6 +160,8 @@ function acoesDe(ctx, p, x, hoje) {
   return {
     ciencia: !p.ciencia_em && emCurso && doPrazo && edita,
     reagendar: lista(reagendar), devolver: lista(devolver), revisao: lista(revisao), consultar: lista(consultar), cumprir: lista(cumprir),
+    // Cancelar o prazo e corrigir a data fatal: só a coordenação técnica e a diretoria, com o prazo em curso.
+    cancelar: nivel === 'total' && emCurso, corrigirFatal: nivel === 'total' && emCurso,
     validar: supervisor, ajuste: supervisor, enviarDocumento: edita && !!caso,
   };
 }
@@ -399,6 +401,15 @@ module.exports = (app) => {
   app.post('/api/prazo/reagendar', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
     const p = await D.prazos.reagendar(ctx, idDe(ctx.corpo.id, 'Prazo'), { data: ctx.corpo.data, motivo: ctx.corpo.motivo });
     return { ok: true, dataInterna: p.data_interna };
+  });
+  app.post('/api/prazo/cancelar', { modulo: 'prazos', acao: 'total' }, async (ctx) => {
+    const p = await D.prazos.cancelar(ctx, idDe(ctx.corpo.id, 'Prazo'), { motivo: ctx.corpo.motivo });
+    return { ok: true, status: p.status };
+  });
+  // A data fatal lançada errada. Se a nova é anterior à data interna, a interna vem junto (nunca fica depois da fatal).
+  app.post('/api/prazo/corrigir-fatal', { modulo: 'prazos', acao: 'total' }, async (ctx) => {
+    const p = await D.prazos.corrigirFatal(ctx, idDe(ctx.corpo.id, 'Prazo'), { data: ctx.corpo.data, motivo: ctx.corpo.motivo });
+    return { ok: true, dataFatal: p.data_fatal, dataInterna: p.data_interna };
   });
   // Na conferência da pasta, devolve a pasta à parceira; depois dela, pede os documentos por diligência no Portal.
   app.post('/api/prazo/devolver', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {

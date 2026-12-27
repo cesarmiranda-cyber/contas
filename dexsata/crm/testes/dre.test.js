@@ -113,7 +113,7 @@ const valores = (p) => Object.fromEntries(p.dre.linhas.filter((l) => l.id).map((
 const POSTS = [
   ['/api/dre/lancar', { tipo: 'despesa', titulo: 'Aluguel de dezembro', valor: '2.500,00', vence: '2026-12-20', categoria: 'Aluguel e condomínio' }],
   ['/api/dre/pagar', { id: 1 }], ['/api/dre/agendar', { id: 1, para: '2026-12-20' }], ['/api/dre/cancelar', { id: 1, motivo: 'Lançada em duplicidade.' }],
-  ['/api/dre/receber', { id: 1 }], ['/api/dre/recorrentes', { mes: '2026-12', ids: [1] }],
+  ['/api/dre/desfazer-pagamento', { id: 1, motivo: 'Registrado por engano.' }], ['/api/dre/receber', { id: 1 }], ['/api/dre/recorrentes', { mes: '2026-12', ids: [1] }],
 ];
 
 // ---------- quem entra ----------
@@ -123,7 +123,7 @@ test('rotas do módulo: todas com a regra do módulo "dre"; as que gravam pedem 
   const regrasDasRotas = Object.fromEntries(a.app.rotas.filter((r) => r.caminho.startsWith('/api/dre/')).map((r) => [`${r.metodo} ${r.caminho}`, r.regra]));
   assert.deepEqual(Object.keys(regrasDasRotas).sort(), [
     'GET /api/dre/comprovante', 'GET /api/dre/painel', 'GET /api/dre/pdf', 'GET /api/dre/recorrentes',
-    'POST /api/dre/agendar', 'POST /api/dre/cancelar', 'POST /api/dre/lancar', 'POST /api/dre/pagar', 'POST /api/dre/receber', 'POST /api/dre/recorrentes',
+    'POST /api/dre/agendar', 'POST /api/dre/cancelar', 'POST /api/dre/desfazer-pagamento', 'POST /api/dre/lancar', 'POST /api/dre/pagar', 'POST /api/dre/receber', 'POST /api/dre/recorrentes',
   ]);
   for (const [rota, regra] of Object.entries(regrasDasRotas)) {
     assert.equal(regra.modulo, 'dre', rota);
@@ -969,4 +969,39 @@ test('fatura recebida só com o "Recebido em" preenchido (à mão no Bitrix24) e
   const mar = await painel(a, 'ref=2025-03');
   assert.equal(linha(mar, 'honorarios').valor, 900, 'a parcela de acordo de março de 2025 entra pelos honorários');
   assert.equal(mar.terceiros.recebido, 3000);
+});
+
+test('desfazer pagamento: volta a "Atrasada" ou "A pagar", limpa data, valor e comprovante, e registra o motivo; em aberto é 409', async (t) => {
+  const a = await cena(t);
+  const { D } = cenario(a);
+  assert.equal((await a.post('/api/dre/pagar', { id: D.atrasada, valorPago: '9.050,00', comprovante: COMPROVANTE }, { usuario: FINANCEIRO })).status, 200);
+  const desfazer = (o = {}) => a.post('/api/dre/desfazer-pagamento', { id: D.atrasada, motivo: 'Registrado na despesa errada.', ...o }, { usuario: FINANCEIRO });
+  const antes = foto(a);
+  assert.equal((await desfazer({ motivo: 'erro' })).status, 400);
+  assert.equal((await desfazer({ id: D.cancelada })).status, 409);
+  assert.equal(foto(a), antes);
+  assert.deepEqual((await Promise.all([desfazer(), desfazer()])).map((r) => r.status).sort(), [200, 409]);
+  const d = negocio(a, D.atrasada);
+  assert.deepEqual([nomeDaEtapa(a, d), d[dx('PAGOEM')] || '', dinheiroDe(d[dx('VLPAGO')] || '0')], ['Atrasada', '', 0]);
+  assert.equal((await a.get(`/api/dre/comprovante?id=${D.atrasada}`, { usuario: FINANCEIRO })).status, 404);
+  assert.ok([...a.f.comentarios.values()].some((c) => Number(c.ENTITY_ID) === D.atrasada && /Pagamento desfeito.*Registrado na despesa errada/.test(c.COMMENT)));
+  assert.equal(a.db.get("SELECT COUNT(*) n FROM auditoria WHERE acao = 'despesas.desfazerPagamento'").n, 1);
+});
+
+test('despesa agendada com o dia já passado pede "confirmar", sem mudar a etapa; agendada para hoje ou depois segue agendada', async (t) => {
+  const a = await cena(t);
+  const passou = despesa(a, { titulo: 'Internet', categoria: 'Outras', valor: 100, vence: '2026-12-20', etapa: 'Agendada', para: '2026-12-11' });
+  const hoje = despesa(a, { titulo: 'Água', categoria: 'Outras', valor: 100, vence: '2026-12-10', etapa: 'Agendada', para: HOJE });
+  const itens = (await painel(a)).lancamentos.itens, de = (id) => itens.find((i) => i.chave === `d${id}`);
+  assert.deepEqual([de(passou).situacao, de(passou).data, de(passou).aberta, de(hoje).situacao], ['confirmar', '2026-12-11', true, 'agendado']);
+  assert.equal(nomeDaEtapa(a, negocio(a, passou)), 'Agendada');
+});
+
+test('receita avulsa recebida a menor também pede a escolha do restante', async (t) => {
+  const a = await cena(t);
+  const { corpo } = await a.post('/api/dre/lancar', { tipo: 'receita', titulo: 'Palestra', valor: '1.000,00', vence: '2026-12-20' }, { usuario: FINANCEIRO });
+  const receber = (o) => a.post('/api/dre/receber', { id: corpo.id, valorPago: '600,00', ...o }, { usuario: FINANCEIRO });
+  assert.equal((await receber({})).status, 409);
+  assert.equal((await receber({ restante: 'nova', venceRestante: '2026-12-30' })).status, 200);
+  assert.ok((await painel(a)).lancamentos.itens.some((i) => i.receber && i.valor === 400 && i.data === '2026-12-30'));
 });

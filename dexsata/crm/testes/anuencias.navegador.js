@@ -340,7 +340,8 @@ async function coordenacao() {
     await n.pronto();
     c.ok(etapaNoBitrix(m, 'Indicações', joao.id, 'Cliente respondeu NÃO'), 'o pedido de João vai para "Cliente respondeu NÃO"');
     c.ok((await p.locator('#anuencias-anuencias .dx-lista > div', { hasText: 'João P. Lima' }).innerText()).includes('respondeu NÃO'), 'na lista, João passa a "respondeu NÃO"');
-    c.ok(!(await texto(n, '#anuencias-agenda')).includes('Indicação sem anuência'), 'quem respondeu NÃO sai da agenda (o aviso à parceira é feito pela lista)');
+    c.ok(!(await texto(n, '#anuencias-agenda')).includes('Indicação sem anuência'), 'quem respondeu NÃO sai de "Indicação sem anuência"');
+    c.ok((await texto(n, '#anuencias-agenda')).includes('Cliente respondeu NÃO: esclarecer ou cancelar'), 'o NÃO entra na agenda para esclarecer ou cancelar');
 
     // ----- as outras listas -----
     await p.locator('#anuencias-followups [data-a="anuencias.followup"]').first().click();
@@ -394,6 +395,18 @@ async function diretoria() {
     c.igual(await texto(n, 'main#tela h1'), 'Anuências, documentos e cobranças', 'diretoria: abre a tela');
     c.igual(await texto(n, '.dx-cab-sobre'), 'Diretoria', 'diretoria: sem "financeiro somente leitura"');
     c.ok(await quantos(n, AGENDA) > 0, 'diretoria: vê a agenda');
+    // cancelar o pedido de quem respondeu NÃO, direto da agenda
+    const p = n.pagina, m = n.exemplo;
+    await p.locator('#anuencias-agenda [data-a="anuencias.agir"]', { hasText: 'Esclarecer ou cancelar' }).first().click();
+    c.ok(await comModal(n, 'Anuência · '), 'diretoria: a providência do NÃO abre a anuência');
+    const id = Number(await p.locator(`${MODAL} [data-a="anuencias.cancelar"]`).getAttribute('data-id'));
+    await p.click(`${MODAL} [data-a="anuencias.cancelar"]`);
+    c.ok(await comModal(n, 'Cancelar pedido'), 'diretoria: "Cancelar pedido" pede o motivo');
+    await p.fill(`${MODAL} textarea[name="motivo"]`, 'O cliente não quer entrar com a ação.');
+    await enviarModal(n);
+    c.ok(await avisou(n, 'Pedido cancelado.'), 'diretoria: pedido cancelado');
+    await n.pronto();
+    c.ok(etapaNoBitrix(m, 'Indicações', id, 'Cancelada'), 'diretoria: o pedido vai para "Cancelada"');
     const problemas = await n.problemas();
     c.ok(!problemas.length, `901: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
   } finally {
@@ -408,7 +421,7 @@ async function vazio() {
     c.igual(await texto(n, 'main#tela h1'), 'Anuências, documentos e cobranças', 'sem dados: a tela abre');
     c.igual((await p.locator('.dx-kpi .dx-kpi-v').allInnerTexts()).join(' '), '0 0 0 0 0', 'sem dados: indicadores zerados');
     c.ok(await comTexto(n, '#anuencias-agenda', 'Nenhuma providência para hoje e os próximos dois dias úteis.'), 'sem dados: a agenda diz que não há providência no horizonte de hoje');
-    c.ok(await comTexto(n, '#anuencias-agenda', 'Entram aqui, pelo vencimento: a indicação sem resposta do cliente'), 'sem dados: a agenda explica o que faz um item aparecer');
+    c.ok(await comTexto(n, '#anuencias-agenda', 'Entram aqui, pelo vencimento: a indicação sem a mensagem 1, a que está sem resposta do cliente'), 'sem dados: a agenda explica o que faz um item aparecer');
     for (const [id, t, porque] of [['anuencias', 'Nenhuma indicação aguardando', 'Aguardando anuência do cliente'], ['followups', 'Nenhum follow-up atrasado', 'agenda do comercial'],
       ['cobrancas', 'Nenhuma fatura vencida', 'passam do vencimento'], ['documentos', 'Nenhum documento parado', 'diligência aberta'], ['chamados', 'Nenhum chamado em aberto', 'Portal do Parceiro']]) {
       c.ok(await comTexto(n, `#anuencias-${id}`, t), `sem dados: "${t}"`);
@@ -449,7 +462,7 @@ async function realComDados() {
   try {
     const p = n.pagina;
     await p.evaluate(() => window.addEventListener('click', (e) => { const a = e.target instanceof Element && e.target.closest('a[href^="mailto:"]'); if (a) { e.preventDefault(); window.__mailto = a.getAttribute('href'); } }));
-    c.ok((await texto(n, '#anuencias-agenda')).includes('Indicação sem anuência há 81h · Caio S. Nunes'), 'real: o pedido sem resposta há 81h está na agenda');
+    c.ok((await texto(n, '#anuencias-agenda')).includes('Enviar mensagem 1 · Caio S. Nunes'), 'real: o pedido sem a mensagem 1 está na agenda para enviar');
     const enviar = linha(n, 'Caio S. Nunes').locator('[data-a="anuencias.agir"]');
     c.igual((await enviar.innerText()).trim(), 'Enviar mensagem', 'real: sem parceira para avisar, a ação é enviar a mensagem 1');
     await enviar.click();

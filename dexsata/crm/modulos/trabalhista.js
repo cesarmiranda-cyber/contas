@@ -67,7 +67,7 @@ function podeVerAcordo(ctx, caso) {
   const eu = String(ctx.u.id);
   return ctx.u.perfil === 'comercial' ? caso.comercialId === eu : caso.advogadoId === eu;
 }
-const advogadosAtivos = (ctx) => ctx.db.all("SELECT bitrix_id AS id, nome FROM colaboradores WHERE perfil = 'advogado' AND ativo = 1 ORDER BY nome")
+const advogadosAtivos = (ctx) => ctx.db.all(`SELECT bitrix_id AS id, nome FROM colaboradores WHERE ${D.EH_ADVOGADO} AND ativo = 1 ORDER BY nome`)
   .map((l) => ({ id: String(l.id), nome: l.nome || `Usuário ${l.id}` }));
 
 // Uma mudança de checklist por caso de cada vez (neste processo): duas pessoas anexando juntas não apagam o anexo uma da outra,
@@ -354,6 +354,27 @@ module.exports = (app) => {
         falha: `O PDF "${novo.nome}" foi guardado na pasta do caso (aparece em "Outros arquivos da pasta"), mas o checklist não foi atualizado no Bitrix24: "${i.nome}" continua como estava. Tente anexar de novo em instantes.`,
       };
     }));
+  });
+
+  // Tira um arquivo de um item que aceita vários (holerites, provas). O arquivo continua na pasta do caso no Drive e aparece em
+  // "Outros arquivos da pasta"; sem nenhum, o item volta a pendente. A tela manda a posição, o nome e quantos havia: se a lista
+  // mudou nesse meio-tempo (outra pessoa, clique dobrado), 409 — nunca sai o arquivo errado.
+  app.post('/api/trabalhista/doc-remover', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const b = ctx.corpo, id = idDe(b.id, 'Caso'), item = itemDe(b.item);
+    const n = /^\d{1,3}$/.test(String(b.n)) ? Number(b.n) : -1, total = Number(b.total);
+    if (n < 0 || typeof b.nome !== 'string' || !Number.isInteger(total)) throw new Erro(400, 'Arquivo: identificador inválido.');
+    if (!item.multiplo) throw new Erro(400, `"${item.nome}" aceita um arquivo só: troque o PDF ou marque "Não se aplica".`);
+    const { caso } = await casoDaPasta(ctx, id);
+    exigeAberto(caso);
+    const r = await naVez(id, () => mudarChecklist(ctx, id, async (itens) => {
+      const i = itens.find((x) => x.item === item.item), a = i.arquivos[n];
+      if (!a || a.nome !== b.nome || i.arquivos.length !== total) throw new Erro(409, 'Os arquivos deste item mudaram: atualize a tela e tente de novo.');
+      i.arquivos = i.arquivos.filter((_, k) => k !== n);
+      if (!i.arquivos.length) i.situacao = 'pendente';
+      return { resposta: { nome: i.nome, arquivo: a.nome, restam: i.arquivos.length }, auditoria: { item: i.item, situacao: i.situacao, removido: a.id, arquivo: a.nome } };
+    }));
+    const avisos = await registrar(ctx, { casoId: id, tipo: 'documento', titulo: 'Arquivo removido do checklist', texto: `${r.nome}: ${r.arquivo} (continua na pasta do caso)` });
+    return { ok: true, restam: r.restam, avisos };
   });
 
   // "Não se aplica" com justificativa, ou desfazer (volta a pendente). Os arquivos que o item tinha continuam no Drive.

@@ -154,6 +154,7 @@ function cartaoFoco() {
   const links = ui.fila([
     ui.botao({ rotulo: 'Voltar ao calendário', icone: 'calendario', href: DX.rota('acordos'), tipo: 'texto', pequeno: true }),
     DX.nivel('leads') ? ui.botao({ rotulo: 'Abrir a pasta trabalhista', icone: 'pasta', href: DX.rota('trabalhista', k.id), tipo: 'texto', pequeno: true }) : null,
+    f.podeCancelar ? ui.botao({ rotulo: 'Cancelar acordo', tipo: 'perigo', pequeno: true, acao: 'acordos.cancelar' }) : null,
   ]);
   const titulo = `Parcelas do acordo · ${k.cliente || k.numero}`;
   const sub = DX.juntar([k.numero, k.reclamada, a ? `${acordoTxt(a)} · honorários de ${pctTxt(a.perc)}` : '', k.advogado], ' · ');
@@ -347,6 +348,10 @@ DX.acao('acordos.parcela', ({ id }) => {
   }
   if (p.situacao === 'aguardando_repasse' && d.pode.repassar) botoes.push(ui.botao({ rotulo: 'Registrar repasse ao cliente', tipo: 'primario', icone: 'enviar', acao: 'acordos.repasse', dados: { id: p.id } }));
   if (p.comprovante) botoes.push(ui.botao({ rotulo: 'Baixar comprovante', icone: 'baixar', acao: 'acordos.comprovante', dados: { id: p.id } }));
+  if (d.pode.receber && p.recebidoEm) {
+    const que = p.repasseEm ? 'repasse' : 'recebimento';
+    botoes.push(ui.botao({ rotulo: `Desfazer ${que}`, tipo: 'perigo', acao: 'acordos.desfazer', dados: { id: p.id, que } }));
+  }
   if (!d.foco || d.foco.caso.id !== p.casoId) botoes.push(ui.botao({ rotulo: 'Ver as parcelas do acordo', icone: 'seta', tipo: 'texto', acao: 'acordos.caso', dados: { id: p.casoId } }));
   const linhas = [
     p.recebidoEm ? `Recebida em ${fmt.data(p.recebidoEm)}${p.valorPago && p.valorPago !== p.valor ? `, ${reais(p.valorPago)}` : ''}.` : '',
@@ -369,18 +374,65 @@ DX.acao('acordos.parcela', ({ id }) => {
   ]), { largura: 'media' });
 });
 
+// Valor menor que o devido (parcela ou repasse): o servidor recusa com "Falta R$ …" (409); aqui a pessoa confirma e diz por quê.
+// O CRM não refaz a divisão entre honorários e cliente: isso é decisão do escritório.
+const ehFalta = (e) => !!e && e.status === 409 && /^Falta R\$/.test(e.message);
+async function confirmarMenor(titulo, botao, rota, corpo, falta) {
+  let feito = null;
+  await DX.perguntar(titulo, [
+    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3, ajuda: 'Fica no histórico do caso.' },
+  ], { botao, perigo: true, cancelar: 'Voltar', texto: falta.replace(/ Confirme e escreva o motivo\.$/, ''),
+    enviar: async (v) => { feito = await DX.api(rota, Object.assign({}, corpo, { confirmaMenor: true, motivo: v.motivo })); } });
+  return feito;
+}
+DX.acao('acordos.desfazer', async ({ id, que }) => {
+  const p = todas().get(String(id));
+  if (!p) return;
+  const repasse = que === 'repasse', nome = repasse ? 'repasse' : 'recebimento';
+  let feito = null;
+  await DX.perguntar(`Desfazer ${nome} · parcela ${p.parcela}`, [
+    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 1000, linhas: 3, ajuda: 'Fica no histórico do caso.' },
+  ], {
+    botao: `Desfazer ${nome}`, perigo: true, cancelar: 'Voltar',
+    texto: repasse
+      ? `${p.cliente || p.numero} · ${reais(p.repasse)} em ${fmt.data(p.repasseEm)}. A parcela volta a aguardar o repasse ao cliente. O comprovante sai do CRM, mas o arquivo continua no Drive.`
+      : `${p.cliente || p.numero} · ${reais(p.valorPago || p.valor)} em ${fmt.data(p.recebidoEm)}. A parcela volta a ficar em aberto, a vencer ou atrasada pela data, sem data nem valor de recebimento.`,
+    enviar: async (v) => { feito = await DX.api(repasse ? '/api/acordos/desfazer-repasse' : '/api/acordos/desfazer-recebimento', { id: p.id, motivo: v.motivo }); },
+  });
+  if (!feito) return;
+  await depois(repasse ? 'Repasse desfeito: a parcela aguarda o repasse ao cliente.' : 'Recebimento desfeito: a parcela voltou a ficar em aberto.');
+  for (const a of feito.avisos || []) DX.aviso(a, true);
+});
+DX.acao('acordos.cancelar', async () => {
+  const f = d.foco;
+  if (!f || !f.acordo) return;
+  let feito = null;
+  await DX.perguntar('Cancelar acordo', [
+    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500, linhas: 3, ajuda: 'Fica no histórico do caso.' },
+  ], {
+    botao: 'Cancelar acordo', perigo: true, cancelar: 'Voltar',
+    texto: `${f.caso.cliente || f.caso.numero} · ${acordoTxt(f.acordo)}. As parcelas em aberto são canceladas em Faturas e o acordo sai do caso. Depois dá para registrar o acordo de novo.`,
+    enviar: async (v) => { feito = await DX.api('/api/acordos/cancelar', { casoId: f.caso.id, motivo: v.motivo }); },
+  });
+  if (feito) await depois(['Acordo cancelado.', ...(feito.avisos || [])].join(' '));
+});
+
 DX.acao('acordos.receber', async ({ id }) => {
   const p = todas().get(String(id));
   if (!p) return;
-  let feito = null;
+  let feito = null, falta = null, corpo = null;
   await DX.perguntar(`Registrar recebimento · parcela ${p.parcela}`, [
     { nome: 'pagoEm', rotulo: 'Recebido em', tipo: 'data', obrigatorio: true, valor: d.hoje, max: d.hoje },
     { nome: 'valorPago', rotulo: 'Valor recebido', tipo: 'dinheiro', obrigatorio: true, valor: emReais(p.valor) },
   ], {
     botao: 'Registrar recebimento',
     texto: `${p.cliente || p.numero} · ${p.reclamada || 'reclamada'} · vencimento ${fmt.data(p.vence)}. Os honorários (${reais(p.honorarios)}) ficam no escritório; o restante aguarda o repasse ao cliente.`,
-    enviar: async (v) => { feito = await DX.api('/api/acordos/receber', { id: p.id, pagoEm: v.pagoEm, valorPago: v.valorPago }); },
+    enviar: async (v) => {
+      corpo = { id: p.id, pagoEm: v.pagoEm, valorPago: v.valorPago };
+      try { feito = await DX.api('/api/acordos/receber', corpo); } catch (e) { if (!ehFalta(e)) throw e; falta = e.message; }
+    },
   });
+  if (falta) feito = await confirmarMenor(`Recebido a menos · parcela ${p.parcela}`, 'Registrar assim mesmo', '/api/acordos/receber', corpo, falta);
   if (feito) await depois(feito.etapa === 'Paga' ? 'Recebimento registrado. A parcela foi encerrada.' : 'Recebimento registrado. A parcela aguarda o repasse ao cliente.');
 });
 
@@ -420,7 +472,11 @@ DX.acao('acordos.anexar', async () => {
 DX.form('acordos.repassar', async (c) => {
   if (!pendente) return;
   if (!anexo) { DX.aviso('Anexe o comprovante do repasse em PDF.', true); return; }
-  await DX.api('/api/acordos/repassar', { id: pendente.id, repasseEm: c.repasseEm, valor: c.valor, comprovante: { nome: anexo.nome, base64: anexo.base64 } });
+  const corpo = { id: pendente.id, repasseEm: c.repasseEm, valor: c.valor, comprovante: { nome: anexo.nome, base64: anexo.base64 } };
+  try { await DX.api('/api/acordos/repassar', corpo); } catch (e) {
+    if (!ehFalta(e)) throw e;
+    if (!(await confirmarMenor('Repasse menor que o devido', 'Registrar assim mesmo', '/api/acordos/repassar', corpo, e.message))) return;
+  }
   pendente = null;
   anexo = null;
   await depois('Repasse registrado, com o comprovante.');

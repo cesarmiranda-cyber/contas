@@ -223,6 +223,14 @@ async function coordenador() {
     c.igual(etapaDe(m.f, PUB, juntada.id), 'Ciente · sem prazo', 'marcar ciente: a publicação foi para "Ciente · sem prazo"');
     c.igual(m.db.get('SELECT COUNT(*) AS n FROM prazos WHERE publicacao_id = ?', juntada.id).n, 0, 'marcar ciente: nenhum prazo criado');
 
+    // ----- Reabrir a que foi marcada por engano; a distribuída com prazo em curso não reabre -----
+    c.ok((await texto(n, '#publicacoes-tratadas')).includes('prazo em curso: cancele o prazo para reabrir'), 'tratadas: a distribuída diz que o prazo em curso impede');
+    await p.click(`#publicacoes-tratadas [data-a="publicacoes.reabrir"][data-id="${juntada.id}"]`);
+    c.ok(await comModal(n, 'Reabrir publicação'), '"Reabrir" pede o motivo');
+    await feito(n, () => preencher(n, { motivo: 'Marcada como ciente por engano.' }), 'Publicação de volta na caixa.', 'reabrir publicação');
+    c.igual(etapaDe(m.f, PUB, juntada.id), 'Pendente', 'reabrir: a publicação voltou para "Pendente"');
+    await feito(n, async () => { await p.click(`#publicacoes-pub-${juntada.id} [data-a="publicacoes.ciente"]`); await confirmar(n); }, 'Publicação marcada como ciente, sem prazo.', 'marcar ciente de novo');
+
     // ----- "Ver" a publicação de processo desconhecido e corrigir o número -----
     const desconhecida = caixa.find((x) => !x.caso);
     await p.click(`#publicacoes-pub-${desconhecida.id} [data-a="publicacoes.ajustar"]`);
@@ -274,6 +282,11 @@ async function coordenador() {
     const precificado = m.f.negocios.get(pedidos[0].id);
     c.ok(etapaDe(m.f, IND, pedidos[0].id) === 'Orçamento para aprovar' && Math.round(Number(String(precificado.UF_CRM_DX_ORCVALOR).split('|')[0])) === 1800, 'precificar: o pedido foi para "Orçamento para aprovar" com R$ 1.800');
     c.ok(await comQuantos(n, '.dx-modal form[data-f="publicacoes.precificar"]', pedidos.length - 1), 'precificar: a lista se refaz sem o pedido precificado');
+    // o valor saiu errado: a lista mostra o que está com a parceira, com "Corrigir valor"
+    await p.click(`.dx-modal [data-a="publicacoes.orcamento"][data-id="${pedidos[0].id}"]`);
+    c.ok(await comModal(n, 'Corrigir valor do orçamento'), '"Corrigir valor" abre o formulário');
+    await feito(n, () => preencher(n, { valor: '1.900,00' }), 'Valor do orçamento corrigido.', 'corrigir valor');
+    c.igual(Math.round(Number(String(m.f.negocios.get(pedidos[0].id).UF_CRM_DX_ORCVALOR).split('|')[0])), 1900, 'corrigir valor: o valor novo está no Bitrix24');
     c.ok(await fecharModais(n), 'precificar: a lista fecha no X');
 
     // ----- Validar peças: baixar, validar, pedir ajuste -----
@@ -354,7 +367,7 @@ async function coordenador() {
     // ----- Prazos em atraso: transferir, marcar urgente, abrir -----
     d = await api(n, '/api/publicacoes/painel');
     const atrasado = d.atrasados[0];
-    c.igual(await p.locator('main#tela a[href^="#prazo/"]').first().getAttribute('href'), `#prazo/${atrasado.id}`, 'atraso: "Abrir" leva ao prazo');
+    c.igual(await p.locator('main#tela a[href^="#prazo/"]:not(#publicacoes-tratadas a)').first().getAttribute('href'), `#prazo/${atrasado.id}`, 'atraso: "Abrir" leva ao prazo');
     await p.click(`[data-a="publicacoes.transferir"][data-id="${atrasado.id}"]`);
     c.ok(await comModal(n, 'Transferir prazo'), '"Transferir para…" pede o novo advogado');
     const para = d.advogados.find((x) => x.id !== atrasado.advogadoId);

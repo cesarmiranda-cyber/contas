@@ -83,6 +83,7 @@ function chips(k) {
     o ? ui.chip(o[0], o[1]) : '',
     k.urgente ? ui.chip(k.alerta === 'laranja' ? 'atenção' : 'urgente', k.alerta === 'laranja' ? 'laranja' : 'vermelho', { cheio: true }) : '',
     k.parado ? ui.chip('parado há +24h', 'laranja') : '',
+    k.mensagem ? ui.chip('mensagem sem resposta', 'laranja') : '',
     k.maisPrazo ? ui.chip('pediu mais prazo', 'laranja') : '',
     k.recusa ? ui.chip(`recusado · ${k.recusa.motivo}`, k.recusa.situacao === 'aberta' || k.recusa.situacao === 'nova' ? 'vermelho' : 'cinza') : '',
     k.recusa && RECUSA[k.recusa.situacao] ? ui.chip(RECUSA[k.recusa.situacao][0], RECUSA[k.recusa.situacao][1]) : '',
@@ -95,11 +96,14 @@ function blocoRecusa(k) {
   const r = k.recusa;
   if (!r) return '';
   const situacao = r.situacao === 'nova'
-    ? 'A recuperação começa quando a automação de follow-ups está ligada (Parâmetros): o comercial do caso, ou a diretoria, recebe "Recuperar orçamento recusado" em 2 dias úteis.'
+    ? 'Esta recusa ainda não foi registrada pelo CRM: marque aqui se o orçamento foi recuperado ou perdido. A recuperação pelo comercial começa quando a automação de follow-ups está ligada (Parâmetros): o comercial do caso, ou a diretoria, recebe "Recuperar orçamento recusado" em 2 dias úteis.'
     : r.situacao === 'aberta' ? `${r.responsavel || 'O comercial'} tenta recuperar (follow-up na Agenda). Sem decisão em 15 dias, a recusa vira definitiva.`
       : r.situacao === 'recuperado' ? 'Recuperado: o orçamento voltou para a parceira aprovar.' : r.situacao === 'perdido' ? 'Marcado como perdido.' : 'Recusado definitivo: 15 dias sem recuperação.';
-  const botoes = r.id && r.situacao === 'aberta' && DECIDE.includes(DX.eu.perfil)
-    ? H`<div class="indicacoes-atalhos">${ui.botao({ rotulo: 'Recuperado', tipo: 'primario', pequeno: true, acao: 'indicacoes.recusa', dados: { id: r.id, decisao: 'recuperado', valor: k.orcamento ? k.orcamento.valor : '' } })}${ui.botao({ rotulo: 'Perdido', pequeno: true, acao: 'indicacoes.recusa', dados: { id: r.id, decisao: 'perdido' } })}</div>` : '';
+  const nova = r.situacao === 'nova', alvo = nova ? { caso: k.id } : { id: r.id };
+  const botoes = !DECIDE.includes(DX.eu.perfil) ? '' : r.id && ['perdido', 'definitivo'].includes(r.situacao)
+    ? H`<div class="indicacoes-atalhos">${ui.botao({ rotulo: 'Reabrir', pequeno: true, acao: 'indicacoes.reabrir', dados: { id: r.id } })}</div>`
+    : nova || (r.id && r.situacao === 'aberta')
+    ? H`<div class="indicacoes-atalhos">${ui.botao({ rotulo: 'Recuperado', tipo: 'primario', pequeno: true, acao: 'indicacoes.recusa', dados: { ...alvo, decisao: 'recuperado', valor: k.orcamento ? k.orcamento.valor : '' } })}${ui.botao({ rotulo: 'Perdido', pequeno: true, acao: 'indicacoes.recusa', dados: { ...alvo, decisao: 'perdido' } })}</div>` : '';
   return H`<div class="indicacoes-recusa"><h3>Orçamento recusado pela parceira</h3>
     <p><b>Motivo:</b> ${r.motivo}${r.detalhe ? H` — ${r.detalhe}` : ''}</p>
     ${ui.nota(situacao, r.situacao === 'aberta' || r.situacao === 'nova' ? 'laranja' : 'cinza')}${botoes}</div>`;
@@ -348,7 +352,7 @@ DX.acao('indicacoes.abrir', async ({ aba, id }) => {
   if (aba === 'diligencias') return modalDaDiligencia(await DX.api(DX.url('/api/indicacoes/diligencia', { id })));
   return modalDoCaso(await DX.api(DX.url('/api/indicacoes/caso', { id })));
 });
-DX.acao('indicacoes.recusa', async ({ id, decisao, valor }) => {
+DX.acao('indicacoes.recusa', async ({ id, caso, decisao, valor }) => {
   const recuperar = decisao === 'recuperado';
   let feito = null;
   await DX.perguntar(recuperar ? 'Orçamento recuperado' : 'Orçamento perdido', [
@@ -357,11 +361,22 @@ DX.acao('indicacoes.recusa', async ({ id, decisao, valor }) => {
   ], {
     botao: recuperar ? 'Reenviar o orçamento' : 'Marcar como perdido',
     texto: recuperar ? 'O caso volta para "Orçamento para aprovar" e a parceira recebe a mensagem no Portal.' : 'Só o CRM registra: nada muda no Bitrix24.',
-    enviar: async (v) => { feito = await DX.api('/api/indicacoes/recusa', { id: Number(id), decisao, nota: v.nota || '', ...(recuperar ? { valor: v.valor } : {}) }); },
+    enviar: async (v) => { feito = await DX.api('/api/indicacoes/recusa', { ...(id ? { id: Number(id) } : { caso: Number(caso) }), decisao, nota: v.nota || '', ...(recuperar ? { valor: v.valor } : {}) }); },
   });
   if (!feito) return;
   DX.fecharModais();
   DX.aviso((feito.avisos && feito.avisos[0]) || (recuperar ? 'Orçamento reenviado à parceira.' : 'Recusa marcada como perdida.'));
+  DX.recarregar();
+});
+DX.acao('indicacoes.reabrir', async ({ id }) => {
+  let feito = null;
+  await DX.perguntar('Reabrir a recusa', [{ nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 500 }], {
+    botao: 'Reabrir', texto: 'A recusa volta a ficar aberta, com um follow-up em 2 dias úteis e mais 15 dias para decidir. O caso não muda de etapa.',
+    enviar: async (v) => { feito = await DX.api('/api/indicacoes/recusa/reabrir', { id: Number(id), motivo: v.motivo }); },
+  });
+  if (!feito) return;
+  DX.fecharModais();
+  DX.aviso((feito.avisos && feito.avisos[0]) || 'Recusa reaberta.');
   DX.recarregar();
 });
 DX.acao('indicacoes.baixar', ({ id, arquivo }) => DX.baixar(DX.url('/api/indicacoes/arquivo', { id, arquivo })));

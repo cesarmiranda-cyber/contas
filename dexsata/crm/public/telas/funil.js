@@ -239,6 +239,8 @@ DX.acao('funil.mover', async ({ id, acao }) => {
   await DX.recarregar();
 });
 
+// O dia de Brasília do envio: a assinatura não pode ser antes dele.
+const diaDoEnvio = (iso) => new Date(Date.parse(iso) - 3 * 3600000).toISOString().slice(0, 10);
 // Envio e assinatura do contrato: o CRM registra à mão o que aconteceu no serviço de assinatura.
 function modalDoContrato(k, acao) {
   const assinou = acao === 'contrato-assinado';
@@ -246,14 +248,15 @@ function modalDoContrato(k, acao) {
     <input type="hidden" name="id" value="${k.id}"><input type="hidden" name="acao" value="${acao}">
     <p><b>${k.cliente}</b> · ${k.numero}${k.contratoEnviadoEm ? H`<br><span class="dx-mt dx-pq">Contrato enviado ${fmt.dataHora(k.contratoEnviadoEm)}</span>` : ''}</p>
     ${ui.naoConectado(ASSINATURA, assinou
-      ? 'A assinatura ainda não chega sozinha ao CRM: confira no serviço de assinatura (ou no papel) que o cliente assinou e registre aqui. A data da assinatura fica no caso como agora.'
-      : 'O contrato de honorários ainda não sai pelo CRM: envie pelo serviço de assinatura ou pelo WhatsApp do escritório e registre o envio aqui. A data e a hora ficam no caso e contam para a cobrança de assinatura (24h e 72h).')}
+      ? 'A assinatura ainda não chega sozinha ao CRM: confira no serviço de assinatura (ou no papel) que o cliente assinou e registre aqui.'
+      : 'O contrato de honorários ainda não sai pelo CRM: envie pelo serviço de assinatura ou pelo WhatsApp do escritório e registre o envio aqui. A data fica no caso e conta para a cobrança de assinatura (24h e 72h).')}
+    ${ui.campo({ nome: assinou ? 'assinadoEm' : 'enviadoEm', rotulo: assinou ? 'Assinado em' : 'Enviado em', tipo: 'data', valor: DX.hoje(), max: DX.hoje(), min: assinou && k.contratoEnviadoEm ? diaDoEnvio(k.contratoEnviadoEm) : null, ajuda: 'Mude se foi em outro dia. Não pode ser data futura.' })}
     ${assinou ? ui.campo({ nome: 'reuniaoEm', rotulo: 'Reunião de boas-vindas (opcional)', tipo: 'datahora', ajuda: 'Dia e hora combinados com o cliente. Pode ficar para depois.' }) : ''}
     <div class="dx-modal-pe">${ui.botao({ rotulo: 'Cancelar', acao: 'funil.fechar' })}${ui.botao({ rotulo: assinou ? 'Registrar assinatura' : 'Registrar envio', tipo: 'primario', enviar: true })}</div>
   </form>`, { largura: 'media' });
 }
 DX.form('funil.contrato', async (c) => {
-  const r = await mover(c.id, c.acao, c.reuniaoEm ? { reuniaoEm: c.reuniaoEm } : {});
+  const r = await mover(c.id, c.acao, Object.assign({}, c.enviadoEm ? { enviadoEm: c.enviadoEm } : {}, c.assinadoEm ? { assinadoEm: c.assinadoEm } : {}, c.reuniaoEm ? { reuniaoEm: c.reuniaoEm } : {}));
   DX.fecharModal();
   DX.aviso(c.acao === 'contrato-assinado' ? 'Assinatura registrada: o lead foi para "Assinado · reunião".' : `Envio registrado: o lead foi para "${r.etapa}".`);
   await DX.recarregar();

@@ -202,6 +202,9 @@ async function coordenacao() {
     c.igual(await escolhido(n, 'responsavelId'), 'Carlos Mendes · coordenação técnica', 'defesa: coordenação técnica');
     c.ok((await texto(n, '#cadastro-prazo')).includes('Informe o recebimento do AR'), 'prazo: pede o AR');
     await p.selectOption(F('select[name=empresaId]'), { label: 'Revisa Mais Consultoria' });
+    // a situação da parceira no Portal: cinza quando ativa; laranja quando suspensa ou sem Portal
+    c.ok(await comTexto(n, '#cadastro-situacao-portal', 'Portal do Parceiro: ativo.'), 'defesa: diz que a parceira tem o Portal ativo');
+    c.igual(await quantos(n, '#cadastro-situacao-portal .laranja, #cadastro-situacao-portal .t-laranja'), 0, 'defesa: parceira ativa, sem aviso laranja');
     await p.check(F('input[name=contra][value="CNPJ da empresa"]'));
     await p.fill(F('input[name=processo]'), CNJ_ERRADO);
     await p.fill(F('input[name=tribunal]'), 'TJRS · 2ª Vara Cível de Canoas');
@@ -356,6 +359,26 @@ async function real() {
   }
 }
 
+async function realParceiraSuspensa() {
+  const ids = {};
+  const n = await abrir({ real: true, usuario: 903, rota: '#cadastro?tese=defesa', modulos: MODULOS, antes: async (pagina, t) => {
+    t.f.empresas.clear();
+    ids.suspensa = t.f.empresa({ nome: 'Alfa Suspensa', SITPORTAL: 'Suspensa' });
+    ids.sem = t.f.empresa({ nome: 'Beta Sem Portal', SITPORTAL: '' });
+  } });
+  try {
+    const p = n.pagina;
+    await p.selectOption(F('select[name=empresaId]'), String(ids.suspensa));
+    c.ok(await comTexto(n, '#cadastro-situacao-portal .dx-nota.laranja, #cadastro-situacao-portal .dx-nota.t-laranja', 'está com a situação “Suspensa”'), 'defesa: parceira suspensa no Portal, aviso laranja');
+    await p.selectOption(F('select[name=empresaId]'), String(ids.sem));
+    c.ok(await comTexto(n, '#cadastro-situacao-portal', 'ainda não tem acesso ao Portal'), 'defesa: parceira sem Portal, aviso');
+    const problemas = await n.problemas();
+    c.ok(!problemas.length, `real com parceira suspensa: sem erro de JavaScript nem violação de CSP ${problemas.join(' | ')}`);
+  } finally {
+    await n.fechar();
+  }
+}
+
 async function realSemParceira() {
   const n = await abrir({ real: true, usuario: 903, rota: '#cadastro?tese=defesa', modulos: MODULOS, antes: async (pagina, t) => t.f.empresas.clear() });
   try {
@@ -471,7 +494,7 @@ async function painelFora() {
 }
 
 (async () => {
-  for (const etapa of [coordenacao, comercial, semAcesso, real, realSemParceira, injecao, falhaEDuploClique, painelFora]) {
+  for (const etapa of [coordenacao, comercial, semAcesso, real, realSemParceira, realParceiraSuspensa, injecao, falhaEDuploClique, painelFora]) {
     try { await etapa(); } catch (e) { c.ok(false, `${etapa.name}: ${(e && e.stack) || e}`); }
   }
   // Auditoria do front: no celular (390 × 844) a tela não pode rolar de lado (etiqueta, botão ou grade que passava da borda).

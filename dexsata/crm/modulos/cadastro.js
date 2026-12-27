@@ -365,3 +365,4 @@ module.exports = (app) => {
     return tese.id === 'defesa' ? criarDefesa(ctx, b, base, nomes) : criarDoCliente(ctx, b, base, nomes);
   });
 };
+module.exports.contato = { telefoneDe, emailDe };          // a pasta do cliente corrige o contato com as mesmas regras

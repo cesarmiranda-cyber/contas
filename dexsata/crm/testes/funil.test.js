@@ -987,3 +987,34 @@ test('modo de exemplo: a persona comercial vê o funil e a agenda da página 17 
   const r = await a.get('/api/funil/painel', { ...o, persona: RENATA });
   assert.ok(r.corpo.colunas.flatMap((c) => c.cartoes).every((k) => k.advogadoId === String(RENATA)));
 });
+
+test('contrato enviado e assinado com a data informada: grava o dia certo, recusa data futura e assinatura antes do envio', async (t) => {
+  const a = await cena(t), id = lead(a, 'Em qualificação');
+  const antes = foto(a);
+  for (const enviadoEm of ['2026-12-15', '2026-02-30', 'ontem', ['2026-12-10']]) assert.equal((await transicao(a, { id, acao: 'enviar-contrato', dados: { enviadoEm } })).status, 400, String(enviadoEm));
+  assert.equal(foto(a), antes);
+  assert.equal((await transicao(a, { id, acao: 'enviar-contrato', dados: { enviadoEm: '2026-12-10' } })).status, 200);
+  assert.equal(new Date(bruto(a, id)[dx('CONTENVEM')]).toISOString(), '2026-12-10T15:00:00.000Z');
+  assert.match(eventosDe(a, id).pop().texto, /10\/12\/2026/);
+  for (const assinadoEm of ['2026-12-15', '2026-12-09']) assert.equal((await transicao(a, { id, acao: 'contrato-assinado', dados: { assinadoEm } })).status, 400, assinadoEm);
+  assert.equal((await transicao(a, { id, acao: 'contrato-assinado', dados: { assinadoEm: HOJE } })).status, 200);
+  assert.equal(new Date(bruto(a, id)[dx('CONTASSEM')]).toISOString(), AGORA, 'hoje vale o instante de agora');
+});
+
+test('follow-up automático sem comercial ativo vai para a diretoria; sem diretoria também, fica registrado em falhas', async (t) => {
+  const a = await cena(t), id = lead(a, 'Novo lead');
+  parametro(a, 'auto_followups', true);
+  a.db.run("UPDATE colaboradores SET ativo = 0 WHERE perfil IN ('comercial', 'diretor')");
+  const original = console.error, linhas = [];
+  console.error = (...x) => linhas.push(x.join(' '));
+  let r;
+  try { r = await a.rotina('funil.followups'); } finally { console.error = original; }
+  assert.deepEqual([r.criados.length, r.falhas], [0, [{ casoId: id, erro: 'Nenhum comercial nem diretor ativo no CRM para receber o follow-up.' }]]);
+  assert.equal(linhas.filter((l) => /sem follow-up automático/.test(l)).length, 1);
+  a.db.run("UPDATE colaboradores SET ativo = 1 WHERE perfil = 'diretor'");
+  await a.rotina('funil.followups');
+  await a.rotina('funil.followups');
+  const f = followupsDe(a, id);
+  assert.deepEqual([f.length, f[0].responsavel_id], [1, String(DIRETOR)]);
+  assert.match(f[0].detalhe, /veio para a diretoria/);
+});

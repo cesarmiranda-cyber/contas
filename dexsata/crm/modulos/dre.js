@@ -292,6 +292,8 @@ function lancamentos(dados, mes, hoje, p) {
       recorrencia: '', grupo: 'acordos', tela: 'acordos',
     });
   }
+  // Agendada cujo dia já passou: o dinheiro deveria ter saído, mas ninguém confirmou ('confirmar'). A etapa não muda sozinha; a
+  // visão executiva conta a mesma despesa entre as atrasadas.
   for (const d of dados.despesas) {
     const aberta = DESP.abertas.includes(d.etapa);
     const data = d.etapa === DESP.paga ? d.pagoEm : d.etapa === DESP.agendada ? d.agendadaPara || d.vencimento : d.vencimento;
@@ -299,7 +301,7 @@ function lancamentos(dados, mes, hoje, p) {
     itens.push({
       chave: `d${d.id}`, id: d.id, origem: 'despesa', tipo: 'saida', data, descricao: d.titulo || 'Despesa sem título', favorecido: d.favorecido,
       categoria: d.categoria || 'Outras', valor: d.etapa === DESP.paga ? pagoDe(d) : d.valor,
-      situacao: d.etapa === DESP.paga ? 'pago' : d.etapa === DESP.cancelada ? 'cancelado' : d.etapa === DESP.agendada ? 'agendado' : d.vencimento < hoje ? 'atrasado' : 'aberto',
+      situacao: d.etapa === DESP.paga ? 'pago' : d.etapa === DESP.cancelada ? 'cancelado' : d.etapa === DESP.agendada ? (data && data < hoje ? 'confirmar' : 'agendado') : d.vencimento < hoje ? 'atrasado' : 'aberto',
       recorrencia: RECORRENCIA[d.recorrencia] || '', grupo: d.categoria === CAT.folha || d.categoria === CAT.prolabore ? 'folha' : d.categoria === CAT.trafego ? 'leads' : d.categoria === CAT.aluguel ? 'aluguel' : '',
       vencimento: d.vencimento, competencia: d.competencia, origemTexto: d.origem, aberta, pagoEm: d.pagoEm,
     });
@@ -599,12 +601,15 @@ module.exports = (app) => {
   app.post('/api/dre/agendar', { modulo: 'dre', acao: 'total' }, async (ctx) => ({ ok: true, etapa: await D.despesas.agendar(ctx, idDe(ctx.corpo.id, 'Despesa'), { para: dataDe(ctx.corpo.para, 'Agendar para') }) }));
   app.post('/api/dre/cancelar', { modulo: 'dre', acao: 'total' }, async (ctx) => ({ ok: true, etapa: await D.despesas.cancelar(ctx, idDe(ctx.corpo.id, 'Despesa'), { motivo: ctx.corpo.motivo }) }));
 
+  // Pagamento registrado por engano: a despesa volta a "A pagar" ou "Atrasada".
+  app.post('/api/dre/desfazer-pagamento', { modulo: 'dre', acao: 'total' }, async (ctx) => ({ ok: true, etapa: await D.despesas.desfazerPagamento(ctx, idDe(ctx.corpo.id, 'Despesa'), { motivo: ctx.corpo.motivo }) }));
+
   // Receber uma receita avulsa. As faturas das parceiras e as parcelas de acordo se recebem nas telas delas.
   app.post('/api/dre/receber', { modulo: 'dre', acao: 'total' }, async (ctx) => {
     const b = ctx.corpo, id = idDe(b.id, 'Receita'), pagoEm = dataDe(b.pagoEm, 'Recebido em', true), valorPago = D.reais(b.valorPago, 'Valor recebido', true);
     const d = await ctx.bx.negocio(id, 'Faturas');
     if (await ctx.bx.nomeLista('FATTIPO', d[ctx.bx.dx('FATTIPO')])) throw new Erro(409, 'Esta fatura é de parceira ou de acordo: registre o recebimento em Faturas e cobrança ou em Acordos e repasses.');
-    return { ok: true, etapa: await D.faturas.receber(ctx, id, { pagoEm, ...(valorPago === null ? {} : { valorPago }) }) };
+    return { ok: true, etapa: await D.faturas.receber(ctx, id, { pagoEm, ...(valorPago === null ? {} : { valorPago }), restante: b.restante, venceRestante: b.venceRestante, motivo: b.motivo }) };
   });
 
   // Prévia das despesas recorrentes ("Mensal") do mês anterior que ainda não foram lançadas no mês. Só lê.

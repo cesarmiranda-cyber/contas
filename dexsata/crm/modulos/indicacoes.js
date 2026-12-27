@@ -80,6 +80,9 @@ const MAX_FINAIS = 12;         // cartões de cada etapa encerrada (a contagem �
 const MAX_BUSCA = 300;         // encerrados que a busca alcança
 const MAX_CARTOES = 80;        // cartões de cada coluna aberta (a contagem é a de todos)
 const HORA = 3600000;
+const MSG_MS = 10 * 60000;     // de quanto em quanto tempo as conversas de todos os casos abertos são relidas (selo e cartões)
+const MSG_CASOS = 600;         // os casos abertos mais recentes cuja conversa é lida (50 por chamada)
+const MSG_ESPERA = 1500;       // a tela e os selos não esperam mais que isto pela primeira leitura
 const SELO_MS = 60000;         // quanto a contagem do selo do menu fica guardada (D.guardado), como a de Publicações
 const MAX_ATIVIDADE = 200;     // eventos mostrados na aba Atividade (o Portal devolve os 500 mais recentes)
 const BITRIX = (id) => `https://${IDS.portal}/crm/deal/details/${Number(id)}/`;
@@ -177,6 +180,20 @@ function comRecusas(ctx, cartoes) {
   }
 }
 
+// Os casos em aberto cuja última mensagem é da parceira (a DEXSATA ainda não respondeu). Uma leitura em lote das conversas a cada
+// MSG_MS, guardada para todos; a cada pedido só se relê a conversa dos que estavam nela — quem foi respondido sai na hora.
+const daParceira = (conversa) => { const u = conversa.filter((c) => c.texto.startsWith(D.MARCA_DEXSATA) || c.texto.startsWith(D.MARCA_PARCEIRA)).pop(); return !!u && u.texto.startsWith(D.MARCA_PARCEIRA); };
+const quaisDaParceira = async (bx, ids) => { const l = await Promise.all(ids.map((id) => bx.comentarios(id))); return ids.filter((id, i) => daParceira(l[i])); };
+async function semResposta(ctx) {
+  const bx = ctx.bx, solto = Object.create(ctx, { sinal: { value: null } });       // a leitura grande segue mesmo que quem pediu vá embora
+  const candidatos = await D.noMaximo(D.guardado(solto, 'indicacoes:sem-resposta', MSG_MS, async () => {
+    const etapas = (await etapasDe(ctx, FUNIS.casos)).filter((e) => aberta(e) && e.nome !== RASCUNHO).map((e) => e.id);
+    const abertos = await bx.negocios(FUNIS.casos, { STAGE_ID: etapas }, { select: ['ID'], max: MSG_CASOS, quieto: true });
+    return bx.juntos(() => quaisDaParceira(bx, abertos.map((d) => Number(d.ID))));
+  }, { gravacoes: false }), MSG_ESPERA, []);
+  return candidatos.length ? D.guardado(ctx, 'indicacoes:sem-resposta-agora', SELO_MS, () => bx.juntos(() => quaisDaParceira(bx, candidatos))) : [];
+}
+
 // Colunas na ordem do Bitrix24: as em aberto inteiras (até MAX_CARTOES cartões), as encerradas recolhidas com a contagem.
 function montarColunas(etapas, cartoes, contagens) {
   const porEtapa = new Map(etapas.map((e) => [e.nome, []]));
@@ -192,6 +209,7 @@ function montarColunas(etapas, cartoes, contagens) {
 }
 
 async function painelCasos(ctx, f) {
+  const pEsperam = semResposta(ctx).catch(() => []);                 // só um aviso no cartão: sem ele, a tela abre do mesmo jeito
   const etapas = await etapasDe(ctx, FUNIS.casos), agoraMs = ms(ctx.agora());
   const base = { ...(f.parceira ? { COMPANY_ID: f.parceira } : {}), ...(f.desde ? { '>=DATE_CREATE': f.desde } : {}) };
   const abertas = etapas.filter(aberta), finais = etapas.filter((e) => !aberta(e));
@@ -213,6 +231,8 @@ async function painelCasos(ctx, f) {
   const encerrados = (await Promise.all(lotes.map((ids) => D.casos(ctx, { funil: FUNIS.casos, modulo: MODULO, filtro: { ID: ids } })))).flat();
   const cartoes = casos.concat(encerrados).map((k) => cartaoDoCaso(k, agoraMs)).filter((k) => casa(f.busca, k._busca, k._cpf));
   comRecusas(ctx, cartoes);
+  const esperam = new Set(await pEsperam);
+  for (const k of cartoes) if (esperam.has(k.id)) k.mensagem = true;
   const cortado = casos.length >= CORTE || resumoFinais.length >= CORTE;
   const abertos = cartoes.filter((k) => abertas.some((e) => e.nome === k.etapa));
   const conta = (fn) => abertos.filter(fn).length;
@@ -474,7 +494,7 @@ async function painelAtividade(ctx, f, pParceiras) {
   const conta = (fn) => todos.filter(fn).length, espera = conta((x) => x.espera);
   const indicadores = [
     { id: 'eventos', rotulo: 'Ações das parceiras', valor: todos.length, sub: f.desde ? 'no período' : `as ${brutos.length >= 500 ? '500 mais recentes' : 'registradas'} no Portal` },
-    { id: 'espera', rotulo: 'Pedem ação da DEXSATA', valor: espera, tom: espera ? 'laranja' : null, sub: 'envios, mensagens, entregas, orçamentos aprovados' },
+    { id: 'espera', rotulo: 'Ações que pediam a DEXSATA no período', valor: espera, tom: null, sub: 'envios, mensagens, entregas, orçamentos aprovados' },
     { id: 'mensagens', rotulo: 'Mensagens da parceira', valor: conta((x) => ['caso.observacao', 'chamado.mensagem', 'prazo.movimento'].includes(x.acao)), sub: 'no caso, no chamado ou na diligência' },
     { id: 'parceiras', rotulo: 'Parceiras ativas', valor: new Set(todos.map((x) => x.empresaId)).size, sub: 'com alguma ação na lista' },
   ];
@@ -574,12 +594,15 @@ module.exports = (app) => {
   // CRM grava; o que a parceira grava pelo Portal aparece em até SELO_MS).
   app.selo('indicacoes', QUEM, async (ctx) => D.guardado(ctx, 'selo:indicacoes', SELO_MS, async () => {
     const bx = ctx.bx;
-    const [chamados, diligencias, precificar] = await Promise.all([
+    const [chamados, diligencias, precificar, etapas, esperam] = await Promise.all([
       bx.etapa(FUNIS.chamados, 'Aberto').then((id) => bx.contar(FUNIS.chamados, { STAGE_ID: id })),
       bx.etapa(FUNIS.diligencias, 'Com o advogado · validando').then((id) => bx.contar(FUNIS.diligencias, { STAGE_ID: id })),
       bx.etapa(FUNIS.casos, PRECIFICACAO[0]).then((id) => bx.contar(FUNIS.casos, { STAGE_ID: id })),
+      etapasDe(ctx, FUNIS.casos), semResposta(ctx).catch(() => []),
     ]);
-    return chamados + diligencias + precificar;
+    // o caso em "Aguardando precificação" já entrou na conta: a mensagem dele não soma de novo
+    const outras = etapas.filter((e) => aberta(e) && e.nome !== PRECIFICACAO[0]).map((e) => e.id);
+    return chamados + diligencias + precificar + (esperam.length ? await bx.contar(FUNIS.casos, { ID: esperam, STAGE_ID: outras }) : 0);
   }));
 
   app.get('/api/indicacoes/caso', QUEM, async (ctx) => detalheDoCaso(ctx, idDe(ctx.q.get('id'), 'Caso')));
@@ -587,7 +610,12 @@ module.exports = (app) => {
   // Recuperado ou perdido, direto do cartão do orçamento recusado (o comercial decide pela Agenda de follow-up).
   app.post('/api/indicacoes/recusa', DECIDE, async (ctx) => {
     const c = ctx.corpo || {};
-    return D.recusas.decidir(ctx, idDe(c.id, 'Recusa'), { decisao: c.decisao, nota: c.nota, valor: c.valor });
+    const pedido = { decisao: c.decisao, nota: c.nota, valor: c.valor };
+    return vazio(c.id) || c.id === 0 ? D.recusas.decidirCaso(ctx, idDe(c.caso, 'Caso'), pedido) : D.recusas.decidir(ctx, idDe(c.id, 'Recusa'), pedido);
+  });
+  app.post('/api/indicacoes/recusa/reabrir', DECIDE, async (ctx) => {
+    const c = ctx.corpo || {};
+    return D.recusas.reabrir(ctx, idDe(c.id, 'Recusa'), { motivo: c.motivo });
   });
 
   // Orçamentos recusados no Portal: registra cada recusa nova, agenda "Recuperar orçamento recusado" para o comercial (sem ele, a

@@ -56,7 +56,7 @@ const GRUPOS = [
 ];
 const SITUACOES = [
   { valor: 'pago', rotulo: 'Pago ou recebido' }, { valor: 'aberto', rotulo: 'A pagar ou a receber' }, { valor: 'atrasado', rotulo: 'Atrasado ou vencido' },
-  { valor: 'agendado', rotulo: 'Agendado' }, { valor: 'arepassar', rotulo: 'A repassar' }, { valor: 'cancelado', rotulo: 'Cancelado' },
+  { valor: 'agendado', rotulo: 'Agendado' }, { valor: 'confirmar', rotulo: 'Confirmar pagamento' }, { valor: 'arepassar', rotulo: 'A repassar' }, { valor: 'cancelado', rotulo: 'Cancelado' },
 ];
 const CATEGORIAS_DE_ENTRADA = ['Pacote mensal', 'Orçamento', 'Parcela de acordo', 'Outras receitas', 'Repasse ao cliente'];
 const RECORRENCIAS = ['Não repete', 'Mensal', 'Por campanha'];
@@ -249,7 +249,7 @@ function cartaoComparativo(d) {
 // ---------- lançamentos ----------
 const SITUACAO = {
   pago: (e) => [e ? 'Recebido' : 'Pago', 'verde'], aberto: (e) => [e ? 'A receber' : 'A pagar', 'cinza'], atrasado: (e) => [e ? 'Vencida' : 'Atrasada', 'vermelho'],
-  agendado: () => ['Agendado', 'laranja'], arepassar: () => ['A repassar', 'laranja'], cancelado: () => ['Cancelado', 'cinza'],
+  agendado: () => ['Agendado', 'laranja'], confirmar: () => ['Confirmar pagamento', 'vermelho'], arepassar: () => ['A repassar', 'laranja'], cancelado: () => ['Cancelado', 'cinza'],
 };
 const situacaoDe = (i) => (SITUACAO[i.situacao] || SITUACAO.aberto)(i.tipo === 'entrada');
 function visiveis(d) {
@@ -479,13 +479,17 @@ DX.form('dre.pagar', async (c) => {
 });
 DX.acao('dre.comprovante', ({ id }) => DX.baixar(DX.url('/api/dre/comprovante', { id })));
 
+const agendada = (i) => i.situacao === 'agendado' || i.situacao === 'confirmar';
 DX.acao('dre.despesa', ({ id }) => {
   const i = exigeItem('despesa', id), [situacao, tom] = situacaoDe(i);
   const botoes = i.aberta ? [
     ui.botao({ rotulo: 'Pagar', tipo: 'primario', acao: 'dre.pagar', dados: { id: i.id } }),
-    ui.botao({ rotulo: i.situacao === 'agendado' ? 'Mudar o agendamento' : 'Agendar pagamento', acao: 'dre.agendar', dados: { id: i.id }, icone: 'calendario' }),
+    ui.botao({ rotulo: agendada(i) ? 'Mudar o agendamento' : 'Agendar pagamento', acao: 'dre.agendar', dados: { id: i.id }, icone: 'calendario' }),
     ui.botao({ rotulo: 'Cancelar despesa', tipo: 'perigo', acao: 'dre.cancelar', dados: { id: i.id } }),
-  ] : i.comprovante ? [ui.botao({ rotulo: 'Baixar comprovante', icone: 'baixar', acao: 'dre.comprovante', dados: { id: i.id } })] : [];
+  ] : [
+    i.comprovante ? ui.botao({ rotulo: 'Baixar comprovante', icone: 'baixar', acao: 'dre.comprovante', dados: { id: i.id } }) : null,
+    i.situacao === 'pago' && DX.pode('dre', 'total') ? ui.botao({ rotulo: 'Desfazer pagamento', tipo: 'perigo', acao: 'dre.desfazer', dados: { id: i.id } }) : null,
+  ].filter(Boolean);
   DX.modal(i.descricao, H`<div class="dx-pilha">
     ${ui.fila([ui.chip('Saída', 'vermelho'), ui.chip(situacao, tom)])}
     ${ui.lista([
@@ -493,12 +497,13 @@ DX.acao('dre.despesa', ({ id }) => {
       { rotulo: 'Categoria', valor: i.categoria || '—' },
       { rotulo: 'Favorecido', valor: i.favorecido || '—' },
       { rotulo: 'Vencimento', valor: fmt.data(i.vencimento) },
-      i.situacao === 'agendado' ? { rotulo: 'Agendada para', valor: fmt.data(i.data) } : null,
+      agendada(i) ? { rotulo: 'Agendada para', valor: fmt.data(i.data) } : null,
       i.situacao === 'pago' ? { rotulo: 'Pago em', valor: fmt.data(i.pagoEm) } : null,
       { rotulo: 'Competência', valor: i.competencia ? maiuscula(fmt.mes(i.competencia)) : '—' },
       { rotulo: 'Recorrência', valor: i.recorrencia || 'não repete' },
       { rotulo: 'Origem ou campanha', valor: i.origemTexto || '—' },
     ], { linhas: true })}
+    ${i.situacao === 'confirmar' ? ui.nota('O dia agendado já passou. Confira no extrato: se o dinheiro saiu, registre em "Pagar"; se não saiu, mude o agendamento.', 'vermelho') : ''}
     ${i.situacao === 'pago' && !i.comprovante ? ui.nota('Pagamento registrado sem comprovante.', 'cinza') : ''}
     ${botoes.length ? ui.fila(botoes, { fim: true }) : ''}
   </div>`, { largura: 'media' });
@@ -523,14 +528,49 @@ DX.acao('dre.cancelar', async ({ id }) => {
   DX.aviso('Despesa cancelada.');
   await DX.recarregar();
 });
+DX.acao('dre.desfazer', async ({ id }) => {
+  const i = exigeItem('despesa', id);
+  let feito = null;
+  await DX.perguntar(`Desfazer pagamento · ${i.descricao}`, [
+    { nome: 'motivo', rotulo: 'Motivo', tipo: 'area', obrigatorio: true, min: 10, max: 1000, dica: 'Ex.: registrada na despesa errada' },
+  ], { botao: 'Desfazer pagamento', perigo: true, cancelar: 'Voltar',
+    texto: `${fmt.dinheiro(i.valor)} pagos em ${fmt.data(i.pagoEm)}. A despesa volta a ficar em aberto, pelo vencimento, sem data nem valor de pagamento.${i.comprovante ? ' O comprovante sai do CRM, mas o arquivo continua no Drive.' : ''}`,
+    enviar: async (v) => { feito = await DX.api('/api/dre/desfazer-pagamento', { id: i.id, motivo: v.motivo }); } });
+  if (!feito) return;
+  DX.fecharModal();
+  DX.aviso(`Pagamento desfeito: a despesa voltou para "${feito.etapa}".`);
+  await DX.recarregar();
+});
+// Valor menor que o da fatura: o servidor recusa com "Falta R$ …" (409) e a tela pergunta o que fazer com o que falta. Devolve a
+// resposta do servidor ou null (a pessoa desistiu).
+const ehFalta = (e) => !!e && e.status === 409 && /^Falta R\$/.test(e.message);
+async function perguntarRestante(corpo, falta, hoje) {
+  let feito = null;
+  await DX.perguntar('Recebido a menos: o que fazer com o restante?', [
+    { nome: 'restante', rotulo: 'O que falta', tipo: 'escolha', obrigatorio: true, opcoes: [
+      { valor: 'nova', rotulo: 'Lançar o restante como nova fatura' }, { valor: 'desconto', rotulo: 'Dar como desconto' }] },
+    { nome: 'venceRestante', rotulo: 'Vencimento da nova fatura', tipo: 'data', min: hoje, ajuda: 'Só para "nova fatura". Ela entra como outra receita a receber.' },
+    { nome: 'motivo', rotulo: 'Motivo do desconto', tipo: 'area', min: 10, max: 500, linhas: 2, ajuda: 'Só para "desconto". Fica no histórico.' },
+  ], {
+    botao: 'Registrar recebimento', texto: falta.replace(/ Escolha: .*$/, ''),
+    enviar: async (v) => { feito = await DX.api('/api/dre/receber', Object.assign({}, corpo, { restante: v.restante }, v.restante === 'nova' ? { venceRestante: v.venceRestante } : { motivo: v.motivo })); feito.escolha = v.restante; },
+  });
+  return feito;
+}
 DX.acao('dre.receber', async ({ id }) => {
   const i = exigeItem('fatura', id), hoje = DX.hoje();
+  let feito = null, falta = null, corpo = null;
   const r = await DX.perguntar(`Receber · ${i.descricao}`, [
     { nome: 'pagoEm', rotulo: 'Recebido em', tipo: 'data', obrigatorio: true, valor: hoje, max: hoje },
     { nome: 'valorPago', rotulo: 'Valor recebido', tipo: 'dinheiro', obrigatorio: true, min: 0.01, valor: noCampo(i.valor) },
-  ], { botao: 'Registrar recebimento', enviar: (v) => DX.api('/api/dre/receber', { id: i.id, pagoEm: v.pagoEm, valorPago: v.valorPago }) });
+  ], { botao: 'Registrar recebimento', enviar: async (v) => {
+    corpo = { id: i.id, pagoEm: v.pagoEm, valorPago: v.valorPago };
+    try { feito = await DX.api('/api/dre/receber', corpo); } catch (e) { if (!ehFalta(e)) throw e; falta = e.message; }
+  } });
   if (!r) return;
-  DX.aviso('Recebimento registrado.');
+  if (falta) feito = await perguntarRestante(corpo, falta, hoje);
+  if (!feito) return;
+  DX.aviso(feito.escolha === 'nova' ? 'Recebimento registrado: o restante virou um novo lançamento.' : feito.escolha === 'desconto' ? 'Recebimento registrado com desconto.' : 'Recebimento registrado.');
   await DX.recarregar();
 });
 

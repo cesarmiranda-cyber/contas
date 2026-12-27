@@ -135,14 +135,17 @@ function telaColaboradores(d) {
   // administrador do Bitrix24 e entrar como diretoria, e dar perfil a quem foi bloqueado sem perfil) é só de quem é diretor de verdade.
   const daDiretoria = (p) => p.perfil === 'diretor' || !p.perfil;
   const soDiretoria = H`<span class="perfis-voce dx-mt dx-pq">Só a diretoria muda o acesso de quem é da diretoria ou não tem perfil.</span>`;
+  // a marca vale para quem já abre prazos e pastas (diretoria e coordenação técnica); o perfil continua o mesmo
+  const marca = (p) => (p.podeAtuar && (d.diretoria || !daDiretoria(p))
+    ? ui.botao({ rotulo: p.atuaAdvogado ? 'Não atua como advogado(a)' : 'Também atua como advogado(a)', acao: 'perfis.atua', dados: { id: p.id }, pequeno: true }) : '');
   const acoes = (p) => {
-    if (p.voce) return H`<span class="perfis-voce dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span>`;
+    if (p.voce) return H`<div class="perfis-acoes">${marca(p)}<span class="perfis-voce dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span></div>`;
     const perfil = p.noBitrix && (d.diretoria || !daDiretoria(p))
       ? ui.botao({ rotulo: p.perfil ? 'Trocar perfil' : 'Dar perfil', acao: p.perfil ? 'perfis.trocar' : 'perfis.dar', dados: { id: p.id }, pequeno: true }) : '';
     const acesso = !d.diretoria && daDiretoria(p) ? soDiretoria : p.situacao === 'bloqueado'
       ? ui.botao({ rotulo: 'Desbloquear', acao: 'perfis.desbloquear', dados: { id: p.id }, pequeno: true })
       : ui.botao({ rotulo: 'Bloquear', acao: 'perfis.bloquear', dados: { id: p.id }, tipo: 'perigo', pequeno: true });
-    return H`<div class="perfis-acoes">${perfil}${acesso}</div>`;
+    return H`<div class="perfis-acoes">${marca(p)}${perfil}${acesso}</div>`;
   };
   const acoesSemPerfil = (p) => H`<div class="perfis-acoes">
     ${p.noBitrix ? ui.botao({ rotulo: 'Dar perfil', acao: 'perfis.dar', dados: { id: p.id }, tipo: 'primario', pequeno: true }) : ''}
@@ -161,7 +164,7 @@ function telaColaboradores(d) {
       corpo: ui.tabela({
         colunas: [
           pessoa,
-          { rotulo: 'Perfil', celula: (p) => (p.perfil ? ui.chip(p.perfilNome, p.perfil === 'diretor' ? 'azul' : 'cinza') : H`<span class="dx-mt">sem perfil</span>`) },
+          { rotulo: 'Perfil', celula: (p) => (p.perfil ? H`${ui.chip(p.perfilNome, p.perfil === 'diretor' ? 'azul' : 'cinza')}${p.atuaAdvogado ? H` ${ui.chip('também atua como advogado(a)', 'verde')}` : ''}` : H`<span class="dx-mt">sem perfil</span>`) },
           { rotulo: 'Situação', celula: (p) => H`${p.situacao === 'bloqueado' ? ui.chip('Bloqueado', 'vermelho') : ui.chip('Ativo', 'verde')}${p.noBitrix || !d.bitrix.ok ? '' : H` ${ui.chip('fora do Bitrix24', 'laranja')}`}` },
           { rotulo: 'Desde', celula: (p) => fmt.data(p.desde), sub: (p) => (p.alteradoEm ? `alterado em ${fmt.data(p.alteradoEm)}` : '') },
           { rotulo: 'Ações', alinhar: 'direita', celula: acoes },
@@ -184,11 +187,24 @@ function telaColaboradores(d) {
 
 // O perfil de diretoria só é oferecido a quem é diretor de verdade (dados.diretoria): o servidor recusa o resto.
 const opcoesDePerfil = () => (dados.perfis || []).filter((p) => dados.diretoria || p.id !== 'diretor').map((p) => ({ valor: p.id, rotulo: p.nome }));
+// "Ana tem 3 prazos em curso e 5 casos abertos…": avisa, não impede. Sem resposta do servidor, a mudança continua possível.
+const n = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
+async function oQueFica(p) {
+  let x;
+  try { x = await DX.api(DX.url('/api/perfis/pendencias', { id: p.id })); } catch (e) { return `Não deu para contar os prazos e os casos de ${p.nome} agora.`; }
+  const tem = [x.prazos ? n(x.prazos, 'prazo em curso', 'prazos em curso') : '', x.casos ? n(x.casos, 'caso aberto', 'casos abertos') : '',
+    x.leads ? n(x.leads, 'lead trabalhista como comercial', 'leads trabalhistas como comercial') : '', x.followups ? n(x.followups, 'follow-up aberto', 'follow-ups abertos') : ''].filter(Boolean);
+  const falta = x.casos === null ? ' O Bitrix24 não respondeu: os casos não foram contados.' : '';
+  if (!tem.length) return falta ? falta.trim() : '';
+  const lista = tem.length > 1 ? `${tem.slice(0, -1).join(', ')} e ${tem[tem.length - 1]}` : tem[0];
+  return `${p.nome} tem ${lista}, que continuam no nome desta pessoa.${falta}${x.casos || x.prazos ? ' Para passar adiante: o caso, na Pasta do cliente, em "Redistribuir" (os prazos dele vão junto); um prazo avulso, em Publicações e distribuição, em "Transferir".' : ''}`;
+}
 async function escolherPerfil(id, titulo, botao, feito) {
   const p = achar(dados.pessoas, id);
   if (!p) return;
+  const fica = p.perfil ? await oQueFica(p) : '';
   const r = await DX.perguntar(`${titulo} · ${p.nome}`, [{ nome: 'perfil', rotulo: 'Perfil', tipo: 'selecao', opcoes: opcoesDePerfil(), valor: p.perfil, obrigatorio: true }], {
-    botao, texto: 'O perfil define o que a pessoa vê e faz no CRM, conforme o mapa da aba Permissões. A mudança vale no próximo acesso dela e fica na auditoria.',
+    botao, texto: `${fica ? `${fica} ` : ''}${'O perfil define o que a pessoa vê e faz no CRM, conforme o mapa da aba Permissões. A mudança vale no próximo acesso dela e fica na auditoria.'}`,
     enviar: (v) => DX.api('/api/perfis/colaborador', { id: p.id, perfil: v.perfil }),
   });
   if (!r) return;
@@ -200,10 +216,22 @@ DX.acao('perfis.dar', ({ id }) => escolherPerfil(id, 'Dar perfil', 'Dar perfil',
   ? `${p.nome} recebeu o perfil ${perfil}; o acesso continua bloqueado até ser desbloqueado.`
   : `${p.nome} agora entra no CRM como ${perfil}.`)));
 DX.acao('perfis.trocar', ({ id }) => escolherPerfil(id, 'Trocar perfil', 'Trocar perfil', (p, perfil) => `${p.nome}: perfil ${perfil}.`));
+DX.acao('perfis.atua', async ({ id }) => {
+  const p = achar(dados.pessoas, id);
+  if (!p) return;
+  const atua = !p.atuaAdvogado, fica = atua ? '' : await oQueFica(p);
+  const texto = atua ? `${p.nome} passa a aparecer nas listas de advogados e pode receber casos e prazos. O perfil (${p.perfilNome}) e as permissões não mudam.`
+    : `${fica ? `${fica} ` : ''}${p.nome} sai das listas de advogados e não recebe mais casos nem prazos. O perfil (${p.perfilNome}) não muda.`;
+  if (!(await DX.confirmar(texto, { titulo: 'Também atua como advogado(a)', botao: atua ? 'Marcar' : 'Tirar a marca' }))) return;
+  await DX.api('/api/perfis/atua-advogado', { id: p.id, atua });
+  DX.aviso(atua ? `${p.nome} agora pode receber casos e prazos.` : `${p.nome} não recebe mais casos nem prazos.`);
+  await DX.recarregar();
+});
 DX.acao('perfis.bloquear', async ({ id }) => {
   const p = achar(dados.pessoas, id);
   if (!p) return;
-  const texto = p.perfil ? `Bloquear o acesso de ${p.nome}? A pessoa deixa de entrar no CRM até ser desbloqueada. O que ela já fez continua registrado.`
+  const fica = p.perfil ? await oQueFica(p) : '';
+  const texto = p.perfil ? `${fica ? `${fica} ` : ''}Bloquear o acesso de ${p.nome}? A pessoa deixa de entrar no CRM até ser desbloqueada. O que ela já fez continua registrado.`
     : `Bloquear o acesso de ${p.nome}? Sem perfil, a pessoa só entra no CRM se for administradora do Bitrix24, e aí entra como diretoria. Bloqueada, ela não entra até ser desbloqueada.`;
   if (!(await DX.confirmar(texto, { perigo: true, titulo: 'Bloquear acesso', botao: 'Bloquear' }))) return;
   await DX.api('/api/perfis/bloquear', { id: p.id });

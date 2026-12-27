@@ -202,6 +202,15 @@ async function advogada() {
     await n.largura(1500);
     const holerite = await n.baixar(() => p.click(botao('baixar', '[data-item="holerites"][data-n="11"]')));
     c.ok(holerite.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && /Holerite 12/.test(holerite.nome), `Documentos: o 12º holerite desce (${holerite.nome})`);
+    // remover um arquivo do item com vários: sai só ele, o item continua enviado
+    const holeritesAntes = checklistDe(m, id).holerites.arquivos.map((x) => x.nome);
+    c.igual(await quantos(n, botao('remover', '[data-item="holerites"]')), holeritesAntes.length, 'Remover arquivo: um botão por holerite');
+    c.igual(await quantos(n, botao('remover', '[data-item="ctps"]')), 0, 'Remover arquivo: item de um arquivo só não tem o botão (use "Substituir")');
+    await acionar(n, botao('remover', '[data-item="holerites"][data-n="0"]'));
+    c.ok((await texto(n, MODAL)).includes('continua na pasta do caso no Drive'), 'Remover arquivo: a confirmação diz que o PDF fica no Drive');
+    await n.pagina.click(SIM);
+    await feito(n, 'saiu do checklist', 'Remover este arquivo');
+    c.igual(checklistDe(m, id).holerites.arquivos.map((x) => x.nome), holeritesAntes.slice(1), 'Remover arquivo: só o escolhido sai do checklist');
     const zip2 = await n.baixar(() => p.click(botao('zip')));
     c.ok(zip2.bytes.length > 1000, 'Documentos: "Baixar todos em PDF" também aqui');
     await acionar(n, botao('naoAplica', '[data-item="provas"]'));
@@ -255,7 +264,7 @@ async function advogada() {
     await p.click('main#tela [data-a="trabalhista.hist"][data-id="documento"]');
     await p.waitForTimeout(100);
     const soDocs = await textos(n, '#trab-hist .dx-tempo li b');
-    c.ok(soDocs.length > 0 && soDocs.length < todos && soDocs.every((t) => /Documento|documento|Pasta|conferida/.test(t)), `Histórico: o filtro "Documentos" deixa só os registros de documento (${soDocs.join(' | ')})`);
+    c.ok(soDocs.length > 0 && soDocs.length < todos && soDocs.every((t) => /Documento|documento|Pasta|conferida|Arquivo removido/.test(t)), `Histórico: o filtro "Documentos" deixa só os registros de documento (${soDocs.join(' | ')})`);
     await p.click('main#tela [data-a="trabalhista.hist"][data-id=""]');
     await p.waitForTimeout(100);
     c.igual(await quantos(n, '#trab-hist .dx-tempo li'), todos, 'Histórico: "Tudo" mostra de novo todos os registros');
@@ -325,12 +334,16 @@ async function caminhoDoProcesso() {
     await escolher(n, 'resultado', 'Acordo');
     await preencher(n, 'motivo', 'Acordo homologado na audiência inicial.');
     await enviar(n);
+    c.ok(await erroNoModal(n) && (await texto(n, MODAL)).includes('Registre antes em Acordos e repasses'), 'Encerrar: "Acordo" sem acordo registrado é recusado, dizendo onde registrar');
+    c.ok(naEtapa(m, id, 'Protocolada · processo ativo'), 'Encerrar: recusado, o caso não muda de etapa');
+    m.f.negocios.get(id)[dx('ACVALOR')] = '9000|BRL';       // o acordo registrado em Acordos e repasses
+    await enviar(n);
     await feito(n, 'Caso encerrado', 'Encerrar o caso');
     c.ok(naEtapa(m, id, 'Encerrada com êxito ou acordo'), 'Encerrar: com acordo, o caso vai para "Encerrada com êxito ou acordo"');
     c.igual(await quantos(n, botao('movimentar')) + await quantos(n, botao('encerrar')), 0, 'Encerrado: sem botões de processo');
     await abrirSecao(n, id, 'documentos', 'Documentos');
     c.igual(await quantos(n, botao('anexar')), 0, 'Encerrado: o checklist fica só para leitura');
-    await semProblemas(n, 'caminho do processo');
+    await semProblemas(n, 'caminho do processo', [/409/]);
   } finally { await n.fechar(); }
 }
 

@@ -158,8 +158,8 @@ test('o módulo exporta os dez grupos do contrato', () => {
   assert.deepEqual(funcoes('consultas'), ['abrir', 'listar', 'responder', 'validar']);
   assert.deepEqual(funcoes('revisao'), ['arquivo', 'enviar', 'pedirAjuste', 'validar']);
   assert.deepEqual(funcoes('followups'), ['adiar', 'cancelar', 'concluir', 'criar', 'listar']);
-  assert.deepEqual(funcoes('faturas'), ['cancelar', 'criar', 'encargos', 'receber', 'repassar', 'sincronizarEtapas', 'situacao']);
-  assert.deepEqual(funcoes('despesas'), ['agendar', 'cancelar', 'criar', 'pagar', 'sincronizarEtapas']);
+  assert.deepEqual(funcoes('faturas'), ['cancelar', 'criar', 'desfazerRecebimento', 'desfazerRepasse', 'encargos', 'receber', 'repassar', 'sincronizarEtapas', 'situacao']);
+  assert.deepEqual(funcoes('despesas'), ['agendar', 'cancelar', 'criar', 'desfazerPagamento', 'pagar', 'sincronizarEtapas']);
   assert.deepEqual(funcoes('ia'), ['assumir', 'conversa', 'devolver', 'listar', 'responder']);
   assert.deepEqual(funcoes('anexos'), ['baixar']);
   assert.deepEqual(funcoes('avisos'), ['criar', 'encerrar', 'listar']);
@@ -339,8 +339,9 @@ test('diligência: pedido de baixa da parceira, aprovado, vai para "Baixado a pe
 
 test('diligência: Bitrix24 falha no meio da decisão — sem a atualização nada muda; sem o comentário a decisão vale e a falta fica na auditoria', async (t) => {
   const c = await cena(t), caso = c.novoCaso();
-  const id = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20' });
+  const id = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', itens: ['CRLV'], vence: '2026-12-20' });
   await c.portal.ciencia(c.RM, id, 'Ana da Revisa', AGORA);
+  await c.portal.anexarPrazo(c.RM, id, 1, 'crlv.pdf', PDF);
   await c.portal.entregar(c.RM, id);
   const recusar = { decisao: 'recusar', orientacao: 'Falta o CRLV: anexe o documento.' };
   c.f.falhar('crm.deal.update');
@@ -356,8 +357,9 @@ test('diligência: Bitrix24 falha no meio da decisão — sem a atualização na
 
 test('diligência: decidir, prorrogar, comentar e cancelar são recusados por perfil, dono e identificador — e nada é gravado', async (t) => {
   const c = await cena(t), caso = c.novoCaso();
-  const id = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20' });
+  const id = await c.ok(BEATRIZ, 'diligencias.criar', { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', itens: ['CRLV'], vence: '2026-12-20' });
   await c.portal.ciencia(c.RM, id, 'Ana da Revisa', AGORA);
+  await c.portal.anexarPrazo(c.RM, id, 1, 'crlv.pdf', PDF);
   await c.portal.entregar(c.RM, id);
   // perfil e dono vêm antes do estado: quem não alcança a diligência não fica sabendo nem em que etapa ela está
   const pedidos = [
@@ -1865,9 +1867,10 @@ test('dois pedidos quase juntos para o mesmo registro: o segundo espera, relê e
   assert.deepEqual([c.auditoria('despesas.cancelar').length, c.comentariosDe(outra).length], [1, 1]);
 
   // diligência: validar duas vezes, cancelar duas vezes
-  const semItens = { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20' };
+  const semItens = { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', itens: ['CRLV'], vence: '2026-12-20' };
   const entregue = await c.ok(BEATRIZ, 'diligencias.criar', semItens), aberta = await c.ok(BEATRIZ, 'diligencias.criar', semItens);
   await c.portal.ciencia(c.RM, entregue, 'Ana da Revisa', AGORA);
+  await c.portal.anexarPrazo(c.RM, entregue, 1, 'crlv.pdf', PDF);
   await c.portal.entregar(c.RM, entregue);
   assert.deepEqual(await c.juntos(BEATRIZ, 'diligencias.decidir', 'moverNegocio', entregue, { decisao: 'recusar', orientacao: 'Falta o CRLV: anexe o documento.' }), umSoPassou);
   assert.deepEqual([c.campo(entregue, 'RECUSAS'), c.comentariosDe(entregue).length, c.auditoria('diligencias.decidir').length, c.linhas('eventos', "titulo = 'Diligência devolvida à parceira'").length], ['1', 1, 1, 1]);
@@ -2083,10 +2086,11 @@ const SEM_LEITURA = {
 
 test('mensagem sem nada para ler não sai para a parceira: vazio, espaços, controle e caracteres invisíveis são recusados em diligências e chamados', async (t) => {
   const c = await cena(t), caso = c.novoCaso();
-  const sem = { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', vence: '2026-12-20', prazoFatal: '2026-12-28' };
+  const sem = { casoId: caso.id, titulo: 'CRLV do veículo', pedido: 'Enviar o CRLV atualizado do veículo.', itens: ['CRLV'], vence: '2026-12-20', prazoFatal: '2026-12-28' };
   const aberta = await c.ok(BEATRIZ, 'diligencias.criar', sem), entregue = await c.ok(BEATRIZ, 'diligencias.criar', sem);
   await c.portal.maisPrazo(c.RM, aberta, 'Ana da Revisa', 'Preciso de mais 5 dias: o cliente está viajando.');
   await c.portal.ciencia(c.RM, entregue, 'Ana da Revisa', AGORA);
+  await c.portal.anexarPrazo(c.RM, entregue, 1, 'crlv.pdf', PDF);
   await c.portal.entregar(c.RM, entregue);
   const chamado = (await chamadoDoPortal(c, caso)).id;
 
