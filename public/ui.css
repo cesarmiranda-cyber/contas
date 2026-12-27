@@ -48,7 +48,7 @@ input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--mut) 80%,
 input[type=checkbox],input[type=radio]{accent-color:var(--brand);width:16px;height:16px}
 input:disabled,select:disabled,textarea:disabled{background:color-mix(in srgb,var(--mut) 8%,var(--surface));color:var(--mut);cursor:not-allowed}
 /* cartões */
-.box,.k,.cx,.ct,.lk{border-radius:var(--ui-r)}
+.box,.k,.lk{border-radius:var(--ui-r)}
 .box{background:var(--surface);border:1px solid var(--line);box-shadow:var(--ui-sh1);padding:16px 18px}
 .box h2{font-size:15px;margin:0 0 10px}
 .k{border-radius:var(--ui-rl);box-shadow:var(--ui-sh1);transition:transform .15s var(--ui-ease),border-color .15s,box-shadow .15s}
