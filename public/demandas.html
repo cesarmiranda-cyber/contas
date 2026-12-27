@@ -206,7 +206,7 @@ function situacaoSupl(n) {
   const it = ((n.formulacao && n.formulacao.itens) || []).length, al = n.memorial ? (n.memorial.alertas || []).length : 0;
   const D = n.desat || {};
   r.formul = { st: n.memorial && !D.calc ? 'ok' : it ? 'and' : 'faz', txt: D.calc ? 'memorial desatualizado' : n.memorial ? 'memorial gerado' + (al ? ` · ${al} alerta(s)` : '') : it ? 'falta o memorial' : 'sem formulação', falta: D.calc ? 'A fórmula mudou: gere o memorial de novo.' : it ? 'Gere o memorial de cálculo.' : 'Informe os ingredientes e gere o memorial de cálculo.' };
-  const g = n.docsGerados || {}, fg = [(!g.ordem || D.ordem) && 'a ordem de produção', (!g.memorial || D.memorial) && 'o relatório de cálculo'].filter(Boolean), dv = !!(D.ordem || D.memorial);
+  const g = n.docsGerados || {}, an = re => (n.documentos || []).some(d => re.test(d.nome) && d.url), fg = [(!(g.ordem || an(/^Ordem de produção/)) || D.ordem) && 'a ordem de produção', (!(g.memorial || an(/^Memorial de cálculo/)) || D.memorial) && 'o relatório de cálculo'].filter(Boolean), dv = !!(D.ordem || D.memorial);
   r.docs = { st: dv ? 'and' : st(2 - fg.length, 2), txt: dv ? 'documento desatualizado' : `${2 - fg.length} de 2 gerados${D.adequacao ? ' · adequação antiga' : g.adequacao ? ' + adequação' : ''}`, falta: (dv ? 'Os dados mudaram. Gere de novo ' : 'Gere ') + fg.join(' e ') + '.' };
   const ap = Math.min(2, n.aprovadoresValidos || 0);
   r.conf = { st: st(ap, 2), txt: `${ap} de 2 aprovações`, falta: ap ? 'Falta a aprovação de mais uma pessoa.' : (n.aprovacoes || []).some(a => a.anulada) ? 'As aprovações foram anuladas por uma mudança ou por erro na conferência. Duas pessoas precisam aprovar de novo.' : 'Duas pessoas diferentes precisam aprovar.' };
