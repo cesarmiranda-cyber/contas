@@ -105,6 +105,7 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface)
 .ct-s{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12.5px;color:var(--mut)}.av{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--brandbg);color:var(--brand);font-size:9.5px;font-weight:700}
 .ct-b{display:inline-block;margin-top:6px;padding:1px 8px;border-radius:99px;font-size:11.5px;font-weight:600;background:var(--kb-bbg);color:var(--kb-b)}.ct.t-w .ct-b{background:var(--kb-wbg);color:var(--kb-w)}
 .ct .acoes{margin-top:9px;flex-wrap:wrap}.ct .acoes .btn{white-space:nowrap}.ct .acoes .btn{padding:4px 10px;font-size:12.5px}.ct.fer{border-left-color:var(--kb-b)}
+.gr th small{white-space:normal;overflow-wrap:anywhere}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -151,14 +152,14 @@ function intervalo() {
   const d = W.data, a = d.slice(0, 8) + '01', b = ultimoMes(d);
   if (W.view === 'dia') return [d, d];
   if (W.view === 'kanban') return [somaDias(BOOT.hoje, -60), somaDias(BOOT.hoje, 45)];
-  if (W.view === 'semana') { const s = segundaDe(d); return [s, somaDias(s, 4)]; }
+  if (W.view === 'semana') { const s = segundaDe(d); return [s, somaDias(s, 6)]; }
   return W.view === 'mes' ? [segundaDe(a), somaDias(segundaDe(b), 6)] : [a, b];
 }
 function rotuloPeriodo() {
   const [y, m] = W.data.split('-').map(Number);
   if (W.view === 'dia') return `${DIAS_CURTOS[diaSemana(W.data)]}, ${dt(W.data)}`;
   if (W.view === 'kanban') return 'últimos 60 dias até 45 dias à frente';
-  if (W.view === 'semana') { const [a, b] = intervalo(); return `${dm(a)} a ${dm(b)}/${a.slice(0, 4)}`; }
+  if (W.view === 'semana') { const [a, b] = intervalo(); return `${dm(a)} a ${dm(b)}/${b.slice(0, 4)}`; }
   return `${MESES_EXT[m]} de ${y}`;
 }
 const navega = n => {
@@ -207,7 +208,7 @@ const semana = guarda(async () => {
         x.ondrop = guarda(async e => { e.preventDefault(); x.classList.remove('alvo'); const v = VM.get(e.dataTransfer.getData('text/plain')); if (v) await moverVisita(v, x.dataset.col); }); });
     }
     } else if (W.view === 'semana' || W.view === 'dia') {
-    const dias = W.view === 'dia' ? [W.data] : [0, 1, 2, 3, 4].map(i => somaDias(intervalo()[0], i));
+    const dias = W.view === 'dia' ? [W.data] : [0, 1, 2, 3, 4, 5, 6].map(i => somaDias(intervalo()[0], i)).filter((x, i) => i < 5 || p.itens.some(v => v.data === x));   // sábado e domingo só quando há visita
     if (W.view === 'dia') {   // consultoras em colunas
       V.innerHTML = `<div class="box tw" style="padding:0"><table class="gr"><tr>${cons.map(c => `<th>${h(c.nome)}<small>${fm(p.itens.filter(v => v.consultora === c.id && !['cancelada', 'remarcada', 'faltou'].includes(v.status)).reduce((s, v) => s + v.min, 0))} no dia${c.bitrixId ? '' : ' · sem usuário Bitrix'}</small></th>`).join('')}</tr>
       <tr>${cons.map(c => `<td data-c="${h(c.id)}" style="height:320px">${p.itens.filter(v => v.consultora === c.id).map(v => vchip(v)).join('') || '<span class="mut">sem visitas</span>'}</td>`).join('')}</tr></table></div>${nacMap.has(W.data) ? `<p class="mut">${h(nacMap.get(W.data).nome)}</p>` : ''}`;

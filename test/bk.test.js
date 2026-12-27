@@ -203,6 +203,7 @@ test('BK funil 18: preparar campos (Tipo de Serviço múltiplo, unidade, documen
 });
 
 test('BK funil 18: checklist por tipo de serviço (modelos, itens no Bitrix24, bloqueio ao avançar) e prazos por tipo', async () => {
+  const dia = n => require('../lib/feriados').somaDias(require('../lib/rules').todayBR(), n), br = x => x.split('-').reverse().join('/'), fut = dia(20), pas = dia(-20);
   const st = fakeFunil18(), { call } = apiFunil18(st); st.deals.push({ ID: '101', TITLE: 'BKN 7 — Anhaia', CATEGORY_ID: '18', STAGE_ID: 'C18:UC_V', COMPANY_ID: '5' });
   await call('POST', '/api/bk/kanban/preparar', { simular: false }); const tipos = st.uf.get('UF_CRM_BK_TIPO_SERV').LIST, lic = tipos.find(t => t.VALUE === 'Licença sanitária').ID, aso = tipos.find(t => t.VALUE === 'ASO').ID; st.deals[0].UF_CRM_BK_TIPO_SERV = [lic, aso];
   await assert.rejects(call('PUT', '/api/bk/kanban/checklists', { checklists: { ASO: ['x'] } }, { nome: 'Op', perfil: 'financeiro' }), /administrador/);
@@ -220,9 +221,9 @@ test('BK funil 18: checklist por tipo de serviço (modelos, itens no Bitrix24, b
   await call('PUT', '/api/bk/kanban/101/checklist', { feitos: chaves }); await call('POST', '/api/bk/kanban/101/mover', { etapa: 'C18:UC_E' }); assert.equal(st.deals[0].STAGE_ID, 'C18:UC_E');
   st.deals[0].STAGE_ID = 'C18:UC_V'; st.deals[0].UF_CRM_BK_CHECK = []; st.deals[0].UF_CRM_BK_TIPO_SERV = [lic, aso, tipos.find(t => t.VALUE === 'Defesa').ID];   // tipo sem modelo não trava, mas é avisado
   c = (await call('GET', '/api/bk/kanban')).cards[0]; assert.deepEqual(c.checklist.semModelo, ['Defesa']);
-  await call('PUT', '/api/bk/kanban/101/prazos', { prazos: { 'Licença sanitária': '2026-12-10', ASO: '2026-11-01' } }); assert.equal(st.deals[0].UF_CRM_BK_PRAZOS, 'Licença sanitária: 10/12/2026\nASO: 01/11/2026');
-  c = (await call('GET', '/api/bk/kanban')).cards[0]; assert.equal(c.prazos['Licença sanitária'], '2026-12-10'); assert.equal(c.prazoVencido, true); await assert.rejects(call('PUT', '/api/bk/kanban/101/prazos', { prazos: { 'Outro': '2026-12-10' } }), /não está neste negócio/);
-  st.deals[0].UF_CRM_BK_PRAZOS = 'ASO: 20/12/2026'; c = (await call('GET', '/api/bk/kanban')).cards[0]; assert.equal(c.prazoVencido, false);   // quem edita no Bitrix24 também vale
+  await call('PUT', '/api/bk/kanban/101/prazos', { prazos: { 'Licença sanitária': fut, ASO: pas } }); assert.equal(st.deals[0].UF_CRM_BK_PRAZOS, `Licença sanitária: ${br(fut)}\nASO: ${br(pas)}`);
+  c = (await call('GET', '/api/bk/kanban')).cards[0]; assert.equal(c.prazos['Licença sanitária'], fut); assert.equal(c.prazoVencido, true); await assert.rejects(call('PUT', '/api/bk/kanban/101/prazos', { prazos: { 'Outro': '2026-12-10' } }), /não está neste negócio/);
+  st.deals[0].UF_CRM_BK_PRAZOS = `ASO: ${br(fut)}`; c = (await call('GET', '/api/bk/kanban')).cards[0]; assert.equal(c.prazoVencido, false);   // quem edita no Bitrix24 também vale
 });
 
 test('BK funil 18: dados da unidade nos dois sentidos (app ⇄ formulário do negócio) e unidade criada a partir do negócio', async () => {

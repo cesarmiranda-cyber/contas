@@ -579,3 +579,11 @@ test('suplementos: mudança depois da conferência não passa despercebida', asy
   P = await novo(); await aprova(P); await call('PUT', `${P}/campos`, { protocoloSolicita: '1' }); await call('POST', `${P}/link`, { nome: 'Comprovante do protocolo', url: 'https://a.b/c' }); await call('POST', `${P}/mover`, { etapa: 's7' });
   await assert.rejects(call('DELETE', `${P}/link/1`), /já foi finalizado/); await assert.rejects(call('PUT', `${P}/campos`, { protocoloSolicita: '' }), /já foi finalizado/); await call('PUT', `${P}/campos`, { protocoloSolicita: '1', previsaoLab: '2030-01-01' });
 });
+
+test('multas: corrigir a ciência refaz o prazo calculado, mas não passa por cima do prazo digitado à mão', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake(), api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u1', nome: 'Ana' })).json; };
+  const n = await call('POST', '/multas/negocios', { titulo: 'Auto 1', empresaId: '5' }), P = `/multas/negocios/${n.id}`;
+  assert.equal((await call('PUT', P + '/campos', { dataCiencia: '2026-10-10', prazoDias: '15' })).prazo, '2026-10-25'); assert.equal((await call('PUT', P + '/campos', { dataCiencia: '2026-10-05' })).prazo, '2026-10-20'); assert.equal((await call('PUT', P + '/campos', { prazoDias: '10' })).prazo, '2026-10-15');
+  await call('PUT', P, { prazo: '2026-10-12' }); const z = await call('PUT', P + '/campos', { dataCiencia: '2026-10-06' }); assert.equal(z.prazo, '2026-10-12'); assert.ok(JSON.stringify(z).includes('seria 2026-10-16'));
+});

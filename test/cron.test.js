@@ -323,3 +323,10 @@ test('geração automática não duplica: excluída/movida não volta, 1 visita 
   await assert.rejects(call('POST', '/visitas/limpar-automaticas', { simular: false }, { perfil: 'operacional' }), /administrador/);
   assert.equal((await call('POST', '/visitas/limpar-automaticas', {})).removiveis, 1); const t = D.visitas.length; assert.equal((await call('POST', '/visitas/limpar-automaticas', { simular: false })).removidas, 1); assert.equal(D.visitas.length, t - 1); assert.ok(!D.visitas.some(v => v.id === antigaId) && D.visitas.some(v => v.id === semana));
 });
+
+test('semana: sábado e domingo aparecem quando há visita marcada', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-')), seed = path.join(dir, 'seed.json'); fs.writeFileSync(seed, JSON.stringify({ consultoras: ['Iris'], clientes: [{ nome: 'Domus', empresaBitrixId: '' }], visitas: [{ data: '2026-10-10', consultora: 'Iris', cliente: 'Domus', min: 60 }] }));
+  const api = createCronApi({ bitrix: fakeBitrix(), bx: createBxEmpresas({ bitrix: fakeBitrix() }), funil: createBxFunil({ bitrix: fakeBitrix() }), store: { log() {} }, dir, seedFile: seed });
+  const sem = async d => { const u = new URL('http://x/api/cron/semana?data=' + d); return (await api.handle('GET', u.pathname, u, async () => ({}), { perfil: 'admin' })).json; };
+  const s = await sem('2026-10-07'); assert.equal(s.total, 1); assert.deepEqual(s.dias.map(x => x.data).slice(4), ['2026-10-09', '2026-10-10']); assert.equal((await sem('2026-10-14')).dias.length, 5);
+});
