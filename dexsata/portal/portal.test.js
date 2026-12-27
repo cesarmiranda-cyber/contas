@@ -1046,3 +1046,35 @@ test('painel: novidades trazem a última resposta da DEXSATA, por pessoa, e some
   await app.chamar('/api/caso/observacao', { id: caso, texto: 'obrigada' }, { Cookie: cA });
   assert.deepEqual((await nov(cC)).respostas.map((r) => r.numero), ['CH-1'], 'respondido por um colega, sai para todos');
 });
+
+test('nova indicação: telefone conferido, repetida barrada, telefone novo somado e rascunho corrigido', async (t) => {
+  const { f, bx } = bancada(); const app = await subir(bx); t.after(app.fechar);
+  const cA = await app.entrar(7, 'a@a.com'), cB = await app.entrar(8, 'b@b.com');
+  const P = (rota, corpo, Cookie = cA) => app.chamar(rota, corpo, { Cookie });
+  const ind = { nome: 'Maria da Silva', cpf: '529.982.247-25', telefone: '(51) 99999-1234', tese: 'Agronegócio', resumo: 'Resumo' };
+  for (const telefone of ['0134567890', '5199999999', '(00) 99999-1234', '51 89999-1234', '51999999999', '']) assert.equal((await P('/api/indicacoes', { ...ind, telefone })).status, 400, telefone);
+  const a = (await P('/api/indicacoes', { ...ind, telefone: '+55 (51) 99999-1234' })).corpo;
+  const contato = () => [...f.contatos.values()].find((c) => Object.values(c).includes('52998224725'));
+  assert.deepEqual(contato().PHONE.map((x) => x.VALUE), ['51999991234']);
+  const rep = await P('/api/indicacoes', ind);
+  assert.equal(rep.status, 409); assert.match(rep.corpo.erro, new RegExp(a.numero));
+  // outra parceira não é barrada nem fica sabendo; o número dela entra ao lado
+  const b = await P('/api/indicacoes', { ...ind, telefone: '(51) 98888-1234' }, cB);
+  assert.equal(b.status, 200); assert.deepEqual(contato().PHONE.map((x) => x.VALUE), ['51999991234', '51988881234']);
+  const recado = f.comentarios.filter((c) => c.ENTITY_ID === b.corpo.id);
+  assert.equal(recado.length, 1); assert.match(recado[0].COMMENT, /\(51\) 98888-1234/); assert.ok(!recado[0].COMMENT.includes('99999-1234'));
+  // o cliente está em dois negócios: o nome do cadastro não muda pela parceira, vira recado
+  let r = await P('/api/caso/rascunho', { id: a.id, tese: 'Agronegócio', nome: 'Maria Souza', resumo: 'novo' });
+  assert.match(r.corpo.recado, /Nome correto do cliente: Maria Souza/); assert.equal(contato().NAME, 'Maria'); assert.equal(contato().LAST_NAME, 'da Silva');
+  // trocar o serviço e o CPF
+  r = await P('/api/caso/rascunho', { id: a.id, tese: 'Revisão de imóveis', procedimento: 'Financiamento imobiliário', nome: 'Maria Souza', cpf: '111.444.777-35', resumo: 'novo' });
+  assert.equal(r.status, 400); assert.match(r.corpo.erro, /WhatsApp/);
+  r = await P('/api/caso/rascunho', { id: a.id, tese: 'Revisão de imóveis', procedimento: 'Financiamento imobiliário', nome: 'Maria Souza', cpf: '111.444.777-35', telefone: '51977771234', resumo: 'novo' });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const c = (await app.chamar(`/api/caso?id=${a.id}`, null, { Cookie: cA })).corpo;
+  assert.equal(c.cliente, 'Maria Souza'); assert.equal(c.tese, 'Revisão de imóveis'); assert.equal(c.orcamentoSituacao, 'Aguardando');
+  assert.equal((await P('/api/caso/rascunho', { id: a.id, tese: 'Agronegócio', nome: 'X Y' }, cB)).status, 404);
+  assert.equal((await P('/api/indicacoes', ind)).status, 200, 'o serviço antigo ficou livre');
+  // corrigir não pode criar uma repetida
+  assert.equal((await P('/api/caso/rascunho', { id: a.id, tese: 'Agronegócio', nome: 'Maria da Silva', cpf: ind.cpf, telefone: ind.telefone, resumo: '' })).status, 409);
+});

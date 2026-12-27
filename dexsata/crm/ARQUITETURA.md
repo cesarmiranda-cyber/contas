@@ -200,7 +200,7 @@ await bx.mudarNegocio(id, campos, { negocio })      await bx.moverNegocio(id, fu
 await bx.apagarNegocio(id)
 // pessoas
 await bx.usuarios() → [{ id:'11', nome, cargo, ativo }]   (5 min)        await bx.nomeUsuario(id) → string
-await bx.contatos(ids) → Map(id → { id, nome, cpf(dígitos), telefone, email, lgpdEm })
+await bx.contatos(ids) → Map(id → { id, nome, cpf(dígitos), telefone, email, lgpdEm, telefones? })   // telefones (todos) só quando há mais de um; o caso também leva
 await bx.contatoPorDoc(doc) → contato | null        // CPF (11 dígitos) ou CNPJ (14), com ou sem pontuação; outro tamanho → null sem pedido
 await bx.criarContato({ nome, cpf, telefone, email, lgpdEm }) → id   // lgpdEm: consentimento, com o acerto de fuso de bx.campos
 await bx.mudarContato(id, { telefone, email, lgpdEm })   // grava só o que vier; telefone e e-mail entram como mais um; lgpdEm '' ou null apaga; 404 se não existe

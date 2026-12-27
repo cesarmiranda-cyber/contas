@@ -401,6 +401,7 @@ module.exports = (app) => {
     if (!caso.empresaId) conferir.push('a frase de abertura: este pedido não veio de uma empresa parceira');
     return {
       id: caso.id, numero: caso.numero, cliente: caso.cliente, parceira: caso.empresaId ? caso.empresa : '', telefone: whats(caso.telefone),
+      outros: [...new Set((caso.telefones || []).map(whats))].filter((t) => t && t !== whats(caso.telefone)),
       msg1Em: caso.anuencia.msg1Em || '', lembretes: caso.anuencia.lembretes || 0, envios: enviosDe(caso),
       texto: textos.mensagem1({ nome: primeiroNome(caso.cliente), parceira: caso.empresaId ? caso.empresa : '', acao, advogados: [caso.advogadoId && caso.advogado ? caso.advogado : '[ADVOGADO(A)]'] }),
       conferir,

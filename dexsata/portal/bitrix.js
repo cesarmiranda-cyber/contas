@@ -170,6 +170,34 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     return l.filter((c) => String(c[CPF] || '').replace(/\D/g, '') === d);
   }
 
+  // ---- cliente da indicação ----
+  const servico = (m, dados) => ({ [dx('TESE')]: idDe(m, 'TESE', dados.tese), [dx('PROCED')]: idDe(m, 'PROCED', dados.procedimento), [dx('URGENTE')]: dados.urgente ? 1 : 0, [dx('RESUMO')]: dados.resumo,
+    [dx('ORCSIT')]: idDe(m, 'ORCSIT', COM_ORCAMENTO.includes(dados.tese) ? 'Aguardando' : 'Não se aplica') });
+  // O mesmo cliente com o mesmo serviço em andamento, só na carteira da PRÓPRIA parceira. Outro contrato do cliente entra pela incidental.
+  async function semRepetida(m, empresaId, ids, tese, menos) {
+    const l = ids.length ? await listar(empresaId, 'casos', { CONTACT_ID: ids }) : [];
+    const r = l.find((d) => Number(d.ID) !== Number(menos) && etapaDe(m, 'casos', d.STAGE_ID).tipo === 'A' && nomeDe(m, 'TESE', d[dx('TESE')]) === tese);
+    if (r) throw erro(409, `Este cliente já tem a indicação ${r[dx('NUMERO')] || `#${r.ID}`} em andamento para o mesmo serviço. Se for outro contrato, use a indicação incidental.`);
+  }
+  // O número novo entra ao lado do que já está no cadastro, nunca no lugar dele. A parceira não fica sabendo do que já existia.
+  async function somarTelefone(contato, telefone) {
+    const so = (v) => { const n = String(v || '').replace(/\D/g, ''); return n.length > 11 && n.startsWith('55') ? n.slice(2) : n; };
+    if ([].concat(contato.PHONE || []).some((x) => x && so(x.VALUE) === telefone)) return '';
+    await chamar('crm.contact.update', { id: Number(contato.ID), fields: { PHONE: [{ VALUE: telefone, VALUE_TYPE: 'MOBILE' }] } });
+    return `WhatsApp do cliente informado nesta indicação: (${telefone.slice(0, 2)}) ${telefone.slice(2, -4)}-${telefone.slice(-4)}.`;
+  }
+  async function clienteDaIndicacao(m, empresaId, dados, tese, menos) {
+    const achados = await contatosPorCpf(dados.cpf, ['ID', 'PHONE']);
+    await semRepetida(m, empresaId, achados.map((c) => Number(c.ID)), tese, menos);
+    if (achados[0]) return { contato: Number(achados[0].ID), recado: await somarTelefone(achados[0], dados.telefone) };
+    const p = dados.nome.split(/\s+/);
+    return { contato: Number((await chamar('crm.contact.add', { fields: { NAME: p[0], LAST_NAME: p.slice(1).join(' '), [CPF]: dados.cpf, PHONE: [{ VALUE: dados.telefone, VALUE_TYPE: 'MOBILE' }], OPENED: 'Y' } })).result), recado: '' };
+  }
+  // Fica na conversa do caso, que a DEXSATA lê. O dado já está gravado: se o recado falhar, a indicação não se perde.
+  async function recadoDaParceira(id, autor, texto) {
+    if (texto) await chamar('crm.timeline.comment.add', { fields: { ENTITY_ID: Number(id), ENTITY_TYPE: 'deal', COMMENT: `${MARCA_PARCEIRA} ${String(autor || '').split(' <')[0]}\n${texto}` } }).catch((e) => console.error('recado da parceira', e.message));
+  }
+
   // ---- leitura de negócios: lista SEMPRE filtrada pela empresa; abertura confere dono e funil ----
   async function listar(empresaId, funil, filtroExtra = {}) {
     const l = await todos('crm.deal.list', { filter: { CATEGORY_ID: FUNIL[funil], COMPANY_ID: Number(empresaId), ...filtroExtra }, select: ['*', 'UF_*'], order: { ID: 'DESC' } });
@@ -356,25 +384,22 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       if (!cont[0]) return { existe: false };
       const m = await dic(), l = await listar(empresaId, 'casos', { CONTACT_ID: Number(cont[0].ID) });
       if (!l.length) return { existe: false };
-      return { existe: true, nome: [cont[0].NAME, cont[0].LAST_NAME].filter(Boolean).join(' '), casos: l.map((d) => ({ numero: d[dx('NUMERO')] || `#${d.ID}`, tese: nomeDe(m, 'TESE', d[dx('TESE')]), etapa: etapaDe(m, 'casos', d.STAGE_ID).nome })) };
+      return { existe: true, nome: [cont[0].NAME, cont[0].LAST_NAME].filter(Boolean).join(' '), casos: l.map((d) => ({ id: Number(d.ID), aberto: etapaDe(m, 'casos', d.STAGE_ID).tipo === 'A', numero: d[dx('NUMERO')] || `#${d.ID}`, tese: nomeDe(m, 'TESE', d[dx('TESE')]), etapa: etapaDe(m, 'casos', d.STAGE_ID).nome })) };
     },
 
-    async criarIndicacao(empresaId, autor, dados) {
-      const m = await dic();
-      let contato = 0;
-      if (dados.casoOrigem) contato = Number((await bruto(empresaId, 'casos', dados.casoOrigem)).CONTACT_ID) || 0;
-      else {
-        const achados = await contatosPorCpf(dados.cpf, ['ID']);
-        contato = achados[0] ? Number(achados[0].ID) : 0;
-        if (!contato) { const p = dados.nome.split(/\s+/); contato = Number((await chamar('crm.contact.add', { fields: { NAME: p[0], LAST_NAME: p.slice(1).join(' '), [CPF]: dados.cpf, PHONE: [{ VALUE: dados.telefone, VALUE_TYPE: 'MOBILE' }], OPENED: 'Y' } })).result); }
-      }
-      const campos = {
-        TITLE: `${dados.nome} — ${dados.tese}`, CATEGORY_ID: FUNIL.casos, STAGE_ID: idEtapa(m, 'casos', 'Rascunho'), COMPANY_ID: Number(empresaId), CONTACT_ID: contato, OPENED: 'Y',
-        [dx('TESE')]: idDe(m, 'TESE', dados.tese), [dx('PROCED')]: idDe(m, 'PROCED', dados.procedimento), [dx('ORIGEM')]: idDe(m, 'ORIGEM', dados.casoOrigem ? 'Indicação incidental' : 'Indicação'),
-        [dx('URGENTE')]: dados.urgente ? 1 : 0, [dx('RESUMO')]: dados.resumo, [dx('ENVPOR')]: autor, [dx('CASOORIG')]: dados.casoOrigem || '',
-        [dx('ORCSIT')]: idDe(m, 'ORCSIT', COM_ORCAMENTO.includes(dados.tese) ? 'Aguardando' : 'Não se aplica'),
-      };
-      return this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
+    criarIndicacao(empresaId, autor, dados) {
+      return umPorVez(`indicacao:${Number(empresaId)}:${dados.casoOrigem ? `caso${dados.casoOrigem}` : dados.cpf}`, async () => {
+        const m = await dic(); let contato = 0, recado = '';
+        if (dados.casoOrigem) contato = Number((await bruto(empresaId, 'casos', dados.casoOrigem)).CONTACT_ID) || 0;
+        else ({ contato, recado } = await clienteDaIndicacao(m, empresaId, dados, dados.tese));
+        const campos = {
+          TITLE: `${dados.nome} — ${dados.tese}`, CATEGORY_ID: FUNIL.casos, STAGE_ID: idEtapa(m, 'casos', 'Rascunho'), COMPANY_ID: Number(empresaId), CONTACT_ID: contato, OPENED: 'Y', ...servico(m, dados),
+          [dx('ORIGEM')]: idDe(m, 'ORIGEM', dados.casoOrigem ? 'Indicação incidental' : 'Indicação'), [dx('ENVPOR')]: autor, [dx('CASOORIG')]: dados.casoOrigem || '',
+        };
+        const r = await this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
+        await recadoDaParceira(r.id, autor, recado);
+        return r;
+      });
     },
     // Numeração pelo ano de Brasília. Se não der para numerar, o negócio recém-criado é apagado e o erro volta para a tela.
     async _numerar(id) {
@@ -383,10 +408,43 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       return { id, numero };
     },
 
-    async editarRascunho(empresaId, id, dados) {
-      const m = await dic(), d = await bruto(empresaId, 'casos', id);
-      if (etapaDe(m, 'casos', d.STAGE_ID).nome !== 'Rascunho') throw erro(409, 'Só é possível alterar enquanto for rascunho.');
-      await mudar(id, { [dx('RESUMO')]: dados.resumo, [dx('URGENTE')]: dados.urgente ? 1 : 0 });
+    // Corrigir o rascunho. Sem `tese`, muda só o resumo e a urgência. CPF e telefone em branco ficam como estão: a tela não os mostra inteiros.
+    editarRascunho(empresaId, id, dados, autor) {
+      return umPorVez(id, async () => {
+        const m = await dic(), d = await bruto(empresaId, 'casos', id);
+        if (etapaDe(m, 'casos', d.STAGE_ID).nome !== 'Rascunho') throw erro(409, 'Só é possível alterar enquanto for rascunho.');
+        const campos = { [dx('RESUMO')]: dados.resumo, [dx('URGENTE')]: dados.urgente ? 1 : 0 }, recados = [];
+        if (dados.tese) {
+          if (nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA) throw erro(409, 'Este rascunho é um pedido de defesa.');
+          const incidental = !!Number(d[dx('CASOORIG')]);
+          if (incidental && dados.resumo.length < 20) throw erro(400, 'Descreva o novo pedido em pelo menos 20 caracteres.');
+          const atual = (await chamar('crm.contact.get', { id: Number(d.CONTACT_ID) })).result || {}, nomeAtual = [atual.NAME, atual.LAST_NAME].filter(Boolean).join(' ');
+          let nome = nomeAtual;
+          if (!incidental) {
+            nome = dados.nome || nomeAtual;
+            const cpfAtual = String(atual[CPF] || '').replace(/\D/g, ''), cpf = dados.cpf || cpfAtual;
+            if (cpf !== cpfAtual) {
+              if (!dados.telefone) throw erro(400, 'Com outro CPF, informe também o WhatsApp do cliente.');
+              const r = await clienteDaIndicacao(m, empresaId, { ...dados, cpf }, dados.tese, id);
+              campos.CONTACT_ID = r.contato; recados.push(r.recado);
+            } else {
+              await semRepetida(m, empresaId, [Number(d.CONTACT_ID)], dados.tese, id);
+              if (dados.telefone) recados.push(await somarTelefone(atual, dados.telefone));
+              if (nome !== nomeAtual) {
+                // O cadastro só muda quando o cliente não está em nenhum outro negócio; senão a correção vira recado para a DEXSATA.
+                const usos = (await chamar('crm.deal.list', { filter: { CONTACT_ID: Number(d.CONTACT_ID) }, select: ['ID'] })).result || [];
+                if (usos.every((x) => Number(x.ID) === Number(id))) { const p = nome.split(/\s+/); await chamar('crm.contact.update', { id: Number(d.CONTACT_ID), fields: { NAME: p[0], LAST_NAME: p.slice(1).join(' ') } }); }
+                else recados.push(`Nome correto do cliente: ${nome}. Pedido de correção do cadastro.`);
+              }
+            }
+          }
+          Object.assign(campos, servico(m, dados), { TITLE: `${nome} — ${dados.tese}` });
+        }
+        await mudar(id, campos);
+        const recado = recados.filter(Boolean).join('\n');
+        await recadoDaParceira(id, autor, recado);
+        return { recado };
+      });
     },
 
     // ---- documentos do checklist ----

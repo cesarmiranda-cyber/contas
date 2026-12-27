@@ -31,6 +31,8 @@ function criar(opcoes = {}) {
     'crm.deal.update': (p) => { Object.assign(negocios.get(Number(p.id)), p.fields); return { result: true }; },
     'crm.contact.list': (p) => ({ result: [...contatos.values()].filter((c) => Object.entries(p.filter).every(([k, v]) => igual(c[k], v))) }),
     'crm.contact.add': (p) => { const id = ++seq; contatos.set(id, { ID: id, ...p.fields }); return { result: id }; },
+    // como no Bitrix24: telefone sem ID entra ao lado dos que já existem
+    'crm.contact.update': (p) => { const c = contatos.get(Number(p.id)), { PHONE = [], ...f } = p.fields; Object.assign(c, f); if (PHONE.length) c.PHONE = [...(c.PHONE || []), ...PHONE]; return { result: true }; },
     'crm.contact.get': (p) => ({ result: contatos.get(Number(p.id)) }),
     'user.get': (p) => ({ result: [].concat(p.FILTER?.ID ?? p.ID ?? []).map((id) => ({ ID: String(id), NAME: 'Dra. Helena', LAST_NAME: 'Prado' })) }),
     'crm.timeline.comment.add': (p) => { const id = ++seq; comentarios.push({ ID: id, CREATED: new Date().toISOString(), AUTHOR_ID: 1, ...p.fields }); return { result: id }; },

@@ -652,7 +652,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
 
   const primeiro = (multi) => { const v = [].concat(multi || []).find((x) => x && x.VALUE); return v ? String(v.VALUE) : ''; };
-  const contatoDe = (c) => ({ id: Number(c.ID), nome: nomeDe(c), cpf: digitos(c[CPF]), telefone: primeiro(c.PHONE), email: primeiro(c.EMAIL), lgpdEm: c[dx('LGPDEM')] || '' });
+  const contatoDe = (c) => { const n = [].concat(c.PHONE || []).filter((x) => x && x.VALUE).map((x) => String(x.VALUE)); return { id: Number(c.ID), nome: nomeDe(c), cpf: digitos(c[CPF]), telefone: primeiro(c.PHONE), email: primeiro(c.EMAIL), lgpdEm: c[dx('LGPDEM')] || '', ...(n.length > 1 ? { telefones: n } : {}) }; };   // telefones: só quando há mais de um
   async function contatos(ids) {
     const mapa = new MapaDeIds(), pedidos = new Set([].concat(ids ?? []).map(idDe).filter(Boolean)), unicos = [...pedidos], lotes = [];
     for (let i = 0; i < unicos.length; i += 50) lotes.push(unicos.slice(i, i + 50));

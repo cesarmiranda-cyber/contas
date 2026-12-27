@@ -222,7 +222,7 @@ function casoMapeado(c, d, itens) {
     id: inteiro(d.ID), funil, numero: numeroDoCaso(d), titulo: txt(d.TITLE), tese, defesa: tese === DEFESA, trabalhista: funil === 'Trabalhista',
     origem: lista('ORIGEM'), etapa: e.nome, etapaTipo: e.tipo, movidoEm: instante(d.MOVED_TIME), urgente: B.sim(f('URGENTE')), resumo: txt(f('RESUMO')),
     empresaId, empresa: nomeDaEmpresa(c, empresaId), contatoId, cliente: contato.nome || '', cpf, cpfMascarado: cpf.length === 11 ? R.mascara(cpf) : '',
-    telefone: contato.telefone || '', email: contato.email || '',
+    telefone: contato.telefone || '', ...(contato.telefones ? { telefones: contato.telefones } : {}), email: contato.email || '',
     advogadoId, advogado: nomeDoUsuario(c, advogadoId), comercialId, comercial: nomeDoUsuario(c, comercialId),
     criadoEm: instante(d.DATE_CREATE), enviadoEm: instante(f('ENVEM')), enviadoPor: txt(f('ENVPOR')),
     anuencia: { resposta: lista('ANURESP'), em: instante(f('ANUEM')), msg1Em: instante(f('MSG1EM')), lembretes: num(f('LEMBRETES')) },

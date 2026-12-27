@@ -13,7 +13,7 @@ const TOTP = require('./totp');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.6';
+const VERSAO = '0.3.7';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -41,6 +41,12 @@ const senhaConfere = (senha, guardado) => {
 };
 const emailOk = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
 const texto = (v, min, max, msg) => { const t = String(v ?? '').trim().slice(0, max); if (t.length < min) throw new Erro(400, msg || 'Preencha os campos obrigatórios.'); return t; };
+// WhatsApp do cliente com DDD (com ou sem o 55 na frente); guardado só com os 10 ou 11 dígitos.
+function telefoneDe(v) {
+  let d = soDigitos(v || ''); if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+  if (!/^[1-9][1-9](9\d{8}|[2-8]\d{7})$/.test(d) || /^..(\d)\1+$/.test(d)) throw new Erro(400, 'Confira o WhatsApp do cliente, com DDD. Exemplo: (51) 99876-5432.');
+  return d;
+}
 function pdf(corpo) {
   const nome = String(corpo.nome || '').trim().slice(-100), b64 = String(corpo.conteudo || '');
   if (!/\.pdf$/i.test(nome)) throw new Erro(400, 'Envie o documento em PDF.');
@@ -478,6 +484,16 @@ function criarApp(opcoes = {}) {
     return e.p;
   };
 
+  // ---- dados da indicação, iguais ao criar e ao corrigir ----
+  const nomeDoCliente = (v) => { const n = texto(v, 0, 120).replace(/\s+/g, ' '); if (n.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo do cliente.'); return n; };
+  const cpfDe = (v) => { const c = soDigitos(v || ''); if (c.length !== 11 || !docValido(c)) throw new Erro(400, 'CPF inválido.'); return c; };
+  async function servicoDe(corpo) {
+    const op = await bx.opcoes(), d = { tese: String(corpo.tese || ''), procedimento: String(corpo.procedimento || ''), resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true };
+    if (!op.teses.includes(d.tese)) throw new Erro(400, 'Escolha o serviço.');
+    if (op.comProcedimento.includes(d.tese)) { if (!op.procedimentos.includes(d.procedimento)) throw new Erro(400, 'Escolha o procedimento.'); } else d.procedimento = '';
+    return d;
+  }
+
   const rotas = {
     'GET /api/eu': async (u) => {
       let e = {}; try { e = await bx.empresa(u.empresaId); } catch { /* o portal abre mesmo se o Bitrix24 estiver fora */ }
@@ -572,26 +588,27 @@ function criarApp(opcoes = {}) {
       return bx.cpfNaCarteira(u.empresaId, cpf);
     },
     'POST /api/indicacoes': async (u, corpo, _q, ctx) => umaVez(u, 'indicacoes', corpo.chave, async () => {
-      const op = await bx.opcoes();
-      const d = { tese: String(corpo.tese || ''), procedimento: String(corpo.procedimento || ''), resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true, casoOrigem: 0 };
-      if (!op.teses.includes(d.tese)) throw new Erro(400, 'Escolha o serviço.');
-      if (op.comProcedimento.includes(d.tese)) { if (!op.procedimentos.includes(d.procedimento)) throw new Erro(400, 'Escolha o procedimento.'); } else d.procedimento = '';
+      const d = { ...(await servicoDe(corpo)), casoOrigem: 0 };
       if (corpo.casoOrigem) {   // indicação incidental: o cliente vem de um caso da própria parceira
         const origem = await bx.caso(u.empresaId, corpo.casoOrigem);
         if (origem.defesa || !origem.cliente) throw new Erro(400, 'Escolha um cliente da sua carteira.');
         d.casoOrigem = origem.id; d.nome = origem.cliente;
         if (d.resumo.length < 20) throw new Erro(400, 'Descreva o novo pedido em pelo menos 20 caracteres.');
       } else {
-        d.nome = texto(corpo.nome, 0, 120).replace(/\s+/g, ' '); d.cpf = soDigitos(corpo.cpf || ''); d.telefone = soDigitos(corpo.telefone || '').slice(0, 13);
-        if (d.nome.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo do cliente.');
-        if (d.cpf.length !== 11 || !docValido(d.cpf)) throw new Erro(400, 'CPF inválido.');
-        if (d.telefone.length < 10) throw new Erro(400, 'Informe o WhatsApp do cliente com DDD.');
+        d.nome = nomeDoCliente(corpo.nome); d.cpf = cpfDe(corpo.cpf); d.telefone = telefoneDe(corpo.telefone);
       }
       const r = await bx.criarIndicacao(u.empresaId, `${u.nome} <${u.email}>`, d);
       auditar(u, d.casoOrigem ? 'indicacao.incidental.criada' : 'indicacao.criada', `negocio:${r.id}`, { numero: r.numero, tese: d.tese }, ctx.ip);
       return r;
     }),
-    'POST /api/caso/rascunho': async (u, corpo) => { await bx.editarRascunho(u.empresaId, corpo.id, { resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true }); return { ok: true }; },
+    'POST /api/caso/rascunho': async (u, corpo, _q, ctx) => {
+      // CPF e WhatsApp em branco: ficam os já informados. Sem o serviço, muda só o resumo e a urgência.
+      const d = corpo.tese ? { ...(await servicoDe(corpo)), nome: corpo.nome ? nomeDoCliente(corpo.nome) : '', cpf: corpo.cpf ? cpfDe(corpo.cpf) : '', telefone: corpo.telefone ? telefoneDe(corpo.telefone) : '' }
+        : { resumo: texto(corpo.resumo, 0, 4000), urgente: corpo.urgente === true };
+      const r = await bx.editarRascunho(u.empresaId, corpo.id, d, u.nome);
+      auditar(u, 'rascunho.corrigido', `negocio:${Number(corpo.id)}`, null, ctx.ip);
+      return { ok: true, ...r };
+    },
     'POST /api/caso/anexar': async (u, corpo, _q, ctx) => {
       const a = pdf(corpo);
       const checklist = await bx.anexar(u.empresaId, corpo.id, String(corpo.item || ''), a.nome, a.base64);

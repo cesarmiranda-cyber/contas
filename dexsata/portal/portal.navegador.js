@@ -93,6 +93,9 @@ async function novaPagina(navegador, t, { largura = 1366, altura = 768, contexto
   return { p, ctx, erros, respostas, dialogos, responder: (...r) => fila.push(...r), filaDialogos: fila };
 }
 const pronto = (p, ms = 15000) => p.waitForFunction(() => document.body.dataset.pronto === '1', null, { timeout: ms }).then(() => true, () => false);
+// um CPF válido diferente a cada chamada
+let nCpf = 0;
+function cpfNovo() { const d = [...String(100200300 + ++nCpf)].map(Number); for (const n of [10, 11]) { const s = d.reduce((a, x, i) => a + x * (n - i), 0) * 10 % 11; d.push(s === 10 ? 0 : s); } return d.join(''); }
 async function ir(p, h) { await p.evaluate((x) => { document.body.dataset.pronto = '0'; ir(x); }, h); return pronto(p); }
 async function recarrega(p, acao) { await p.evaluate(() => { document.body.dataset.pronto = '0'; }); await acao(); return pronto(p); }
 const limparAviso = (p) => p.evaluate(() => { const e = document.getElementById('toast'); e.style.display = 'none'; e.textContent = ''; });
@@ -258,7 +261,7 @@ async function funcoes(navegador) {
     ok(await temTexto(p, '#jacad', 'CPF inválido'), 'nova: CPF inválido avisado ao sair do campo');
     await p.fill('[data-f=rascunho] [name=cpf]', '529.982.247-25');
     await p.locator('[data-f=rascunho] [name=telefone]').focus();
-    ok(await temTexto(p, '#jacad', 'Cliente já cadastrado'), 'nova: cliente já na carteira é avisado');
+    ok(await temTexto(p, '#jacad', 'já tem este serviço em andamento') && await p.locator(`#jacad a[href="#caso/${S.ativo}"]`).count() === 1, 'nova: o mesmo cliente e serviço em andamento é avisado, com link');
     await p.fill('[data-f=rascunho] [name=cpf]', '935.411.347-80');
     await p.locator('[data-f=rascunho] [name=telefone]').focus();
     await p.check('[data-f=rascunho] [name=procedimento] >> nth=0');
@@ -281,6 +284,15 @@ async function funcoes(navegador) {
     const rid = Number((await hash(p)).split('/')[1]);
     igual(etapa(t, rid), 'Rascunho', 'nova: negócio em Rascunho no Bitrix24');
     ok((await texto(p, '.ps .on')).includes('3 · Documentos'), 'nova: passo 3 marcado');
+    // corrigir os dados do rascunho sem cancelar
+    await recarrega(p, () => p.click('[data-a=corrigir]'));
+    igual(await p.inputValue('[data-f=rascunho] [name=nome]'), 'Marcos Teste da Silva', 'corrigir: nome já preenchido');
+    ok((await p.getAttribute('[data-f=rascunho] [name=cpf]', 'placeholder')).includes('*'), 'corrigir: CPF só mascarado');
+    await p.fill('[data-f=rascunho] [name=nome]', 'Marcos Corrigido da Silva'); await p.fill('[data-f=rascunho] [name=resumo]', 'Resumo corrigido.');
+    await recarrega(p, () => p.click('[data-f=rascunho] button.p'));
+    ok((await texto(p, '#tela')).includes('Marcos Corrigido da Silva') && t.f.negocios.get(rid)[dx('RESUMO')] === 'Resumo corrigido.', 'corrigir: nome e resumo gravados no mesmo rascunho');
+    await recarrega(p, () => p.click('[data-a=corrigir]')); await recarrega(p, () => p.click('[data-a=corrigir][data-v="0"]'));
+    ok((await texto(p, '.ps .on')).includes('3 · Documentos'), 'corrigir: desistir volta aos documentos');
     // PDF no item 1
     await recarrega(p, () => escolher(p, () => p.click('[data-a=anexar][data-item=procuracao]'), { nome: 'procuracao.pdf', bytes: PDF('procuração') }));
     ok((await texto(p, '.dc >> nth=0')).includes('procuracao.pdf') && (await texto(p, '.dc >> nth=0')).includes('Enviado'), 'nova: PDF anexado no item 1 aparece como Enviado');
@@ -342,7 +354,7 @@ async function funcoes(navegador) {
     ok((await texto(p, '#tela')).includes('Aguardando anuência do cliente'), 'processo: a pasta mostra a nova etapa');
     igual(Number(t.app.db.prepare('SELECT COUNT(*) n FROM aceites WHERE negocio_id = ?').get(rid).n), 4, 'nova: quatro aceites gravados');
     await ir(p, 'painel');
-    ok((await texto(p, '#tela table')).includes('Marcos Teste da Silva'), 'processo: o painel mostra a indicação enviada');
+    ok((await texto(p, '#tela table')).includes('Marcos Corrigido da Silva'), 'processo: o painel mostra a indicação enviada');
 
     // ----- processo: a DEXSATA muda a etapa; a parceira vê ao voltar à tela -----
     t.f.negocios.get(rid).STAGE_ID = t.f.etapaId('Indicações', 'Com o advogado · conferência');
@@ -745,7 +757,7 @@ async function layout(navegador) {
       await p.waitForSelector('[data-f=entrar]');
       igual(await transborda(p), [], `layout ${l}: entrada sem estouro`);
       await entrar(p, t);
-      const rascunho = (await p.evaluate(() => api('/api/indicacoes', { tese: 'Revisão de imóveis', nome: 'Teste Layout', cpf: '52998224725', telefone: '51999990000', procedimento: 'Financiamento imobiliário', resumo: '' }))).id;
+      const rascunho = (await p.evaluate((x) => api('/api/indicacoes', { tese: 'Revisão de imóveis', nome: 'Teste Layout', cpf: x, telefone: '51999990000', procedimento: 'Financiamento imobiliário', resumo: '' }), cpfNovo())).id;
       for (const h of ['painel', 'nova', `nova/${rascunho}`, 'incidental', 'consulta', 'defesa', 'carteira', `caso/${S.ativo}`, `caso/${S.ativo}/prazos`, `caso/${S.ativo}/documentos`, `caso/${S.ativo}/outros`, `caso/${S.ativo}/historico`, `caso/${S.ativo}/observacoes`, 'prazos', `prazo/${S.p1}`, 'faturas', 'suporte', `suporte/${S.ch1}`, 'equipe', 'conta', 'comunicados']) {
         await ir(p, h);
         igual(await transborda(p), [], `layout ${l}: #${h} sem estouro horizontal`);

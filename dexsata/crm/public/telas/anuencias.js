@@ -265,6 +265,7 @@ async function abrirMensagem(id) {
     ${ui.naoConectado('whatsapp', 'O CRM ainda não envia mensagens. Copie o texto, envie pelo WhatsApp do escritório e depois marque como enviada: o envio manual fica no histórico do cliente.')}
     ${ui.campo({ id: 'anuencias-msg-texto', rotulo: 'Texto da mensagem 1', nome: 'texto', tipo: 'area', valor: m.texto, linhas: 12, ajuda: (m.conferir || []).length ? `Confira antes de enviar: ${m.conferir.join('; ')}.` : null })}
     ${fone ? '' : ui.nota(m.telefone ? 'Dados de exemplo: o telefone é fictício, então o link do WhatsApp abre sem destinatário.' : 'O cliente está sem telefone no cadastro: o link do WhatsApp abre sem destinatário, para você escolher o contato.', 'cinza')}
+    ${(m.outros || []).length ? ui.nota(H`O cliente tem outro número no cadastro: ${DX.eu.demo ? DX.juntar(m.outros.map((t) => fmt.telefone(t)), ', ') : m.outros.map((t) => H`<a href="https://wa.me/${t}" target="_blank" rel="noopener noreferrer" data-a="anuencias.whats" data-fone="${t}" data-campo="anuencias-msg-texto">${fmt.telefone(t)}</a> `)}. Veja na conversa do caso qual a parceira informou.`) : ''}
     <div class="dx-modal-pe">
       ${ui.botao({ rotulo: 'Copiar texto', icone: 'copiar', acao: 'anuencias.copiar', dados: { campo: 'anuencias-msg-texto' } })}
       <a class="dx-bt verde" href="https://wa.me/${fone}" target="_blank" rel="noopener noreferrer" data-a="anuencias.whats" data-fone="${fone}" data-campo="anuencias-msg-texto">${ui.icone('externo')}<span>Abrir no WhatsApp</span></a>
