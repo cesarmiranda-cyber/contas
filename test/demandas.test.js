@@ -25,6 +25,10 @@ const fake = () => {
     if (m === 'crm.deal.update') { Object.assign(deals.find(x => x.ID === String(p.id)), p.fields); return { result: true }; }
     if (m === 'im.notify.personal.add') { notif.push(p); return { result: 1 }; } return { result: true }; } };
 };
+// deixa o suplemento pronto para aprovar: fórmula dentro do limite, memorial, ordem de produção e relatório de cálculo
+const FORM = (o = {}) => ({ forma: 'capsula', grupo: '19a', capsulasPorDose: '2', dosesPorDia: '1', capacidadeCapsulaMg: '500', lote: '6000', itens: [{ materiaPrima: 'Dimalato de magnésio', ativo: 'Magnésio', un: 'mg', qtd: '50', teor: '20' }], ...o });
+async function preparaSupl(call, P, o) { await call('PUT', `${P}/formulacao`, FORM(o)); await call('POST', `${P}/memorial`); await call('GET', `${P}/doc/ordem`); await call('GET', `${P}/doc/memorial`); }
+
 test('processos por funil: quadro, prazo, checklist, dupla checagem, alertas e entrada de e-mail', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake(), unidades = [{ bkn: '23735', empresaBitrixId: '5' }];
   const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => unidades }, store: { log() {} }, dir });
@@ -67,7 +71,7 @@ test('processos por funil: quadro, prazo, checklist, dupla checagem, alertas e e
   const sp = await call('POST', '/suplementos/negocios', { titulo: 'Suplemento Whey', empresaId: '5' }); assert.equal(sp.checklist.length, 10); assert.equal((await call('GET', '/suplementos/quadro')).etapas.length, 8);
   await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's6' }), /Dupla checagem/);
   await call('PUT', `/suplementos/negocios/${sp.id}/campos`, { estabilidade: sp.campos[0].opcoes[1] });
-  await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's6' }), /Dupla checagem/); await call('POST', `/suplementos/negocios/${sp.id}/aprovacao`, { decisao: 'aprovado' }, ana); await call('POST', `/suplementos/negocios/${sp.id}/aprovacao`, { decisao: 'aprovado' }, bia); assert.equal((await call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's6' })).etapa, 's6');
+  await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's6' }), /Dupla checagem/); await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/aprovacao`, { decisao: 'aprovado' }, ana), /Ainda não dá para aprovar/); await preparaSupl(call, `/suplementos/negocios/${sp.id}`); await call('POST', `/suplementos/negocios/${sp.id}/aprovacao`, { decisao: 'aprovado' }, ana); await call('POST', `/suplementos/negocios/${sp.id}/aprovacao`, { decisao: 'aprovado' }, bia); await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's6' }), /Protocolo de estabilidade/); await call('POST', `/suplementos/negocios/${sp.id}/link`, { nome: 'Protocolo de estabilidade', url: 'https://drive.google.com/p' }); assert.equal((await call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's6' })).etapa, 's6');
   await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's7' }), /Nº do protocolo/);
   await call('PUT', `/suplementos/negocios/${sp.id}/campos`, { protocoloSolicita: '25351.123456/2026-11' }); await assert.rejects(call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's7' }), /Comprovante do protocolo/);
   await call('POST', `/suplementos/negocios/${sp.id}/link`, { nome: 'Comprovante do protocolo', url: 'https://drive.google.com/c' }); assert.equal((await call('POST', `/suplementos/negocios/${sp.id}/mover`, { etapa: 's7' })).etapa, 's7');
@@ -109,7 +113,7 @@ test('serviço pontual: cobrança 50/50 em Contas a receber trava o início e a 
   await assert.rejects(call('POST', `${P}/mover`, { etapa: 's7' }), /50% finais/);                       // não finaliza sem o final
   await call('POST', `${P}/liberar`, { qual: 'final', motivo: 'Cliente antigo, combinado por escrito' }); assert.equal((await call('GET', P)).cobranca.liberacoes.length, 1);
   await assert.rejects(call('POST', `${P}/liberar`, { qual: 'final', motivo: 'x' }), /motivo/);
-  await call('PUT', `${P}/campos`, { protocoloSolicita: '123' }); await call('POST', `${P}/link`, { nome: 'Comprovante do protocolo', url: 'https://drive.google.com/c' }); await assert.rejects(call('POST', `${P}/mover`, { etapa: 's7' }), /Dupla checagem/); for (const id of ['u1', 'u2']) await call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }, { id, nome: id }); assert.equal((await call('POST', `${P}/mover`, { etapa: 's7' })).etapa, 's7');
+  await call('PUT', `${P}/campos`, { protocoloSolicita: '123' }); await call('POST', `${P}/link`, { nome: 'Comprovante do protocolo', url: 'https://drive.google.com/c' }); await assert.rejects(call('POST', `${P}/mover`, { etapa: 's7' }), /Dupla checagem/); await preparaSupl(call, P); for (const id of ['u1', 'u2']) await call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }, { id, nome: id }); assert.equal((await call('POST', `${P}/mover`, { etapa: 's7' })).etapa, 's7');
   await assert.rejects(call('DELETE', `${P}/cobranca`), /já paga/);
   const q = await call('GET', '/suplementos/quadro'); assert.equal(q.negocios[0].cobranca.entradaPaga, true); assert.equal(q.negocios[0].cobranca.finalPaga, false);
   const auth = createAuth({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'au-')), env: { ADMIN_USER: 'a', ADMIN_HASH: await hashSenha('Inicial12345') } });
@@ -534,4 +538,23 @@ test('suplementos: formulação por cápsula, comprimido, sachê ou líquido (ml
   // limite de peso só vale para forma sólida
   assert.ok(SUP.memorial({ ...base, forma: 'capsula', capsulasPorDose: '1', capacidadeCapsulaMg: '100' }).alertas.some(a => /maior que a capacidade informada/.test(a)));
   assert.ok(!SUP.memorial({ ...base, forma: 'liquido', capsulasPorDose: '1', capacidadeCapsulaMg: '100' }).alertas.some(a => /capacidade/.test(a)));
+});
+
+test('suplementos: travas de aprovação, documentos atuais, finalizado protegido e sugestões na ordem do quadro', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake(), api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir });
+  const call = async (m, p, b, user = { id: 'u1', nome: 'Ana' }) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; }, bia = { id: 'u2', nome: 'Bia' };
+  const n = await call('POST', '/suplementos/negocios', { titulo: 'Magnésio', empresaId: '5' }), P = `/suplementos/negocios/${n.id}`, vai = etapa => call('POST', `${P}/mover`, { etapa });
+  assert.ok(n.camposIa.includes('público a que se destina')); assert.ok(!n.camposIa.includes('rendimento final da receita'));
+  await call('PUT', `${P}/dados`, { 'público a que se destina': 'adultos' }); assert.equal((await call('GET', P)).dadosIa['público a que se destina'], 'adultos');
+  await vai('s2'); assert.equal((await call('GET', P)).sugestao, null); await preparaSupl(call, P); assert.equal((await call('GET', P)).sugestao.etapa, 's3');
+  await vai('s3'); const ck = (await call('GET', P)).checklist; for (const [i, c] of ck.entries()) if (/Teste de c|Amostras/.test(c.t)) await call('PUT', `${P}/checklist/${i}`, { ok: true }); assert.equal((await call('GET', P)).sugestao.etapa, 's4');
+  await vai('s4'); assert.equal((await call('GET', P)).sugestao.etapa, 's5'); await vai('s5');
+  // acima do limite: só aprova com justificativa escrita
+  await preparaSupl(call, P, { itens: [{ materiaPrima: 'Dimalato de magnésio', ativo: 'Magnésio', un: 'mg', qtd: '800', teor: '20' }] }); await assert.rejects(call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }), /justificativa/);
+  await preparaSupl(call, P); await call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }); await call('POST', `${P}/aprovacao`, { decisao: 'aprovado' }, bia);
+  await call('PUT', `${P}/campos`, { estabilidade: n.campos[0].opcoes[0], protocoloSolicita: '1' }); await call('POST', `${P}/link`, { nome: 'Relatório / dossiê', url: 'https://a.b/r' }); assert.equal((await call('GET', P)).etapa, 's6');   // avança sozinho
+  await call('POST', `${P}/link`, { nome: 'Comprovante do protocolo', url: 'https://a.b/c' });
+  await call('PUT', `${P}/producao`, { frascos: '200', capsPorFrasco: '30' }); await assert.rejects(vai('s7'), /gere de novo/); await call('GET', `${P}/doc/ordem`); await call('GET', `${P}/doc/memorial`); assert.equal((await vai('s7')).etapa, 's7');
+  await assert.rejects(call('PUT', `${P}/formulacao`, FORM()), /já foi finalizado/); await vai('s5'); await call('PUT', `${P}/formulacao`, FORM());   // voltou a etapa: pode alterar
+  const po = await call('POST', '/suplementos/negocios', { titulo: 'Creatina', empresaId: '5' }), P2 = `/suplementos/negocios/${po.id}`; await call('PUT', `${P2}/formulacao`, FORM({ forma: 'sache' })); const tc = (await call('GET', P2)).checklist.find(c => /Teste de c/.test(c.t)); assert.equal(tc.ok, true); assert.match(tc.por, /não se aplica/);
 });
