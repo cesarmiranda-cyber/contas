@@ -13,7 +13,7 @@ const TOTP = require('./totp');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.7';
+const VERSAO = '0.3.8';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -484,7 +484,19 @@ function criarApp(opcoes = {}) {
     return e.p;
   };
 
-  // ---- dados da indicação, iguais ao criar e ao corrigir ----
+  // ---- dados da defesa e da indicação, iguais ao criar e ao corrigir ----
+  function defesaDe(corpo) {
+    const d = { processo: texto(corpo.processo, 0, 40), tribunal: texto(corpo.tribunal, 3, 160, 'Informe o tribunal e a vara.'), autor: texto(corpo.autor, 3, 160, 'Informe o autor da ação.'), tipoAcao: texto(corpo.tipoAcao, 3, 160, 'Informe o tipo de ação.'),
+      ar: String(corpo.ar || ''), audienciaEm: '', resumo: texto(corpo.resumo, 0, 4000), contra: corpo.contra === 'Sócio' ? 'Sócio' : 'CNPJ da empresa' };
+    if (soDigitos(d.processo).length !== 20) throw new Erro(400, 'O número do processo (CNJ) tem 20 dígitos.');
+    if (d.ar && (!/^\d{4}-\d{2}-\d{2}$/.test(d.ar) || Number.isNaN(Date.parse(d.ar)) || d.ar > Bitrix.hojeBR())) throw new Erro(400, 'Data de recebimento do AR inválida.');
+    if (corpo.audiencia === true) {   // hora de Brasília
+      const a = String(corpo.audienciaEm || '');
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(a) || Number.isNaN(Date.parse(a))) throw new Erro(400, 'Informe o dia e a hora da audiência.');
+      d.audienciaEm = `${a}:00-03:00`;
+    }
+    return d;
+  }
   const nomeDoCliente = (v) => { const n = texto(v, 0, 120).replace(/\s+/g, ' '); if (n.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo do cliente.'); return n; };
   const cpfDe = (v) => { const c = soDigitos(v || ''); if (c.length !== 11 || !docValido(c)) throw new Erro(400, 'CPF inválido.'); return c; };
   async function servicoDe(corpo) {
@@ -617,7 +629,7 @@ function criarApp(opcoes = {}) {
     },
     'POST /api/caso/nao-se-aplica': async (u, corpo, _q, ctx) => {
       const desfazer = corpo.desfazer === true, j = desfazer ? null : texto(corpo.justificativa, 10, 500, 'Explique em pelo menos 10 caracteres por que o documento não se aplica.');
-      const checklist = await bx.naoSeAplica(u.empresaId, corpo.id, String(corpo.item || ''), j);
+      const checklist = await bx.naoSeAplica(u.empresaId, corpo.id, String(corpo.item || ''), j, corpo.n);
       auditar(u, desfazer ? 'documento.reaberto' : 'documento.nao-se-aplica', `negocio:${Number(corpo.id)}`, { item: String(corpo.item) }, ctx.ip);
       return { checklist };
     },
@@ -633,14 +645,15 @@ function criarApp(opcoes = {}) {
       return { ok: true };
     },
     'POST /api/defesas': async (u, corpo, _q, ctx) => umaVez(u, 'defesas', corpo.chave, async () => {
-      const d = { processo: texto(corpo.processo, 0, 40), tribunal: texto(corpo.tribunal, 3, 160, 'Informe o tribunal e a vara.'), autor: texto(corpo.autor, 3, 160, 'Informe o autor da ação.'), tipoAcao: texto(corpo.tipoAcao, 3, 160, 'Informe o tipo de ação.'),
-        ar: String(corpo.ar || ''), audiencia: corpo.audiencia === true, resumo: texto(corpo.resumo, 0, 4000), contra: corpo.contra === 'Sócio' ? 'Sócio' : 'CNPJ da empresa' };
-      if (soDigitos(d.processo).length !== 20) throw new Erro(400, 'O número do processo (CNJ) tem 20 dígitos.');
-      if (d.ar && (!/^\d{4}-\d{2}-\d{2}$/.test(d.ar) || Number.isNaN(Date.parse(d.ar)) || d.ar > Bitrix.hojeBR())) throw new Erro(400, 'Data de recebimento do AR inválida.');
-      const r = await bx.criarDefesa(u.empresaId, `${u.nome} <${u.email}>`, d);
+      const d = defesaDe(corpo), r = await bx.criarDefesa(u.empresaId, `${u.nome} <${u.email}>`, d);
       auditar(u, 'defesa.criada', `negocio:${r.id}`, { numero: r.numero, processo: d.processo }, ctx.ip);
       return r;
     }),
+    'POST /api/defesas/corrigir': async (u, corpo, _q, ctx) => {
+      await bx.corrigirDefesa(u.empresaId, corpo.id, defesaDe(corpo));
+      auditar(u, 'rascunho.corrigido', `negocio:${Number(corpo.id)}`, null, ctx.ip);
+      return { ok: true };
+    },
     'POST /api/caso/acao': async (u, corpo, _q, ctx) => {
       const acao = String(corpo.acao || '');
       // Recusar o orçamento exige o motivo (com o texto, quando é "Outro"): vai ao Bitrix24 e o comercial da DEXSATA tenta recuperar.
@@ -655,11 +668,11 @@ function criarApp(opcoes = {}) {
       auditar(u, `caso.${acao}`, `negocio:${Number(corpo.id)}`, { numero: r.numero, etapa: r.etapa, ...(recusa ? { motivo: recusa.motivo } : {}) }, ctx.ip);
       return { ok: true, etapa: r.etapa };
     },
-    'POST /api/caso/observacao': async (u, corpo, _q, ctx) => {
+    'POST /api/caso/observacao': async (u, corpo, _q, ctx) => umaVez(u, 'observacao', corpo.chave, async () => {
       const observacoes = await bx.observar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 2000, 'Escreva a mensagem.'));
       auditar(u, 'caso.observacao', `negocio:${Number(corpo.id)}`, null, ctx.ip);
       delete respostas[u.empresaId]; return { observacoes };
-    },
+    }),
 
     'GET /api/monitorados': async (u) => { const e = await bx.empresa(u.empresaId); return { cnpj: e.cnpj, itens: e.monitorados }; },
     'POST /api/monitorados': async (u, corpo, _q, ctx) => {
@@ -700,15 +713,22 @@ function criarApp(opcoes = {}) {
 
     'GET /api/prazos': async (u) => bx.prazos(u.empresaId),
     'POST /api/prazo/ciencia': async (u, corpo, _q, ctx) => { await bx.ciencia(u.empresaId, corpo.id, u.nome, agora()); auditar(u, 'prazo.ciencia', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
-    'POST /api/prazo/movimento': async (u, corpo, _q, ctx) => { await bx.movimentar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 5, 2000, 'Descreva o que foi feito.')); auditar(u, 'prazo.movimento', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
+    'GET /api/prazo': async (u, _c, qs) => { const mensagens = await bx.conversaPrazo(u.empresaId, qs.get('id')); viu(u, Number(qs.get('id')), mensagens); return { mensagens }; },
+    'GET /api/prazo/arquivo': async (u, _c, qs) => ({ arquivo: await bx.baixarDoPrazo(u.empresaId, qs.get('id'), qs.get('n')) }),
+    'POST /api/prazo/movimento': async (u, corpo, _q, ctx) => umaVez(u, 'movimento', corpo.chave, async () => {
+      const mensagens = await bx.movimentar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 5, 2000, 'Escreva pelo menos 5 caracteres.'));
+      auditar(u, 'prazo.movimento', `negocio:${Number(corpo.id)}`, null, ctx.ip); delete respostas[u.empresaId]; return { mensagens };
+    }),
     'POST /api/prazo/anexar': async (u, corpo, _q, ctx) => { const a = pdf(corpo); await bx.anexarPrazo(u.empresaId, corpo.id, Number(corpo.n) || 0, a.nome, a.base64); auditar(u, 'prazo.anexo', `negocio:${Number(corpo.id)}`, { arquivo: a.nome }, ctx.ip); return { ok: true }; },
-    'POST /api/prazo/entregar': async (u, corpo, _q, ctx) => { await bx.entregar(u.empresaId, corpo.id); auditar(u, 'prazo.entregue', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { ok: true }; },
+    'POST /api/prazo/entregar': async (u, corpo, _q, ctx) => { await bx.entregar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 0, 4000)); auditar(u, 'prazo.entregue', `negocio:${Number(corpo.id)}`, null, ctx.ip); delete respostas[u.empresaId]; return { ok: true }; },
     'POST /api/prazo/baixa': async (u, corpo, _q, ctx) => {
       const op = await bx.opcoes();
       if (!op.motivosBaixa.includes(corpo.motivo)) throw new Erro(400, 'Escolha o motivo da baixa.');
-      const tentativas = (Array.isArray(corpo.tentativas) ? corpo.tentativas : []).slice(0, 20).map((t) => ({ data: String(t.data || ''), meio: texto(t.meio, 0, 40), resultado: texto(t.resultado, 0, 200) }))
-        .filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t.data) && !Number.isNaN(Date.parse(t.data)) && t.meio.length >= 2 && t.resultado.length >= 3);
-      if (tentativas.length < 3) throw new Erro(400, 'Registre pelo menos 3 tentativas de contato completas (data, meio e resultado).');
+      const tentativas = (Array.isArray(corpo.tentativas) ? corpo.tentativas : []).slice(0, 20).map((t) => ({ data: String(t.data || ''), meio: texto(t.meio, 0, 40), resultado: texto(t.resultado, 0, 200) }));
+      const completa = (t) => /^\d{4}-\d{2}-\d{2}$/.test(t.data) && !Number.isNaN(Date.parse(t.data)) && t.data <= Bitrix.hojeBR() && t.meio.length >= 2 && t.resultado.length >= 3;
+      if (tentativas.filter(completa).length < 3) throw new Erro(400, 'Registre pelo menos 3 tentativas de contato completas (data, meio e resultado).');
+      const falha = tentativas.findIndex((t) => !completa(t));
+      if (falha >= 0) throw new Erro(400, `Complete a tentativa ${falha + 1} (data até hoje, meio e resultado) ou apague a linha.`);
       if (corpo.termoRisco !== true) throw new Erro(400, 'O termo de ciência de risco é obrigatório para pedir a baixa.');
       const quando = agora();
       await bx.pedirBaixa(u.empresaId, corpo.id, `${u.nome} <${u.email}>`, quando, { motivo: corpo.motivo, tentativas, informacoes: texto(corpo.informacoes, 20, 4000, 'Descreva a situação em pelo menos 20 caracteres.') });
@@ -729,7 +749,7 @@ function criarApp(opcoes = {}) {
       return r;
     }),
     'GET /api/chamado': async (u, _c, qs) => { const mensagens = await bx.conversaChamado(u.empresaId, qs.get('id')); viu(u, Number(qs.get('id')), mensagens); return { mensagens }; },
-    'POST /api/chamado/responder': async (u, corpo, _q, ctx) => { const mensagens = await bx.responderChamado(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 4000, 'Escreva a mensagem.')); auditar(u, 'chamado.mensagem', `negocio:${Number(corpo.id)}`, null, ctx.ip); delete respostas[u.empresaId]; return { mensagens }; },
+    'POST /api/chamado/responder': async (u, corpo, _q, ctx) => umaVez(u, 'responder', corpo.chave, async () => { const mensagens = await bx.responderChamado(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 4000, 'Escreva a mensagem.')); auditar(u, 'chamado.mensagem', `negocio:${Number(corpo.id)}`, null, ctx.ip); delete respostas[u.empresaId]; return { mensagens }; }),
 
     'GET /api/materiais': async () => bx.materiais(),
     'GET /api/material': async (_u, _c, qs) => ({ arquivo: await bx.baixarMaterial(qs.get('id')) }),

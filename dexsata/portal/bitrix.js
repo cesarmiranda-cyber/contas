@@ -170,6 +170,16 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     return l.filter((c) => String(c[CPF] || '').replace(/\D/g, '') === d);
   }
 
+  // ---- processo da defesa ----
+  const processoDaDefesa = (m, dados) => ({ TITLE: `Defesa · ${dados.processo} — ${dados.autor}`, [dx('CONTRA')]: idDe(m, 'CONTRA', dados.contra), [dx('PROCESSO')]: dados.processo, [dx('TRIBUNAL')]: dados.tribunal, [dx('AUTOR')]: dados.autor,
+    [dx('TIPOACAO')]: dados.tipoAcao, [dx('AREM')]: dados.ar, [dx('PRZDEFESA')]: dados.ar ? R.somaUteis(dados.ar, 15) : '', [dx('AUDIENCIA')]: dados.audienciaEm ? 1 : 0, [dx('AUDEM')]: dados.audienciaEm, [dx('RESUMO')]: dados.resumo });
+  // O mesmo processo (20 dígitos) em outra defesa em andamento da própria empresa, captada ou pedida à mão.
+  async function semDefesaRepetida(m, empresaId, processo, menos) {
+    const so = (v) => String(v || '').replace(/\D/g, ''), n = so(processo);
+    const r = (await listar(empresaId, 'casos')).find((d) => Number(d.ID) !== Number(menos) && so(d[dx('PROCESSO')]) === n && nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA && etapaDe(m, 'casos', d.STAGE_ID).tipo === 'A');
+    if (r) { const e = etapaDe(m, 'casos', r.STAGE_ID).nome; throw erro(409, `Este processo já está em Consulta CPF/CNPJ: ${r[dx('NUMERO')] || `#${r.ID}`} (${e}). Continue por lá.`); }
+  }
+
   // ---- cliente da indicação ----
   const servico = (m, dados) => ({ [dx('TESE')]: idDe(m, 'TESE', dados.tese), [dx('PROCED')]: idDe(m, 'PROCED', dados.procedimento), [dx('URGENTE')]: dados.urgente ? 1 : 0, [dx('RESUMO')]: dados.resumo,
     [dx('ORCSIT')]: idDe(m, 'ORCSIT', COM_ORCAMENTO.includes(dados.tese) ? 'Aguardando' : 'Não se aplica') });
@@ -230,7 +240,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       advogado: nomeEm(nm, d[dx('ADVOGADO')]), resultado: nomeDe(m, 'RESULTADO', d[dx('RESULTADO')]), motivoEncerramento: d[dx('MOTENC')] || '',
       orcamentoValor: Number(String(d[dx('ORCVALOR')] || '').split('|')[0]) || 0, orcamentoSituacao: nomeDe(m, 'ORCSIT', d[dx('ORCSIT')]), orcamentoEm: d[dx('ORCEM')] || '',
       contra: nomeDe(m, 'CONTRA', d[dx('CONTRA')]), documentoMonitorado: R.mascara(d[dx('DOCMONIT')] || ''), autor: d[dx('AUTOR')] || '', tipoAcao: d[dx('TIPOACAO')] || '', captadoEm: d[dx('CAPTEM')] || '',
-      arEm: d[dx('AREM')] || '', prazoDefesa: d[dx('PRZDEFESA')] || '', audiencia: sim(d[dx('AUDIENCIA')]), casoOrigem: Number(d[dx('CASOORIG')]) || 0,
+      arEm: d[dx('AREM')] || '', prazoDefesa: d[dx('PRZDEFESA')] || '', audiencia: sim(d[dx('AUDIENCIA')]), audienciaEm: d[dx('AUDEM')] || '', casoOrigem: Number(d[dx('CASOORIG')]) || 0,
       docs: { total: ck.length, resolvidos: ck.filter((i) => i.situacao !== 'pendente').length },
     };
   }
@@ -299,12 +309,13 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   const comentar = (id, autor, texto) => chamar('crm.timeline.comment.add', { fields: { ENTITY_ID: Number(id), ENTITY_TYPE: 'deal', COMMENT: `${MARCA_PARCEIRA} ${autor}\n${texto}` } });
 
-  // Conversas em que a ÚLTIMA mensagem é da DEXSATA, dos negócios da própria empresa: casos em aberto (ou com o cliente que
-  // respondeu NÃO) e chamados respondidos. Lê só os comentários mais novos de cada um, 50 negócios por ida ao Bitrix24.
+  // Conversas em que a ÚLTIMA mensagem é da DEXSATA, dos negócios da própria empresa: casos enviados (os em aberto
+  // primeiro), prazos e chamados, encerrados também: a resposta final não pode se perder. Lê só os comentários mais novos de cada um, 50 negócios por ida ao Bitrix24.
   async function ultimasRespostas(empresaId) {
-    const m = await dic(), [casos, chamados] = await Promise.all([api.casos(empresaId), listar(empresaId, 'chamados')]);
-    const alvos = [...casos.filter((c) => (c.etapaTipo === 'A' && c.etapa !== 'Rascunho') || c.etapa === 'Cliente respondeu NÃO').slice(0, 150).map((c) => ({ tipo: 'caso', id: c.id, numero: c.numero, titulo: c.cliente || c.autor })),
-      ...chamados.filter((d) => etapaDe(m, 'chamados', d.STAGE_ID).nome === 'Respondido').slice(0, 50).map((d) => ({ tipo: 'chamado', id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, titulo: d.TITLE || '' }))];
+    const m = await dic(), [casos, chamados, prazos] = await Promise.all([api.casos(empresaId), listar(empresaId, 'chamados'), listar(empresaId, 'prazos')]);
+    const alvos = [...casos.filter((c) => c.etapa !== 'Rascunho').sort((x, y) => (y.etapaTipo === 'A') - (x.etapaTipo === 'A')).slice(0, 200).map((c) => ({ tipo: 'caso', id: c.id, numero: c.numero, titulo: c.cliente || c.autor })),
+      ...prazos.slice(0, 100).map((d) => ({ tipo: 'prazo', id: Number(d.ID), numero: 'Prazo', titulo: d.TITLE || '' })),
+      ...chamados.filter((d) => etapaDe(m, 'chamados', d.STAGE_ID).nome !== 'Aberto').slice(0, 50).map((d) => ({ tipo: 'chamado', id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, titulo: d.TITLE || '' }))];
     const saida = [];
     for (let i = 0; i < alvos.length; i += 50) {
       const lote = alvos.slice(i, i + 50), cmd = {};
@@ -461,18 +472,21 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       return umPorVez(id, async () => {
         const { d, ck, i, editavel } = await this._item(empresaId, id, item);
         if (!editavel) throw erro(409, 'Este caso não aceita documentos nesta etapa.');
+        if (i.multiplo && i.arquivos.length >= 10) throw erro(400, 'Este item já tem 10 arquivos. Remova um ou junte os PDFs.');
         if (!d[dx('NUMERO')]) d[dx('NUMERO')] = `SOL-${anoBR()}-${String(d.ID).padStart(4, '0')}`;
         const arq = await enviarArquivo(await pastaDoCaso(d, 'Pedido da parceira'), `${String(i.n).padStart(2, '0')} - ${nome}`, base64);
-        i.arquivos = i.multiplo ? [...i.arquivos, arq].slice(-10) : [arq]; i.situacao = 'enviado'; i.justificativa = '';
+        i.arquivos = i.multiplo ? [...i.arquivos, arq] : [arq]; i.situacao = 'enviado'; i.justificativa = '';
         await this._gravar(d, ck);
         return publico(ck);
       });
     },
-    naoSeAplica(empresaId, id, item, justificativa) {
+    // justificativa null desfaz o item; com n, tira só aquele arquivo.
+    naoSeAplica(empresaId, id, item, justificativa, n) {
       return umPorVez(id, async () => {
         const { d, ck, i, editavel } = await this._item(empresaId, id, item);
         if (!editavel) throw erro(409, 'Este caso não aceita alterações nesta etapa.');
-        if (justificativa === null) { i.situacao = 'pendente'; i.arquivos = []; i.justificativa = ''; }
+        if (justificativa === null && Number.isInteger(n) && i.arquivos.length > 1) { if (!i.arquivos[n]) throw new NaoPertence(); i.arquivos = i.arquivos.filter((_, k) => k !== n); }
+        else if (justificativa === null) { i.situacao = 'pendente'; i.arquivos = []; i.justificativa = ''; }
         else { i.situacao = 'nao_aplica'; i.arquivos = []; i.justificativa = justificativa; }
         await this._gravar(d, ck);
         return publico(ck);
@@ -493,15 +507,24 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       const defesa = nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA;
       await mudar(id, { STAGE_ID: idEtapa(m, 'casos', defesa ? 'Aguardando precificação' : 'Aguardando anuência do cliente'), [dx('ENVEM')]: quando, [dx('ACEITESEM')]: defesa ? '' : quando, [dx('ANURESP')]: defesa ? '' : idDe(m, 'ANURESP', 'Sem resposta') });
     },
-    async criarDefesa(empresaId, autor, dados) {
-      const m = await dic();
-      const campos = {
-        TITLE: `Defesa · ${dados.processo} — ${dados.autor}`, CATEGORY_ID: FUNIL.casos, STAGE_ID: idEtapa(m, 'casos', 'Rascunho'), COMPANY_ID: Number(empresaId), OPENED: 'Y',
-        [dx('TESE')]: idDe(m, 'TESE', DEFESA), [dx('ORIGEM')]: idDe(m, 'ORIGEM', 'Defesa manual'), [dx('CAPTFORMA')]: idDe(m, 'CAPTFORMA', 'Pedido manual'), [dx('CONTRA')]: idDe(m, 'CONTRA', dados.contra),
-        [dx('PROCESSO')]: dados.processo, [dx('TRIBUNAL')]: dados.tribunal, [dx('AUTOR')]: dados.autor, [dx('TIPOACAO')]: dados.tipoAcao, [dx('AREM')]: dados.ar, [dx('PRZDEFESA')]: dados.ar ? R.somaUteis(dados.ar, 15) : '',
-        [dx('AUDIENCIA')]: dados.audiencia ? 1 : 0, [dx('RESUMO')]: dados.resumo, [dx('URGENTE')]: 1, [dx('ENVPOR')]: autor, [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Aguardando'),
-      };
-      return this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
+    criarDefesa(empresaId, autor, dados) {
+      return umPorVez(`defesa:${Number(empresaId)}`, async () => {
+        const m = await dic(); await semDefesaRepetida(m, empresaId, dados.processo);
+        const campos = {
+          CATEGORY_ID: FUNIL.casos, STAGE_ID: idEtapa(m, 'casos', 'Rascunho'), COMPANY_ID: Number(empresaId), OPENED: 'Y', ...processoDaDefesa(m, dados),
+          [dx('TESE')]: idDe(m, 'TESE', DEFESA), [dx('ORIGEM')]: idDe(m, 'ORIGEM', 'Defesa manual'), [dx('CAPTFORMA')]: idDe(m, 'CAPTFORMA', 'Pedido manual'),
+          [dx('URGENTE')]: 1, [dx('ENVPOR')]: autor, [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Aguardando'),
+        };
+        return this._numerar(Number((await chamar('crm.deal.add', { fields: campos })).result));
+      });
+    },
+    corrigirDefesa(empresaId, id, dados) {
+      return umPorVez(id, async () => {
+        const m = await dic(), d = await bruto(empresaId, 'casos', id);
+        if (etapaDe(m, 'casos', d.STAGE_ID).nome !== 'Rascunho' || nomeDe(m, 'TESE', d[dx('TESE')]) !== DEFESA) throw erro(409, 'Só é possível alterar enquanto for rascunho.');
+        await semDefesaRepetida(m, empresaId, dados.processo, id);
+        await mudar(id, processoDaDefesa(m, dados));
+      });
     },
     // Cada ação só vale a partir das etapas certas; fora delas é recusada.
     // extra.recusa = { motivo, detalhe, autor }: na recusa do orçamento, o motivo vai ao MOTENC e, depois de a etapa mudar, à
@@ -513,9 +536,9 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
         'nao-reconheco': { de: ['Captado · novo'], para: 'Não reconheço', so: 'defesa' },
         arquivar: { de: ['Captado · novo'], para: 'Arquivado', so: 'defesa' },
         reabrir: { de: ['Arquivado', 'Não reconheço'], para: 'Captado · novo', so: 'defesa' },
-        'aprovar-orcamento': { de: ['Orçamento para aprovar'], para: defesa ? 'Aprovado · enviar documentos' : 'Aguardando distribuição', campos: { [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Aprovado') } },
+        'aprovar-orcamento': { de: ['Orçamento para aprovar'], para: defesa && lista(m, d).some((i) => i.situacao === 'pendente') ? 'Aprovado · enviar documentos' : 'Aguardando distribuição', campos: { [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Aprovado') } },
         'recusar-orcamento': { de: ['Orçamento para aprovar'], para: 'Orçamento recusado', campos: { [dx('ORCSIT')]: idDe(m, 'ORCSIT', 'Recusado'), ...(extra.recusa ? { [dx('MOTENC')]: textoDaRecusa(extra.recusa.motivo, extra.recusa.detalhe) } : {}) } },
-        'documentos-enviados': { de: ['Aprovado · enviar documentos', 'Devolvida · complementar documentos'], para: defesa ? 'Aguardando distribuição' : 'Com o advogado · conferência', docs: true },
+        'documentos-enviados': { de: ['Aprovado · enviar documentos', 'Devolvida · complementar documentos'], para: defesa && !(e.startsWith('Devolvida') && Number(d[dx('ADVOGADO')])) ? 'Aguardando distribuição' : 'Com o advogado · conferência', docs: true },
         cancelar: { de: ['Rascunho'], para: 'Cancelada' },
       };
       const r = regras[acao];
@@ -544,7 +567,9 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       return { m, d, extra: ler(d[dx('TENTATIVAS')], {}) };
     },
     async ciencia(empresaId, id, autor, quando) { const { m } = await this._prazo(empresaId, id, ['novo']); await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Em andamento'), [dx('CIENCIAEM')]: quando, [dx('CIENCIAPOR')]: autor }); },
-    async movimentar(empresaId, id, autor, texto) { await this._prazo(empresaId, id, ['andamento']); await comentar(id, autor, texto); },
+    async conversaPrazo(empresaId, id) { await bruto(empresaId, 'prazos', id); return conversa(id); },
+    async movimentar(empresaId, id, autor, texto) { await this._prazo(empresaId, id, ['novo', 'andamento', 'validando']); await comentar(id, autor, texto); return conversa(id); },
+    async baixarDoPrazo(empresaId, id, n) { const a = ((await this._prazo(empresaId, id)).extra.itens || {})[Number(n)]; if (!a) throw new NaoPertence(); return baixar(a.id); },
     // TENTATIVAS guarda anexos e tentativas de contato juntos: uma gravação por vez no prazo, relendo dentro da vez.
     anexarPrazo(empresaId, id, n, nome, base64) {
       return umPorVez(id, async () => {
@@ -558,12 +583,15 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
         await mudar(id, { [dx('TENTATIVAS')]: JSON.stringify(extra) });
       });
     },
-    entregar(empresaId, id) {
+    // Sem lista de documentos, a entrega é a resposta escrita: ela vai para a conversa antes de o prazo mudar de etapa.
+    entregar(empresaId, id, autor, texto) {
       return umPorVez(id, async () => {   // depois dos anexos em curso neste prazo
         const { m, d, extra } = await this._prazo(empresaId, id, ['andamento']);
         const itens = [].concat(d[dx('ITENS')] || []).filter(Boolean), falta = itens.filter((_, i) => !(extra.itens || {})[i + 1]).length;
         if (falta) throw erro(400, `Faltam ${falta} documentos pedidos pelo advogado.`);
-        await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Com o advogado · validando'), [dx('CONCLUSAO')]: idDe(m, 'CONCLUSAO', 'Entrega dos documentos'), [dx('DECISAO')]: idDe(m, 'DECISAO', 'Pendente') });
+        if (!itens.length && texto.length < 5) throw erro(400, 'Escreva a resposta ao que o advogado pediu.');
+        if (texto) await comentar(id, autor, texto);
+        await mudar(id, { STAGE_ID: idEtapa(m, 'prazos', 'Com o advogado · validando'), [dx('CONCLUSAO')]: idDe(m, 'CONCLUSAO', 'Entrega dos documentos'), [dx('MOTBAIXA')]: '', [dx('DECISAO')]: idDe(m, 'DECISAO', 'Pendente') });
       });
     },
     pedirBaixa(empresaId, id, autor, quando, p) {
@@ -604,7 +632,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       const m = await dic(), d = await bruto(empresaId, 'chamados', id), e = etapaDe(m, 'chamados', d.STAGE_ID);
       if (e.tipo !== 'A') throw erro(409, 'Este chamado já foi encerrado. Abra um novo.');
       await comentar(id, autor, texto);
-      if (e.nome !== 'Aberto') await mudar(id, { STAGE_ID: idEtapa(m, 'chamados', 'Aberto') });
+      // a mensagem já foi: se só a etapa falhar, não devolve erro (a pessoa mandaria de novo)
+      if (e.nome !== 'Aberto') await mudar(id, { STAGE_ID: idEtapa(m, 'chamados', 'Aberto') }).catch((x) => console.error(new Date().toISOString(), `Portal: chamado ${id} respondido e não reaberto —`, x.detalhe || x.message));
       return conversa(id);
     },
 

@@ -1078,3 +1078,60 @@ test('nova indicação: telefone conferido, repetida barrada, telefone novo soma
   // corrigir não pode criar uma repetida
   assert.equal((await P('/api/caso/rascunho', { id: a.id, tese: 'Agronegócio', nome: 'Maria da Silva', cpf: ind.cpf, telefone: ind.telefone, resumo: '' })).status, 409);
 });
+
+test('defesa: repetida barrada, dados corrigidos, audiência com data, caminho certo depois do orçamento e da devolução', async (t) => {
+  const { f, bx } = bancada(); const app = await subir(bx); t.after(app.fechar);
+  const cA = await app.entrar(7, 'a@a.com'), cB = await app.entrar(8, 'b@b.com');
+  const P = (rota, corpo, Cookie = cA) => app.chamar(rota, corpo, { Cookie });
+  const def = { processo: '0001234-56.2026.8.21.0001', tribunal: 'TJRS 1ª Vara', autor: 'Fulano', tipoAcao: 'Cobrança', ar: '2026-12-01' };
+  assert.equal((await P('/api/defesas', { ...def, audiencia: true })).status, 400, 'audiência sem data');
+  const { id } = (await P('/api/defesas', def)).corpo;
+  const rep = await P('/api/defesas', { ...def, processo: '00012345620268210001' });
+  assert.equal(rep.status, 409); assert.match(rep.corpo.erro, /SOL-/);
+  assert.equal((await P('/api/defesas', def, cB)).status, 200, 'outra empresa não é afetada');
+  assert.equal((await P('/api/defesas/corrigir', { ...def, id }, cB)).status, 404);
+  const antes = f.negocios.get(id).UF_CRM_DX_PRZDEFESA;
+  assert.equal((await P('/api/defesas/corrigir', { ...def, id, ar: '2026-12-08', autor: 'Beltrano', audiencia: true, audienciaEm: '2027-02-03T14:30' })).status, 200);
+  const d = f.negocios.get(id);
+  assert.ok(d.UF_CRM_DX_PRZDEFESA > antes); assert.equal(d.UF_CRM_DX_AUDEM, '2027-02-03T14:30:00-03:00'); assert.match(d.TITLE, /Beltrano/);
+  // aprovar com documentos completos não volta a pedir documentos; devolvida volta para o advogado que devolveu
+  const ck = JSON.stringify(Object.fromEntries((await bx.caso(7, id)).checklist.map((i) => [i.item, { situacao: 'nao_aplica', arquivos: [], justificativa: 'não existe' }])));
+  Object.assign(d, { STAGE_ID: f.etapaId('Indicações', 'Orçamento para aprovar'), UF_CRM_DX_CHECKLIST: ck });
+  assert.equal((await P('/api/caso/acao', { id, acao: 'aprovar-orcamento' })).corpo.etapa, 'Aguardando distribuição');
+  Object.assign(d, { STAGE_ID: f.etapaId('Indicações', 'Devolvida · complementar documentos'), UF_CRM_DX_ADVOGADO: 9 });
+  assert.equal((await P('/api/caso/acao', { id, acao: 'documentos-enviados' })).corpo.etapa, 'Com o advogado · conferência');
+  assert.equal((await P('/api/defesas/corrigir', { ...def, id })).status, 409, 'só em rascunho');
+});
+
+test('prazo: conversa, resposta sem lista de documentos, arquivo só da empresa e tentativa incompleta recusada', async (t) => {
+  const { f, bx } = bancada(); const app = await subir(bx); t.after(app.fechar);
+  const cA = await app.entrar(7, 'a@a.com'), cB = await app.entrar(8, 'b@b.com');
+  const P = (rota, corpo, Cookie = cA) => app.chamar(rota, corpo, { Cookie }), G = (rota, Cookie = cA) => app.chamar(rota, null, { Cookie });
+  const caso = f.novo('Indicações', 'Protocolada · processo ativo', 7, {}), pz = f.novo('Diligências da parceira', 'Em andamento', 7, { TITLE: 'Endereço novo', UF_CRM_DX_CASO: caso });
+  f.comentarios.push({ ID: f.seq(), CREATED: new Date().toISOString(), AUTHOR_ID: 9, ENTITY_ID: pz, ENTITY_TYPE: 'deal', COMMENT: '[Para a parceira] Mais prazo não atendido.' });
+  assert.deepEqual((await G('/api/novidades')).corpo.respostas.map((r) => [r.tipo, r.titulo]), [['prazo', 'Endereço novo']]);
+  assert.equal((await G(`/api/prazo?id=${pz}`)).corpo.mensagens[0].texto, 'Mais prazo não atendido.');
+  assert.deepEqual((await G('/api/novidades')).corpo.respostas, []);
+  assert.equal((await G(`/api/prazo?id=${pz}`, cB)).status, 404); assert.equal((await G(`/api/prazo/arquivo?id=${pz}&n=1`, cB)).status, 404); assert.equal((await G(`/api/prazo/arquivo?id=${pz}&n=1`)).status, 404);
+  const [m1, m2] = await Promise.all([1, 2].map(() => P('/api/prazo/movimento', { id: pz, texto: 'Falei com o cliente', chave: 'abcdefgh1' })));
+  assert.equal(m1.status, 200); assert.equal(m2.status, 200); assert.equal(f.comentarios.filter((c) => /Falei com/.test(c.COMMENT)).length, 1, 'repetição não duplica');
+  const tent = { data: '2026-12-01', meio: 'Ligação', resultado: 'não atendeu' };
+  const op = (await G('/api/opcoes')).corpo;
+  const baixa = await P('/api/prazo/baixa', { id: pz, motivo: op.motivosBaixa[0], termoRisco: true, informacoes: 'Cliente não responde há semanas.', tentativas: [tent, tent, tent, { ...tent, resultado: '' }] });
+  assert.equal(baixa.status, 400); assert.match(baixa.corpo.erro, /tentativa 4/);
+  assert.equal((await P('/api/prazo/entregar', { id: pz })).status, 400, 'sem lista, exige a resposta');
+  assert.equal((await P('/api/prazo/entregar', { id: pz, texto: 'Rua Nova, 10' })).status, 200);
+  assert.ok((await G(`/api/prazo?id=${pz}`)).corpo.mensagens.some((m) => m.texto === 'Rua Nova, 10'));
+  assert.equal((await P('/api/prazo/movimento', { id: pz, texto: 'Mandei o arquivo errado' })).status, 200, 'ainda dá para escrever com o advogado validando');
+});
+
+test('checklist: o 11º arquivo é recusado e dá para tirar um só', async () => {
+  const { f, bx } = bancada();
+  const arq = (n) => ({ id: n, nome: `${n}.pdf`, tamanho: 1, em: '' });
+  const id = f.novo('Indicações', 'Rascunho', 7, { UF_CRM_DX_TESE: f.lista('TESE', 'Defesa da empresa') });
+  const item = (await bx.caso(7, id)).checklist.find((i) => i.multiplo).item;
+  f.negocios.get(id).UF_CRM_DX_CHECKLIST = JSON.stringify({ [item]: { situacao: 'enviado', arquivos: Array.from({ length: 10 }, (_, i) => arq(i)), justificativa: '' } });
+  await assert.rejects(bx.anexar(7, id, item, 'x.pdf', 'JVBERg=='), /10 arquivos/);
+  const l = (await bx.naoSeAplica(7, id, item, null, 0)).find((i) => i.item === item);
+  assert.deepEqual(l.arquivos.map((a) => a.nome).slice(0, 2), ['1.pdf', '2.pdf']); assert.equal(l.arquivos.length, 9); assert.equal(l.situacao, 'enviado');
+});

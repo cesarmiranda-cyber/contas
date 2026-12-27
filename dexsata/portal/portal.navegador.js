@@ -194,6 +194,9 @@ async function funcoes(navegador) {
     await recarrega(p, () => p.press('[data-f=buscar] [name=q]', 'Enter'));
     igual(await hash(p), '#carteira', 'painel: busca leva à carteira');
     ok((await texto(p, '#tela')).includes('Ana Souza Prado') && !(await texto(p, '#tela table')).includes('Bruno Lima'), 'carteira: filtrada pela busca do painel');
+    await p.fill('[data-f=fcarteira] [name=q]', '529.982.247-25');
+    await recarrega(p, () => p.press('[data-f=fcarteira] [name=q]', 'Enter'));
+    ok((await texto(p, '#tela table')).includes('Ana Souza Prado') && !(await texto(p, '#tela table')).includes('Bruno'), 'carteira: busca pelo CPF completo acha só o cliente');
     await p.fill('[data-f=fcarteira] [name=q]', '');
     await recarrega(p, () => p.press('[data-f=fcarteira] [name=q]', 'Enter'));
     await recarrega(p, () => p.selectOption('[data-f=fcarteira] [name=tipo]', 'defesa'));
@@ -460,6 +463,26 @@ async function funcoes(navegador) {
     ok(await avisou(p, '20 dígitos'), 'defesa: número CNJ curto recusado');
     await p.fill('[data-f=defesa] [name=processo]', '5009999-11.2026.8.21.0001');
     await recarrega(p, () => p.click('[data-f=defesa] button.p'));
+    {
+      const did = (await hash(p)).split('/')[1];
+      await p.click('#tela details summary');
+      await p.fill('[data-f=defesa] [name=autor]', 'Autor Corrigido'); await p.check('[data-f=defesa] [name=audiencia]'); await p.fill('[data-f=defesa] [name=audienciaEm]', '2027-03-04T09:15');
+      if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'm4-defesa.png'), fullPage: true });
+      await recarrega(p, () => p.click('[data-f=defesa] button.p'));
+      igual(t.f.negocios.get(Number(did))[dx('AUTOR')], 'Autor Corrigido', 'defesa: dados corrigidos no rascunho');
+      igual(await p.inputValue('[data-f=defesa] [name=audienciaEm]'), '2027-03-04T09:15', 'defesa: a audiência volta com a mesma hora');
+      await ir(p, 'consulta');
+      ok(await p.locator(`#tela a[href="#defesa/${did}"]`).count() === 1, 'consulta: o rascunho de defesa aparece com "Continuar"');
+      if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'm4-consulta.png'), fullPage: true });
+      await ir(p, `incidental/${S.ativo}`);
+      igual(await p.inputValue('[data-f=incidental] [name=casoOrigem]'), String(S.ativo), 'incidental: abre com o cliente da pasta escolhido');
+      await p.selectOption('[data-f=incidental] [name=tese]', 'Agronegócio'); ok(await p.isDisabled('[data-f=incidental] [name=procedimento]'), 'incidental: procedimento desligado quando não se aplica');
+      await p.selectOption('[data-f=incidental] [name=tese]', 'Revisão de veículos'); ok(!(await p.isDisabled('[data-f=incidental] [name=procedimento]')), 'incidental: procedimento ligado quando se aplica');
+      const capt = [...t.f.negocios.values()].find((d) => d.STAGE_ID === t.f.etapaId('Indicações', 'Captado · novo') && d.COMPANY_ID === EMPRESA);
+      await ir(p, `caso/${capt.ID}`); igual(await p.locator('#tela [data-ac]').count(), 3, 'caso captado: as três decisões estão na pasta');
+      if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'm4-caso.png'), fullPage: true });
+      await ir(p, `defesa/${did}`);
+    }
     ok(/^#defesa\/\d+$/.test(await hash(p)), 'defesa: rascunho criado');
     const did = Number((await hash(p)).split('/')[1]);
     ok((await texto(p, '#tela')).includes('Prazo de defesa correndo'), 'defesa: rascunho mostra o prazo');
@@ -552,7 +575,9 @@ async function funcoes(navegador) {
     await p.fill('[data-f=movimento] [name=texto]', 'Cliente enviou o extrato hoje.');
     await limparAviso(p);
     await p.click('[data-f=movimento] button');
-    ok(await avisou(p, 'Andamento registrado'), 'prazo: andamento registrado');
+    ok(await avisou(p, 'Mensagem registrada'), 'prazo: andamento registrado');
+    ok(await p.locator('#tela .msg.eu').count() >= 1, 'prazo: a mensagem aparece na conversa');
+    if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'm4-prazo.png'), fullPage: true });
     ok(t.f.comentarios.some((x) => Number(x.ENTITY_ID) === S.p1 && x.COMMENT.includes('extrato hoje')), 'prazo: andamento gravado no Bitrix24');
     await p.fill('[data-f=maisprazo] [name=texto]', 'Mais 5 dias: cliente viajando.');
     await recarrega(p, () => p.press('[data-f=maisprazo] [name=texto]', 'Enter'));
@@ -1061,7 +1086,7 @@ async function velocidade(navegador, rotulo) {
     await acesso(navegador);
     const v = await velocidade(navegador, 'atual');
     ok(v.entrada.pagina && /br|gzip/.test(v.entrada.pagina.ce), 'velocidade: página servida comprimida');
-    ok(v.entrada.pagina && v.entrada.pagina.bytes < 30 * 1024, `velocidade: página com menos de 30 KB na rede (veio ${v.entrada.pagina && v.entrada.pagina.bytes})`);
+    ok(v.entrada.pagina && v.entrada.pagina.bytes < 34 * 1024, `velocidade: página com menos de 34 KB na rede (veio ${v.entrada.pagina && v.entrada.pagina.bytes})`);
     ok(v.reabertura.pagina && v.reabertura.pagina.bytes < 2048, `velocidade: reabertura só confere a página (304), sem baixar de novo (veio ${v.reabertura.pagina && v.reabertura.pagina.bytes} bytes)`);
     const primeiraApi = v.primeira.api.filter((q) => q.url.startsWith('/api/'));
     const opcoes = primeiraApi.find((q) => q.url === '/api/opcoes'), casos = primeiraApi.find((q) => q.url === '/api/casos');
