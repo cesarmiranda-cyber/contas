@@ -71,6 +71,31 @@ main.hub{max-width:1080px}
 @media(prefers-color-scheme:dark){.t1{background:#2f6db5}.t2{background:#14877d}.t3{background:#c2410c}.t4{background:#7c3aed}.t5{background:#d9382b}.t6{background:#0e8bab}.t7{background:#5f9a12}.t8{background:#d61f78}}
 @media(max-width:640px){.user .quem small,.user #trocar{display:none}.hero{padding:24px 20px}.stat{flex:1;min-width:130px}}
 @media(prefers-reduced-motion:reduce){.card,.qk,.seta{transition:none}.card:hover,.qk:hover{transform:none}}
+/* hub modernizado */
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
+body{background:radial-gradient(900px 420px at 85% -80px,color-mix(in srgb,var(--h2) 14%,transparent),transparent),var(--bg)}
+.marca b{border-radius:9px;background:linear-gradient(135deg,var(--h1),var(--h2));box-shadow:0 4px 10px -3px color-mix(in srgb,var(--h2) 60%,transparent)}
+.avatar{background:linear-gradient(135deg,var(--h1),var(--h2));color:#fff}
+.user button{text-decoration:none;padding:6px 11px;border-radius:8px;border:1px solid var(--line);color:var(--ink2);font-size:13px;transition:background .12s,border-color .12s}
+.user button:hover{background:var(--brandbg);border-color:var(--brand);color:var(--brand)}
+.hero{border-radius:24px;padding:34px clamp(22px,4vw,42px);background:radial-gradient(500px 240px at 90% 0,rgba(255,255,255,.18),transparent),linear-gradient(120deg,var(--h1),var(--h2))}
+.hero .data{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;background:rgba(255,255,255,.14);opacity:1;margin-bottom:12px}
+.hero h1{font-size:clamp(28px,4.4vw,40px);letter-spacing:-.03em}
+.busca{position:relative;margin:22px 0 0;max-width:560px}
+.busca svg{position:absolute;left:15px;top:50%;transform:translateY(-50%);width:19px;height:19px;stroke:var(--mut);fill:none;stroke-width:2;stroke-linecap:round}
+.busca input{margin:0;padding:13px 52px 13px 44px;border-radius:14px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--sombra);font-size:15px}
+.busca input:focus{outline:2px solid var(--focus);outline-offset:1px}
+.busca kbd{position:absolute;right:13px;top:50%;transform:translateY(-50%);padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font:600 12px system-ui}
+.card{border-radius:20px;padding:26px;overflow:hidden}
+.card::after{content:"";position:absolute;inset:auto -40px -60px auto;width:170px;height:170px;border-radius:50%;background:linear-gradient(135deg,var(--h1),var(--h2));opacity:.07;transition:opacity .2s,transform .2s;pointer-events:none}
+.card:hover{box-shadow:0 14px 34px -14px color-mix(in srgb,var(--h2) 55%,transparent)}.card:hover::after{opacity:.14;transform:scale(1.15)}
+.card .ic{border-radius:16px;box-shadow:0 8px 18px -8px color-mix(in srgb,var(--h2) 70%,transparent)}
+.rapido{margin-bottom:8px}
+.qk{border-radius:14px;padding:14px 15px}.qk .sig{border-radius:12px;box-shadow:0 6px 14px -8px rgba(0,0,0,.5)}
+.sec-t{display:flex;align-items:baseline;justify-content:space-between}.sec-t .secao{margin-right:10px}
+.fora{display:none!important}
+.vazio-h{margin:26px 0;text-align:center;color:var(--mut)}
+@media(max-width:640px){.hero{border-radius:18px}.busca kbd{display:none}.busca input{padding-right:14px}}
 /* login */
 .entrada{flex:1;display:grid;place-items:center;padding:24px}
 .cartao{width:min(100%,400px);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:32px 28px}
@@ -136,11 +161,12 @@ footer{padding:16px;text-align:center;color:var(--mut);font-size:12.5px}
   </header>
   <main class="hub">
     <section class="hero">
-      <div><p class="data" id="hoje"></p><h1 id="ola">Olá</h1><p class="sub">Escolha uma área para começar.</p></div>
+      <div><p class="data" id="hoje"></p><h1 id="ola">Olá</h1><p class="sub" id="subola">Escolha uma área para começar.</p></div>
     </section>
+    <div class="busca"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="buscaHub" type="search" placeholder="Buscar área ou processo…" aria-label="Buscar área ou processo" autocomplete="off"><kbd>/</kbd></div>
     <p class="faixa" id="faixaDemo" hidden>Modo demonstração ativo: os dados de Contas são fictícios.</p>
-    <h2 class="secao">Escolha uma área</h2>
-    <div class="grande">
+    <h2 class="secao" id="tAreas">Escolha uma área</h2>
+    <div class="grande" id="areas">
       <a class="card" id="tileContas" href="/financeiro.html" aria-label="Abrir Contas">
         <div class="topo"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v9H5a2 2 0 01-2-2z"/><path d="M3 7l12-3v3M16 13h2"/></svg></span><span class="seta">→</span></div>
         <h2>Contas</h2>
@@ -154,6 +180,8 @@ footer{padding:16px;text-align:center;color:var(--mut);font-size:12.5px}
         <div class="chips"><span class="chip" id="resumoProc">Processos</span></div>
       </a>
     </div>
+    <div id="rapidoSec" hidden><h2 class="secao">Acesso rápido aos processos</h2><div class="rapido" id="rapido"></div></div>
+    <p class="vazio-h" id="semHub" hidden>Nada encontrado para esta busca.</p>
   </main>
   <footer>Nutrimix · Assessoria e consultoria nutricional</footer>
 </div>
@@ -176,17 +204,35 @@ $('#trocar').onclick = () => { $('#sAtual').value = $('#sNova').value = $('#sNov
 async function entrou(u) {
   if (u.trocarSenha) { mostra('#vSenha'); $('#sAtual').focus(); return; }
   const v = volta(); if (v) { location.replace(v); return; }
-  const AR = u.areas || [], partes = u.nome.split(/\s+/).filter(Boolean);
-  $('#uNome').textContent = u.nome; $('#uPerfil').textContent = u.perfilNome; $('#ola').textContent = 'Olá, ' + partes[0]; $('#uIni').textContent = ((partes[0] || '?')[0] + (partes.length > 1 ? partes[partes.length - 1][0] : '')).toUpperCase();
+  const AR = u.areas || [], partes = u.nome.split(/\s+/).filter(Boolean), hr = new Date().getHours(), saud = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite';
+  $('#uNome').textContent = u.nome; $('#uPerfil').textContent = u.perfilNome; $('#ola').textContent = saud + ', ' + partes[0]; $('#uIni').textContent = ((partes[0] || '?')[0] + (partes.length > 1 ? partes[partes.length - 1][0] : '')).toUpperCase();
   $('#hoje').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   mostra('#vHub');
   $('#trocar').hidden = !!u.porBitrix;   // quem entra pelo Bitrix24 não tem senha própria
   $('#tileContas').hidden = !AR.includes('contas');
   const nProc = ['bk', 'cronograma', 'clientes', 'fichas', 'fichas', 'rotulagem', 'suplementos', 'manuais', 'multas', 'solicitacoes'].filter(a => AR.includes(a)).length + (u.perfil === 'admin' ? 1 : 0);   // a mesma contagem da página de Processos
   $('#resumoProc').textContent = nProc === 1 ? '1 processo disponível' : `${nProc} processos disponíveis`; $('#tileProcessos').hidden = !nProc;
+  montaRapido(AR, u.perfil === 'admin');
   if (!AR.includes('contas')) return;
   try { const b = await nmJson('GET', '/api/fin/bootstrap', null, { semRedirect: true }); $('#faixaDemo').hidden = !b.demo; } catch { /* sem dado */ }
 }
+const ATALHOS = [['bk', '/bk.html', 'BK', 'BK — Licença e RT', 'Unidades Burger King', 't1'], ['cronograma', '/cronograma.html', 'CR', 'Cronograma', 'Agenda das consultoras', 't2'], ['clientes', '/clientes.html', 'CL', 'Carteira de clientes', 'Contratos e vencimentos', 't6'],
+  ['fichas', '/demandas.html#fichas', 'FT', 'Fichas técnicas', 'Comercial e de preparo', 't3'], ['fichas', '/demandas.html#tabelas', 'TN', 'Tabela nutricional', 'RDC 429 e IN 75', 't7'], ['rotulagem', '/demandas.html#rotulagem', 'RN', 'Rotulagem nutricional', 'Do cálculo ao rótulo', 't4'],
+  ['suplementos', '/demandas.html#suplementos', 'SU', 'Suplementos (Anvisa)', 'Memorial, ordem e rótulo', 't8'], ['manuais', '/demandas.html#manuais', 'MB', 'Manuais e POPs', 'Boas práticas por cliente', 't2'], ['multas', '/demandas.html#multas', 'FD', 'Fiscalizações e defesas', 'Prazos de defesa', 't5'],
+  ['solicitacoes', '/demandas.html#solicitacoes', 'SO', 'Solicitações', 'E-mail e formulários', 't1'], [null, '/demandas.html#gestao', 'GE', 'Gestão dos processos', 'Painel do gestor', 't6']];
+const sem = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function montaRapido(AR, admin) {
+  const l = ATALHOS.filter(a => a[0] === null ? admin : AR.includes(a[0]));
+  $('#rapido').innerHTML = l.map(a => `<a class="qk" href="${a[1]}" data-q="${sem(a[3] + ' ' + a[4])}"><span class="sig ${a[5]}">${a[2]}</span><span><b>${a[3]}</b><small>${a[4]}</small></span></a>`).join('');
+  $('#rapidoSec').hidden = !l.length;
+}
+$('#buscaHub').oninput = e => {
+  const f = sem(e.target.value.trim()); let nq = 0, nc = 0;
+  document.querySelectorAll('#rapido .qk').forEach(a => { const ok = !f || a.dataset.q.includes(f); a.hidden = !ok; if (ok) nq++; });
+  document.querySelectorAll('#areas .card').forEach(c => { const ok = !f || sem(c.textContent).includes(f) || (c.id === 'tileProcessos' && nq > 0); c.classList.toggle('fora', !ok); if (ok && !c.hidden) nc++; });
+  $('#rapidoSec').classList.toggle('fora', !!f && !nq); $('#semHub').hidden = !f || nq + nc > 0;
+};
+document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$('#vHub').hidden) { e.preventDefault(); $('#buscaHub').focus(); } });
 const bxErro = t => { $('#eBx').textContent = t; $('#eBx').hidden = !t; };
 $('#fBx').onsubmit = async e => {
   e.preventDefault(); bxErro('');
