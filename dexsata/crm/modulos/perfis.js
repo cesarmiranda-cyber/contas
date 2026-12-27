@@ -366,6 +366,7 @@ function listaDoPortal(r) {
   if (!objeto(r) || !Array.isArray(r.parceiras) || !Array.isArray(r.usuarios)) throw new Erro(502, D.portal.TEXTOS.resposta);
   const parceiras = r.parceiras.filter((p) => objeto(p) && Number.isSafeInteger(p.empresaId) && p.empresaId > 0).map((p) => ({
     empresaId: p.empresaId, nome: textoDoPortal(p.nome, 160), situacao: SITUACOES_PORTAL.includes(p.situacao) ? p.situacao : 'suspensa',
+    exigeDoisPassos: p.exigeDoisPassos === true,
   }));
   const usuarios = r.usuarios.filter((u) => objeto(u) && Number.isSafeInteger(u.id) && u.id > 0 && Number.isSafeInteger(u.empresaId)).map((u) => {
     const email = textoDoPortal(u.email, 254).toLowerCase();
@@ -374,6 +375,7 @@ function listaDoPortal(r) {
       papel: u.papel === 'admin' ? 'admin' : 'usuario', ativo: u.ativo === true, comSenha: u.comSenha === true,
       criadoEm: instanteDoPortal(u.criadoEm), ultimoAcesso: instanteDoPortal(u.ultimoAcesso),
       convitePendente: u.convitePendente === true, conviteValidoAte: instanteDoPortal(u.conviteValidoAte),
+      doisPassos: u.doisPassos === true, pedidoSenhaEm: instanteDoPortal(u.pedidoSenhaEm),
     };
   });
   return { parceiras, usuarios };
@@ -393,7 +395,7 @@ async function acessoPortal(ctx) {
   for (const p of parceiras) if (!doBitrixPorId.has(p.empresaId)) empresas.push({ id: p.empresaId, nome: p.nome || `Empresa ${p.empresaId}`, parceiro: bitrix.ok ? false : null });
   for (const e of empresas) {
     const p = noPortal.get(e.id);
-    Object.assign(e, { liberada: !!p, situacao: p ? p.situacao : '', usuarios: usuarios.filter((u) => u.empresaId === e.id).length });
+    Object.assign(e, { liberada: !!p, situacao: p ? p.situacao : '', exigeDoisPassos: !!(p && p.exigeDoisPassos), usuarios: usuarios.filter((u) => u.empresaId === e.id).length });
   }
   empresas.sort((a, b) => Number(b.liberada) - Number(a.liberada) || a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
   const nomeDe = (id) => { const e = empresas.find((x) => x.id === id); return e ? e.nome : `Empresa ${id}`; };
@@ -405,10 +407,21 @@ async function acessoPortal(ctx) {
   return {
     exemplo: cli.exemplo, portal: cli.url, bitrix: bitrix.ok ? { ok: true } : { ok: false, erro: bitrix.erro },
     empresas, usuarios: lista,
-    resumo: { liberadas: parceiras.length, suspensas: parceiras.filter((p) => p.situacao !== 'ativa').length, ativos: conta('ativo'), aguardando: conta('aguardando'), bloqueados: conta('bloqueado') },
+    resumo: {
+      liberadas: parceiras.length, suspensas: parceiras.filter((p) => p.situacao !== 'ativa').length, ativos: conta('ativo'), aguardando: conta('aguardando'), bloqueados: conta('bloqueado'),
+      // "Esqueci minha senha" no Portal: pedidos em aberto (só de quem está ativo; resolve quando a pessoa cria a nova senha)
+      pedidosSenha: lista.filter((u) => u.pedidoSenhaEm && u.ativo).length,
+      doisPassos: lista.filter((u) => u.doisPassos).length,
+    },
   };
 }
 const validoAteDe = (r) => instanteDoPortal(objeto(r) ? r.validoAte : '');
+// O nome com a mesma regra da liberação (e a mesma do Portal: nome e sobrenome).
+function nomeCompletoDe(v) {
+  const nome = D.texto(v, 'Nome completo', { min: 3, max: 120, linha: true }).replace(/\s+/g, ' ');
+  if (nome.split(' ').filter((p) => D.oQueSeLe(p)).length < 2) throw new Erro(400, 'Nome completo: informe nome e sobrenome.');
+  return nome;
+}
 
 // ---------- materiais do Portal (modelos e guias que a parceira baixa no Portal, em "Materiais") ----------
 // O Portal lista os arquivos soltos na pasta DEXSATA/Materiais do portal do Drive (portal/bitrix.js, materiais) e só deixa
@@ -463,8 +476,7 @@ module.exports = (app) => {
   // Uma liberação de cada vez por empresa: o clique dobrado espera a primeira e recebe "Já existe um usuário com este e-mail.".
   app.post('/api/perfis/portal/liberar', DIRETORIA, async (ctx) => {
     const empresaId = Number(idDe(ctx.corpo.empresaId, 'Empresa parceira'));
-    const nome = D.texto(ctx.corpo.nome, 'Nome completo', { min: 3, max: 120, linha: true }).replace(/\s+/g, ' ');
-    if (nome.split(' ').filter((p) => D.oQueSeLe(p)).length < 2) throw new Erro(400, 'Nome completo: informe nome e sobrenome.');
+    const nome = nomeCompletoDe(ctx.corpo.nome);
     const email = emailDe(ctx.corpo.email);
     const cli = D.portal.cliente(ctx);
     const e = await ctx.bx.empresa(empresaId);
@@ -507,6 +519,46 @@ module.exports = (app) => {
     const mudou = !!(objeto(r) && r.mudou);
     if (mudou) ctx.auditar(acao === 'suspender' ? 'portal.suspender-empresa' : 'portal.reativar-empresa', `empresa:${empresaId}`, null);
     return { ok: true, mudou };
+  });
+
+  // Exigir (ou dispensar) a confirmação em dois passos de todos da empresa no Portal. Quem ainda não tem é levado a ativar
+  // logo depois de entrar (e, se já estava dentro, no próximo clique), antes de usar o Portal.
+  app.post('/api/perfis/portal/dois-passos-empresa', DIRETORIA, async (ctx) => {
+    const empresaId = Number(idDe(ctx.corpo.empresaId, 'Empresa'));
+    if (typeof ctx.corpo.exigir !== 'boolean') throw new Erro(400, 'Exigir: escolha sim ou não.');
+    const exigir = ctx.corpo.exigir, cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:empresa:${empresaId}`, () => cli.chamar('/interno/empresa/dois-passos', { empresaId, exigir }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar(exigir ? 'portal.exigir-dois-passos' : 'portal.dispensar-dois-passos', `empresa:${empresaId}`, null);
+    return { ok: true, mudou };
+  });
+
+  // Tirar a confirmação em dois passos de alguém que perdeu o celular: as sessões dela no Portal caem; se a empresa exige,
+  // ela ativa de novo (com o celular novo) no próximo acesso.
+  app.post('/api/perfis/portal/dois-passos-usuario', DIRETORIA, async (ctx) => {
+    const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário')), cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/dois-passos', { usuarioId }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar('portal.desativar-dois-passos', `portal-usuario:${usuarioId}`, null);
+    return { ok: true, mudou };
+  });
+
+  // Corrigir o nome de quem usa o Portal (a mesma regra da liberação).
+  app.post('/api/perfis/portal/nome', DIRETORIA, async (ctx) => {
+    const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário')), nome = nomeCompletoDe(ctx.corpo.nome), cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/nome', { usuarioId, nome }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar('portal.nome', `portal-usuario:${usuarioId}`, { nome });
+    return { ok: true, mudou, nome };
+  });
+
+  // Trocar o e-mail de entrada (único dentro da empresa). As sessões abertas no Portal caem; a senha continua a mesma.
+  app.post('/api/perfis/portal/email', DIRETORIA, async (ctx) => {
+    const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário')), email = emailDe(ctx.corpo.email), cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/email', { usuarioId, email }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou);
+    if (mudou) ctx.auditar('portal.email', `portal-usuario:${usuarioId}`, { email });
+    return { ok: true, mudou, email };
   });
 
   // ---------- Comunicados às parceiras (mural do Portal; só a diretoria) ----------

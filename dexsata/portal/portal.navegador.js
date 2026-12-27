@@ -771,6 +771,168 @@ async function aberturaComFalha(navegador) {
   } finally { await n.ctx.close(); await t.fechar(); }
 }
 
+// ---------------------------------------------------------------- acesso (0.3.5): esqueci a senha, dois passos, nome, várias empresas
+// Tudo no celular (390 × 844) e sem rolagem lateral; o que vem do servidor (nome da empresa, nome da pessoa) aparece como texto.
+const TOTP = require(path.join(DIR, 'totp'));
+const codigoDe = (chave, d = 0) => TOTP.codigo(TOTP.deBase32(chave), TOTP.passoDe(Date.now()) + d);
+const semRolagem = (p) => p.evaluate(() => document.scrollingElement.scrollWidth <= document.documentElement.clientWidth + 1);
+async function acesso(navegador) {
+  const t = await subir(); semear(t);
+  const MAL = '<img src=x onerror="window.__xss=1">';
+  t.f.empresas.set(8, { ID: 8, TITLE: `Lima & Filhos ${MAL}`, COMPANY_TYPE: 'PARTNER', [dx('DOCSMONIT')]: [] });
+  const adm = await t.interno('/interno/parceira', { empresaId: EMPRESA, nome: 'Paula Prado', email: EMAIL });
+  const n = await novaPagina(navegador, t, { largura: 390, altura: 844 }), { p } = n;
+  const desk = await novaPagina(navegador, t);
+  try {
+    await aceitarConvite(p, t, adm.convite);
+    ok(await entrar(desk.p, t), 'acesso: admin entra no computador');
+    // a admin cadastra o Rui pela equipe e ele cria a senha
+    await ir(desk.p, 'equipe');
+    await desk.p.fill('[data-f=usuario] [name=nome]', 'Rui Prado'); await desk.p.fill('[data-f=usuario] [name=email]', 'rui@prado.test');
+    await recarrega(desk.p, () => desk.p.click('[data-f=usuario] button.p'));
+    const linkRui = await desk.p.inputValue('#link input');
+    await aceitarConvite(p, t, decodeURIComponent(linkRui.split('#convite=')[1]), 'SenhaDoRui123');
+
+    // ----- esqueci minha senha (celular) -----
+    await p.goto(`${t.base}/`); await p.waitForSelector('[data-f=entrar]');
+    await p.fill('[data-f=entrar] [name=email]', 'rui@prado.test');
+    await p.click('[data-a=esqueci]');
+    await p.waitForSelector('[data-f=esqueci]');
+    igual(await p.inputValue('[data-f=esqueci] [name=email]'), 'rui@prado.test', 'esqueci: o e-mail digitado vem junto');
+    ok(await semRolagem(p), 'esqueci 390: sem rolagem lateral');
+    await p.click('[data-f=esqueci] button.p');
+    ok(await temTexto(p, '#login', 'o administrador da sua empresa e a DEXSATA foram avisados'), 'esqueci: resposta sempre igual');
+    await p.click('[data-a=voltar-entrar]');
+    await p.click('[data-a=esqueci]'); await p.fill('[data-f=esqueci] [name=email]', 'ninguem@prado.test'); await p.click('[data-f=esqueci] button.p');
+    ok(await temTexto(p, '#login', 'o administrador da sua empresa e a DEXSATA foram avisados'), 'esqueci: e-mail que não existe recebe a mesma resposta');
+    // a admin vê o pedido na equipe e gera o novo link
+    await ir(desk.p, 'equipe');
+    ok(await temTexto(desk.p, '#tela', 'Pediu nova senha em'), 'equipe: mostra "Pediu nova senha em <data>"');
+    ok(await temTexto(desk.p, '#tela', '1 pessoa pediu uma nova senha'), 'equipe: aviso no topo');
+    await recarrega(desk.p, () => desk.p.click('[data-a=equipe][data-ac=novo-link]:has-text("Gerar novo link")'));
+    const linkNovo = await desk.p.inputValue('#link input');
+    await p.goto(`${t.base}/#convite=${decodeURIComponent(linkNovo.split('#convite=')[1])}`);
+    ok(await temTexto(p, '#login', 'Crie uma nova senha'), 'convite de redefinição: "Crie uma nova senha"');
+    await p.fill('[name=senha]', 'NovaSenhaRui77'); await p.fill('[name=senha2]', 'NovaSenhaRui77'); await p.click('[data-f=convite] button');
+    ok(await temTexto(p, '#login', 'Nova senha criada'), 'redefinição: nova senha criada');
+    await ir(desk.p, 'equipe');
+    ok(!(await texto(desk.p, '#tela')).includes('Pediu nova senha'), 'equipe: o pedido some quando a senha é redefinida');
+
+    // ----- dois passos em Minha conta (celular) -----
+    ok(await entrar(p, t, 'rui@prado.test', 'NovaSenhaRui77'), 'Rui entra com a nova senha');
+    await ir(p, 'conta');
+    await p.click('[data-a=dp-iniciar]');
+    await p.waitForSelector('img.qr');
+    ok(await p.evaluate(() => { const i = document.querySelector('img.qr'); return i.complete && i.naturalWidth > 0 && i.getBoundingClientRect().width <= document.documentElement.clientWidth; }), 'dois passos: o QR code (SVG local) aparece e cabe na tela');
+    igual(await transborda(p), [], 'dois passos 390: QR e chave sem estouro');
+    const chave = (await texto(p, '#dp-chave')).trim();
+    ok(/^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/.test(chave), 'dois passos: a chave em texto, em grupos');
+    await p.fill('#dp-codigo', '000000'); await p.click('[data-f=dp-ativar] button.p');
+    ok(await avisou(p, 'Código incorreto'), 'dois passos: código errado avisa');
+    await limparAviso(p);
+    await p.fill('#dp-codigo', codigoDe(chave)); await p.click('[data-f=dp-ativar] button.p');
+    await p.waitForSelector('#cods');
+    igual(await p.locator('#cods span').count(), 8, 'dois passos: 8 códigos de recuperação');
+    const recs = await p.locator('#cods span').allInnerTexts();
+    igual(await transborda(p), [], 'dois passos 390: códigos sem estouro');
+    await p.click('[data-a=dp-guardei]');
+    ok(await temTexto(p, '#dp', 'Ativa'), 'dois passos: Minha conta mostra "Ativa"');
+    ok((await texto(p, '#dp')).includes('Restam 8'), 'dois passos: 8 códigos restantes');
+    // sair e entrar: pede o código
+    await p.click('#tela [data-a=sair]'); await p.waitForSelector('[data-f=entrar]');
+    await p.fill('[name=email]', 'rui@prado.test'); await p.fill('[name=senha]', 'NovaSenhaRui77'); await p.press('[name=senha]', 'Enter');
+    await p.waitForSelector('[data-f=codigo]');
+    ok(await semRolagem(p), 'código 390: sem rolagem lateral');
+    await p.fill('[data-f=codigo] [name=codigo]', '123456'); await p.click('[data-f=codigo] button.p');
+    ok(await avisou(p, 'Código incorreto'), 'entrar: código errado avisa e continua na etapa');
+    await limparAviso(p);
+    await p.fill('[data-f=codigo] [name=codigo]', codigoDe(chave, 1));
+    await p.evaluate(() => { document.body.dataset.pronto = '0'; });
+    await p.click('[data-f=codigo] button.p');
+    ok(await pronto(p), 'entrar: com o código certo o Portal abre');
+    // código de recuperação
+    await p.click('#tela [data-a=sair]').catch(() => p.evaluate(() => AC.sair()));
+    await p.waitForSelector('[data-f=entrar]');
+    await p.fill('[name=email]', 'rui@prado.test'); await p.fill('[name=senha]', 'NovaSenhaRui77'); await p.press('[name=senha]', 'Enter');
+    await p.waitForSelector('[data-f=codigo]');
+    await p.fill('[data-f=codigo] [name=codigo]', recs[0]);
+    await p.evaluate(() => { document.body.dataset.pronto = '0'; });
+    await p.click('[data-f=codigo] button.p');
+    ok(await pronto(p), 'entrar: com código de recuperação');
+    ok(await avisou(p, 'Restam 7'), 'entrar: avisa quantos códigos de recuperação restam');
+    await limparAviso(p);
+
+    // ----- trocar o nome (Minha conta) e editar colega (Equipe) -----
+    await ir(p, 'conta');
+    await p.fill('#conta-nome', 'Rui'); await p.click('[data-f=nome] button.p');
+    ok(await avisou(p, 'nome completo'), 'nome: só o primeiro nome é recusado');
+    await limparAviso(p);
+    await p.fill('#conta-nome', `Rui ${MAL} Prado`);
+    await recarrega(p, () => p.click('[data-f=nome] button.p'));
+    ok((await texto(p, '#tela')).includes(`Rui ${MAL} Prado`) && await p.locator('#conta-nome').inputValue() === `Rui ${MAL} Prado`, 'nome: o que foi digitado aparece como texto');
+    await ir(desk.p, 'equipe');
+    await desk.p.click('[data-a=editar-usuario]');
+    await desk.p.fill('#dlg [name=nome]', 'Rui Prado Neto');
+    await recarrega(desk.p, () => desk.p.click('#dlg button.p'));
+    ok((await texto(desk.p, '#tela')).includes('Rui Prado Neto'), 'equipe: a admin troca o nome do colega');
+    // a admin tira os dois passos do Rui (perdeu o celular): a sessão dele cai
+    desk.responder({});
+    await recarrega(desk.p, () => desk.p.click('[data-a=equipe][data-ac=desativar-dois-passos]'));
+    ok(await avisou(desk.p, 'Dois passos desativados'), 'equipe: desativar dois passos do colega');
+
+    // ----- a DEXSATA exige dois passos da empresa: quem não tem é levado a ativar logo depois de entrar -----
+    igual((await t.interno('/interno/empresa/dois-passos', { empresaId: EMPRESA, exigir: true })).mudou, true, 'interno: exigir dois passos');
+    await p.goto(`${t.base}/`); await p.waitForSelector('[data-f=entrar]');
+    await p.fill('[name=email]', 'rui@prado.test'); await p.fill('[name=senha]', 'NovaSenhaRui77'); await p.press('[name=senha]', 'Enter');
+    ok(await temTexto(p, '#login', 'exige a confirmação em dois passos'), 'obrigatório: a tela de ativação aparece antes do Portal');
+    ok(!(await p.locator('#menu').count()), 'obrigatório: o Portal não abre antes de ativar');
+    await p.click('[data-a=dp-iniciar]'); await p.waitForSelector('img.qr');
+    ok(await semRolagem(p), 'obrigatório 390: sem rolagem lateral');
+    const chave2 = (await texto(p, '#dp-chave')).trim();
+    await p.fill('#dp-codigo', codigoDe(chave2)); await p.click('[data-f=dp-ativar] button.p');
+    await p.waitForSelector('#cods');
+    await p.evaluate(() => { document.body.dataset.pronto = '0'; });
+    await p.click('[data-a=dp-guardei]');
+    ok(await pronto(p) && await p.locator('#menu').count() === 1, 'obrigatório: ativou e o Portal abre');
+    // a admin (sem dois passos) já está dentro: no próximo clique o Portal leva à ativação
+    await desk.p.evaluate(() => { ir('painel'); });
+    ok(await temTexto(desk.p, '#login', 'exige a confirmação em dois passos'), 'obrigatório: quem já estava dentro é levado à ativação');
+    await t.interno('/interno/empresa/dois-passos', { empresaId: EMPRESA, exigir: false });
+
+    // ----- o mesmo e-mail em duas empresas -----
+    const outra = await t.interno('/interno/parceira', { empresaId: 8, nome: 'Paula Prado', email: EMAIL });
+    await t.interno('/interno/situacao', { empresaId: 8, situacao: 'ativa' });
+    await aceitarConvite(p, t, outra.convite);
+    await p.fill('[name=email]', EMAIL); await p.fill('[name=senha]', SENHA); await p.press('[name=senha]', 'Enter');
+    await p.waitForSelector('[data-a=escolher-empresa]');
+    igual(await p.locator('[data-a=escolher-empresa]').count(), 2, 'várias empresas: "Escolha a empresa" lista as duas');
+    ok((await texto(p, '#login')).includes(`Lima & Filhos ${MAL}`), 'várias empresas: o nome da empresa aparece como texto');
+    ok(await semRolagem(p), 'escolha da empresa 390: sem rolagem lateral');
+    await p.evaluate(() => { document.body.dataset.pronto = '0'; });
+    await p.click('[data-a=escolher-empresa]:has-text("Auto Center Prado")');
+    ok(await pronto(p), 'várias empresas: escolheu e entrou');
+    ok((await titulo(p)).includes('Auto Center Prado'), 'várias empresas: a sessão é da empresa escolhida');
+    await p.click('#hmb');
+    ok(await p.locator('#menu [data-a=trocar-empresa]').isVisible(), 'várias empresas: "Trocar de empresa" no menu');
+    await p.click('#menu [data-a=trocar-empresa]');
+    await p.fill('#dlg [name=senha]', 'errada-12345'); await p.click('#dlg button.p');
+    ok(await avisou(p, 'Senha incorreta'), 'trocar de empresa: senha errada avisa');
+    await limparAviso(p);
+    ok(await p.evaluate(() => { const r = document.querySelector('#dlg form').getBoundingClientRect(); return r.right <= document.documentElement.clientWidth + 1; }), 'trocar de empresa 390: o diálogo cabe');
+    await p.fill('#dlg [name=senha]', SENHA);
+    await p.evaluate(() => { document.body.dataset.pronto = '0'; });
+    await p.click('#dlg button.p');
+    ok(await pronto(p), 'trocar de empresa: entrou na outra');
+    ok((await texto(p, '#menu .pe b')).includes(`Lima & Filhos ${MAL}`), 'trocar de empresa: o menu mostra a outra empresa, como texto');
+    ok(await p.evaluate(() => !window.__xss && !document.querySelector('#raiz img[src="x"]')), 'nada do que veio do servidor virou HTML');
+    for (const h of ['painel', 'conta', 'equipe']) { await ir(p, h); igual(await transborda(p), [], `várias empresas 390: #${h} sem estouro`); }
+
+    ok(!n.erros.length, `acesso: sem erro de JavaScript no celular: ${n.erros.join(' | ')}`);
+    ok(!desk.erros.length, `acesso: sem erro de JavaScript no computador: ${desk.erros.join(' | ')}`);
+    ok(!n.respostas.concat(desk.respostas).some((r) => r.status >= 500), 'acesso: sem 5xx');
+  } finally { await n.ctx.close(); await desk.ctx.close(); await t.fechar(); }
+}
+
 // ================================================================ 3) VELOCIDADE
 async function velocidade(navegador, rotulo) {
   const t = await subir({ atraso: 120 }); semear(t);   // 120 ms por chamada ao Bitrix24 (webhook real: 100 a 400 ms)
@@ -848,6 +1010,7 @@ async function velocidade(navegador, rotulo) {
     await funcoes(navegador);
     await layout(navegador);
     await aberturaComFalha(navegador);
+    await acesso(navegador);
     const v = await velocidade(navegador, 'atual');
     ok(v.entrada.pagina && /br|gzip/.test(v.entrada.pagina.ce), 'velocidade: página servida comprimida');
     ok(v.entrada.pagina && v.entrada.pagina.bytes < 30 * 1024, `velocidade: página com menos de 30 KB na rede (veio ${v.entrada.pagina && v.entrada.pagina.bytes})`);

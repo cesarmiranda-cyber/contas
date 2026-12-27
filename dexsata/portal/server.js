@@ -1,5 +1,5 @@
 'use strict';
-// Portal do Parceiro DEXSATA — login próprio, uma empresa parceira por usuário, isolamento total entre parceiras.
+// Portal do Parceiro DEXSATA — login próprio, uma empresa parceira por conta (o mesmo e-mail pode ter conta em mais de uma: e-mail único por empresa), isolamento total entre parceiras.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,13 +9,21 @@ const { DatabaseSync } = require('node:sqlite');
 const R = require('../lib/regras');
 const { soDigitos, docValido } = R;
 const Bitrix = require('./bitrix');
+const TOTP = require('./totp');
+const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.4';
+const VERSAO = '0.3.5';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
 const MAX_PDF = 10 * 1024 * 1024;
 const SESSAO_HORAS = 12, CONVITE_HORAS = 72, MAX_FALHAS = 5, BLOQUEIO_MIN = 15;
+// Entrada em etapas (escolher a empresa, digitar o código do app): o passo intermediário vale 10 minutos.
+const ENTRADA_MIN = 10, CODIGOS_RECUPERACAO = 8;
+// "Esqueci minha senha": por endereço de origem, até 10 pedidos a cada 15 minutos (passou disso, 429); por e-mail, até 3 por hora
+// (passou disso, a resposta é a mesma e nada novo é registrado: quem pede não descobre nada).
+const ESQUECI = { ipMax: 10, ipJanelaMs: 15 * 60000, emailMax: 3, emailJanelaMs: 3600000 };
+const RESPOSTA_ESQUECI = 'Se o e-mail estiver cadastrado, o administrador da sua empresa e a DEXSATA foram avisados e vão te mandar um novo link.';
 // Rotas internas (/interno/*): só com o segredo combinado com o CRM. Segredo vazio ou com menos de 32 caracteres = as rotas
 // não existem. Por endereço de origem, no máximo 20 tentativas recusadas por minuto; passou disso, 429 até a janela virar.
 const INTERNO_MIN = 32, INTERNO_MAX_FALHAS = 20, INTERNO_JANELA_MS = 60000;
@@ -53,6 +61,60 @@ const textoPuro = (v, min, max, rotulo, linha) => {
 const COMUNICADO = { titulo: 120, texto: 4000 };
 const senhaForte = (s) => { if (typeof s !== 'string' || s.length < 10 || s.length > 200 || !/[a-zA-Z]/.test(s) || !/\d/.test(s)) throw new Erro(400, 'A senha precisa ter pelo menos 10 caracteres, com letras e números.'); };
 
+// Tabela de usuários. O e-mail é único POR EMPRESA (a mesma pessoa pode estar em mais de uma parceira, uma conta em cada).
+// totp_segredo: a chave do app autenticador, cifrada (AES-256-GCM, chave do Portal); totp_pendente: a chave mostrada no QR e
+// ainda não confirmada; totp_passo: o último passo de 30 s aceito (o mesmo código não vale duas vezes).
+const tabelaUsuarios = (nome) => `CREATE TABLE IF NOT EXISTS ${nome} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL REFERENCES parceiras(empresa_id), nome TEXT NOT NULL,
+      email TEXT NOT NULL, senha TEXT, papel TEXT NOT NULL DEFAULT 'usuario', ativo INTEGER NOT NULL DEFAULT 1,
+      falhas INTEGER NOT NULL DEFAULT 0, bloqueado_ate TEXT, criado_em TEXT NOT NULL, criado_por TEXT NOT NULL,
+      totp_segredo TEXT, totp_pendente TEXT, totp_ativo_em TEXT, totp_passo INTEGER NOT NULL DEFAULT -1
+    )`;
+const COLUNAS_USUARIOS = ['id', 'empresa_id', 'nome', 'email', 'senha', 'papel', 'ativo', 'falhas', 'bloqueado_ate', 'criado_em', 'criado_por', 'totp_segredo', 'totp_pendente', 'totp_ativo_em', 'totp_passo'];
+// Migração do banco das versões até 0.3.4 (idempotente: roda a cada subida e só mexe no que falta):
+// 1. colunas novas (parceiras.exige_dois_passos; usuarios.totp_*) por ALTER TABLE ADD COLUMN;
+// 2. usuarios.email deixa de ser UNIQUE sozinho: o SQLite não tira restrição de coluna, então a tabela é recriada (o roteiro de
+//    12 passos da documentação do SQLite) com as mesmas linhas e os mesmos ids, tudo numa transação, com as chaves estrangeiras
+//    desligadas só durante a troca e conferidas (foreign_key_check) antes de gravar; o contador do AUTOINCREMENT é preservado;
+// 3. os índices: único por (empresa_id, email) e um comum por email (a entrada procura todas as contas do e-mail).
+function migrar(db) {
+  const colunas = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  if (!colunas('parceiras').includes('exige_dois_passos')) db.exec('ALTER TABLE parceiras ADD COLUMN exige_dois_passos INTEGER NOT NULL DEFAULT 0');
+  const tem = colunas('usuarios');
+  for (const [c, def] of [['totp_segredo', 'TEXT'], ['totp_pendente', 'TEXT'], ['totp_ativo_em', 'TEXT'], ['totp_passo', 'INTEGER NOT NULL DEFAULT -1']]) if (!tem.includes(c)) db.exec(`ALTER TABLE usuarios ADD COLUMN ${c} ${def}`);
+  const soEmail = db.prepare('PRAGMA index_list(usuarios)').all().some((i) => i.unique && db.prepare(`PRAGMA index_info("${String(i.name).replace(/"/g, '""')}")`).all().map((c) => c.name).join(',') === 'email');
+  if (soEmail) {
+    const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'usuarios'").get();
+    const antes = db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n;
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec('DROP TABLE IF EXISTS usuarios_migracao');
+        db.exec(tabelaUsuarios('usuarios_migracao'));
+        db.exec(`INSERT INTO usuarios_migracao (${COLUNAS_USUARIOS.join(', ')}) SELECT ${COLUNAS_USUARIOS.join(', ')} FROM usuarios`);
+        db.exec('DROP TABLE usuarios');
+        db.exec('ALTER TABLE usuarios_migracao RENAME TO usuarios');
+        if (seq) db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'usuarios'").run(seq.seq);
+        if (db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n !== antes) throw new Error('migração: o número de usuários mudou');
+        const quebradas = db.prepare('PRAGMA foreign_key_check').all();
+        if (quebradas.length) throw new Error(`migração: ${quebradas.length} referência(s) quebrada(s)`);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+    } finally { db.exec('PRAGMA foreign_keys = ON'); }
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS usuarios_empresa_email ON usuarios (empresa_id, email);
+    CREATE INDEX IF NOT EXISTS usuarios_email ON usuarios (email);`);
+}
+
+// Nome da pessoa: o mesmo critério do cadastro (até 120 caracteres, sem caracteres de controle), com nome e sobrenome.
+function nomeCompleto(v) {
+  const n = String(v ?? '').replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (n.length < 3 || n.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo (nome e sobrenome).');
+  return n;
+}
+const emailDe = (v) => { const e = String(v || '').trim().toLowerCase(); if (!emailOk(e)) throw new Erro(400, 'E-mail inválido.'); return e; };
+
 function criarApp(opcoes = {}) {
   const arquivo = opcoes.banco || process.env.DX_DB || process.env.VIBE_DB_PATH || '/data/app.db';
   if (arquivo !== ':memory:') fs.mkdirSync(path.dirname(arquivo), { recursive: true });
@@ -70,12 +132,9 @@ function criarApp(opcoes = {}) {
 
   db.exec(`
     PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS parceiras (empresa_id INTEGER PRIMARY KEY, nome TEXT NOT NULL, situacao TEXT NOT NULL DEFAULT 'ativa', criada_em TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS usuarios (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL REFERENCES parceiras(empresa_id), nome TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE, senha TEXT, papel TEXT NOT NULL DEFAULT 'usuario', ativo INTEGER NOT NULL DEFAULT 1,
-      falhas INTEGER NOT NULL DEFAULT 0, bloqueado_ate TEXT, criado_em TEXT NOT NULL, criado_por TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS parceiras (empresa_id INTEGER PRIMARY KEY, nome TEXT NOT NULL, situacao TEXT NOT NULL DEFAULT 'ativa', criada_em TEXT NOT NULL,
+      exige_dois_passos INTEGER NOT NULL DEFAULT 0);
+    ${tabelaUsuarios('usuarios')};
     CREATE TABLE IF NOT EXISTS convites (token TEXT PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id), expira_em TEXT NOT NULL, usado_em TEXT);
     CREATE TABLE IF NOT EXISTS sessoes (token TEXT PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id), expira_em TEXT NOT NULL, criada_em TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS aceites (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, negocio_id INTEGER NOT NULL, termo TEXT NOT NULL, quando TEXT NOT NULL, ip TEXT);
@@ -89,14 +148,27 @@ function criarApp(opcoes = {}) {
       comunicado_id INTEGER NOT NULL REFERENCES comunicados(id), usuario_id INTEGER NOT NULL REFERENCES usuarios(id), lido_em TEXT NOT NULL,
       PRIMARY KEY (comunicado_id, usuario_id)
     );
+    -- "Esqueci minha senha": um pedido aberto por pessoa até a senha ser redefinida (resolvido_em).
+    CREATE TABLE IF NOT EXISTS pedidos_senha (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, usuario_id INTEGER NOT NULL REFERENCES usuarios(id), pedido_em TEXT NOT NULL, ip TEXT,
+      resolvido_em TEXT, resolvido_como TEXT
+    );
+    -- Códigos de recuperação da confirmação em dois passos: só o resumo (SHA-256) fica guardado; cada um vale uma vez.
+    CREATE TABLE IF NOT EXISTS recuperacao (usuario_id INTEGER NOT NULL REFERENCES usuarios(id), resumo TEXT NOT NULL, usado_em TEXT, PRIMARY KEY (usuario_id, resumo));
+    -- Entrada em etapas: a senha já conferiu e falta escolher a empresa (contas) ou digitar o código (usuario_id).
+    CREATE TABLE IF NOT EXISTS entradas (token TEXT PRIMARY KEY, email TEXT NOT NULL, contas TEXT NOT NULL, usuario_id INTEGER, sessao_antiga TEXT, expira_em TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS auditoria_empresa ON auditoria (empresa_id, id);
+    CREATE INDEX IF NOT EXISTS pedidos_senha_usuario ON pedidos_senha (usuario_id, resolvido_em);
     CREATE INDEX IF NOT EXISTS comunicados_alvo ON comunicados (alvo, id);
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS auditoria_sem_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS aceites_sem_update BEFORE UPDATE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
     CREATE TRIGGER IF NOT EXISTS aceites_sem_delete BEFORE DELETE ON aceites BEGIN SELECT RAISE(ABORT, 'somente inclusão'); END;
   `);
+  migrar(db);
   const q = (sql) => db.prepare(sql);
+  // Grava tudo ou nada (a parceira nova não fica sem o usuário quando o e-mail é recusado; a senha nova e o pedido resolvido juntos).
+  const emTransacao = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const auditar = (u, acao, alvo, detalhe, ip) => q('INSERT INTO auditoria (quando, empresa_id, usuario_id, quem, acao, alvo, detalhe, ip) VALUES (?,?,?,?,?,?,?,?)')
     .run(agora(), u.empresaId ?? null, u.id ?? null, u.nome || 'sistema', acao, alvo || null, detalhe ? JSON.stringify(detalhe) : null, ip || null);
 
@@ -106,64 +178,247 @@ function criarApp(opcoes = {}) {
     q('INSERT INTO convites (token, usuario_id, expira_em) VALUES (?,?,?)').run(hash(token), usuarioId, emHoras(CONVITE_HORAS));
     return token;
   }
+  // O e-mail é único só dentro da empresa: a mesma pessoa pode ter uma conta em cada parceira.
   function criarUsuario(empresaId, nome, email, papel, autor) {
-    nome = String(nome || '').trim().slice(0, 120); email = String(email || '').trim().toLowerCase();
-    if (nome.length < 3) throw new Erro(400, 'Informe o nome completo.');
-    if (!emailOk(email)) throw new Erro(400, 'E-mail inválido.');
-    if (q('SELECT 1 FROM usuarios WHERE email = ?').get(email)) throw new Erro(409, 'Já existe um usuário com este e-mail.');
+    nome = nomeCompleto(nome); email = emailDe(email);
+    if (q('SELECT 1 FROM usuarios WHERE empresa_id = ? AND email = ?').get(empresaId, email)) throw new Erro(409, 'Já existe um usuário com este e-mail nesta empresa.');
     const r = q('INSERT INTO usuarios (empresa_id, nome, email, papel, criado_em, criado_por) VALUES (?,?,?,?,?,?)').run(empresaId, nome, email, papel, agora(), autor);
     return { id: Number(r.lastInsertRowid), convite: novoConvite(Number(r.lastInsertRowid)) };
   }
 
-  // ---------- sessão: a empresa do usuário vem SEMPRE daqui, nunca do navegador ----------
+  // ---------- chave do Portal: cifra a chave do app autenticador de cada pessoa ----------
+  // DX_PORTAL_CHAVE (32+ caracteres) quando existe; sem ela, derivada do DX_INTERNO_TOKEN (HKDF-SHA256, rótulo próprio: a chave
+  // não é o segredo das rotas internas). Sem nenhuma das duas, a confirmação em dois passos não pode ser ligada (503 ao ativar).
+  // Trocar a chave (ou o DX_INTERNO_TOKEN sem DX_PORTAL_CHAVE) torna ilegíveis as chaves já guardadas: quem tinha os dois passos
+  // ligados entra com um código de recuperação ou pede a redefinição (admin da parceira ou DEXSATA). Ver crm/ARQUITETURA.md.
+  const CHAVE = (() => {
+    const propria = String(opcoes.chavePortal || process.env.DX_PORTAL_CHAVE || '');
+    const base = propria.length >= 32 ? propria : TOKEN_INTERNO.length >= INTERNO_MIN ? TOKEN_INTERNO : '';
+    return base ? Buffer.from(crypto.hkdfSync('sha256', base, 'dexsata-portal', 'segredo-dois-passos-v1', 32)) : null;
+  })();
+  // AES-256-GCM, com o id da pessoa como dado associado: a chave cifrada de uma conta não serve copiada para outra.
+  function cifrar(buf, usuarioId) {
+    const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', CHAVE, iv);
+    c.setAAD(Buffer.from(`usuario:${usuarioId}`));
+    const ct = Buffer.concat([c.update(buf), c.final()]);
+    return `v1.${Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64url')}`;
+  }
+  function decifrar(texto, usuarioId) {
+    if (!CHAVE || !/^v1\./.test(String(texto || ''))) return null;
+    try {
+      const b = Buffer.from(String(texto).slice(3), 'base64url'), d = crypto.createDecipheriv('aes-256-gcm', CHAVE, b.subarray(0, 12));
+      d.setAAD(Buffer.from(`usuario:${usuarioId}`)); d.setAuthTag(b.subarray(12, 28));
+      return Buffer.concat([d.update(b.subarray(28)), d.final()]);
+    } catch { return null; }
+  }
+  // Códigos de recuperação: 10 letras/algarismos sem os que se confundem (0/o, 1/l/i), mostrados como xxxxx-xxxxx.
+  const ALFA_REC = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const resumoRec = (usuarioId, codigo) => hash(`${usuarioId}:${String(codigo || '').toLowerCase().replace(/[^a-z0-9]/g, '')}`);
+  function novosCodigos(usuarioId) {
+    q('DELETE FROM recuperacao WHERE usuario_id = ?').run(usuarioId);
+    const l = [];
+    for (let i = 0; i < CODIGOS_RECUPERACAO; i++) {
+      let c = ''; for (const b of crypto.randomBytes(10)) c += ALFA_REC[b % ALFA_REC.length];
+      c = `${c.slice(0, 5)}-${c.slice(5)}`; l.push(c);
+      q('INSERT INTO recuperacao (usuario_id, resumo) VALUES (?,?)').run(usuarioId, resumoRec(usuarioId, c));
+    }
+    return l;
+  }
+  const codigosRestantes = (usuarioId) => q('SELECT COUNT(*) AS n FROM recuperacao WHERE usuario_id = ? AND usado_em IS NULL').get(usuarioId).n;
+  // O código digitado: 6 dígitos do app (passo de 30 s, ±1, nunca um passo já usado) ou um código de recuperação (uso único).
+  // → 'app' | 'recuperacao' | null
+  function conferirCodigo(conta, codigo) {
+    const t = String(codigo || '').trim();
+    if (/^\d{3}\s?\d{3}$/.test(t)) {
+      const segredo = decifrar(conta.totp_segredo, conta.id);
+      if (!segredo) return null;
+      const passo = TOTP.conferir(segredo, t, { ultimoPasso: conta.totp_passo });
+      if (passo === null) return null;
+      // só grava se ninguém usou este passo no meio tempo (dois pedidos com o mesmo código ao mesmo tempo: um vale)
+      return q('UPDATE usuarios SET totp_passo = ? WHERE id = ? AND totp_passo < ?').run(passo, conta.id, passo).changes ? 'app' : null;
+    }
+    if (t.replace(/[^A-Za-z0-9]/g, '').length !== 10) return null;
+    const r = q('UPDATE recuperacao SET usado_em = ? WHERE usuario_id = ? AND resumo = ? AND usado_em IS NULL').run(agora(), conta.id, resumoRec(conta.id, t));
+    return r.changes ? 'recuperacao' : null;
+  }
+  // Tira os dois passos da conta (a pessoa, o administrador da parceira ou a DEXSATA). Se a empresa exige, ela reativa ao entrar.
+  function semDoisPassos(usuarioId) {
+    q('UPDATE usuarios SET totp_segredo = NULL, totp_pendente = NULL, totp_ativo_em = NULL, totp_passo = -1 WHERE id = ?').run(usuarioId);
+    q('DELETE FROM recuperacao WHERE usuario_id = ?').run(usuarioId);
+  }
+
+  // ---------- sessão: a empresa do usuário vem SEMPRE daqui (da conta escolhida na entrada), nunca do navegador ----------
   function sessao(req) {
     const m = LER_COOKIE.exec(req.headers.cookie || '');
     if (!m) throw new Erro(401, 'Entre com seu e-mail e senha.');
-    const s = q(`SELECT s.token, s.expira_em, u.id, u.nome, u.email, u.papel, u.ativo, u.empresa_id AS empresaId, p.nome AS empresa, p.situacao
+    const s = q(`SELECT s.token, s.expira_em, u.id, u.nome, u.email, u.papel, u.ativo, u.empresa_id AS empresaId, u.totp_segredo IS NOT NULL AS totp,
+        p.nome AS empresa, p.situacao, p.exige_dois_passos AS exige
       FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE s.token = ?`).get(hash(m[1]));
     if (!s || s.expira_em < agora() || !s.ativo) throw new Erro(401, 'Sua sessão terminou. Entre de novo.');
     if (s.situacao !== 'ativa') throw new Erro(403, 'O acesso desta empresa ao portal está suspenso. Fale com a DEXSATA.');
-    return { id: s.id, nome: s.nome, email: s.email, papel: s.papel, empresaId: s.empresaId, empresa: s.empresa, tokenHash: s.token };
+    return { id: s.id, nome: s.nome, email: s.email, papel: s.papel, empresaId: s.empresaId, empresa: s.empresa, tokenHash: s.token, totp: !!s.totp, exige: !!s.exige };
   }
   const exigeAdmin = (u) => { if (u.papel !== 'admin') throw new Erro(403, 'Somente o administrador da sua empresa pode fazer isto.'); };
   const cookie = (valor, segundos) => `${NOME_COOKIE}=${valor}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${segundos}${SEGURO ? '; Secure' : ''}`;
+
+  // ---------- entrada: e-mail + senha → (empresa) → (código do app) → sessão ----------
+  // O bloqueio é por e-mail: 5 erros seguidos (senha ou código, em qualquer conta do e-mail) bloqueiam todas por 15 minutos.
+  const MSG_BLOQUEIO = `Muitas tentativas. Tente de novo em ${BLOQUEIO_MIN} minutos.`;
+  const contasDoEmail = (email) => q(`SELECT u.*, p.situacao, p.nome AS empresa, p.exige_dois_passos AS exige FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id
+    WHERE u.email = ? ORDER BY p.nome, u.id`).all(email);
+  const contaPorId = (id) => q('SELECT u.*, p.situacao, p.nome AS empresa, p.exige_dois_passos AS exige FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE u.id = ?').get(id);
+  const bloqueado = (email) => !!q('SELECT 1 FROM usuarios WHERE email = ? AND bloqueado_ate > ?').get(email, agora());
+  const quemE = (c) => ({ empresaId: c.empresa_id, id: c.id, nome: c.nome });
+  // Um erro a mais no e-mail; true quando bloqueou agora.
+  function errou(email, contas, acao, ip) {
+    const falhas = Math.max(0, ...contas.map((c) => c.falhas)) + 1, bloqueia = falhas >= MAX_FALHAS;
+    q('UPDATE usuarios SET falhas = ?, bloqueado_ate = ? WHERE email = ?').run(bloqueia ? 0 : falhas, bloqueia ? new Date(Date.now() + BLOQUEIO_MIN * 60000).toISOString() : null, email);
+    for (const c of contas) auditar(quemE(c), acao, null, bloqueia ? { bloqueado: true } : null, ip);
+    return bloqueia;
+  }
+  function abrirSessao(conta, ctx, extra = {}) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    q('UPDATE usuarios SET falhas = 0, bloqueado_ate = NULL WHERE email = ?').run(conta.email);
+    q('DELETE FROM sessoes WHERE expira_em < ?').run(agora());
+    q('INSERT INTO sessoes (token, usuario_id, expira_em, criada_em) VALUES (?,?,?,?)').run(hash(token), conta.id, emHoras(SESSAO_HORAS), agora());
+    auditar(quemE(conta), 'login.ok', null, extra.detalhe || null, ctx.ip);
+    ctx.cookie = cookie(token, SESSAO_HORAS * 3600);
+    return { ok: true, ...(extra.resposta || {}) };
+  }
+  function novaEntrada(email, contas, usuarioId, sessaoAntiga) {
+    q('DELETE FROM entradas WHERE expira_em < ?').run(agora());
+    const token = crypto.randomBytes(32).toString('base64url');
+    q('INSERT INTO entradas (token, email, contas, usuario_id, sessao_antiga, expira_em) VALUES (?,?,?,?,?,?)')
+      .run(hash(token), email, JSON.stringify(contas), usuarioId ?? null, sessaoAntiga || null, new Date(Date.now() + ENTRADA_MIN * 60000).toISOString());
+    return token;
+  }
+  function lerEntrada(token) {
+    const e = q('SELECT * FROM entradas WHERE token = ?').get(hash(String(token || '')));
+    // 400 (e não 401): a tela de quem já está dentro (trocar de empresa) não confunde com sessão encerrada
+    if (!e || e.expira_em < agora()) throw new Erro(400, 'O tempo para concluir a entrada acabou. Entre de novo com seu e-mail e senha.');
+    return { ...e, contas: JSON.parse(e.contas) };
+  }
+  // A conta já escolhida (senha certa): com o app ligado, pede o código; sem, abre a sessão.
+  function seguirConta(conta, ctx, { entrada, sessaoAntiga } = {}) {
+    if (conta.totp_segredo) {
+      if (entrada) q('UPDATE entradas SET usuario_id = ? WHERE token = ?').run(conta.id, hash(entrada));
+      const token = entrada || novaEntrada(conta.email, [conta.id], conta.id, sessaoAntiga);
+      return { etapa: 'codigo', entrada: token, empresa: conta.empresa };
+    }
+    if (entrada) q('DELETE FROM entradas WHERE token = ?').run(hash(entrada));
+    if (sessaoAntiga) q('DELETE FROM sessoes WHERE token = ?').run(sessaoAntiga);
+    return abrirSessao(conta, ctx);
+  }
+  const contaUtil = (c) => c && c.ativo && c.senha && c.situacao === 'ativa';
+
+  // ---------- "esqueci minha senha" (sem e-mail: avisa o administrador da parceira e a DEXSATA) ----------
+  const janelas = { ip: new Map(), email: new Map() };
+  function contar(mapa, chave, janelaMs) {
+    const agoraMs = Date.now();
+    if (mapa.size >= 5000) for (const [k, v] of mapa) if (agoraMs - v.inicio >= janelaMs) mapa.delete(k);
+    let j = mapa.get(chave);
+    if (!j || agoraMs - j.inicio >= janelaMs) { j = { inicio: agoraMs, n: 0 }; mapa.set(chave, j); }
+    j.n++;
+    return j.n;
+  }
+  // PONTO DE EXTENSÃO — envio do link de redefinição direto para a pessoa. Hoje não há serviço de e-mail: a função não faz nada
+  // e devolve false (o pedido fica para o administrador da parceira, em Equipe, e para a DEXSATA, em Acesso ao Portal).
+  // Quando houver serviço de e-mail, passe opcoes.correio = async ({ para, nome, empresa, link, validoAte }) => {…} (ou ligue
+  // aqui o serviço escolhido): esta função gera o convite de redefinição (72 h, uso único) e o entrega; o pedido continua
+  // aberto até a senha ser redefinida, como hoje. O endereço público do Portal vem de DX_PORTAL_URL_PUBLICA (ou opcoes.urlPublica).
+  async function enviarLinkPorEmail(conta) {
+    const correio = opcoes.correio;
+    const url = String(opcoes.urlPublica || process.env.DX_PORTAL_URL_PUBLICA || '').replace(/\/+$/, '');
+    if (typeof correio !== 'function' || !url) return false;
+    const token = novoConvite(conta.id);
+    await correio({ para: conta.email, nome: conta.nome, empresa: conta.empresa, link: `${url}/#convite=${token}`, validoAte: q('SELECT expira_em FROM convites WHERE token = ?').get(hash(token)).expira_em });
+    auditar(quemE(conta), 'senha.link-enviado', `usuario:${conta.id}`, null, null);
+    return true;
+  }
 
   // ---------- rotas públicas (sem sessão) ----------
   const publicas = {
     'POST /api/entrar': async (corpo, ctx) => {
       const email = String(corpo.email || '').trim().toLowerCase(); const senha = String(corpo.senha || '');
-      const u = q('SELECT u.*, p.situacao FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE u.email = ?').get(email);
+      const contas = contasDoEmail(email);
       const falha = new Erro(401, 'E-mail ou senha incorretos.');
-      if (!u) { senhaConfere(senha, 'aa:bb'); throw falha; }
-      if (u.bloqueado_ate && u.bloqueado_ate > agora()) throw new Erro(429, `Muitas tentativas. Tente de novo em ${BLOQUEIO_MIN} minutos.`);
-      if (!u.ativo || !u.senha || !senhaConfere(senha, u.senha)) {
-        const falhas = u.falhas + 1;
-        q('UPDATE usuarios SET falhas = ?, bloqueado_ate = ? WHERE id = ?').run(falhas >= MAX_FALHAS ? 0 : falhas, falhas >= MAX_FALHAS ? new Date(Date.now() + BLOQUEIO_MIN * 60000).toISOString() : null, u.id);
-        auditar({ empresaId: u.empresa_id, id: u.id, nome: u.nome }, 'login.falha', null, null, ctx.ip);
-        throw falha;
+      if (!contas.length) { senhaConfere(senha, 'aa:bb'); throw falha; }
+      if (bloqueado(email)) throw new Erro(429, MSG_BLOQUEIO);
+      // a senha é conferida em cada conta do e-mail: valem só as contas em que ela confere
+      const certas = contas.filter((c) => c.ativo && c.senha && senhaConfere(senha, c.senha));
+      if (!certas.length) { errou(email, contas, 'login.falha', ctx.ip); throw falha; }
+      const ativas = certas.filter((c) => c.situacao === 'ativa');
+      if (!ativas.length) throw new Erro(403, 'O acesso desta empresa ao portal está suspenso. Fale com a DEXSATA.');
+      if (ativas.length > 1) {
+        const entrada = novaEntrada(email, ativas.map((c) => c.id), null, null);
+        return { etapa: 'empresa', entrada, empresas: ativas.map((c) => ({ conta: c.id, empresa: c.empresa })) };
       }
-      if (u.situacao !== 'ativa') throw new Erro(403, 'O acesso desta empresa ao portal está suspenso. Fale com a DEXSATA.');
-      const token = crypto.randomBytes(32).toString('base64url');
-      q('UPDATE usuarios SET falhas = 0, bloqueado_ate = NULL WHERE id = ?').run(u.id);
-      q('DELETE FROM sessoes WHERE expira_em < ?').run(agora());
-      q('INSERT INTO sessoes (token, usuario_id, expira_em, criada_em) VALUES (?,?,?,?)').run(hash(token), u.id, emHoras(SESSAO_HORAS), agora());
-      auditar({ empresaId: u.empresa_id, id: u.id, nome: u.nome }, 'login.ok', null, null, ctx.ip);
-      ctx.cookie = cookie(token, SESSAO_HORAS * 3600);
-      return { ok: true };
+      return seguirConta(ativas[0], ctx);
+    },
+    // Mais de uma empresa com essa senha: a pessoa escolhe uma (só entre as da lista da etapa anterior).
+    'POST /api/entrar/empresa': async (corpo, ctx) => {
+      const e = lerEntrada(corpo.entrada), id = Number(corpo.conta);
+      if (e.usuario_id || !e.contas.includes(id)) throw new Erro(400, 'Escolha uma das empresas da lista.');
+      if (bloqueado(e.email)) { q('DELETE FROM entradas WHERE token = ?').run(hash(corpo.entrada)); throw new Erro(429, MSG_BLOQUEIO); }
+      const c = contaPorId(id);
+      if (!contaUtil(c) || c.email !== e.email) throw new Erro(403, 'O acesso desta conta ao portal não está disponível. Fale com a DEXSATA.');
+      return seguirConta(c, ctx, { entrada: String(corpo.entrada) });
+    },
+    // O código do app (ou um código de recuperação). Erro soma no bloqueio do e-mail.
+    'POST /api/entrar/codigo': async (corpo, ctx) => {
+      const e = lerEntrada(corpo.entrada);
+      if (!e.usuario_id) throw new Erro(400, 'Escolha a empresa primeiro.');
+      const fim = () => q('DELETE FROM entradas WHERE token = ?').run(hash(corpo.entrada));
+      if (bloqueado(e.email)) { fim(); throw new Erro(429, MSG_BLOQUEIO); }
+      const c = contaPorId(e.usuario_id);
+      if (!contaUtil(c) || c.email !== e.email) { fim(); throw new Erro(403, 'O acesso desta conta ao portal não está disponível. Fale com a DEXSATA.'); }
+      if (!c.totp_segredo) { fim(); return seguirConta(c, ctx, { sessaoAntiga: e.sessao_antiga }); }   // os dois passos foram tirados no meio
+      const como = conferirCodigo(c, corpo.codigo);
+      if (!como) {
+        if (errou(e.email, contasDoEmail(e.email), 'dois-passos.falha', ctx.ip)) { fim(); throw new Erro(429, MSG_BLOQUEIO); }
+        throw new Erro(400, 'Código incorreto. Confira o código de 6 dígitos no app autenticador (ou use um código de recuperação).');
+      }
+      fim();
+      if (e.sessao_antiga) q('DELETE FROM sessoes WHERE token = ?').run(e.sessao_antiga);
+      if (como === 'recuperacao') {
+        const restam = codigosRestantes(c.id);
+        auditar(quemE(c), 'dois-passos.recuperacao-usada', null, { restam }, ctx.ip);
+        return abrirSessao(c, ctx, { detalhe: { recuperacao: true }, resposta: { recuperacao: true, codigosRestantes: restam } });
+      }
+      return abrirSessao(c, ctx);
     },
     'POST /api/convite': async (corpo, ctx) => {
-      const c = q('SELECT c.token, c.usuario_id, c.expira_em, c.usado_em, u.nome, u.empresa_id FROM convites c JOIN usuarios u ON u.id = c.usuario_id WHERE c.token = ?').get(hash(String(corpo.token || '')));
+      const c = q('SELECT c.token, c.usuario_id, c.expira_em, c.usado_em, u.nome, u.email, u.empresa_id, u.senha IS NOT NULL AS comSenha FROM convites c JOIN usuarios u ON u.id = c.usuario_id WHERE c.token = ?').get(hash(String(corpo.token || '')));
       if (!c || c.usado_em || c.expira_em < agora()) throw new Erro(400, 'Este link não vale mais. Peça um novo ao administrador da sua empresa.');
-      if (corpo.senha === undefined) return { nome: c.nome };
+      // quem já tinha senha recebeu um link de redefinição: a tela diz "Crie uma nova senha"
+      if (corpo.senha === undefined) return { nome: c.nome, redefinicao: !!c.comSenha };
       senhaForte(corpo.senha);
-      q('UPDATE usuarios SET senha = ?, falhas = 0, bloqueado_ate = NULL WHERE id = ?').run(senhaHash(corpo.senha), c.usuario_id);
-      q('UPDATE convites SET usado_em = ? WHERE token = ?').run(agora(), c.token);
-      q('DELETE FROM sessoes WHERE usuario_id = ?').run(c.usuario_id);
-      auditar({ empresaId: c.empresa_id, id: c.usuario_id, nome: c.nome }, 'senha.definida', null, null, ctx.ip);
+      emTransacao(() => {
+        q('UPDATE usuarios SET senha = ? WHERE id = ?').run(senhaHash(corpo.senha), c.usuario_id);
+        q('UPDATE usuarios SET falhas = 0, bloqueado_ate = NULL WHERE email = ?').run(c.email);
+        q('UPDATE convites SET usado_em = ? WHERE token = ?').run(agora(), c.token);
+        q('DELETE FROM sessoes WHERE usuario_id = ?').run(c.usuario_id);
+        q('DELETE FROM entradas WHERE usuario_id = ?').run(c.usuario_id);
+        const pedidos = q("UPDATE pedidos_senha SET resolvido_em = ?, resolvido_como = 'senha.redefinida' WHERE usuario_id = ? AND resolvido_em IS NULL").run(agora(), c.usuario_id).changes;
+        auditar({ empresaId: c.empresa_id, id: c.usuario_id, nome: c.nome }, c.comSenha ? 'senha.redefinida' : 'senha.definida', null, pedidos ? { pedidoResolvido: true } : null, ctx.ip);
+      });
       return { ok: true };
     },
+    // Sempre a mesma resposta, exista ou não o e-mail. Registra um pedido aberto para cada conta ativa do e-mail.
+    'POST /api/senha/esqueci': async (corpo, ctx) => {
+      if (contar(janelas.ip, ctx.ip || '?', ESQUECI.ipJanelaMs) > ESQUECI.ipMax) throw new Erro(429, 'Muitos pedidos deste endereço. Tente de novo mais tarde.');
+      const email = String(corpo.email || '').trim().toLowerCase().slice(0, 260);
+      const resposta = { ok: true, mensagem: RESPOSTA_ESQUECI };
+      if (!emailOk(email) || contar(janelas.email, email, ESQUECI.emailJanelaMs) > ESQUECI.emailMax) return resposta;
+      for (const c of contasDoEmail(email).filter((x) => x.ativo && x.situacao === 'ativa')) {
+        if (q('SELECT 1 FROM pedidos_senha WHERE usuario_id = ? AND resolvido_em IS NULL').get(c.id)) continue;
+        q('INSERT INTO pedidos_senha (usuario_id, pedido_em, ip) VALUES (?,?,?)').run(c.id, agora(), ctx.ip || null);
+        auditar(quemE(c), 'senha.pedida', `usuario:${c.id}`, null, ctx.ip);
+        try { await enviarLinkPorEmail(c); } catch (e) { console.error(agora(), 'envio do link de redefinição falhou', e && e.message); }
+      }
+      return resposta;
+    },
   };
-
   // ---------- envio repetido: a tela manda uma chave por formulário; a mesma chave em até 10 minutos devolve o mesmo resultado ----------
   // (clique duplo, ou nova tentativa depois de a resposta se perder no caminho, não cria um segundo negócio). Falha não é lembrada.
   const enviados = new Map();
@@ -180,9 +435,37 @@ function criarApp(opcoes = {}) {
     return e.p;
   }
 
+  // O colega da mesma empresa da sessão (outra empresa: 404, como se não existisse). proprio: a própria pessoa também vale.
+  function colegaDe(u, id, proprio) {
+    const alvo = q('SELECT id, empresa_id, nome, email FROM usuarios WHERE id = ?').get(Number(id) || 0);
+    if (!alvo || alvo.empresa_id !== u.empresaId) throw new Erro(404, 'Usuário não encontrado.');
+    if (!proprio && alvo.id === u.id) throw new Erro(400, 'Você não pode alterar o próprio acesso.');
+    return alvo;
+  }
+  // Trocar o e-mail (login) de uma conta: único na empresa; derruba as sessões e as entradas em andamento da conta.
+  function trocarEmail(alvo, novo, quem, ctx) {
+    const email = emailDe(novo);
+    if (email === alvo.email) return { ok: true, mudou: false };
+    return emTransacao(() => {
+      if (q('SELECT 1 FROM usuarios WHERE empresa_id = ? AND email = ? AND id <> ?').get(alvo.empresa_id, email, alvo.id)) throw new Erro(409, 'Já existe um usuário com este e-mail nesta empresa.');
+      q('UPDATE usuarios SET email = ?, falhas = 0, bloqueado_ate = NULL WHERE id = ?').run(email, alvo.id);
+      q('DELETE FROM sessoes WHERE usuario_id = ?').run(alvo.id);
+      q('DELETE FROM entradas WHERE email = ?').run(alvo.email);
+      auditar(quem, 'usuario.email', `usuario:${alvo.id}`, { de: alvo.email, para: email }, ctx.ip);
+      return { ok: true, mudou: true };
+    });
+  }
+
   // ---------- rotas da parceira (com sessão) ----------
   const rotas = {
-    'GET /api/eu': async (u) => { let e = {}; try { e = await bx.empresa(u.empresaId); } catch { /* o portal abre mesmo se o Bitrix24 estiver fora */ } return { versao: VERSAO, nome: u.nome, email: u.email, empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin' }; },
+    'GET /api/eu': async (u) => {
+      let e = {}; try { e = await bx.empresa(u.empresaId); } catch { /* o portal abre mesmo se o Bitrix24 estiver fora */ }
+      // as outras empresas em que o mesmo e-mail tem conta ativa (para "Trocar de empresa"): só o nome da empresa
+      const outras = q(`SELECT u.id AS conta, p.nome AS empresa FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id
+        WHERE u.email = ? AND u.id <> ? AND u.ativo = 1 AND u.senha IS NOT NULL AND p.situacao = 'ativa' ORDER BY p.nome`).all(u.email, u.id);
+      return { versao: VERSAO, nome: u.nome, email: u.email, empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin',
+        doisPassos: { ativo: u.totp, exigido: u.exige, disponivel: !!CHAVE, codigosRestantes: u.totp ? codigosRestantes(u.id) : 0 }, outrasEmpresas: outras };
+    },
     'POST /api/sair': async (u, _c, _q, ctx) => { q('DELETE FROM sessoes WHERE token = ?').run(u.tokenHash); ctx.cookie = cookie('', 0); return { ok: true }; },
     'POST /api/senha': async (u, corpo, _q, ctx) => {
       const atual = q('SELECT senha FROM usuarios WHERE id = ?').get(u.id);
@@ -190,8 +473,65 @@ function criarApp(opcoes = {}) {
       senhaForte(corpo.nova);
       q('UPDATE usuarios SET senha = ? WHERE id = ?').run(senhaHash(corpo.nova), u.id);
       q('DELETE FROM sessoes WHERE usuario_id = ? AND token <> ?').run(u.id, u.tokenHash);
+      q("UPDATE pedidos_senha SET resolvido_em = ?, resolvido_como = 'senha.trocada' WHERE usuario_id = ? AND resolvido_em IS NULL").run(agora(), u.id);
       auditar(u, 'senha.trocada', null, null, ctx.ip);
       return { ok: true };
+    },
+    'POST /api/conta/nome': async (u, corpo, _q, ctx) => {
+      const nome = nomeCompleto(corpo.nome);
+      if (nome === u.nome) return { ok: true, nome, mudou: false };
+      q('UPDATE usuarios SET nome = ? WHERE id = ?').run(nome, u.id);
+      auditar({ ...u, nome }, 'conta.nome', `usuario:${u.id}`, { de: u.nome, para: nome }, ctx.ip);
+      return { ok: true, nome, mudou: true };
+    },
+    // ---- confirmação em dois passos (app autenticador) ----
+    // 1. iniciar: uma chave nova (ainda não vale) e o QR code; 2. ativar: o código do app confirma, a chave passa a valer e saem
+    // os 8 códigos de recuperação (só desta vez); desativar: senha + código (do app ou de recuperação).
+    'POST /api/dois-passos/iniciar': async (u) => {
+      if (!CHAVE) throw new Erro(503, 'A confirmação em dois passos ainda não está disponível neste Portal. Fale com a DEXSATA.');
+      if (u.totp) throw new Erro(409, 'A confirmação em dois passos já está ativa.');
+      const segredo = TOTP.novoSegredo(), uri = TOTP.uri({ segredo, conta: `${u.email} (${u.empresa})`, emissor: 'DEXSATA' });
+      q('UPDATE usuarios SET totp_pendente = ? WHERE id = ?').run(cifrar(segredo, u.id), u.id);
+      return { chave: TOTP.agrupada(segredo), uri, qr: QR.dataUri(uri) };
+    },
+    'POST /api/dois-passos/ativar': async (u, corpo, _q, ctx) => {
+      if (u.totp) throw new Erro(409, 'A confirmação em dois passos já está ativa.');
+      const linha = q('SELECT totp_pendente FROM usuarios WHERE id = ?').get(u.id), segredo = decifrar(linha.totp_pendente, u.id);
+      if (!segredo) throw new Erro(400, 'Comece de novo: toque em "Ativar confirmação em dois passos".');
+      const passo = TOTP.conferir(segredo, corpo.codigo);
+      if (passo === null) throw new Erro(400, 'Código incorreto. Confira o código de 6 dígitos no app e tente de novo (o celular precisa estar com a hora certa).');
+      const codigos = emTransacao(() => {
+        q('UPDATE usuarios SET totp_segredo = totp_pendente, totp_pendente = NULL, totp_ativo_em = ?, totp_passo = ? WHERE id = ?').run(agora(), passo, u.id);
+        q('DELETE FROM sessoes WHERE usuario_id = ? AND token <> ?').run(u.id, u.tokenHash);
+        auditar(u, 'dois-passos.ativado', `usuario:${u.id}`, null, ctx.ip);
+        return novosCodigos(u.id);
+      });
+      return { ok: true, codigos };
+    },
+    'POST /api/dois-passos/desativar': async (u, corpo, _q, ctx) => {
+      if (!u.totp) throw new Erro(409, 'A confirmação em dois passos não está ativa.');
+      if (bloqueado(u.email)) throw new Erro(429, MSG_BLOQUEIO);
+      const c = contaPorId(u.id);
+      if (!senhaConfere(String(corpo.senha || ''), c.senha) || !conferirCodigo(c, corpo.codigo)) {
+        if (errou(u.email, contasDoEmail(u.email), 'dois-passos.falha', ctx.ip)) throw new Erro(429, MSG_BLOQUEIO);
+        throw new Erro(400, 'Senha ou código incorretos.');
+      }
+      semDoisPassos(u.id);
+      auditar(u, 'dois-passos.desativado', `usuario:${u.id}`, null, ctx.ip);
+      return { ok: true, exigido: u.exige };
+    },
+    // Trocar de empresa (mesmo e-mail com conta em outra parceira): pede SEMPRE a senha daquela conta (e o código do app, se ela
+    // tiver), mesmo que a senha seja igual — a sessão aberta prova só a conta atual, nunca a outra. A sessão atual sai no fim.
+    'POST /api/trocar-empresa': async (u, corpo, _q, ctx) => {
+      const c = contaPorId(Number(corpo.conta) || 0);
+      if (!c || c.email !== u.email || c.id === u.id || !contaUtil(c)) throw new Erro(404, 'Empresa não encontrada.');
+      if (bloqueado(u.email)) throw new Erro(429, MSG_BLOQUEIO);
+      if (!senhaConfere(String(corpo.senha || ''), c.senha)) {
+        if (errou(u.email, contasDoEmail(u.email), 'login.falha', ctx.ip)) throw new Erro(429, MSG_BLOQUEIO);
+        throw new Erro(400, `Senha incorreta para ${c.empresa}.`);
+      }
+      auditar(u, 'login.troca-empresa', `usuario:${c.id}`, { para: c.empresa }, ctx.ip);
+      return seguirConta(c, ctx, { sessaoAntiga: u.tokenHash });
     },
 
     'GET /api/opcoes': async () => ({ ...(await bx.opcoes()), aceites: ACEITES }),
@@ -356,7 +696,12 @@ function criarApp(opcoes = {}) {
     },
 
     // equipe: o administrador só enxerga e altera usuários da PRÓPRIA empresa
-    'GET /api/equipe': async (u) => { exigeAdmin(u); return q('SELECT id, nome, email, papel, ativo, senha IS NOT NULL AS comSenha, criado_em AS criadoEm FROM usuarios WHERE empresa_id = ? ORDER BY nome').all(u.empresaId); },
+    'GET /api/equipe': async (u) => {
+      exigeAdmin(u);
+      return q(`SELECT u.id, u.nome, u.email, u.papel, u.ativo, u.senha IS NOT NULL AS comSenha, u.criado_em AS criadoEm, u.totp_segredo IS NOT NULL AS doisPassos,
+          (SELECT MAX(s.pedido_em) FROM pedidos_senha s WHERE s.usuario_id = u.id AND s.resolvido_em IS NULL) AS pedidoSenhaEm
+        FROM usuarios u WHERE u.empresa_id = ? ORDER BY u.nome`).all(u.empresaId).map((x) => ({ ...x, doisPassos: !!x.doisPassos, eu: x.id === u.id, pedidoSenhaEm: x.pedidoSenhaEm || '' }));
+    },
     'POST /api/equipe': async (u, corpo, _q, ctx) => {
       exigeAdmin(u);
       const r = criarUsuario(u.empresaId, corpo.nome, corpo.email, corpo.admin === true ? 'admin' : 'usuario', u.email);
@@ -365,16 +710,35 @@ function criarApp(opcoes = {}) {
     },
     'POST /api/equipe/situacao': async (u, corpo, _q, ctx) => {
       exigeAdmin(u);
-      const alvo = q('SELECT id, empresa_id FROM usuarios WHERE id = ?').get(Number(corpo.id) || 0);
-      if (!alvo || alvo.empresa_id !== u.empresaId) throw new Erro(404, 'Usuário não encontrado.');
-      if (alvo.id === u.id) throw new Erro(400, 'Você não pode alterar o próprio acesso.');
+      const alvo = colegaDe(u, corpo.id, false);
       const acao = String(corpo.acao || '');
       if (acao === 'bloquear') { q('UPDATE usuarios SET ativo = 0 WHERE id = ?').run(alvo.id); q('DELETE FROM sessoes WHERE usuario_id = ?').run(alvo.id); }
       else if (acao === 'reativar') q('UPDATE usuarios SET ativo = 1 WHERE id = ?').run(alvo.id);
-      else if (acao === 'novo-link') { const convite = novoConvite(alvo.id); auditar(u, 'usuario.novo-link', `usuario:${alvo.id}`, null, ctx.ip); return { convite }; }
-      else throw new Erro(400, 'Ação inválida.');
+      else if (acao === 'novo-link') {
+        const convite = novoConvite(alvo.id), pedido = !!q('SELECT 1 FROM pedidos_senha WHERE usuario_id = ? AND resolvido_em IS NULL').get(alvo.id);
+        auditar(u, 'usuario.novo-link', `usuario:${alvo.id}`, pedido ? { pedidoSenha: true } : null, ctx.ip);
+        return { convite };
+      } else if (acao === 'desativar-dois-passos') {
+        // a pessoa perdeu o celular: tira os dois passos e derruba as sessões; se a empresa exige, ela reativa ao entrar
+        semDoisPassos(alvo.id); q('DELETE FROM sessoes WHERE usuario_id = ?').run(alvo.id);
+        auditar(u, 'usuario.dois-passos-desativado', `usuario:${alvo.id}`, null, ctx.ip);
+        return { ok: true };
+      } else throw new Erro(400, 'Ação inválida.');
       auditar(u, `usuario.${acao}`, `usuario:${alvo.id}`, null, ctx.ip);
       return { ok: true };
+    },
+    'POST /api/equipe/nome': async (u, corpo, _q, ctx) => {
+      exigeAdmin(u);
+      const alvo = colegaDe(u, corpo.id, true), nome = nomeCompleto(corpo.nome);
+      if (nome === alvo.nome) return { ok: true, mudou: false };
+      q('UPDATE usuarios SET nome = ? WHERE id = ?').run(nome, alvo.id);
+      auditar(u, 'usuario.nome', `usuario:${alvo.id}`, { de: alvo.nome, para: nome }, ctx.ip);
+      return { ok: true, mudou: true };
+    },
+    'POST /api/equipe/email': async (u, corpo, _q, ctx) => {
+      exigeAdmin(u);
+      const alvo = colegaDe(u, corpo.id, false);
+      return trocarEmail(alvo, corpo.email, u, ctx);
     },
     'GET /api/atividade': async (u) => { exigeAdmin(u); return q('SELECT quando, quem, acao, alvo FROM auditoria WHERE empresa_id = ? ORDER BY id DESC LIMIT 200').all(u.empresaId); },
   };
@@ -385,8 +749,6 @@ function criarApp(opcoes = {}) {
   // endereço que não existe. Nada aqui devolve senha, resumo de senha ou código de convite guardado (só o convite novo, uma vez).
   const CRM = { nome: 'CRM DEXSATA' };
   const idPositivo = (v, rotulo) => { const n = Number(v); if (!Number.isSafeInteger(n) || n <= 0) throw new Erro(400, `${rotulo} inválido.`); return n; };
-  // Grava tudo ou nada: a parceira nova não fica sem o usuário quando o e-mail é recusado.
-  const emTransacao = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const usuarioDoCrm = (id) => {
     const u = q('SELECT u.id, u.nome, u.email, u.ativo, u.empresa_id, p.situacao FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE u.id = ?').get(id);
     if (!u) throw new Erro(404, 'Usuário não encontrado no Portal.');
@@ -433,15 +795,17 @@ function criarApp(opcoes = {}) {
     // Quem tem acesso: as empresas liberadas e os usuários delas. Sem senha, sem resumo, sem código de convite.
     'POST /interno/usuarios': async (corpo) => {
       const empresaId = corpo.empresaId === undefined || corpo.empresaId === null || corpo.empresaId === '' ? 0 : idPositivo(corpo.empresaId, 'empresaId');
-      const parceiras = q('SELECT empresa_id AS empresaId, nome, situacao, criada_em AS criadaEm FROM parceiras WHERE (? = 0 OR empresa_id = ?) ORDER BY nome').all(empresaId, empresaId);
+      const parceiras = q('SELECT empresa_id AS empresaId, nome, situacao, criada_em AS criadaEm, exige_dois_passos AS exige FROM parceiras WHERE (? = 0 OR empresa_id = ?) ORDER BY nome').all(empresaId, empresaId);
       const agoraIso = agora();
       const usuarios = q(`SELECT u.id, u.empresa_id AS empresaId, u.nome, u.email, u.papel, u.ativo, u.criado_em AS criadoEm, u.senha IS NOT NULL AS comSenha,
+          u.totp_segredo IS NOT NULL AS doisPassos,
           (SELECT MAX(a.quando) FROM auditoria a WHERE a.usuario_id = u.id AND a.acao = 'login.ok') AS ultimoAcesso,
-          (SELECT MAX(c.expira_em) FROM convites c WHERE c.usuario_id = u.id AND c.usado_em IS NULL AND c.expira_em > ?) AS conviteAte
+          (SELECT MAX(c.expira_em) FROM convites c WHERE c.usuario_id = u.id AND c.usado_em IS NULL AND c.expira_em > ?) AS conviteAte,
+          (SELECT MAX(s.pedido_em) FROM pedidos_senha s WHERE s.usuario_id = u.id AND s.resolvido_em IS NULL) AS pedidoSenhaEm
         FROM usuarios u WHERE (? = 0 OR u.empresa_id = ?) ORDER BY u.nome, u.id`).all(agoraIso, empresaId, empresaId)
         .map((u) => ({ id: u.id, empresaId: u.empresaId, nome: u.nome, email: u.email, papel: u.papel, ativo: !!u.ativo, criadoEm: u.criadoEm, comSenha: !!u.comSenha,
-          ultimoAcesso: u.ultimoAcesso || '', convitePendente: !!u.conviteAte, conviteValidoAte: u.conviteAte || '' }));
-      return { parceiras, usuarios };
+          ultimoAcesso: u.ultimoAcesso || '', convitePendente: !!u.conviteAte, conviteValidoAte: u.conviteAte || '', doisPassos: !!u.doisPassos, pedidoSenhaEm: u.pedidoSenhaEm || '' }));
+      return { parceiras: parceiras.map((p) => ({ empresaId: p.empresaId, nome: p.nome, situacao: p.situacao, criadaEm: p.criadaEm, exigeDoisPassos: !!p.exige })), usuarios };
     },
     // ---- comunicados às parceiras (mural) ----
     // Criar: a chave (do CRM) faz o pedido repetido devolver o mesmo comunicado, sem criar outro (o CRM pode repetir com segurança).
@@ -529,6 +893,40 @@ function criarApp(opcoes = {}) {
       });
       return { ok: true, mudou: true };
     },
+    // Exigir (ou deixar de exigir) a confirmação em dois passos de todos da empresa. Quem não tem é levado a ativar ao entrar
+    // (e, já dentro, no próximo pedido: as rotas da parceira respondem 403 com ativarDoisPassos até ativar).
+    'POST /interno/empresa/dois-passos': async (corpo, ctx) => {
+      const empresaId = idPositivo(corpo.empresaId, 'empresaId');
+      if (typeof corpo.exigir !== 'boolean') throw new Erro(400, 'Informe se a empresa exige a confirmação em dois passos.');
+      const p = q('SELECT exige_dois_passos FROM parceiras WHERE empresa_id = ?').get(empresaId);
+      if (!p) throw new Erro(404, 'Esta empresa ainda não tem acesso ao Portal.');
+      if (!!p.exige_dois_passos === corpo.exigir) return { ok: true, mudou: false };
+      if (corpo.exigir && !CHAVE) throw new Erro(409, 'O Portal está sem chave para a confirmação em dois passos (DX_PORTAL_CHAVE ou DX_INTERNO_TOKEN).');
+      q('UPDATE parceiras SET exige_dois_passos = ? WHERE empresa_id = ?').run(corpo.exigir ? 1 : 0, empresaId);
+      auditar({ empresaId, ...CRM }, corpo.exigir ? 'parceira.dois-passos-exigido' : 'parceira.dois-passos-dispensado', `empresa:${empresaId}`, null, ctx.ip);
+      return { ok: true, mudou: true };
+    },
+    // Tirar os dois passos de alguém (perdeu o celular): derruba as sessões; se a empresa exige, a pessoa reativa ao entrar.
+    'POST /interno/usuario/dois-passos': async (corpo, ctx) => {
+      const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId'));
+      if (!q('SELECT totp_segredo IS NOT NULL AS ativo FROM usuarios WHERE id = ?').get(u.id).ativo) return { ok: true, mudou: false };
+      emTransacao(() => {
+        semDoisPassos(u.id); q('DELETE FROM sessoes WHERE usuario_id = ?').run(u.id); q('DELETE FROM entradas WHERE usuario_id = ?').run(u.id);
+        auditar({ empresaId: u.empresa_id, ...CRM }, 'usuario.dois-passos-desativado', `usuario:${u.id}`, null, ctx.ip);
+      });
+      return { ok: true, mudou: true };
+    },
+    'POST /interno/usuario/nome': async (corpo, ctx) => {
+      const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId')), nome = nomeCompleto(corpo.nome);
+      if (nome === u.nome) return { ok: true, mudou: false };
+      q('UPDATE usuarios SET nome = ? WHERE id = ?').run(nome, u.id);
+      auditar({ empresaId: u.empresa_id, ...CRM }, 'usuario.nome', `usuario:${u.id}`, { de: u.nome, para: nome }, ctx.ip);
+      return { ok: true, mudou: true };
+    },
+    'POST /interno/usuario/email': async (corpo, ctx) => {
+      const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId'));
+      return trocarEmail({ id: u.id, empresa_id: u.empresa_id, email: u.email }, corpo.email, { empresaId: u.empresa_id, ...CRM }, ctx);
+    },
   };
   // Tentativas recusadas por endereço de origem, numa janela de um minuto. A tabela não cresce sem fim: as janelas vencidas saem.
   const recusasInternas = new Map();
@@ -606,6 +1004,7 @@ function criarApp(opcoes = {}) {
     req.on('error', (e) => acabar(Object.assign(new Erro(400, 'O envio foi interrompido.'), { detalhe: e })));
   });
 
+  const LIVRES_SEM_DOIS_PASSOS = new Set(['GET /api/eu', 'POST /api/sair', 'POST /api/dois-passos/iniciar', 'POST /api/dois-passos/ativar', 'POST /api/trocar-empresa', 'POST /api/senha']);
   async function tratar(req, res) {
     let url, chave = `${req.method} ?`;
     const ctx = { ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60), cookie: null };
@@ -629,7 +1028,10 @@ function criarApp(opcoes = {}) {
         resultado = await publicas[chave](corpo, ctx);
       } else if (rotas[chave]) {
         if (req.method === 'POST' && req.headers['x-dx'] !== '1') throw new Erro(400, 'Requisição inválida.');
-        resultado = await rotas[chave](sessao(req), corpo, url.searchParams, ctx);
+        const u = sessao(req);
+        // empresa que exige os dois passos e pessoa sem eles: só o necessário para ativar (ou sair, ou trocar de empresa)
+        if (u.exige && !u.totp && !LIVRES_SEM_DOIS_PASSOS.has(chave)) throw Object.assign(new Erro(403, 'Sua empresa exige a confirmação em dois passos. Ative-a para continuar.'), { extra: { ativarDoisPassos: true } });
+        resultado = await rotas[chave](u, corpo, url.searchParams, ctx);
       } else throw new Erro(404, 'Endereço não encontrado.');
       if (resultado && resultado.arquivo) {
         const a = resultado.arquivo, nome = String(a.nome || 'arquivo').replace(/[^\w .()-]/g, '_');
@@ -640,7 +1042,7 @@ function criarApp(opcoes = {}) {
     } catch (e) {
       const status = e.status || 500;
       if (status >= 500) console.error(agora(), chave, e.detalhe || e);
-      return json(res, status, { erro: status === 500 ? 'Erro interno. Tente de novo.' : e.message });
+      return json(res, status, { erro: status === 500 ? 'Erro interno. Tente de novo.' : e.message, ...(status < 500 && e.extra ? e.extra : {}) });
     }
   }
   // Nenhuma falha de um pedido derruba o servidor de todas as parceiras: sem resposta ainda, vai um 500 limpo.

@@ -9,11 +9,12 @@ import json, base64, re, os
 S = '/tmp/claude-0/s/111833730562/scratchpad/'
 env = open('/home/user/contas/dexsata/portal/.env').read()
 tok = re.search(r'^DX_INTERNO_TOKEN=(.+)$', env, re.M).group(1).strip()
+chave = re.search(r'^DX_PORTAL_CHAVE=(.{32,})$', env, re.M).group(1).strip()  # cifra os dois passos: trocar obriga todos a reativar
 wh = open(S + 'wh').read().strip()
 assert re.match(r'^https://[a-z0-9.-]+/rest/\d+/[A-Za-z0-9]+/?$', wh)
 body = {'source': {'content': base64.b64encode(open(S + 'portal-0.3.0.tgz', 'rb').read()).decode()},
   'runtime': 'node24', 'start': 'node /opt/app/portal/server.js', 'port': 3000,
-  'env': {'DX_BITRIX_WEBHOOK': wh, 'DX_INTERNO_TOKEN': tok, 'DX_DB': '/opt/data/dexsata-portal/portal.db', 'NODE_ENV': 'production'},
+  'env': {'DX_BITRIX_WEBHOOK': wh, 'DX_INTERNO_TOKEN': tok, 'DX_PORTAL_CHAVE': chave, 'DX_DB': '/opt/data/dexsata-portal/portal.db', 'NODE_ENV': 'production'},
   'dataDirs': ['/opt/data/dexsata-portal'], 'healthPath': '/saude'}
 fd = os.open(S + 'deploy_portal.json', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600); os.write(fd, json.dumps(body).encode()); os.close(fd)
 E

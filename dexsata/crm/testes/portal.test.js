@@ -104,7 +104,10 @@ test('GET /api/perfis/portal: as parceiras do Bitrix24 (só id e nome) cruzadas 
   lista.parceiras[0].empresaId = revisa;
   for (const u of lista.usuarios) u.empresaId = revisa;
   lista.parceiras.push({ empresaId: cliente, nome: 'Cliente Comum', situacao: 'suspensa' });
-  lista.usuarios.push({ id: 10, empresaId: cliente, nome: 'Hostil <b>x</b>', email: 'Fora Do Padrao?@x.test', papel: 'admin', ativo: true, comSenha: true, criadoEm: 'lixo', ultimoAcesso: '', convitePendente: false, conviteValidoAte: '', senha: 'nunca', hash: 'nunca' });
+  lista.usuarios.push({ id: 10, empresaId: cliente, nome: 'Hostil <b>x</b>', email: 'Fora Do Padrao?@x.test', papel: 'admin', ativo: true, comSenha: true, criadoEm: 'lixo', ultimoAcesso: '', convitePendente: false, conviteValidoAte: '', senha: 'nunca', hash: 'nunca',
+    doisPassos: 'sim', pedidoSenhaEm: '2026-01-01T10:00:00.000Z', totp_segredo: 'nunca' });
+  lista.parceiras[0].exigeDoisPassos = true;
+  lista.usuarios[0].doisPassos = true;
   const pedidos = roteiro([resp(200, lista)]);
   const r = await a.get('/api/perfis/portal');
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
@@ -118,15 +121,18 @@ test('GET /api/perfis/portal: as parceiras do Bitrix24 (só id e nome) cruzadas 
   assert.deepEqual(d.empresas.map((e) => [e.id, e.nome, e.parceiro, e.liberada, e.situacao, e.usuarios]), [
     [cliente, 'Cliente Comum', false, true, 'suspensa', 1], [revisa, 'Revisa Mais Consultoria', true, true, 'ativa', 3], [credito, 'Crédito Justo Assessoria', true, false, '', 0],
   ]);
-  assert.deepEqual(Object.keys(d.empresas[1]).sort(), ['id', 'liberada', 'nome', 'parceiro', 'situacao', 'usuarios'], 'da empresa do Bitrix24 só sai id e nome');
+  assert.deepEqual(Object.keys(d.empresas[1]).sort(), ['exigeDoisPassos', 'id', 'liberada', 'nome', 'parceiro', 'situacao', 'usuarios'], 'da empresa do Bitrix24 só sai id e nome');
+  assert.deepEqual(d.empresas.map((e) => e.exigeDoisPassos), [false, true, false], 'exigir dois passos vem do Portal (só true conta)');
   assert.deepEqual(d.usuarios.map((u) => [u.nome, u.situacao, u.empresaSituacao]), [
     ['Hostil <b>x</b>', 'ativo', 'suspensa'], ['Bloqueada Silva', 'bloqueado', 'ativa'], ['João Lima', 'aguardando', 'ativa'], ['Paula Prado', 'ativo', 'ativa'],
   ]);
   const hostil = d.usuarios[0];
   assert.equal(hostil.paraEmail, '', 'e-mail fora do padrão estrito não vai para mailto:');
   assert.equal(hostil.criadoEm, '', 'data fora do formato sai vazia');
-  assert.ok(!('senha' in hostil) && !('hash' in hostil), 'campo que não é da lista não passa');
-  assert.deepEqual(d.resumo, { liberadas: 2, suspensas: 1, ativos: 2, aguardando: 1, bloqueados: 1 });
+  assert.ok(!('senha' in hostil) && !('hash' in hostil) && !('totp_segredo' in hostil), 'campo que não é da lista não passa');
+  assert.equal(hostil.doisPassos, false, 'dois passos: só true conta'); assert.equal(hostil.pedidoSenhaEm, '2026-01-01T10:00:00.000Z');
+  assert.equal(d.usuarios.find((u) => u.nome === 'Paula Prado').doisPassos, true);
+  assert.deepEqual(d.resumo, { liberadas: 2, suspensas: 1, ativos: 2, aguardando: 1, bloqueados: 1, pedidosSenha: 1, doisPassos: 1 });
 
   // Bitrix24 fora do ar: a lista do Portal aparece do mesmo jeito, com o aviso
   a.f.falhar('crm.company.list', 5, 'erro');
@@ -200,9 +206,9 @@ test('erros do Portal repassados com a mensagem dele; recusa do segredo vira "co
   const a = await cena(t);
   const revisa = a.empresas['Revisa Mais Consultoria'];
   const liberar = (email) => a.post('/api/perfis/portal/liberar', { empresaId: revisa, nome: 'Ana Souza', email });
-  roteiro([resp(409, { erro: 'Já existe um usuário com este e-mail.' })]);
+  roteiro([resp(409, { erro: 'Já existe um usuário com este e-mail nesta empresa.' })]);
   let r = await liberar('ana@x.test');
-  assert.equal(r.status, 409); assert.equal(r.corpo.erro, 'Já existe um usuário com este e-mail.');
+  assert.equal(r.status, 409); assert.equal(r.corpo.erro, 'Já existe um usuário com este e-mail nesta empresa.');
   roteiro([resp(400, { erro: 'Esta empresa não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro e tente de novo.' })]);
   r = await liberar('ana@x.test');
   assert.equal(r.status, 400); assert.match(r.corpo.erro, /não é do tipo Parceiro/);
@@ -286,7 +292,7 @@ test('clique dobrado em "Liberar": uma liberação de cada vez por empresa — a
     await new Promise((ok) => setTimeout(ok, 30));
     noAr--;
     const { email } = JSON.parse(op.body);
-    if (emails.has(email)) return resp(409, { erro: 'Já existe um usuário com este e-mail.' });
+    if (emails.has(email)) return resp(409, { erro: 'Já existe um usuário com este e-mail nesta empresa.' });
     emails.add(email);
     return resp(200, { id: emails.size, convite: TOKEN });
   };
@@ -327,6 +333,72 @@ test('modo de exemplo: Portal de mentira em memória, sem rede, com as mesmas re
   assert.equal(a.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao LIKE 'portal.%'").n, 0, 'nada no banco real');
   // no exemplo, persona que não é diretoria não entra
   assert.equal((await a.get('/api/perfis/portal', { ...o, persona: '905' })).status, 403);
+});
+
+test('acesso: exigir dois passos, tirar dois passos, nome e e-mail — validados no CRM, repassados ao Portal e auditados', async (t) => {
+  const a = await cena(t);
+  const revisa = a.empresas['Revisa Mais Consultoria'];
+  let pedidos = roteiro([]);
+  for (const [c, corpo, erro] of [
+    ['/api/perfis/portal/dois-passos-empresa', { empresaId: revisa, exigir: 'true' }, 'Exigir: escolha sim ou não.'],
+    ['/api/perfis/portal/dois-passos-empresa', { empresaId: 'x', exigir: true }, 'Empresa inválido.'],
+    ['/api/perfis/portal/dois-passos-usuario', { usuarioId: 0 }, null],
+    ['/api/perfis/portal/nome', { usuarioId: 7, nome: 'Ana' }, 'Nome completo: informe nome e sobrenome.'],
+    ['/api/perfis/portal/nome', { usuarioId: 7, nome: '' }, 'Nome completo: preencha.'],
+    ['/api/perfis/portal/email', { usuarioId: 7, email: 'ana?cc=b@x.test' }, 'E-mail: confira o endereço.'],
+    ['/api/perfis/portal/email', { usuarioId: 7 }, 'E-mail: preencha.'],
+  ]) {
+    const r = await a.post(c, corpo);
+    assert.equal(r.status, 400, `${c} ${JSON.stringify(corpo)}`); if (erro) assert.equal(r.corpo.erro, erro);
+  }
+  for (const c of ['/api/perfis/portal/dois-passos-empresa', '/api/perfis/portal/dois-passos-usuario', '/api/perfis/portal/nome', '/api/perfis/portal/email']) {
+    assert.equal((await a.post(c, { empresaId: revisa, exigir: true, usuarioId: 7, nome: 'Ana Souza', email: 'a@x.test' }, { usuario: 902 })).status, 403, `${c}: só a diretoria`);
+  }
+  assert.equal(pedidos.length, 0, 'nada chegou ao Portal');
+
+  pedidos = roteiro([resp(200, { ok: true, mudou: true }), resp(200, { ok: true, mudou: false }), resp(200, { ok: true, mudou: true }), resp(200, { ok: true, mudou: true }),
+    resp(200, { ok: true, mudou: true }), resp(409, { erro: 'Já existe um usuário com este e-mail nesta empresa.' })]);
+  assert.deepEqual((await a.post('/api/perfis/portal/dois-passos-empresa', { empresaId: revisa, exigir: true })).corpo, { ok: true, mudou: true });
+  assert.deepEqual((await a.post('/api/perfis/portal/dois-passos-empresa', { empresaId: revisa, exigir: true })).corpo, { ok: true, mudou: false });
+  assert.deepEqual((await a.post('/api/perfis/portal/dois-passos-usuario', { usuarioId: '7' })).corpo, { ok: true, mudou: true });
+  assert.deepEqual((await a.post('/api/perfis/portal/nome', { usuarioId: 7, nome: '  Paula   Prado Souza ' })).corpo, { ok: true, mudou: true, nome: 'Paula Prado Souza' });
+  assert.deepEqual((await a.post('/api/perfis/portal/email', { usuarioId: 7, email: ' Paula@X.test ' })).corpo, { ok: true, mudou: true, email: 'paula@x.test' });
+  const dup = await a.post('/api/perfis/portal/email', { usuarioId: 7, email: 'joao@revisa.test' });
+  assert.equal(dup.status, 409); assert.equal(dup.corpo.erro, 'Já existe um usuário com este e-mail nesta empresa.');
+  assert.deepEqual(pedidos.map((p) => [p.url.slice(URL_PORTAL.length), p.corpo]), [
+    ['/interno/empresa/dois-passos', { empresaId: revisa, exigir: true }], ['/interno/empresa/dois-passos', { empresaId: revisa, exigir: true }],
+    ['/interno/usuario/dois-passos', { usuarioId: 7 }], ['/interno/usuario/nome', { usuarioId: 7, nome: 'Paula Prado Souza' }],
+    ['/interno/usuario/email', { usuarioId: 7, email: 'paula@x.test' }], ['/interno/usuario/email', { usuarioId: 7, email: 'joao@revisa.test' }],
+  ]);
+  assert.deepEqual(auditoria(a).map((l) => `${l.acao} ${l.alvo}`), [`portal.exigir-dois-passos empresa:${revisa}`, 'portal.desativar-dois-passos portal-usuario:7', 'portal.nome portal-usuario:7', 'portal.email portal-usuario:7'],
+    'só o que mudou vai à auditoria');
+});
+
+test('modo de exemplo: pedido de nova senha, dois passos, nome e e-mail no Portal de mentira; o mesmo e-mail em outra parceira', async (t) => {
+  let exemplo;
+  const a = await cena(t, { config: false, demo: { criar: async (o) => (exemplo = await require('../demo').criar({ ...o, extensoes: ['perfis'] })) } });
+  rede.buscar = async () => { throw new Error('o modo de exemplo não sai para a rede'); };
+  const o = { usuario: DIRETOR, demo: true, persona: '901' };
+  const d = (await a.get('/api/perfis/portal', o)).corpo;
+  assert.equal(d.resumo.pedidosSenha, 1, 'o exemplo tem um pedido de nova senha em aberto');
+  assert.equal(d.resumo.doisPassos, 1, 'e uma pessoa com os dois passos');
+  const pediu = d.usuarios.find((u) => u.pedidoSenhaEm), comDp = d.usuarios.find((u) => u.doisPassos);
+  const empresa = d.empresas.find((e) => e.liberada && e.situacao === 'ativa');
+  assert.equal((await a.post('/api/perfis/portal/dois-passos-empresa', { empresaId: empresa.id, exigir: true }, o)).corpo.mudou, true);
+  assert.equal((await a.post('/api/perfis/portal/dois-passos-usuario', { usuarioId: comDp.id }, o)).corpo.mudou, true);
+  assert.equal((await a.post('/api/perfis/portal/dois-passos-usuario', { usuarioId: comDp.id }, o)).corpo.mudou, false);
+  assert.equal((await a.post('/api/perfis/portal/nome', { usuarioId: pediu.id, nome: 'Camila Ferraz Lima' }, o)).corpo.mudou, true);
+  assert.equal((await a.post('/api/perfis/portal/email', { usuarioId: pediu.id, email: comDp.email }, o)).status, 409, 'e-mail de outra pessoa da mesma empresa');
+  const depois = (await a.get('/api/perfis/portal', o)).corpo;
+  assert.equal(depois.empresas.find((e) => e.id === empresa.id).exigeDoisPassos, true);
+  assert.equal(depois.usuarios.find((u) => u.id === pediu.id).nome, 'Camila Ferraz Lima');
+  assert.equal(depois.resumo.doisPassos, 0);
+  // o mesmo e-mail pode ter acesso em outra parceira (uma conta por empresa)
+  const livre = depois.empresas.find((e) => !e.liberada && e.parceiro);
+  const r = await a.post('/api/perfis/portal/liberar', { empresaId: livre.id, nome: comDp.nome, email: comDp.email }, o);
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal((await a.get('/api/perfis/portal', o)).corpo.usuarios.filter((u) => u.email === comDp.email).length, 2, 'cada conta é uma linha');
+  assert.equal(exemplo.db.get("SELECT COUNT(*) AS n FROM auditoria WHERE acao IN ('portal.exigir-dois-passos', 'portal.desativar-dois-passos', 'portal.nome')").n, 3);
 });
 
 // ---------- materiais do Portal (a pasta DEXSATA/Materiais do portal do Drive) ----------

@@ -122,7 +122,8 @@ async function permissoes(n) {
       await eRefaz(n, () => p.locator('main#tela .dx-abas a', { hasText: rotulo }).click());
       const destino = id === 'permissoes' ? '#perfis' : `#perfis/${id}`;
       c.ok((await endereco(n)) === destino && (await titulo(n)) === h1, `#perfis (${largura}): a aba "${rotulo}" abre ${destino} — "${h1}"`);
-      c.igual(await p.$$eval('main#tela .dx-abas a[aria-current="page"]', (l) => l.map((a) => a.textContent.trim())), [rotulo], `#perfis (${largura}): a aba "${rotulo}" fica marcada`);
+      // (o rótulo, sem o selo: a aba do Portal mostra quantos pediram nova senha)
+      c.igual(await p.$$eval('main#tela .dx-abas a[aria-current="page"]', (l) => l.map((a) => a.querySelector('span').textContent.trim())), [rotulo], `#perfis (${largura}): a aba "${rotulo}" fica marcada`);
       c.ok(await semTransbordo(n), `#perfis/${id} (${largura}): nada transborda`);
       c.ok(!(await vazou(n)), `#perfis/${id} (${largura}): nenhum "undefined", "NaN" ou "null" na tela`);
       if (largura === 1070) await imagem(n, `perfis-${id}-1070.png`);
@@ -631,7 +632,7 @@ async function portal(n) {
   // e-mail que já existe: erro no campo do e-mail
   await preencherLiberar(n, { empresa: livre.id, nome: 'Outra Pessoa', email: 'teste@navegador.test' });
   await p.locator('form[data-f="perfis.portal.liberar"] button[type=submit]').click();
-  c.ok(await esperarErroDoCampo(n, 'email', 'Já existe um usuário com este e-mail.'), '#perfis/portal: e-mail repetido avisa no campo');
+  c.ok(await esperarErroDoCampo(n, 'email', 'Já existe um usuário com este e-mail nesta empresa.'), '#perfis/portal: e-mail repetido avisa no campo');
   // empresa que não é Parceiro (opção trocada à mão): a recusa do servidor aparece no campo da empresa
   const fornecedor = m.f.empresa({ nome: 'Fornecedor Qualquer', tipo: 'SUPPLIER' });
   await p.evaluate((id) => { const s = document.querySelector('form[data-f="perfis.portal.liberar"] select[name="empresaId"]'); const o = document.createElement('option'); o.value = String(id); o.textContent = 'Fornecedor'; s.append(o); s.value = String(id); }, fornecedor);
@@ -674,6 +675,50 @@ async function portal(n) {
   await p.click(`[data-a="perfis.portal.empresa"][data-id="${livre.id}"][data-op="reativar"]`);
   await eRefaz(n, () => sim(n));
   c.ok((await listaDoPortal(n)).empresas.find((e) => e.id === livre.id).situacao === 'ativa', '#perfis/portal: empresa reativada');
+
+  // "Esqueci minha senha" no Portal: o pedido do exemplo aparece no KPI, no selo da aba e no chip da pessoa; dois passos por pessoa
+  await eRefaz(n, () => n.ir('#perfis/portal'));
+  c.igual((await kpis(n))['Pediram nova senha'], '1', '#perfis/portal: KPI "Pediram nova senha"');
+  c.igual(await p.evaluate(() => { const a = Array.from(document.querySelectorAll('main#tela .dx-abas a, main#tela [role=tab]')).find((x) => /Portal/.test(x.textContent)); const s = a && a.querySelector('.dx-nselo'); return s ? s.textContent : ''; }), '1', '#perfis/portal: selo com os pedidos em aberto na aba');
+  c.ok((await texto(n, 'main#tela')).includes('pediu uma nova senha pelo "Esqueci minha senha" do Portal'), '#perfis/portal: a nota explica o que fazer com o pedido');
+  const dPed = await listaDoPortal(n), pediu = dPed.usuarios.find((u) => u.pedidoSenhaEm), comDp = dPed.usuarios.find((u) => u.doisPassos);
+  let lp = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === pediu.email);
+  c.ok(lp && lp.celulas[3].includes('pediu nova senha') && lp.acoes.includes(`perfis.portal.convite:${pediu.id}`), `#perfis/portal: o chip "pediu nova senha" e o "Novo convite" na linha (${lp && lp.celulas[3]})`);
+  const ld = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === comDp.email);
+  c.ok(ld && ld.celulas[4] === 'Ativa' && ld.acoes.includes(`perfis.portal.dois-passos-usuario:${comDp.id}`), '#perfis/portal: coluna "Dois passos" e "Tirar dois passos" para quem usa');
+  // exigir dois passos da empresa
+  const emp1 = dPed.empresas.find((e) => e.id === pediu.empresaId);
+  await p.click(`[data-a="perfis.portal.dois-passos-empresa"][data-id="${emp1.id}"][data-op="exigir"]`);
+  c.ok((await noModal(n)).includes('levado a ativar'), '#perfis/portal: "Exigir dois passos" confirma e explica');
+  await eRefaz(n, () => sim(n));
+  c.ok((await linhas(n, 'Empresas no Portal')).find((x) => x.acoes.includes(`perfis.portal.dois-passos-empresa:${emp1.id}`)).celulas[3] === 'Exigidos', '#perfis/portal: a empresa passa a exigir');
+  lp = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === pediu.email);
+  c.igual(lp.celulas[4], 'Falta ativar', '#perfis/portal: quem não tem dois passos numa empresa que exige aparece "Falta ativar"');
+  c.ok(ultimaAuditoria(m).acao === 'portal.exigir-dois-passos', '#perfis/portal: exigir é auditado');
+  // tirar dois passos (perdeu o celular)
+  await p.click(`[data-a="perfis.portal.dois-passos-usuario"][data-id="${comDp.id}"]`);
+  c.ok((await noModal(n)).includes('perdeu ou trocou de celular') && (await noModal(n)).includes('ativa de novo no próximo acesso'), '#perfis/portal: "Tirar dois passos" confirma e diz que ela reativa');
+  await eRefaz(n, () => sim(n));
+  c.ok(!(await listaDoPortal(n)).usuarios.find((u) => u.id === comDp.id).doisPassos, '#perfis/portal: dois passos tirados');
+  // editar nome e e-mail: as regras do Portal, erro no campo; HTML digitado vira texto
+  await p.click(`[data-a="perfis.portal.editar"][data-id="${pediu.id}"]`);
+  await p.locator('.dx-modal form[data-f="perfis.portal.editar"] input[name="nome"]').fill('Camila');
+  await p.locator('.dx-modal form[data-f="perfis.portal.editar"] button[type=submit]').click();
+  c.ok(await esperar(n, () => { const e = document.querySelector('.dx-modal [data-campo="nome"] .dx-erro'); return !!e && !e.hidden && /nome e sobrenome/.test(e.textContent); }), '#perfis/portal: editar com só o primeiro nome avisa no campo');
+  await p.locator('.dx-modal form[data-f="perfis.portal.editar"] input[name="nome"]').fill('Camila <b>Ferraz</b> Lima');
+  await p.locator('.dx-modal form[data-f="perfis.portal.editar"] input[name="email"]').fill(comDp.email);
+  await p.locator('.dx-modal form[data-f="perfis.portal.editar"] button[type=submit]').click();
+  c.ok(await esperar(n, () => { const e = document.querySelector('.dx-modal [data-campo="email"] .dx-erro'); return !!e && !e.hidden && /nesta empresa/.test(e.textContent); }), '#perfis/portal: e-mail de outra pessoa da empresa avisa no campo do e-mail');
+  await p.locator('.dx-modal form[data-f="perfis.portal.editar"] input[name="email"]').fill(`novo.${pediu.email}`);
+  await eRefaz(n, () => p.locator('.dx-modal form[data-f="perfis.portal.editar"] button[type=submit]').click());
+  await semModal(n);
+  lp = (await linhas(n, 'Quem tem acesso')).find((x) => x.celulas[2] === `novo.${pediu.email}`);
+  c.ok(lp && lp.celulas[1].startsWith('Camila <b>Ferraz</b> Lima'), `#perfis/portal: nome e e-mail atualizados; o HTML digitado aparece como texto (${lp && lp.celulas[1]})`);
+  c.ok(!(await p.$('main#tela b:text("Ferraz")')), '#perfis/portal: nada do nome virou HTML');
+  c.ok(!(await vazou(n)) && await semTransbordo(n), '#perfis/portal: com as colunas novas, sem "undefined" e nada transborda');
+  await n.largura(1070);
+  c.ok(await semTransbordo(n), '#perfis/portal: na largura de 1070, as colunas novas não transbordam');
+  await n.largura(1500);
 
   // materiais do Portal: a pasta DEXSATA/Materiais do portal do Drive (o que a parceira baixa em "Materiais", no Portal)
   c.ok(Array.isArray(await linhas(n, 'Materiais do Portal')), '#perfis/portal: o cartão "Materiais do Portal" aparece');

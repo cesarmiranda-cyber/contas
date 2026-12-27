@@ -50,7 +50,9 @@ test('portal do parceiro', async (t) => {
     ['/api/indicacao/enviar', { id: idA, aceites: ACEITES }], ['/api/defesas', { processo: '0001234-56.2026.8.21.0001', tribunal: 'TJRS 1ª Vara', autor: 'Fulano', tipoAcao: 'Cobrança' }], ['/api/caso/acao', { id: captA, acao: 'arquivar' }], ['/api/caso/observacao', { id: idA, texto: 'Olá' }],
     ['/api/monitorados', { documento: '111.444.777-35', nome: 'Sócio Um' }], ['/api/prazo/ciencia', { id: prazoA }], ['/api/prazo/movimento', { id: prazoA, texto: 'Liguei para o cliente' }], ['/api/prazo/anexar', { id: prazoA, n: 1, nome: 'a.pdf', conteudo: PDF }], ['/api/prazo/entregar', { id: prazoA }],
     ['/api/prazo/baixa', { id: prazoA }], ['/api/prazo/mais-prazo', { id: prazoA, texto: 'Preciso de mais cinco dias' }], ['/api/chamados', { destino: 'Sistemas', assunto: 'Assunto', mensagem: 'Mensagem longa o bastante' }], ['/api/chamado/responder', { id: chA, texto: 'Oi' }], ['/api/avisos', {}], ['/api/senha', {}], ['/api/equipe', {}], ['/api/equipe/situacao', {}],
-    ['/api/monitorados/remover', { documento: '111.444.777-35' }], ['/api/comunicados/lido', { id: 1 }]];
+    ['/api/monitorados/remover', { documento: '111.444.777-35' }], ['/api/comunicados/lido', { id: 1 }],
+    ['/api/conta/nome', { nome: 'Nome Qualquer' }], ['/api/dois-passos/iniciar', {}], ['/api/dois-passos/ativar', { codigo: '123456' }], ['/api/dois-passos/desativar', { senha: 'x', codigo: '123456' }],
+    ['/api/trocar-empresa', { conta: 1, senha: 'SenhaForte123' }], ['/api/equipe/nome', { id: 1, nome: 'Nome Qualquer' }], ['/api/equipe/email', { id: 1, email: 'z@z.test' }]];
 
   await t.test('sem sessão, toda rota da parceira é recusada (GET e POST)', async () => {
     for (const c of GETS()) assert.equal((await chamar(c)).status, 401, c);
@@ -277,7 +279,13 @@ test('portal do parceiro', async (t) => {
     assert.equal(u.status, 200);
     assert.ok(!(await chamar('/api/equipe', { cookie: B })).corpo.some((x) => x.email.endsWith('@a.test')));
     for (const acao of ['bloquear', 'reativar', 'novo-link']) assert.equal((await P('/api/equipe/situacao', { id: u.corpo.id, acao }, B)).status, 404, acao);
-    assert.equal((await P('/api/equipe', { nome: 'Outro Nome', email: 'u@a.test' }, B)).status, 409);
+    // o mesmo e-mail pode ter conta em outra empresa: B cria a conta DELA, e a conta de A não muda nem aparece para B
+    const deB = await P('/api/equipe', { nome: 'Outro Nome', email: 'u@a.test' }, B);
+    assert.equal(deB.status, 200); assert.notEqual(deB.corpo.id, u.corpo.id);
+    assert.equal((await P('/api/equipe', { nome: 'Outro Nome', email: 'U@A.test' }, B)).status, 409, 'na mesma empresa, o e-mail continua único');
+    assert.deepEqual((await chamar('/api/equipe', { cookie: B })).corpo.filter((x) => x.email === 'u@a.test').map((x) => x.id), [deB.corpo.id]);
+    assert.deepEqual((await chamar('/api/equipe', { cookie: A })).corpo.filter((x) => x.email === 'u@a.test').map((x) => [x.id, x.nome]), [[u.corpo.id, 'Usuário de A']]);
+    for (const [rota, corpo] of [['/api/equipe/nome', { id: u.corpo.id, nome: 'Nome Trocado' }], ['/api/equipe/email', { id: u.corpo.id, email: 'z@b.test' }], ['/api/equipe/situacao', { id: u.corpo.id, acao: 'desativar-dois-passos' }]]) assert.equal((await P(rota, corpo, B)).status, 404, rota);
   });
   await t.test('usuário comum não gerencia equipe, não vê atividade e não inclui monitorado', async () => {
     const u = await P('/api/equipe', { nome: 'Comum de B', email: 'c@b.test' }, B);
@@ -324,7 +332,7 @@ test('portal do parceiro', async (t) => {
     const buscarQuebrado = async (url) => (liberando && String(url).endsWith('crm.company.get') ? { ok: true, status: 200, json: async () => ({ result: { ID: 1, TITLE: 'P', COMPANY_TYPE: 'PARTNER' } }) }
       : { ok: false, status: 500, json: async () => ({ error: 'INTERNAL', error_description: 'segredo interno' }) });
     const quebrado = criarApp({ banco: ':memory:', bitrix: Bitrix.criar('https://falso/rest/1/x/', buscarQuebrado), tokenInterno: SEGREDO, cookieSeguro: false });
-    quebrado.db.exec("INSERT INTO parceiras VALUES (1,'P','ativa','x')"); 
+    quebrado.db.exec("INSERT INTO parceiras (empresa_id, nome, situacao, criada_em) VALUES (1,'P','ativa','x')"); 
     await new Promise((ok) => quebrado.servidor.listen(0, ok));
     const b2 = `http://127.0.0.1:${quebrado.servidor.address().port}`;
     const { senha } = { senha: 'SenhaForte123' };
@@ -363,6 +371,51 @@ test('portal do parceiro', async (t) => {
     assert.match(sair.headers.get('set-cookie'), /^__Host-dx_sessao=; Path=\/; HttpOnly; SameSite=Strict; Max-Age=0; Secure$/, 'a saída apaga o cookie de mesmo nome');
     assert.equal((await eu(`__Host-dx_sessao=${tokA}`)).status, 401);
     seguro.servidor.close(); seguro.db.close();
+  });
+  await t.test('mesmo e-mail em A e em B: a empresa da sessão vem só da conta escolhida, nunca do navegador', async () => {
+    const naA = await P('/api/equipe', { nome: 'Dupla Pessoa', email: 'dupla@x.test' }, A), naB = await P('/api/equipe', { nome: 'Dupla Pessoa', email: 'dupla@x.test' }, B);
+    await chamar('/api/convite', { corpo: { token: naA.corpo.convite, senha: 'SenhaDupla123' } });
+    await chamar('/api/convite', { corpo: { token: naB.corpo.convite, senha: 'SenhaDupla123' } });
+    const e = await chamar('/api/entrar', { corpo: { email: 'dupla@x.test', senha: 'SenhaDupla123' } });
+    assert.equal(e.corpo.etapa, 'empresa'); assert.equal(e.cookie, '', 'nenhuma sessão antes de escolher');
+    assert.deepEqual(e.corpo.empresas.map((x) => x.conta).sort(), [naA.corpo.id, naB.corpo.id].sort());
+    // a conta de outro e-mail (a admin de A) não pode ser escolhida com esta etapa
+    const adminA = (await chamar('/api/equipe', { cookie: A })).corpo.find((x) => x.email === 'admin@a.test').id;
+    assert.equal((await chamar('/api/entrar/empresa', { corpo: { entrada: e.corpo.entrada, conta: adminA } })).status, 400);
+    const emB = await chamar('/api/entrar/empresa', { corpo: { entrada: e.corpo.entrada, conta: naB.corpo.id } });
+    const D = emB.cookie;
+    assert.equal((await chamar('/api/eu', { cookie: D })).corpo.empresa, (await chamar('/api/eu', { cookie: B })).corpo.empresa);
+    // pedir com empresaId de A no endereço ou no corpo não muda nada: a empresa é a da conta escolhida (B)
+    const casosB = (await chamar('/api/casos', { cookie: B })).corpo, casosA = (await chamar('/api/casos', { cookie: A })).corpo;
+    assert.deepEqual((await chamar('/api/casos?empresaId=501', { cookie: D })).corpo, casosB);
+    assert.ok(!casosB.some((c) => casosA.some((x) => x.id === c.id)));
+    assert.deepEqual((await chamar('/api/prazos?empresa=501', { cookie: D })).corpo, (await chamar('/api/prazos', { cookie: B })).corpo);
+    assert.equal((await chamar(`/api/caso?id=${idA}&empresaId=501`, { cookie: D })).status, 404);
+    assert.equal((await P('/api/caso/observacao', { id: idA, texto: 'Olá', empresaId: 501 }, D)).status, 404);
+    assert.equal((await P('/api/chamado/responder', { id: chA, texto: 'Oi', empresaId: 501 }, D)).status, 404);
+    // a pessoa não vira administradora em A por ter conta lá, e a lista de outras empresas mostra só o nome
+    const eu = (await chamar('/api/eu', { cookie: D })).corpo;
+    assert.deepEqual(eu.outrasEmpresas.map((x) => Object.keys(x).sort()), [['conta', 'empresa']]);
+    assert.equal((await chamar('/api/equipe', { cookie: D })).status, 403);
+    // trocar para uma conta de outro e-mail: não existe para ela; para a conta dela em A: só com a senha daquela conta
+    assert.equal((await P('/api/trocar-empresa', { conta: adminA, senha: 'SenhaForte123' }, D)).status, 404);
+    assert.equal((await P('/api/trocar-empresa', { conta: naA.corpo.id, senha: 'errada-0000' }, D)).status, 400);
+    const paraA = await P('/api/trocar-empresa', { conta: naA.corpo.id, senha: 'SenhaDupla123' }, D);
+    assert.equal(paraA.corpo.ok, true);
+    assert.equal((await chamar('/api/casos', { cookie: D })).status, 401, 'a sessão de B saiu');
+    assert.deepEqual((await chamar('/api/casos', { cookie: paraA.cookie })).corpo, casosA, 'agora vê A, e só A');
+    // o pedido de nova senha aparece só na equipe da empresa da conta
+    await chamar('/api/senha/esqueci', { corpo: { email: 'dupla@x.test' } });
+    const daA = (await chamar('/api/equipe', { cookie: A })).corpo.find((x) => x.id === naA.corpo.id), daB = (await chamar('/api/equipe', { cookie: B })).corpo.find((x) => x.id === naB.corpo.id);
+    assert.ok(daA.pedidoSenhaEm && daB.pedidoSenhaEm, 'as duas contas pediram');
+    assert.ok(!(await chamar('/api/equipe', { cookie: B })).corpo.some((x) => x.id === naA.corpo.id));
+    // a admin de B não gera link nem tira os dois passos da conta de A da mesma pessoa
+    for (const acao of ['novo-link', 'desativar-dois-passos', 'bloquear']) assert.equal((await P('/api/equipe/situacao', { id: naA.corpo.id, acao }, B)).status, 404, acao);
+    // bloquear a conta de B não mexe na de A
+    assert.equal((await P('/api/equipe/situacao', { id: naB.corpo.id, acao: 'bloquear' }, B)).status, 200);
+    const so = await chamar('/api/entrar', { corpo: { email: 'dupla@x.test', senha: 'SenhaDupla123' } });
+    assert.equal(so.corpo.ok, true, 'sobrou só a conta de A: entra direto');
+    assert.deepEqual((await chamar('/api/casos', { cookie: so.cookie })).corpo, casosA);
   });
   await t.test('parceira suspensa perde o acesso na hora', async () => {
     assert.equal((await chamar('/interno/situacao', { corpo: { empresaId: 502, situacao: 'suspensa' }, interno: true })).status, 200);

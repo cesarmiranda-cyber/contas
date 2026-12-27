@@ -63,8 +63,9 @@ test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da
     'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel', 'GET /api/perfis/portal',
     'GET /api/perfis/portal/comunicados', 'GET /api/perfis/portal/materiais', 'GET /api/perfis/portal/material',
     'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
-    'POST /api/perfis/portal/comunicado', 'POST /api/perfis/portal/comunicado-encerrar', 'POST /api/perfis/portal/convite', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar',
-    'POST /api/perfis/portal/material-apagar', 'POST /api/perfis/portal/material-enviar', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
+    'POST /api/perfis/portal/comunicado', 'POST /api/perfis/portal/comunicado-encerrar', 'POST /api/perfis/portal/convite',
+    'POST /api/perfis/portal/dois-passos-empresa', 'POST /api/perfis/portal/dois-passos-usuario', 'POST /api/perfis/portal/email', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar',
+    'POST /api/perfis/portal/material-apagar', 'POST /api/perfis/portal/material-enviar', 'POST /api/perfis/portal/nome', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
   ]);
   // Acesso ao Portal e materiais do Portal (crm/testes/portal.test.js): o perfil diretor em uso, não a gestão
   for (const r of rotas) {

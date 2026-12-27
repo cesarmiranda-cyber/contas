@@ -544,10 +544,16 @@ function telaPortal(d) {
   const empresaUsuario = (u) => H`${u.empresa}${u.empresaSituacao !== 'ativa' ? H` ${ui.chip('empresa suspensa', 'vermelho')}` : ''}`;
   const subSituacao = (u) => (u.situacao === 'aguardando' ? (u.convitePendente ? `convite válido até ${fmt.dataHora(u.conviteValidoAte)}` : 'sem convite válido: gere um novo')
     : u.ultimoAcesso ? `último acesso ${fmt.ha(u.ultimoAcesso)}` : u.situacao === 'ativo' ? 'ainda não entrou' : '');
+  // "Esqueci minha senha" no Portal: o pedido fica aqui (e na tela Equipe do administrador da parceira) até a nova senha ser criada
+  const situacaoUsuario = (u) => H`${ui.chip(SITUACAO_USUARIO[u.situacao][0], SITUACAO_USUARIO[u.situacao][1])}${u.pedidoSenhaEm && u.ativo ? H` ${ui.chip('pediu nova senha', 'laranja')}` : ''}`;
+  const subSituacaoUsuario = (u) => [u.pedidoSenhaEm && u.ativo ? `pediu nova senha ${fmt.ha(u.pedidoSenhaEm)}` : '', subSituacao(u)].filter(Boolean).join(' · ');
+  const doisPassosDe = (u) => (u.doisPassos ? ui.chip('Ativa', 'verde') : u.empresaExige ? ui.chip('Falta ativar', 'laranja') : ui.chip('Não usa', 'cinza'));
   const acoesUsuario = (u) => {
     const empresaAtiva = u.empresaSituacao === 'ativa';
     return H`<div class="perfis-acoes">
-      ${u.ativo && empresaAtiva ? ui.botao({ rotulo: 'Novo convite', acao: 'perfis.portal.convite', dados: { id: u.id }, icone: 'enviar', pequeno: true, titulo: 'Gera um novo link de criação de senha; o anterior deixa de valer' }) : ''}
+      ${u.ativo && empresaAtiva ? ui.botao({ rotulo: 'Novo convite', acao: 'perfis.portal.convite', dados: { id: u.id }, icone: 'enviar', pequeno: true, tipo: u.pedidoSenhaEm ? 'primario' : undefined, titulo: 'Gera um novo link de criação de senha; o anterior deixa de valer' }) : ''}
+      ${ui.botao({ rotulo: 'Editar', acao: 'perfis.portal.editar', dados: { id: u.id }, pequeno: true, titulo: 'Corrigir o nome ou o e-mail de entrada' })}
+      ${u.doisPassos ? ui.botao({ rotulo: 'Tirar dois passos', acao: 'perfis.portal.dois-passos-usuario', dados: { id: u.id }, pequeno: true, titulo: 'Para quem perdeu o celular: entra só com a senha (ou ativa de novo, se a empresa exige)' }) : ''}
       ${u.ativo ? ui.botao({ rotulo: 'Bloquear', acao: 'perfis.portal.usuario', dados: { id: u.id, op: 'bloquear' }, tipo: 'perigo', pequeno: true })
         : ui.botao({ rotulo: 'Reativar', acao: 'perfis.portal.usuario', dados: { id: u.id, op: 'reativar' }, pequeno: true })}
     </div>`;
@@ -558,7 +564,9 @@ function telaPortal(d) {
       { rotulo: 'Usuários ativos', valor: r.ativos, tom: r.ativos ? 'verde' : null },
       { rotulo: 'Aguardando senha', valor: r.aguardando, tom: r.aguardando ? 'laranja' : null, sub: 'receberam o link e ainda não criaram a senha' },
       { rotulo: 'Bloqueados', valor: r.bloqueados, tom: r.bloqueados ? 'vermelho' : null },
+      { rotulo: 'Pediram nova senha', valor: r.pedidosSenha || 0, tom: r.pedidosSenha ? 'laranja' : null, sub: r.pedidosSenha ? 'gere um novo convite para cada um' : 'nenhum pedido em aberto' },
     ]),
+    r.pedidosSenha ? ui.nota(`${fmt.plural(r.pedidosSenha, 'pessoa pediu', 'pessoas pediram')} uma nova senha pelo "Esqueci minha senha" do Portal. Em "Quem tem acesso", use "Novo convite" e mande o link à pessoa; o pedido some quando ela criar a nova senha. O administrador da parceira também vê o pedido e pode gerar o link (menos para ele mesmo).`, 'laranja') : null,
     d.exemplo ? ui.nota('Modo de exemplo: este é um Portal de mentira, só na memória do CRM. Os links gerados aqui não abrem nada.', 'laranja') : null,
     d.bitrix.ok ? null : ui.nota(`O Bitrix24 não respondeu (${d.bitrix.erro}): a lista de empresas parceiras para liberar não pôde ser lida agora. Quem já tem acesso aparece abaixo.`, 'laranja'),
     ui.cartao({
@@ -568,30 +576,35 @@ function telaPortal(d) {
     }),
     ui.cartao({
       titulo: 'Quem tem acesso',
-      sub: 'Bloquear tira o acesso da pessoa na hora (as sessões abertas caem). "Novo convite" gera outro link de criação de senha e o anterior deixa de valer: serve também para quem esqueceu a senha.',
+      sub: 'Bloquear tira o acesso da pessoa na hora (as sessões abertas caem). "Novo convite" gera outro link de criação de senha e o anterior deixa de valer: serve também para quem esqueceu a senha. "Tirar dois passos" é para quem perdeu o celular.',
       corpo: ui.tabela({
         colunas: [
           { rotulo: 'Empresa', celula: empresaUsuario },
           { rotulo: 'Nome', forte: true, chave: 'nome', sub: papelDe },
           { rotulo: 'E-mail', celula: (u) => H`<span class="perfis-portal-cel">${u.email}</span>` },
-          { rotulo: 'Situação', celula: (u) => ui.chip(SITUACAO_USUARIO[u.situacao][0], SITUACAO_USUARIO[u.situacao][1]), sub: subSituacao },
+          { rotulo: 'Situação', celula: situacaoUsuario, sub: subSituacaoUsuario },
+          { rotulo: 'Dois passos', celula: doisPassosDe },
           { rotulo: 'Ações', alinhar: 'direita', celula: acoesUsuario },
         ],
-        linhas: d.usuarios, altura: false,
+        linhas: d.usuarios.map((u) => ({ ...u, empresaExige: !!(d.empresas.find((e) => e.id === u.empresaId) || {}).exigeDoisPassos })), altura: false,
         vazio: 'Ninguém tem acesso ao Portal ainda. Libere o acesso de uma empresa parceira acima: a pessoa recebe o link e cria a própria senha.',
       }),
     }),
     ui.cartao({
       titulo: 'Empresas no Portal',
-      sub: 'Suspender tira o acesso de todos os usuários da empresa de uma vez, sem apagar nada; reativar devolve.',
+      sub: 'Suspender tira o acesso de todos os usuários da empresa de uma vez, sem apagar nada; reativar devolve. Exigir a confirmação em dois passos leva cada pessoa da empresa a ativar o código do celular (app autenticador) logo depois de entrar.',
       corpo: ui.tabela({
         colunas: [
           { rotulo: 'Empresa', forte: true, chave: 'nome', sub: (e) => (e.parceiro === false ? 'não é mais do tipo Parceiro no Bitrix24' : '') },
           { rotulo: 'Situação', celula: (e) => (e.situacao === 'ativa' ? ui.chip('Ativa', 'verde') : ui.chip('Suspensa', 'vermelho')) },
           { rotulo: 'Usuários', celula: (e) => fmt.numero(e.usuarios) },
-          { rotulo: 'Ações', alinhar: 'direita', celula: (e) => (e.situacao === 'ativa'
-            ? ui.botao({ rotulo: 'Suspender', acao: 'perfis.portal.empresa', dados: { id: e.id, op: 'suspender' }, tipo: 'perigo', pequeno: true })
-            : ui.botao({ rotulo: 'Reativar', acao: 'perfis.portal.empresa', dados: { id: e.id, op: 'reativar' }, pequeno: true })) },
+          { rotulo: 'Dois passos', celula: (e) => (e.exigeDoisPassos ? ui.chip('Exigidos', 'verde') : ui.chip('Opcionais', 'cinza')) },
+          { rotulo: 'Ações', alinhar: 'direita', celula: (e) => H`<div class="perfis-acoes">
+            ${ui.botao({ rotulo: e.exigeDoisPassos ? 'Deixar opcional' : 'Exigir dois passos', acao: 'perfis.portal.dois-passos-empresa', dados: { id: e.id, op: e.exigeDoisPassos ? 'dispensar' : 'exigir' }, pequeno: true })}
+            ${e.situacao === 'ativa'
+              ? ui.botao({ rotulo: 'Suspender', acao: 'perfis.portal.empresa', dados: { id: e.id, op: 'suspender' }, tipo: 'perigo', pequeno: true })
+              : ui.botao({ rotulo: 'Reativar', acao: 'perfis.portal.empresa', dados: { id: e.id, op: 'reativar' }, pequeno: true })}
+          </div>` },
         ],
         linhas: d.empresas.filter((e) => e.liberada), altura: false,
         vazio: 'Nenhuma empresa liberada no Portal ainda.',
@@ -830,6 +843,64 @@ DX.acao('perfis.portal.empresa', async ({ id, op }) => {
   DX.aviso(suspender ? `${e.nome}: acesso ao Portal suspenso.` : `${e.nome}: acesso ao Portal reativado.`);
   await DX.recarregar();
 });
+DX.acao('perfis.portal.dois-passos-empresa', async ({ id, op }) => {
+  const e = achar(dados.empresas, id);
+  if (!e || (op !== 'exigir' && op !== 'dispensar')) return;
+  const exigir = op === 'exigir';
+  const texto = exigir ? `Exigir a confirmação em dois passos de todos de ${e.nome} no Portal? Quem ainda não usa vai ser levado a ativar (com um app autenticador no celular) logo depois de entrar, antes de usar o Portal.`
+    : `Deixar a confirmação em dois passos opcional para ${e.nome}? Quem já ativou continua usando; quem não ativou entra só com a senha.`;
+  if (!(await DX.confirmar(texto, { titulo: exigir ? 'Exigir dois passos' : 'Dois passos opcionais', botao: exigir ? 'Exigir' : 'Deixar opcional' }))) return;
+  await comPortal(() => DX.api('/api/perfis/portal/dois-passos-empresa', { empresaId: e.id, exigir }));
+  DX.aviso(exigir ? `${e.nome}: dois passos exigidos no Portal.` : `${e.nome}: dois passos opcionais no Portal.`);
+  await DX.recarregar();
+});
+DX.acao('perfis.portal.dois-passos-usuario', async ({ id }) => {
+  const u = achar(dados.usuarios, id);
+  if (!u) return;
+  const exige = !!(achar(dados.empresas, u.empresaId) || {}).exigeDoisPassos;
+  if (!(await DX.confirmar(`Tirar a confirmação em dois passos de ${u.nome} (${u.empresa})? Use quando a pessoa perdeu ou trocou de celular. As sessões dela no Portal caem; ${exige ? 'como a empresa exige, ela ativa de novo no próximo acesso.' : 'ela volta a entrar só com a senha.'}`, { perigo: true, titulo: 'Tirar dois passos', botao: 'Tirar' }))) return;
+  await comPortal(() => DX.api('/api/perfis/portal/dois-passos-usuario', { usuarioId: u.id }));
+  DX.aviso(`${u.nome}: confirmação em dois passos desativada.`);
+  await DX.recarregar();
+});
+// Corrigir o nome ou o e-mail de entrada (o e-mail novo derruba as sessões abertas no Portal; a senha continua a mesma).
+DX.acao('perfis.portal.editar', ({ id }) => {
+  const u = achar(dados.usuarios, id);
+  if (!u) return;
+  DX.modal(`Editar · ${u.nome}`, H`<form data-f="perfis.portal.editar" class="dx-pilha">
+    <input type="hidden" name="usuarioId" value="${u.id}">
+    ${ui.campos([
+      { rotulo: 'Nome completo', nome: 'nome', obrigatorio: true, min: 3, max: 120, valor: u.nome },
+      { rotulo: 'E-mail', nome: 'email', tipo: 'email', obrigatorio: true, max: 254, valor: u.email, ajuda: 'É o login no Portal. Trocar derruba as sessões abertas; a senha continua a mesma.' },
+    ])}
+    ${ui.fila([ui.botao({ rotulo: 'Salvar', tipo: 'primario', enviar: true })])}
+  </form>`, { largura: 'media' });
+});
+DX.form('perfis.portal.editar', async (c, form) => {
+  const u = achar(dados.usuarios, c.usuarioId);
+  if (!u) return;
+  const nome = String(c.nome || '').trim().replace(/\s+/g, ' '), email = String(c.email || '').trim().toLowerCase();
+  if (nome.split(' ').length < 2) return DX.erroCampo(form, 'nome', 'Informe nome e sobrenome.');
+  const feito = [];
+  try {
+    if (nome !== u.nome && (await comPortal(() => DX.api('/api/perfis/portal/nome', { usuarioId: u.id, nome }))).mudou) feito.push('nome');
+  } catch (e) {
+    if (e.status === 400 && /^Nome/.test(e.message)) return DX.erroCampo(form, 'nome', e.message);
+    throw e;
+  }
+  try {
+    if (email !== u.email && (await comPortal(() => DX.api('/api/perfis/portal/email', { usuarioId: u.id, email }))).mudou) feito.push('e-mail');
+  } catch (e) {
+    if ((e.status === 400 && /^E-mail/.test(e.message)) || (e.status === 409 && /e-mail/i.test(e.message))) {
+      if (feito.length) await DX.recarregar();
+      return DX.erroCampo(form, 'email', e.message);
+    }
+    throw e;
+  }
+  DX.fecharModal();
+  DX.aviso(feito.length ? `${u.nome}: ${feito.join(' e ')} ${feito.length > 1 ? 'atualizados' : 'atualizado'} no Portal.` : 'Nada mudou.');
+  await DX.recarregar();
+});
 
 /* ───────────── A tela ───────────── */
 
@@ -840,9 +911,10 @@ DX.tela('perfis', {
   abrir: async ({ args, q }) => {
     const abas = abasVisiveis();
     const aba = abas.some((a) => a.id === args[0]) ? args[0] : 'permissoes';
+    let selos = {};
     const moldura = (corpo) => ui.pilha([
       ui.cabecalho(CABECALHOS[aba]),
-      ui.abas(abas.map((a) => ({ id: a.id, rotulo: a.rotulo, href: DX.rota('perfis', a.id === 'permissoes' ? '' : a.id) })), aba, null, { rotulo: 'Seções de Perfis e permissões' }),
+      ui.abas(abas.map((a) => ({ id: a.id, rotulo: a.rotulo, selo: selos[a.id], href: DX.rota('perfis', a.id === 'permissoes' ? '' : a.id) })), aba, null, { rotulo: 'Seções de Perfis e permissões' }),
       corpo,
     ]);
     let d;
@@ -855,6 +927,7 @@ DX.tela('perfis', {
         return moldura([ui.erro(e.message, { titulo: acordando(e) ? 'O Portal está acordando' : 'O Portal não respondeu' }), cartaoMateriais(await pMateriais)]);
       }
       dados = d;
+      if (d.resumo && d.resumo.pedidosSenha) selos = { portal: d.resumo.pedidosSenha };   // pedidos de nova senha em aberto
       return moldura([...telaPortal(d), cartaoComunicados(await lerComunicados(), d), cartaoMateriais(await pMateriais)]);
     }
     try {

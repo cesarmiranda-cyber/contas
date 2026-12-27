@@ -44,6 +44,7 @@ table{width:100%;border-collapse:collapse}th{font-size:11.5px;text-transform:upp
 #login{min-height:100vh;display:grid;place-items:center;background:var(--nv);padding:20px}#login .cx{background:#fff;border-radius:14px;padding:28px;width:100%;max-width:400px}
 #dlg{position:fixed;inset:0;background:rgba(15,29,58,.45);display:grid;place-items:center;z-index:10;padding:12px;overflow-y:auto}#dlg[hidden]{display:none}#dlg .cd{width:100%;max-width:460px;margin:0}
 .ct{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 10px}.lm{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #f0f2f5}.lm>span{min-width:0;overflow-wrap:anywhere}
+.qr{display:block;width:200px;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid var(--ln);border-radius:8px;margin:8px 0}.cods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace}.cods span{background:var(--cz2);border-radius:6px;padding:5px 8px;text-align:center}.chave{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;background:var(--cz2);border-radius:6px;padding:6px 8px;display:block}#login .cx .bt.lg{width:100%;text-align:left;margin-top:8px;white-space:normal}
 ol.pa{margin:0;padding-left:18px}ol.pa li{margin-bottom:6px}.vz{padding:22px;text-align:center;color:var(--mt)}
 @media(max-width:980px){.col,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.col{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){#menu{position:fixed;left:-260px;z-index:8;transition:left .2s}#menu.ab{left:0}#hmb{display:inline-block;margin-bottom:10px}#tela{padding:14px}.g2,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr)}}
@@ -94,10 +95,12 @@ async function api(caminho, corpo, op = {}) {
   }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && S.eu) { sessaoTerminou(d.erro); throw erroAmigavel(d.erro || 'Sua sessão terminou.', { sessao: true }); }
+  // a empresa passou a exigir os dois passos (ou eles foram tirados desta pessoa): leva à ativação antes de seguir
+  if (r.status === 403 && d.ativarDoisPassos && S.eu) { S.eu.doisPassos = { ...(S.eu.doisPassos || {}), ativo: false, exigido: true }; telaDoisPassosObrigatoria(); throw erroAmigavel(d.erro, { sessao: true }); }
   if (!r.ok) throw erroAmigavel(d.erro || (r.status >= 500 ? 'O servidor não respondeu como esperado. Tente de novo em instantes.' : 'Não foi possível concluir. Tente de novo.'), { status: r.status });
   return d;
 }
-function sessaoTerminou(msg) { const dl = $('#dlg'); if (dl) { dl.hidden = true; dl.innerHTML = ''; } S.eu = null; S.cache = {}; S.caso = null; S.nv = null; telaEntrar(msg || 'Sua sessão terminou. Entre de novo.'); }
+function sessaoTerminou(msg) { const dl = $('#dlg'); if (dl) { dl.hidden = true; dl.innerHTML = ''; } S.eu = null; S.cache = {}; S.caso = null; S.nv = null; S.dp = null; telaEntrar(msg || 'Sua sessão terminou. Entre de novo.'); }
 // Listas guardadas por 1 minuto; quem pede uma lista já a caminho espera a mesma ida ao servidor.
 const VALIDADE = 60000;
 function dados(nome, novo) {
@@ -157,22 +160,80 @@ async function baixarArquivo(url) {
 }
 
 /* ---------- entrada ---------- */
-function telaEntrar(msg) {
-  $('#raiz').innerHTML = `<div id="login"><form class="cx" data-f="entrar"><div style="font-weight:800;letter-spacing:.06em;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div>
-  ${msg ? `<div class="cd am pq" style="padding:10px">${esc(msg)}</div>` : ''}
-  <label class="c">E-mail</label><input type="email" name="email" required autocomplete="username"><div style="height:10px"></div>
+// A caixa da entrada (logo + conteúdo), a mesma em todas as etapas: e-mail e senha, empresa, código, esqueci a senha, convite.
+const caixa = (corpo, f) => `<div id="login"><${f ? `form data-f="${f}"` : 'div'} class="cx"><div style="font-weight:800;letter-spacing:.06em;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div>${corpo}</${f ? 'form' : 'div'}></div>`;
+function telaEntrar(msg, email) {
+  S.entrada = null;
+  $('#raiz').innerHTML = caixa(`${msg ? `<div class="cd am pq" style="padding:10px">${esc(msg)}</div>` : ''}
+  <label class="c">E-mail</label><input type="email" name="email" required autocomplete="username" value="${esc(email || '')}"><div style="height:10px"></div>
   <label class="c">Senha</label><input type="password" name="senha" required autocomplete="current-password"><div style="height:16px"></div>
-  <button class="bt p" style="width:100%">Entrar</button><p class="mt pq" style="margin:14px 0 0">Acesso exclusivo de empresas parceiras. Esqueceu a senha? Peça um novo link ao administrador da sua empresa.</p></form></div>`;
+  <button class="bt p" style="width:100%">Entrar</button><p class="mt pq" style="margin:14px 0 0">Acesso exclusivo de empresas parceiras. <a href="#" data-a="esqueci">Esqueci minha senha</a></p>`, 'entrar');
 }
+// Sem e-mail no Portal: o pedido avisa o administrador da empresa e a DEXSATA, que mandam um novo link. A resposta é sempre a mesma.
+function telaEsqueci(email, feito) {
+  $('#raiz').innerHTML = feito ? caixa(`<h2>Esqueci minha senha</h2><div class="cd az pq" style="padding:10px" role="status">${esc(feito)}</div><p class="mt pq">O link chega pelo canal que vocês já usam (WhatsApp ou e-mail) e vale 72 horas.</p><button type="button" class="bt p" style="width:100%" data-a="voltar-entrar">Voltar para entrar</button>`)
+    : caixa(`<h2>Esqueci minha senha</h2><p class="pq">Informe o e-mail com que você entra no Portal. O administrador da sua empresa e a DEXSATA recebem o pedido e te mandam um novo link para criar a senha.</p>
+  <label class="c">E-mail</label><input type="email" name="email" required autocomplete="username" value="${esc(email || '')}"><div style="height:16px"></div>
+  <button class="bt p" style="width:100%">Pedir novo link</button><p class="pq" style="margin:14px 0 0"><a href="#" data-a="voltar-entrar">Voltar para entrar</a></p>`, 'esqueci');
+}
+// O mesmo e-mail e senha valem em mais de uma empresa: a pessoa escolhe em qual entrar (só as em que a senha conferiu).
+function telaEmpresa(r) {
+  $('#raiz').innerHTML = caixa(`<h2>Escolha a empresa</h2><p class="pq mt" style="margin-top:0">Seu e-mail tem acesso a mais de uma empresa parceira. Em qual você quer entrar agora?</p>
+  ${r.empresas.map((e) => `<button type="button" class="bt lg" data-a="escolher-empresa" data-conta="${esc(e.conta)}"><b>${esc(e.empresa)}</b></button>`).join('')}
+  <p class="pq" style="margin:14px 0 0"><a href="#" data-a="voltar-entrar">Voltar</a></p>`);
+}
+function telaCodigo(r) {
+  $('#raiz').innerHTML = caixa(`<h2>Confirmação em dois passos</h2>${r.empresa ? `<p class="pq mt" style="margin-top:0">${esc(r.empresa)}</p>` : ''}
+  <label class="c" for="cod-entrada">Código de 6 dígitos do app autenticador</label><input type="text" id="cod-entrada" name="codigo" required inputmode="numeric" autocomplete="one-time-code" maxlength="11" autofocus>
+  <p class="mt pq">Abra o Google Authenticator ou o Microsoft Authenticator e digite o código do Portal DEXSATA. Sem o celular? Digite um dos seus códigos de recuperação.</p>
+  <button class="bt p" style="width:100%">Confirmar</button><p class="pq" style="margin:14px 0 0"><a href="#" data-a="voltar-entrar">Voltar</a></p>`, 'codigo');
+  setTimeout(() => { const i = $('#cod-entrada'); if (i) i.focus(); }, 0);
+}
+// Depois de cada etapa da entrada: escolher a empresa, digitar o código, ou já dentro.
+async function posEntrada(r) {
+  if (r.etapa === 'empresa') { S.entrada = r.entrada; return telaEmpresa(r); }
+  if (r.etapa === 'codigo') { S.entrada = r.entrada; return telaCodigo(r); }
+  S.entrada = null;
+  if (r.recuperacao) S.avisoRec = r.codigosRestantes;
+  await iniciar();
+}
+// Fim do tempo da etapa ou bloqueio por tentativas: volta para o e-mail e a senha, com o motivo.
+const voltaEntrada = (e) => { if (e && (e.status === 429 || /tempo para concluir/.test(e.message || ''))) { telaEntrar(e.message); return true; } return false; };
 async function telaConvite(token) {
-  let nome = '';
-  try { nome = (await api('/api/convite', { token })).nome; } catch (e) { history.replaceState(null, '', location.pathname); return telaEntrar(e.message); }
-  $('#raiz').innerHTML = `<div id="login"><form class="cx" data-f="convite"><div style="font-weight:800;font-size:20px;color:var(--nv)">DEXSATA</div><div class="mt pq" style="letter-spacing:.14em;margin-bottom:18px">PORTAL DO PARCEIRO</div>
-  <p>Olá, <b>${esc(nome)}</b>. Crie sua senha para entrar.</p><input type="hidden" name="token" value="${esc(token)}">
+  let r;
+  try { r = await api('/api/convite', { token }); } catch (e) { history.replaceState(null, '', location.pathname); return telaEntrar(e.message); }
+  $('#raiz').innerHTML = caixa(`<p>Olá, <b>${esc(r.nome)}</b>. ${r.redefinicao ? 'Crie uma nova senha para entrar.' : 'Crie sua senha para entrar.'}</p><input type="hidden" name="token" value="${esc(token)}"><input type="hidden" name="redefinicao" value="${r.redefinicao ? '1' : ''}">
   <label class="c">Nova senha</label><input type="password" name="senha" required minlength="10" autocomplete="new-password"><div style="height:10px"></div>
   <label class="c">Repita a senha</label><input type="password" name="senha2" required minlength="10" autocomplete="new-password"><p class="mt pq">Pelo menos 10 caracteres, com letras e números.</p>
-  <button class="bt p" style="width:100%">Criar senha</button></form></div>`;
+  <button class="bt p" style="width:100%">${r.redefinicao ? 'Criar nova senha' : 'Criar senha'}</button>`, 'convite');
 }
+
+/* ---------- confirmação em dois passos (app autenticador) ---------- */
+// S.dp: { etapa: 'qr', qr, chave } enquanto ativa; { etapa: 'codigos', codigos } logo depois (os códigos aparecem só uma vez).
+function dpHtml() {
+  const d = S.eu.doisPassos || {}, e = S.dp || {};
+  if (e.etapa === 'codigos') return `<h2>Guarde seus códigos de recuperação</h2><p class="pq">Cada código vale <b>uma vez</b> e serve para entrar se você perder o celular. Guarde em lugar seguro: eles <b>não aparecem de novo</b>.</p>
+    <div class="cods" id="cods">${e.codigos.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+    <div class="fl"><button type="button" class="bt" data-a="dp-copiar">Copiar códigos</button><button type="button" class="bt p" data-a="dp-guardei">Já guardei os códigos</button></div>`;
+  if (e.etapa === 'qr') return `<h2>Ativar confirmação em dois passos</h2><ol class="pa pq"><li>Instale o <b>Google Authenticator</b> ou o <b>Microsoft Authenticator</b> no celular.</li><li>No app, adicione uma conta e leia o QR code abaixo.</li><li>Digite o código de 6 dígitos que o app mostrar.</li></ol>
+    ${/^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(e.qr || '') ? `<img class="qr" src="${esc(e.qr)}" alt="QR code para o app autenticador">` : ''}
+    <p class="pq" style="margin-bottom:4px">Não consegue ler o QR code? Digite esta chave no app (tipo: baseada em tempo):</p><code class="chave" id="dp-chave">${esc(e.chave)}</code>
+    <form data-f="dp-ativar" style="margin-top:12px"><label class="c" for="dp-codigo">Código do app</label><input type="text" id="dp-codigo" name="codigo" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">
+    <div class="fl" style="margin-top:10px"><button class="bt p">Confirmar e ativar</button><button type="button" class="bt" data-a="dp-cancelar">Cancelar</button></div></form>`;
+  if (d.ativo) return `<h2>Confirmação em dois passos <span class="ch g">Ativa</span></h2><p class="pq">Ao entrar, depois da senha, o Portal pede o código do app autenticador. Restam <b>${Number(d.codigosRestantes) || 0}</b> código(s) de recuperação.</p>
+    ${d.exigido ? '<p class="pq mt">Sua empresa exige a confirmação em dois passos: se você desativar, terá de ativar de novo para continuar usando o Portal.</p>' : ''}
+    <form data-f="dp-desativar"><h3>Desativar</h3><label class="c">Senha</label><input type="password" name="senha" required autocomplete="current-password"><label class="c" style="margin-top:8px">Código do app ou de recuperação</label><input type="text" name="codigo" required autocomplete="one-time-code" maxlength="11"><button class="bt r" style="margin-top:10px">Desativar dois passos</button></form>`;
+  return `<h2>Confirmação em dois passos</h2><p class="pq">Além da senha, o Portal passa a pedir um código de 6 dígitos do app autenticador do seu celular. Mesmo que alguém descubra a sua senha, não entra sem o celular.</p>
+    ${d.disponivel === false ? '<p class="pq mt">A confirmação em dois passos ainda não está disponível neste Portal. Fale com a DEXSATA.</p>' : '<button type="button" class="bt p" data-a="dp-iniciar">Ativar confirmação em dois passos</button>'}`;
+}
+// A empresa exige e a pessoa ainda não tem: nada do Portal abre antes de ativar (o servidor também recusa).
+function telaDoisPassosObrigatoria() {
+  S.dpObrigatorio = true;
+  const intro = S.dp ? '' : `<div class="cd am pq" style="padding:10px"><b>${esc(S.eu.empresa)}</b> exige a confirmação em dois passos. Ative agora para continuar usando o Portal.</div>`;
+  $('#raiz').innerHTML = caixa(`${intro}<div id="dp">${dpHtml()}</div><p class="pq" style="margin:14px 0 0"><a href="#" data-a="sair">Sair</a></p>`);
+  document.body.dataset.pronto = '1';
+}
+const redesenharDp = () => { if (S.dpObrigatorio) return telaDoisPassosObrigatoria(); const c = $('#dp'); if (c) c.innerHTML = dpHtml(); else return rota(); };
 
 /* ---------- moldura ---------- */
 const MENU = [['', [['painel', 'Painel']]], ['INDICAÇÕES', [['nova', 'Nova indicação'], ['incidental', 'Indicação incidental']]], ['DEFESAS', [['consulta', 'Consulta CPF/CNPJ', 'defesas'], ['defesa', 'Pedido manual de defesa']]],
@@ -181,7 +242,7 @@ function moldura() {
   const ini = S.eu.empresa.split(/\s+/).filter((p) => p.length > 2).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || 'PR';
   $('#raiz').innerHTML = `<div id="app"><nav id="menu"><div class="lg">DEXSATA<small>PORTAL DO PARCEIRO</small></div><input type="search" id="bmenu" placeholder="Buscar no menu" aria-label="Buscar no menu">
   ${MENU.map(([g, itens]) => `${g ? `<div class="gr">${g}</div>` : ''}${itens.filter((i) => !i[3] || S.eu.admin).map(([h, n, b]) => `<a href="#${h}" data-m="${h}"><span>${n}</span>${b ? `<i data-b="${b}" hidden></i>` : ''}</a>`).join('')}`).join('')}
-  <div class="pe"><span class="av">${esc(ini)}</span><div><b title="${esc(S.eu.empresa)}">${esc(S.eu.empresa)}</b><small>Parceira${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}</small><br><button data-a="sair">Sair</button></div></div></nav>
+  <div class="pe"><span class="av">${esc(ini)}</span><div><b title="${esc(S.eu.empresa)}">${esc(S.eu.empresa)}</b><small>Parceira${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}</small><br>${(S.eu.outrasEmpresas || []).length ? '<button data-a="trocar-empresa">Trocar de empresa</button> · ' : ''}<button data-a="sair">Sair</button></div></div></nav>
   <main id="tela"></main></div>`;
 }
 function selos() {
@@ -418,12 +479,22 @@ T.comunicados = async () => {
 T.equipe = async () => {
   if (!S.eu.admin) throw new Error('Somente o administrador da sua empresa acessa a equipe.');
   const [eq, at] = await Promise.all([dados('equipe', true), dados('atividade', true)]);
-  return topo('Equipe', 'Usuários da sua empresa no portal') + `<div class="col"><div><div class="cd"><h2>Usuários</h2><div class="tb"><table><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th></th></tr>${eq.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${u.papel === 'admin' ? 'Administrador' : 'Usuário'}</td><td><span class="ch ${!u.ativo ? 'p' : u.comSenha ? 'g' : 'a'}">${!u.ativo ? 'Bloqueado' : u.comSenha ? 'Ativo' : 'Aguardando senha'}</span></td><td><div class="fl">${u.email === S.eu.email ? '<span class="mt pq">você</span>' : `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Novo link</button><button class="bt s ${u.ativo ? 'r' : ''}" data-a="equipe" data-id="${u.id}" data-ac="${u.ativo ? 'bloquear' : 'reativar'}">${u.ativo ? 'Bloquear' : 'Reativar'}</button>`}</div></td></tr>`).join('')}</table></div><div id="link"></div></div>
+  S.equipe = eq;
+  const pedidos = eq.filter((u) => u.pedidoSenhaEm && u.ativo);
+  const situacao = (u) => `<span class="ch ${!u.ativo ? 'p' : u.comSenha ? 'g' : 'a'}">${!u.ativo ? 'Bloqueado' : u.comSenha ? 'Ativo' : 'Aguardando senha'}</span>${u.pedidoSenhaEm && u.ativo ? `<div style="margin-top:4px"><span class="ch a">Pediu nova senha em ${dth(u.pedidoSenhaEm)}</span></div>` : ''}`;
+  const acoes = (u) => u.eu ? `<span class="mt pq">você${u.pedidoSenhaEm ? ' · a DEXSATA ou outro administrador gera o seu link' : ''}</span>`
+    : `${u.pedidoSenhaEm && u.ativo ? `<button class="bt s p" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Gerar novo link</button>` : `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Novo link</button>`}<button class="bt s" data-a="editar-usuario" data-id="${u.id}">Editar</button>${u.doisPassos ? `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="desativar-dois-passos">Desativar dois passos</button>` : ''}<button class="bt s ${u.ativo ? 'r' : ''}" data-a="equipe" data-id="${u.id}" data-ac="${u.ativo ? 'bloquear' : 'reativar'}">${u.ativo ? 'Bloquear' : 'Reativar'}</button>`;
+  return topo('Equipe', 'Usuários da sua empresa no portal') + (pedidos.length ? `<div class="cd am"><b>${pedidos.length === 1 ? '1 pessoa pediu' : `${pedidos.length} pessoas pediram`} uma nova senha.</b> <span class="pq">Gere um novo link e envie à pessoa por um canal seguro: com ele, ela cria uma senha nova. ${pedidos.some((u) => u.eu) ? 'O seu pedido é resolvido pela DEXSATA ou por outro administrador.' : ''}</span></div>` : '') +
+  `<div class="col"><div><div class="cd"><h2>Usuários</h2><div class="tb"><table><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th>Dois passos</th><th></th></tr>${eq.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${u.papel === 'admin' ? 'Administrador' : 'Usuário'}</td><td>${situacao(u)}</td><td>${u.doisPassos ? '<span class="ch g">Ativo</span>' : '<span class="ch z">Não</span>'}</td><td><div class="fl">${acoes(u)}</div></td></tr>`).join('')}</table></div><div id="link"></div></div>
   <div class="cd"><h2>Atividade recente</h2><div class="tb" style="max-height:340px;overflow:auto"><table><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Alvo</th></tr>${at.map((a) => `<tr><td>${dth(a.quando)}</td><td>${esc(a.quem)}</td><td>${esc(a.acao)}</td><td>${esc(a.alvo || '')}</td></tr>`).join('')}</table></div></div></div>
   <form class="cd" data-f="usuario"><h2>Novo usuário</h2><label class="c">Nome completo</label><input type="text" name="nome" required minlength="3" maxlength="120"><label class="c" style="margin-top:8px">E-mail</label><input type="email" name="email" required><label style="display:block;margin:10px 0"><input type="checkbox" name="admin"> Administrador</label><button class="bt p">Criar e gerar link</button><p class="mt pq">O link de criação de senha vale 72 horas e só pode ser usado uma vez. Envie-o à pessoa por um canal seguro.</p></form></div>`;
 };
-T.conta = async () => topo('Minha conta', esc(S.eu.email)) + `<div class="col"><form class="cd" data-f="senha"><h2>Trocar senha</h2><label class="c">Senha atual</label><input type="password" name="atual" required autocomplete="current-password"><label class="c" style="margin-top:8px">Nova senha</label><input type="password" name="nova" required minlength="10" autocomplete="new-password"><label class="c" style="margin-top:8px">Repita a nova senha</label><input type="password" name="nova2" required minlength="10" autocomplete="new-password"><p class="mt pq">Pelo menos 10 caracteres, com letras e números. As outras sessões abertas são encerradas.</p><button class="bt p">Trocar senha</button></form>
-  <div class="cd"><h3>${esc(S.eu.nome)}</h3><div class="pq">${esc(S.eu.empresa)}${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}<br>${S.eu.admin ? 'Administrador' : 'Usuário'}<br><span class="mt">Portal ${esc(S.eu.versao)}</span></div><button class="bt" style="margin-top:10px" data-a="sair">Sair do portal</button></div></div>`;
+T.conta = async () => {
+  return topo('Minha conta', esc(S.eu.email)) + `<div class="col"><div><form class="cd" data-f="nome"><h2>Seu nome</h2><label class="c" for="conta-nome">Nome completo</label><input type="text" id="conta-nome" name="nome" required minlength="3" maxlength="120" value="${esc(S.eu.nome)}" autocomplete="name"><p class="mt pq">É o nome que aparece no histórico das suas ações no Portal.</p><button class="bt p">Salvar nome</button></form>
+  <div class="cd" id="dp">${dpHtml()}</div>
+  <form class="cd" data-f="senha"><h2>Trocar senha</h2><label class="c">Senha atual</label><input type="password" name="atual" required autocomplete="current-password"><label class="c" style="margin-top:8px">Nova senha</label><input type="password" name="nova" required minlength="10" autocomplete="new-password"><label class="c" style="margin-top:8px">Repita a nova senha</label><input type="password" name="nova2" required minlength="10" autocomplete="new-password"><p class="mt pq">Pelo menos 10 caracteres, com letras e números. As outras sessões abertas são encerradas.</p><button class="bt p">Trocar senha</button></form></div>
+  <div class="cd"><h3>${esc(S.eu.nome)}</h3><div class="pq">${esc(S.eu.empresa)}${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}<br>${S.eu.admin ? 'Administrador' : 'Usuário'}<br><span class="mt">Portal ${esc(S.eu.versao)}</span></div>${(S.eu.outrasEmpresas || []).length ? '<button class="bt" style="margin-top:10px" data-a="trocar-empresa">Trocar de empresa</button> ' : ''}<button class="bt" style="margin-top:10px" data-a="sair">Sair do portal</button></div></div>`;
+};
 
 /* ---------- roteador ---------- */
 let vez = 0;
@@ -447,7 +518,32 @@ const redesenhar = (...cache) => { limpar(...cache); return rota(); };
 /* ---------- ações ---------- */
 const AC = {
   menu: () => $('#menu').classList.toggle('ab'),
-  sair: async () => { await api('/api/sair', {}).catch((e) => { if (!e.sessao) throw e; }); S.eu = null; S.cache = {}; S.nv = null; S.caso = null; history.replaceState(null, '', location.pathname); telaEntrar(); },
+  sair: async () => { await api('/api/sair', {}).catch((e) => { if (!e.sessao) throw e; }); S.eu = null; S.cache = {}; S.nv = null; S.caso = null; S.dp = null; S.dpObrigatorio = false; history.replaceState(null, '', location.pathname); telaEntrar(); },
+  esqueci: () => telaEsqueci(($('[data-f=entrar] [name=email]') || {}).value || ''),
+  'voltar-entrar': () => telaEntrar(),
+  'escolher-empresa': async (d) => { try { await posEntrada(await api('/api/entrar/empresa', { entrada: S.entrada, conta: Number(d.conta) })); } catch (e) { if (!voltaEntrada(e)) throw e; } },
+  'dp-iniciar': async () => { const r = await api('/api/dois-passos/iniciar', {}); S.dp = { etapa: 'qr', qr: r.qr, chave: r.chave }; redesenharDp(); setTimeout(() => { const i = $('#dp-codigo'); if (i) i.focus(); }, 0); },
+  'dp-cancelar': () => { S.dp = null; redesenharDp(); },
+  'dp-copiar': async () => { const t = S.dp && S.dp.codigos ? S.dp.codigos.join('\n') : ''; try { await navigator.clipboard.writeText(t); aviso('Códigos copiados.'); } catch { prompt('Copie os códigos:', t.replace(/\n/g, '  ')); } },
+  'dp-guardei': async () => { S.dp = null; S.eu.doisPassos = { ...S.eu.doisPassos, ativo: true }; if (S.dpObrigatorio) { S.dpObrigatorio = false; await iniciar(); } else { S.eu = { ...S.eu, ...(await api('/api/eu')) }; redesenharDp(); } },
+  'trocar-empresa': () => {
+    const dl = $('#dlg'), l = S.eu.outrasEmpresas || [];
+    dl.innerHTML = `<form class="cd" data-f="trocar" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><h2 id="dlg-t">Trocar de empresa</h2>
+      <p class="pq mt" style="margin-top:0">Para entrar em outra empresa, confirme a senha da conta daquela empresa (e o código do app, se ela tiver).</p>
+      <label class="c">Empresa</label><select name="conta" required>${l.map((e) => `<option value="${esc(e.conta)}">${esc(e.empresa)}</option>`).join('')}</select>
+      <label class="c" style="margin-top:10px">Senha</label><input type="password" name="senha" required autocomplete="current-password">
+      <div class="fl" style="justify-content:flex-end;margin-top:12px"><button type="button" class="bt" data-a="fechar">Voltar</button><button class="bt p">Entrar nesta empresa</button></div></form>`;
+    dl.hidden = false; dl.querySelector('select').focus();
+  },
+  'editar-usuario': (d) => {
+    const u = (S.equipe || []).find((x) => String(x.id) === String(d.id)); if (!u) return;
+    const dl = $('#dlg');
+    dl.innerHTML = `<form class="cd" data-f="editar-usuario" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><input type="hidden" name="id" value="${esc(u.id)}"><h2 id="dlg-t">Editar ${esc(u.nome)}</h2>
+      <label class="c">Nome completo</label><input type="text" name="nome" required minlength="3" maxlength="120" value="${esc(u.nome)}">
+      <label class="c" style="margin-top:10px">E-mail (login)</label><input type="email" name="email" required value="${esc(u.email)}"><p class="mt pq">Trocar o e-mail encerra as sessões abertas da pessoa: ela entra de novo com o e-mail novo e a mesma senha.</p>
+      <div class="fl" style="justify-content:flex-end;margin-top:12px"><button type="button" class="bt" data-a="fechar">Voltar</button><button class="bt p">Salvar</button></div></form>`;
+    dl.hidden = false; dl.querySelector('input[name=nome]').focus();
+  },
   sino: () => $('#alertas')?.scrollIntoView({ behavior: 'smooth' }),
   filtro: (d) => { S.f[d.t] = d.v; rota(); },
   abrir: (d, el, ev) => { if (!ev.target.closest('a,button')) ir(`${d.r}/${d.id}`); },
@@ -487,13 +583,37 @@ const AC = {
     else csv('prazos-dexsata.csv', ['Prazo', 'Cliente', 'Caso', 'Pedido', 'Vence', 'Situação', 'Ciência', 'Conclusão'], (await dados('prazos')).map((p) => [p.titulo, p.cliente, p.numeroCaso, p.pedido, dt(p.vence), p.etapa, dth(p.cienciaEm), p.conclusao]));
     aviso('Arquivo gerado (abre no Excel).');
   },
-  equipe: async (d) => { if (d.ac === 'bloquear' && !confirm('Bloquear o acesso deste usuário?')) return; const r = await api('/api/equipe/situacao', { id: Number(d.id), acao: d.ac }); await rota(); if (r.convite) mostrarLink(r.convite); else aviso('Feito.'); },
+  equipe: async (d) => {
+    if (d.ac === 'bloquear' && !confirm('Bloquear o acesso deste usuário?')) return;
+    if (d.ac === 'desativar-dois-passos' && !confirm('Desativar a confirmação em dois passos desta pessoa? Use quando ela perdeu o celular. As sessões dela são encerradas e, se a empresa exige, ela ativa de novo ao entrar.')) return;
+    const r = await api('/api/equipe/situacao', { id: Number(d.id), acao: d.ac }); await rota(); if (r.convite) mostrarLink(r.convite); else aviso(d.ac === 'desativar-dois-passos' ? 'Dois passos desativados.' : 'Feito.');
+  },
 };
 function mostrarLink(token) { const l = `${location.origin}/#convite=${token}`; $('#link').innerHTML = `<div class="cd az" style="margin:12px 0 0"><b>Link de criação de senha</b> (72 horas, uso único):<br><input type="text" readonly value="${esc(l)}" aria-label="Link de convite"></div>`; }
+// Trocou de empresa: a sessão antiga saiu; tudo o que estava guardado era da outra empresa.
+async function trocouEmpresa(r) { AC.fechar(); S.eu = null; S.cache = {}; S.caso = null; S.nv = null; S.dp = null; if (r && r.recuperacao) S.avisoRec = r.codigosRestantes; history.replaceState(null, '', location.pathname); await iniciar(); }
 const campos = (f) => Object.fromEntries([...new FormData(f)].map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
 const FM = {
-  entrar: async (f) => { await api('/api/entrar', campos(f)); await iniciar(); },
-  convite: async (f) => { const c = campos(f); if (c.senha !== c.senha2) throw new Error('As senhas não são iguais.'); await api('/api/convite', { token: c.token, senha: c.senha }); history.replaceState(null, '', location.pathname); telaEntrar('Senha criada. Entre com seu e-mail e a nova senha.'); },
+  entrar: async (f) => { await posEntrada(await api('/api/entrar', campos(f))); },
+  esqueci: async (f) => { const r = await api('/api/senha/esqueci', campos(f)); telaEsqueci('', r.mensagem); },
+  codigo: async (f) => { try { await posEntrada(await api('/api/entrar/codigo', { entrada: S.entrada, codigo: campos(f).codigo })); } catch (e) { if (!voltaEntrada(e)) { f.codigo.value = ''; throw e; } } },
+  convite: async (f) => { const c = campos(f); if (c.senha !== c.senha2) throw new Error('As senhas não são iguais.'); await api('/api/convite', { token: c.token, senha: c.senha }); history.replaceState(null, '', location.pathname); telaEntrar(c.redefinicao ? 'Nova senha criada. Entre com seu e-mail e a nova senha.' : 'Senha criada. Entre com seu e-mail e a nova senha.'); },
+  nome: async (f) => { const r = await api('/api/conta/nome', { nome: campos(f).nome }); S.eu.nome = r.nome; aviso(r.mudou ? 'Nome salvo.' : 'O nome já estava assim.'); await rota(); },
+  'dp-ativar': async (f) => { const r = await api('/api/dois-passos/ativar', { codigo: campos(f).codigo }); S.dp = { etapa: 'codigos', codigos: r.codigos }; aviso('Confirmação em dois passos ativada.'); redesenharDp(); },
+  'dp-desativar': async (f) => { const c = campos(f); if (!confirm('Desativar a confirmação em dois passos?')) return; const r = await api('/api/dois-passos/desativar', { senha: c.senha, codigo: c.codigo }); aviso('Confirmação em dois passos desativada.'); S.eu.doisPassos = { ...S.eu.doisPassos, ativo: false, codigosRestantes: 0 }; if (r.exigido) return telaDoisPassosObrigatoria(); redesenharDp(); },
+  trocar: async (f) => {
+    const c = campos(f), r = await api('/api/trocar-empresa', { conta: Number(c.conta), senha: c.senha });
+    if (r.etapa === 'codigo') { S.entrada = r.entrada; const dl = $('#dlg'); dl.innerHTML = `<form class="cd" data-f="trocar-codigo" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><h2 id="dlg-t">${esc(r.empresa)}</h2><label class="c">Código de 6 dígitos do app (ou de recuperação)</label><input type="text" name="codigo" required inputmode="numeric" autocomplete="one-time-code" maxlength="11"><div class="fl" style="justify-content:flex-end;margin-top:12px"><button type="button" class="bt" data-a="fechar">Voltar</button><button class="bt p">Confirmar</button></div></form>`; dl.querySelector('input').focus(); return; }
+    await trocouEmpresa(r);
+  },
+  'trocar-codigo': async (f) => { let r; try { r = await api('/api/entrar/codigo', { entrada: S.entrada, codigo: campos(f).codigo }); } catch (e) { if (e.status === 429 || /tempo para concluir/.test(e.message || '')) { AC.fechar(); aviso(mensagem(e), true); return; } throw e; } await trocouEmpresa(r); },
+  'editar-usuario': async (f) => {
+    const c = campos(f), u = (S.equipe || []).find((x) => String(x.id) === String(c.id)); if (!u) return;
+    if (c.email.toLowerCase() !== u.email && !confirm(`Trocar o e-mail de ${u.nome} para ${c.email}? As sessões abertas da pessoa são encerradas.`)) return;
+    if (c.nome !== u.nome) await api('/api/equipe/nome', { id: u.id, nome: c.nome });
+    if (c.email.toLowerCase() !== u.email) await api('/api/equipe/email', { id: u.id, email: c.email });
+    AC.fechar(); aviso('Dados salvos.'); await redesenhar('equipe');
+  },
   buscar: async (f) => { S.f.carteira = { q: campos(f).q }; ir('carteira'); },
   fcarteira: async (f) => { S.f.carteira = campos(f); await rota(); },
   rascunho: async (f) => {
@@ -524,7 +644,7 @@ const FM = {
 };
 let ocupado = false;
 async function executar(fn, ...a) { if (ocupado) return; ocupado = true; try { await fn(...a); } catch (e) { if (!e.sessao && !e.desistiu) aviso(mensagem(e), true); } finally { ocupado = false; } }
-const IMEDIATAS = ['aceite', 'menu', 'recusar', 'fechar'];   // não esperam a vez: só mudam estado da tela
+const IMEDIATAS = ['aceite', 'menu', 'recusar', 'fechar', 'trocar-empresa', 'editar-usuario', 'esqueci', 'voltar-entrar', 'dp-cancelar'];   // não esperam a vez: só mudam estado da tela
 document.addEventListener('click', (ev) => {
   if (ev.target.closest('#menu a[href]')) $('#menu').classList.remove('ab');   // no celular, tocar na tela atual também fecha o menu
   const el = ev.target.closest('[data-a]'); if (!el || !AC[el.dataset.a]) return;
@@ -557,8 +677,13 @@ async function iniciar() {
   let eu;
   try { eu = await api('/api/eu'); }
   catch (e) { S.cache = {}; return telaEntrar(e.status === 401 ? '' : e.status === 403 ? e.message : e.rede ? 'Não foi possível falar com o servidor. Confira a internet e tente de novo.' : 'Não foi possível falar com o servidor. Tente de novo em instantes.'); }
-  S.eu = eu; S.op = null; opcoes().catch(() => {});   // as telas que precisam das opções esperam por elas; o painel não
-  $('#toast').style.display = 'none'; moldura(); rota();
+  S.eu = eu; S.op = null; S.dpObrigatorio = false;
+  $('#toast').style.display = 'none';
+  // a empresa exige os dois passos e esta pessoa ainda não tem: ativa antes de usar o Portal
+  if (eu.doisPassos && eu.doisPassos.exigido && !eu.doisPassos.ativo) { S.cache = {}; return telaDoisPassosObrigatoria(); }
+  opcoes().catch(() => {});   // as telas que precisam das opções esperam por elas; o painel não
+  moldura(); rota();
+  if (S.avisoRec !== undefined && S.avisoRec !== null) { aviso(`Você entrou com um código de recuperação. Restam ${S.avisoRec}. Se perdeu o celular, desative e ative de novo os dois passos em Minha conta.`, false, true); S.avisoRec = null; }
 }
 iniciar();
 </script>

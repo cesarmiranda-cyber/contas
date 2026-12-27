@@ -123,8 +123,8 @@ async function pedir(cfg, rota, corpo, { idempotente = false, sinal = null } = {
 }
 
 // ---------- o Portal de mentira do modo de exemplo (em memória, sem rede) ----------
-// Mesmas regras das rotas internas do Portal: empresa do tipo Parceiro no Bitrix24 (o de exemplo), e-mail único,
-// empresa suspensa não ganha usuário nem convite, usuário bloqueado não ganha convite, convite novo invalida o anterior.
+// Mesmas regras das rotas internas do Portal: empresa do tipo Parceiro no Bitrix24 (o de exemplo), e-mail único por empresa
+// (a mesma pessoa pode ter conta em duas parceiras), empresa suspensa não ganha usuário nem convite, usuário bloqueado não ganha convite, convite novo invalida o anterior.
 const DEMO_URL = 'https://portal-do-parceiro.exemplo.invalid';
 const falsos = new WeakMap();
 function falso(ctx) {
@@ -139,12 +139,18 @@ function criarFalso(agora) {
   const emHoras = (h) => new Date(Date.parse(agora()) + h * 3600000).toISOString();
   const emailOk = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
   const novoConvite = (id) => { const token = crypto.randomBytes(32).toString('base64url'); convites.set(id, { token, expira: emHoras(72) }); return token; };
+  // as mesmas validações de portal/server.js (nomeCompleto e emailDe)
+  const nomeCompleto = (v) => {
+    const n = String(v ?? '').replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (n.length < 3 || n.split(' ').length < 2) throw new Erro(400, 'Informe o nome completo (nome e sobrenome).');
+    return n;
+  };
+  const emailDe = (v) => { const e = String(v || '').trim().toLowerCase(); if (!emailOk(e)) throw new Erro(400, 'E-mail inválido.'); return e; };
+  const JA_EXISTE = 'Já existe um usuário com este e-mail nesta empresa.';
   function criarUsuario(empresaId, nome, email, extra = {}) {
-    nome = String(nome || '').trim().slice(0, 120); email = String(email || '').trim().toLowerCase();
-    if (nome.length < 3) throw new Erro(400, 'Informe o nome completo.');
-    if (!emailOk(email)) throw new Erro(400, 'E-mail inválido.');
-    if ([...usuarios.values()].some((u) => u.email === email)) throw new Erro(409, 'Já existe um usuário com este e-mail.');
-    const u = { id: ++seq, empresaId, nome, email, papel: 'admin', ativo: true, criadoEm: agora(), comSenha: false, ultimoAcesso: '', ...extra };
+    nome = nomeCompleto(nome); email = emailDe(email);
+    if ([...usuarios.values()].some((u) => u.empresaId === empresaId && u.email === email)) throw new Erro(409, JA_EXISTE);
+    const u = { id: ++seq, empresaId, nome, email, papel: 'admin', ativo: true, criadoEm: agora(), comSenha: false, ultimoAcesso: '', doisPassos: false, pedidoSenhaEm: '', ...extra };
     usuarios.set(u.id, u);
     return u;
   }
@@ -159,12 +165,15 @@ function criarFalso(agora) {
     const pessoas = [['Renato Albuquerque', 'Camila Ferraz'], ['Joana Martins'], ['Sérgio Nunes']];
     lista.forEach((e, i) => {
       const dominio = `${String(e.nome).normalize('NFD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase().slice(0, 20) || `parceira${e.id}`}.exemplo`;
-      parceiras.set(e.id, { empresaId: e.id, nome: e.nome, situacao: i === 2 ? 'suspensa' : 'ativa', criadaEm: emHoras(-24 * (40 - i * 10)) });
+      parceiras.set(e.id, { empresaId: e.id, nome: e.nome, situacao: i === 2 ? 'suspensa' : 'ativa', criadaEm: emHoras(-24 * (40 - i * 10)), exigeDoisPassos: false });
       pessoas[i].forEach((nome, j) => {
         const email = `${nome.split(' ')[0].normalize('NFD').replace(/[^\p{L}]/gu, '').toLowerCase()}@${dominio}`;
         const u = criarUsuario(e.id, nome, email, { papel: j ? 'usuario' : 'admin', criadoEm: emHoras(-24 * (30 - i * 5 - j)) });
         if (i === 1) novoConvite(u.id);
         else { u.comSenha = true; u.ultimoAcesso = emHoras(-(3 + i * 20 + j * 7)); }
+        // na primeira parceira: a administradora já usa a confirmação em dois passos e a colega pediu uma nova senha ("Esqueci minha senha")
+        if (i === 0 && j === 0) u.doisPassos = true;
+        if (i === 0 && j === 1) u.pedidoSenhaEm = emHoras(-5);
       });
     });
     // Um documento que a primeira parceira tirou do monitoramento e um comunicado já lido por uma pessoa dela.
@@ -233,7 +242,7 @@ function criarFalso(agora) {
       if (!e) throw new Erro(400, 'Esta empresa não existe no Bitrix24.');
       if (e.tipo !== require('../../bitrix/ids.json').tipoEmpresaParceira) throw new Erro(400, 'Esta empresa não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro e tente de novo.');
       const u = criarUsuario(empresaId, c.nome, c.email);
-      if (!ja) parceiras.set(empresaId, { empresaId, nome: e.nome, situacao: 'ativa', criadaEm: agora() });
+      if (!ja) parceiras.set(empresaId, { empresaId, nome: e.nome, situacao: 'ativa', criadaEm: agora(), exigeDoisPassos: false });
       const convite = novoConvite(u.id);
       return { id: u.id, convite, validoAte: convites.get(u.id).expira };
     },
@@ -251,6 +260,34 @@ function criarFalso(agora) {
       if (u.ativo === ativo) return { ok: true, mudou: false };
       u.ativo = ativo;
       if (!ativo) convites.delete(u.id);
+      return { ok: true, mudou: true };
+    },
+    // ---- dois passos, nome e e-mail (as mesmas regras de portal/server.js) ----
+    '/interno/empresa/dois-passos': async (c) => {
+      const p = parceiras.get(Number(c.empresaId));
+      if (typeof c.exigir !== 'boolean') throw new Erro(400, 'Informe se a empresa exige a confirmação em dois passos.');
+      if (!p) throw new Erro(404, 'Esta empresa ainda não tem acesso ao Portal.');
+      if (p.exigeDoisPassos === c.exigir) return { ok: true, mudou: false };
+      p.exigeDoisPassos = c.exigir;
+      return { ok: true, mudou: true };
+    },
+    '/interno/usuario/dois-passos': async (c) => {
+      const u = usuario(c.usuarioId);
+      if (!u.doisPassos) return { ok: true, mudou: false };
+      u.doisPassos = false;
+      return { ok: true, mudou: true };
+    },
+    '/interno/usuario/nome': async (c) => {
+      const u = usuario(c.usuarioId), nome = nomeCompleto(c.nome);
+      if (nome === u.nome) return { ok: true, mudou: false };
+      u.nome = nome;
+      return { ok: true, mudou: true };
+    },
+    '/interno/usuario/email': async (c) => {
+      const u = usuario(c.usuarioId), email = emailDe(c.email);
+      if (email === u.email) return { ok: true, mudou: false };
+      if ([...usuarios.values()].some((x) => x.id !== u.id && x.empresaId === u.empresaId && x.email === email)) throw new Erro(409, JA_EXISTE);
+      u.email = email;
       return { ok: true, mudou: true };
     },
     '/interno/auditoria': async (c, ctx) => {
