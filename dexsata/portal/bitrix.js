@@ -25,7 +25,7 @@ const erro = (status, msg) => Object.assign(new Error(msg), { status });
 const FORA = 'O Bitrix24 não respondeu como esperado. Tente de novo em instantes.';
 const OCUPADO = 'O Bitrix24 está ocupado ou fora de alcance agora. Aguarde um instante e tente de novo.';
 // Só leitura é repetida depois de limite, 503 ou queda de rede: repetir add/upload/comentário poderia gravar duas vezes.
-const LEITURA = /(^|\.)(get|list|getchildren|fields)$/;
+const LEITURA = /(^|\.)(get|list|getchildren|fields)$|^batch$/;   // o batch daqui só leva leituras (veja ultimasRespostas)
 const MAX_PAGINAS = 40;
 // Dia de hoje em Brasília (AAAA-MM-DD): às 22h de 31/12 aqui ainda é 31/12, embora em UTC já seja 1º/1.
 const DIA_BR = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -264,12 +264,32 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     const saida = [], nm = await nomesDe(l.filter((c) => String(c.COMMENT || '').startsWith(MARCA_DEXSATA)).map((c) => c.AUTHOR_ID));
     for (const c of l) {
       const t = String(c.COMMENT || '');
-      if (t.startsWith(MARCA_PARCEIRA)) { const [cab, ...resto] = t.slice(MARCA_PARCEIRA.length).split('\n'); saida.push({ de: 'parceira', quem: cab.trim(), texto: resto.join('\n').trim(), quando: c.CREATED }); }
-      else if (t.startsWith(MARCA_DEXSATA)) saida.push({ de: 'dexsata', quem: nomeEm(nm, c.AUTHOR_ID) || 'DEXSATA', texto: t.slice(MARCA_DEXSATA.length).trim(), quando: c.CREATED });
+      if (t.startsWith(MARCA_PARCEIRA)) { const [cab, ...resto] = t.slice(MARCA_PARCEIRA.length).split('\n'); saida.push({ de: 'parceira', quem: cab.trim(), texto: resto.join('\n').trim(), quando: c.CREATED, id: Number(c.ID) }); }
+      else if (t.startsWith(MARCA_DEXSATA)) saida.push({ de: 'dexsata', quem: nomeEm(nm, c.AUTHOR_ID) || 'DEXSATA', texto: t.slice(MARCA_DEXSATA.length).trim(), quando: c.CREATED, id: Number(c.ID) });
     }
     return saida;
   }
   const comentar = (id, autor, texto) => chamar('crm.timeline.comment.add', { fields: { ENTITY_ID: Number(id), ENTITY_TYPE: 'deal', COMMENT: `${MARCA_PARCEIRA} ${autor}\n${texto}` } });
+
+  // Conversas em que a ÚLTIMA mensagem é da DEXSATA, dos negócios da própria empresa: casos em aberto (ou com o cliente que
+  // respondeu NÃO) e chamados respondidos. Lê só os comentários mais novos de cada um, 50 negócios por ida ao Bitrix24.
+  async function ultimasRespostas(empresaId) {
+    const m = await dic(), [casos, chamados] = await Promise.all([api.casos(empresaId), listar(empresaId, 'chamados')]);
+    const alvos = [...casos.filter((c) => (c.etapaTipo === 'A' && c.etapa !== 'Rascunho') || c.etapa === 'Cliente respondeu NÃO').slice(0, 150).map((c) => ({ tipo: 'caso', id: c.id, numero: c.numero, titulo: c.cliente || c.autor })),
+      ...chamados.filter((d) => etapaDe(m, 'chamados', d.STAGE_ID).nome === 'Respondido').slice(0, 50).map((d) => ({ tipo: 'chamado', id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, titulo: d.TITLE || '' }))];
+    const saida = [];
+    for (let i = 0; i < alvos.length; i += 50) {
+      const lote = alvos.slice(i, i + 50), cmd = {};
+      for (const a of lote) cmd[`n${a.id}`] = `crm.timeline.comment.list?${new URLSearchParams([['filter[ENTITY_ID]', a.id], ['filter[ENTITY_TYPE]', 'deal'], ['select[0]', 'ID'], ['select[1]', 'CREATED'], ['select[2]', 'COMMENT'], ['order[ID]', 'DESC'], ['start', 0]])}`;
+      const r = ((await chamar('batch', { halt: 0, cmd })).result || {}).result || {};
+      for (const a of lote) {
+        const l = (Array.isArray(r[`n${a.id}`]) ? r[`n${a.id}`] : []).slice().sort((x, y) => Number(y.ID) - Number(x.ID));
+        const u = l.find((c) => [MARCA_DEXSATA, MARCA_PARCEIRA].some((k) => String(c.COMMENT || '').startsWith(k)));
+        if (u && String(u.COMMENT).startsWith(MARCA_DEXSATA)) saida.push({ ...a, msg: Number(u.ID), quando: u.CREATED, texto: String(u.COMMENT).slice(MARCA_DEXSATA.length).trim().slice(0, 140) });
+      }
+    }
+    return saida.sort((a, b) => b.msg - a.msg);
+  }
 
   const casosNoAr = new Map();
   const api = {
@@ -319,6 +339,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
       casosNoAr.set(chave, e);
       return p;
     },
+    ultimasRespostas,
     async resumoCaso(empresaId, id) { const m = await dic(), d = await bruto(empresaId, 'casos', id); return { id: Number(d.ID), numero: d[dx('NUMERO')] || `#${d.ID}`, defesa: nomeDe(m, 'TESE', d[dx('TESE')]) === DEFESA }; },
     async caso(empresaId, id) {
       const m = await dic(), d = await bruto(empresaId, 'casos', id), cid = Number(d.ID);

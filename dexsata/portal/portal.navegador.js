@@ -172,7 +172,7 @@ async function funcoes(navegador) {
     await p.press('[name=senha]', 'Enter');
     ok(await avisou(p, 'E-mail ou senha incorretos'), 'entrar: senha errada avisa (Enter envia)');
     ok(await entrar(p, t), 'entrar: senha certa abre o portal');
-    ok((await titulo(p)).includes('Auto Center Prado'), 'painel: saudação com o nome da empresa');
+    ok(/^(Bom dia|Boa tarde|Boa noite), \S+/.test(await titulo(p)) && !(await titulo(p)).includes('Auto Center') && (await texto(p, '#tela')).includes('Auto Center Prado'), `painel: saudação com o nome da pessoa e a empresa embaixo (veio ${await titulo(p)})`);
 
     // ----- painel -----
     const painel = await texto(p, '#tela');
@@ -198,6 +198,42 @@ async function funcoes(navegador) {
     const csvC = await baixar(p, () => p.click('[data-a=exportar][data-t=carteira]'));
     ok(csvC.nome === 'carteira-dexsata.csv' && csvC.bytes.toString('utf8').includes('João Autor'), 'carteira: exportação em CSV');
     await recarrega(p, () => p.selectOption('[data-f=fcarteira] [name=tipo]', ''));
+
+    // ----- alertas novos, sino e preferências -----
+    await ir(p, 'painel');
+    ok(await temTexto(p, '#alertas', '2 resposta(s) da DEXSATA'), 'painel: respostas da DEXSATA no caso e no chamado');
+    const al = await texto(p, '#alertas');
+    ok(al.includes('1 caso(s) esperando documentos') && al.includes('SOL-2026-0104'), 'painel: caso devolvido pede documentos');
+    ok(al.includes('CH-0001') && al.includes('SOL-2026-0101'), 'painel: as respostas dizem onde estão');
+    const sino = async () => Number(await texto(p, '#nsino')), sino0 = await sino();
+    await ir(p, `caso/${S.ativo}`); await ir(p, 'painel'); await dormir(500);
+    ok((await texto(p, '#alertas')).includes('2 resposta(s)'), 'painel: abrir o resumo do caso não dá a mensagem por lida');
+    await ir(p, `caso/${S.ativo}/observacoes`); await dormir(300); await ir(p, `suporte/${S.ch1}`); await ir(p, 'painel'); await dormir(500);
+    ok(!(await texto(p, '#alertas')).includes('resposta(s) da DEXSATA'), 'painel: resposta lida sai dos alertas');
+    ok(await sino() <= sino0 - 2, 'painel: o sino acompanha as respostas lidas');
+    await ir(p, 'prazos'); await p.uncheck('[data-f=avisos] [name=orcamento]'); await p.click('[data-f=avisos] button'); await dormir(300); await ir(p, 'painel'); await dormir(300);
+    ok(!(await texto(p, '#alertas')).includes('Orçamento para aprovar'), 'preferências: orçamento desligado sai do painel');
+    ok((await texto(p, '#alertas')).includes('3 novo(s) processo(s)'), 'preferências: processo contra a empresa aparece sempre');
+    await ir(p, 'prazos'); await p.check('[data-f=avisos] [name=orcamento]'); await p.click('[data-f=avisos] button'); await dormir(300);
+
+    // cliente que respondeu NÃO, fatura vencida e a conta das reprovadas
+    const nao = t.f.novo('Indicações', 'Cliente respondeu NÃO', EMPRESA, { TITLE: 'Não', [dx('TESE')]: t.f.lista('TESE', 'Agronegócio'), [dx('NUMERO')]: 'SOL-2026-0901', [dx('ENVEM')]: hojeMais(-3) });
+    t.f.novo('Indicações', 'Reprovada', EMPRESA, { TITLE: 'Rep', [dx('TESE')]: t.f.lista('TESE', 'Agronegócio'), [dx('NUMERO')]: 'SOL-2026-0902', [dx('ENVEM')]: hojeMais(-3) });
+    const fv = t.f.novo('Faturas', 'Vencida', EMPRESA, { TITLE: 'Fatura atrasada', OPPORTUNITY: 100, [dx('FATTIPO')]: t.f.lista('FATTIPO', 'Pacote mensal'), [dx('VENCE')]: hojeMais(-4) });
+    await ir(p, 'painel'); await p.reload(); await temTexto(p, '#alertas', 'respondeu(ram) NÃO');
+    const al2 = await texto(p, '#alertas');
+    ok(al2.includes('1 cliente(s) respondeu(ram) NÃO') && al2.includes('SOL-2026-0901'), 'painel: aviso do cliente que respondeu NÃO');
+    ok(al2.includes('1 fatura(s) vencida(s)') && al2.includes('Fatura atrasada'), 'painel: aviso de fatura vencida');
+    ok(/1\s*Reprovadas/.test(await texto(p, '#tela .g6')), 'painel: indicador conta só as reprovadas');
+    if (IMAGENS) { for (const w of [1366, 390]) { await p.setViewportSize({ width: w, height: 900 }); await dormir(200); ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `painel: sem rolagem lateral em ${w}`); await p.screenshot({ path: path.join(IMAGENS, `painel-alertas-${w}.png`), fullPage: true }); } await p.setViewportSize({ width: 1366, height: 900 }); }
+    await recarrega(p, () => p.click('[data-a=filtro][data-v=reprovadas]'));
+    igual(await p.locator('#tela table tr.lk').count(), 1, 'painel: filtro "Reprovadas" bate com o indicador');
+    await recarrega(p, () => p.click('[data-a=filtro][data-v=outras]'));
+    ok((await texto(p, '#tela table')).includes('SOL-2026-0901'), 'painel: "Outras encerradas" mostra quem respondeu NÃO');
+    await recarrega(p, () => p.click('[data-a=filtro][data-v=todas]'));
+    await ir(p, `caso/${nao}`); await ir(p, 'painel'); await dormir(500);
+    ok(!(await texto(p, '#alertas')).includes('NÃO'), 'painel: caso aberto sai do aviso do NÃO');
+    t.f.negocios.delete(nao); t.f.negocios.delete(fv); await p.reload(); await p.waitForSelector('#alertas');
 
     // ----- orçamento pelo painel (Recusar cancelado; Aprovar) -----
     await ir(p, 'painel');
@@ -911,7 +947,7 @@ async function acesso(navegador) {
     await p.evaluate(() => { document.body.dataset.pronto = '0'; });
     await p.click('[data-a=escolher-empresa]:has-text("Auto Center Prado")');
     ok(await pronto(p), 'várias empresas: escolheu e entrou');
-    ok((await titulo(p)).includes('Auto Center Prado'), 'várias empresas: a sessão é da empresa escolhida');
+    ok((await texto(p, '#tela')).includes('Auto Center Prado'), 'várias empresas: a sessão é da empresa escolhida');
     await p.click('#hmb');
     ok(await p.locator('#menu [data-a=trocar-empresa]').isVisible(), 'várias empresas: "Trocar de empresa" no menu');
     await p.click('#menu [data-a=trocar-empresa]');

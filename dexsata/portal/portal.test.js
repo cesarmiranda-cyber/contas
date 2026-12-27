@@ -313,7 +313,8 @@ const cruHttp = (base, caminho, cabecalhos = {}) => new Promise((ok, falha) => {
 
 test('F1: a página vai comprimida (brotli ou gzip), com ETag; a reabertura recebe 304 com os mesmos cabeçalhos de segurança', async (t) => {
   const app = await subir(Falso.criar().bx); t.after(app.fechar);
-  const original = require('node:fs').readFileSync(require('node:path').join(__dirname, 'public', 'index.html'));
+  // o servidor tira as linhas que são só comentário; o resto vai igual ao arquivo
+  const original = Buffer.from(require('node:fs').readFileSync(require('node:path').join(__dirname, 'public', 'index.html'), 'utf8').split('\n').filter((l) => !/^[ \t]*\/\//.test(l)).join('\n'));
   const br = await cruHttp(app.base, '/', { 'Accept-Encoding': 'gzip, deflate, br' });
   assert.equal(br.status, 200); assert.equal(br.h['content-encoding'], 'br');
   assert.ok(br.corpo.length < original.length / 3, `comprimida: ${br.corpo.length} de ${original.length}`);
@@ -1014,4 +1015,34 @@ test('mesmo e-mail em duas empresas: escolhe a empresa (só as com a senha certa
   const e4 = await s.entrar('paula@x.test');
   assert.equal(e4.corpo.etapa, 'codigo', 'sobrou só a conta A (com os dois passos)');
   assert.equal(e4.corpo.empresa, 'Parceira 101');
+});
+
+test('painel: novidades trazem a última resposta da DEXSATA, por pessoa, e somem depois de vistas', async (t) => {
+  const { f, bx, conta } = bancada(); const app = await subir(bx); t.after(app.fechar);
+  const cA = await app.entrar(7, 'a@a.com'), cB = await app.entrar(8, 'b@b.com');
+  const colega = (await app.chamar('/api/equipe', { nome: 'Colega Silva', email: 'c@a.com' }, { Cookie: cA })).corpo.convite;
+  await app.chamar('/api/convite', { token: colega, senha: 'SenhaForte123' });
+  const cC = (await app.chamar('/api/entrar', { email: 'c@a.com', senha: 'SenhaForte123' })).cookie;
+  const caso = f.novo('Indicações', 'Com o advogado · conferência', 7, { UF_CRM_DX_NUMERO: 'SOL-1' }), respondida = f.novo('Indicações', 'Com o advogado · conferência', 7, {}), ch = f.novo('Chamados', 'Respondido', 7, { TITLE: 'Fatura', UF_CRM_DX_NUMERO: 'CH-1' });
+  const velha = f.novo('Indicações', 'Com o advogado · conferência', 7, {});
+  const diz = (id, texto, dias = 0) => f.comentarios.push({ ID: f.seq(), CREATED: new Date(Date.now() - dias * 86400000).toISOString(), AUTHOR_ID: 9, ENTITY_ID: id, ENTITY_TYPE: 'deal', COMMENT: texto });
+  diz(caso, '[Para a parceira] Primeira'); diz(caso, 'nota interna da equipe'); diz(ch, '[Para a parceira] Dia 10');
+  diz(respondida, '[Para a parceira] Oi'); diz(respondida, '[Portal do Parceiro] Ana\nok'); diz(velha, '[Para a parceira] antiga', 40);
+  const nov = async (Cookie) => (await app.chamar('/api/novidades', null, { Cookie })).corpo;
+  const n = await nov(cA);
+  assert.deepEqual(n.respostas.map((r) => [r.tipo, r.numero, r.texto]).sort(), [['caso', 'SOL-1', 'Primeira'], ['chamado', 'CH-1', 'Dia 10']]);
+  assert.ok(!JSON.stringify(n).includes('nota interna'));
+  assert.equal(conta.batch, 1, 'uma ida só para todas as conversas');
+  assert.deepEqual((await nov(cB)).respostas, [], 'a outra empresa não vê nada');
+  const c = (await app.chamar(`/api/caso?id=${caso}`, null, { Cookie: cA })).corpo;
+  assert.equal((await nov(cA)).respostas.length, 2, 'abrir o caso não dá a mensagem por lida');
+  await app.chamar('/api/caso/lido', { id: caso, msg: c.observacoes[0].id }, { Cookie: cA });
+  await app.chamar(`/api/chamado?id=${ch}`, null, { Cookie: cA });
+  const d = await nov(cA);
+  assert.deepEqual(d.respostas, []); assert.equal(d.vistos[caso].etapa, 'Com o advogado · conferência');
+  assert.equal((await nov(cC)).respostas.length, 2, 'a leitura é de cada pessoa');
+  assert.equal((await app.chamar(`/api/caso?id=${caso}`, null, { Cookie: cB })).status, 404);
+  assert.deepEqual((await nov(cB)).vistos, {}, 'caso de outra empresa não deixa rastro');
+  await app.chamar('/api/caso/observacao', { id: caso, texto: 'obrigada' }, { Cookie: cA });
+  assert.deepEqual((await nov(cC)).respostas.map((r) => r.numero), ['CH-1'], 'respondido por um colega, sai para todos');
 });

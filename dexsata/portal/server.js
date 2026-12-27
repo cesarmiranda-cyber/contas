@@ -13,9 +13,9 @@ const TOTP = require('./totp');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.5';
+const VERSAO = '0.3.6';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
-const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true };
+const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
 const SESSAO_HORAS = 12, CONVITE_HORAS = 72, MAX_FALHAS = 5, BLOQUEIO_MIN = 15;
 // Entrada em etapas (escolher a empresa, digitar o código do app): o passo intermediário vale 10 minutos.
@@ -147,6 +147,11 @@ function criarApp(opcoes = {}) {
     CREATE TABLE IF NOT EXISTS leituras (
       comunicado_id INTEGER NOT NULL REFERENCES comunicados(id), usuario_id INTEGER NOT NULL REFERENCES usuarios(id), lido_em TEXT NOT NULL,
       PRIMARY KEY (comunicado_id, usuario_id)
+    );
+    -- O que cada pessoa já viu ao abrir um caso ou chamado (última mensagem, etapa e fase): os alertas do painel saem depois disso.
+    CREATE TABLE IF NOT EXISTS vistos (
+      usuario_id INTEGER NOT NULL REFERENCES usuarios(id), negocio_id INTEGER NOT NULL, msg INTEGER NOT NULL DEFAULT 0, etapa TEXT NOT NULL DEFAULT '', fase TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (usuario_id, negocio_id)
     );
     -- "Esqueci minha senha": um pedido aberto por pessoa até a senha ser redefinida (resolvido_em).
     CREATE TABLE IF NOT EXISTS pedidos_senha (
@@ -457,13 +462,29 @@ function criarApp(opcoes = {}) {
   }
 
   // ---------- rotas da parceira (com sessão) ----------
+  // ---- novidades do painel ----
+  const avisosDe = (u) => ({ ...AVISOS_PADRAO, ...JSON.parse(q('SELECT prefs FROM avisos WHERE usuario_id = ?').get(u.id)?.prefs || '{}') });
+  // Abrir o caso ou o chamado marca o que ESTA pessoa viu. Só roda depois de o Bitrix24 confirmar que o negócio é da empresa dela.
+  const viu = (u, id, msgs, etapa = '', fase = '') => q(`INSERT INTO vistos (usuario_id, negocio_id, msg, etapa, fase) VALUES (?,?,?,?,?)
+    ON CONFLICT(usuario_id, negocio_id) DO UPDATE SET msg = max(msg, excluded.msg), etapa = excluded.etapa, fase = excluded.fase`)
+    .run(u.id, id, msgs.reduce((n, m) => Math.max(n, m.id || 0), 0), etapa, fase);
+  // As conversas da empresa são lidas no máximo uma vez por minuto; quem chega durante a leitura espera a mesma.
+  const respostas = Object.create(null);
+  const respostasDe = (empresaId) => {
+    const g = respostas[empresaId];
+    if (g && Date.now() - g.em < 60000) return g.p;
+    const e = respostas[empresaId] = { em: Date.now(), p: bx.ultimasRespostas(empresaId) };
+    e.p.catch(() => { if (respostas[empresaId] === e) delete respostas[empresaId]; });
+    return e.p;
+  };
+
   const rotas = {
     'GET /api/eu': async (u) => {
       let e = {}; try { e = await bx.empresa(u.empresaId); } catch { /* o portal abre mesmo se o Bitrix24 estiver fora */ }
       // as outras empresas em que o mesmo e-mail tem conta ativa (para "Trocar de empresa"): só o nome da empresa
       const outras = q(`SELECT u.id AS conta, p.nome AS empresa FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id
         WHERE u.email = ? AND u.id <> ? AND u.ativo = 1 AND u.senha IS NOT NULL AND p.situacao = 'ativa' ORDER BY p.nome`).all(u.email, u.id);
-      return { versao: VERSAO, nome: u.nome, email: u.email, empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin',
+      return { versao: VERSAO, nome: u.nome, email: u.email, avisos: avisosDe(u), empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin',
         doisPassos: { ativo: u.totp, exigido: u.exige, disponivel: !!CHAVE, codigosRestantes: u.totp ? codigosRestantes(u.id) : 0 }, outrasEmpresas: outras };
     },
     'POST /api/sair': async (u, _c, _q, ctx) => { q('DELETE FROM sessoes WHERE token = ?').run(u.tokenHash); ctx.cookie = cookie('', 0); return { ok: true }; },
@@ -536,7 +557,15 @@ function criarApp(opcoes = {}) {
 
     'GET /api/opcoes': async () => ({ ...(await bx.opcoes()), aceites: ACEITES }),
     'GET /api/casos': async (u) => bx.casos(u.empresaId),
-    'GET /api/caso': async (u, _c, qs) => bx.caso(u.empresaId, qs.get('id')),
+    'GET /api/caso': async (u, _c, qs) => { const c = await bx.caso(u.empresaId, qs.get('id')); viu(u, c.id, [], c.etapa, `${c.fase}|${c.faseEm}`); return c; },
+    // A mensagem do caso só conta como vista na aba Observações. Só altera a linha da própria pessoa, que nasce ao abrir o caso.
+    'POST /api/caso/lido': async (u, corpo) => { const n = Number(corpo.msg); if (Number.isSafeInteger(n) && n > 0) q('UPDATE vistos SET msg = max(msg, ?) WHERE usuario_id = ? AND negocio_id = ?').run(n, u.id, Number(corpo.id) || 0); return { ok: true }; },
+    // Novidades do painel: respostas da DEXSATA ainda não vistas (últimos 30 dias) e o que esta pessoa já viu de cada caso.
+    'GET /api/novidades': async (u) => {
+      const vistos = Object.fromEntries(q('SELECT negocio_id AS id, msg, etapa, fase FROM vistos WHERE usuario_id = ?').all(u.id).map(({ id, ...v }) => [id, v]));
+      const l = await respostasDe(u.empresaId), limite = Date.now() - 30 * 86400000;
+      return { respostas: l.filter((r) => r.msg > (vistos[r.id]?.msg || 0) && !(Date.parse(r.quando) < limite)).map(({ msg, ...r }) => r), vistos };
+    },
     'GET /api/cpf': async (u, _c, qs) => {
       const cpf = soDigitos(qs.get('n') || '');
       if (cpf.length !== 11 || !docValido(cpf)) throw new Erro(400, 'CPF inválido.');
@@ -612,7 +641,7 @@ function criarApp(opcoes = {}) {
     'POST /api/caso/observacao': async (u, corpo, _q, ctx) => {
       const observacoes = await bx.observar(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 2000, 'Escreva a mensagem.'));
       auditar(u, 'caso.observacao', `negocio:${Number(corpo.id)}`, null, ctx.ip);
-      return { observacoes };
+      delete respostas[u.empresaId]; return { observacoes };
     },
 
     'GET /api/monitorados': async (u) => { const e = await bx.empresa(u.empresaId); return { cnpj: e.cnpj, itens: e.monitorados }; },
@@ -682,13 +711,13 @@ function criarApp(opcoes = {}) {
       auditar(u, 'chamado.aberto', `negocio:${r.id}`, { numero: r.numero }, ctx.ip);
       return r;
     }),
-    'GET /api/chamado': async (u, _c, qs) => ({ mensagens: await bx.conversaChamado(u.empresaId, qs.get('id')) }),
-    'POST /api/chamado/responder': async (u, corpo, _q, ctx) => { const mensagens = await bx.responderChamado(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 4000, 'Escreva a mensagem.')); auditar(u, 'chamado.mensagem', `negocio:${Number(corpo.id)}`, null, ctx.ip); return { mensagens }; },
+    'GET /api/chamado': async (u, _c, qs) => { const mensagens = await bx.conversaChamado(u.empresaId, qs.get('id')); viu(u, Number(qs.get('id')), mensagens); return { mensagens }; },
+    'POST /api/chamado/responder': async (u, corpo, _q, ctx) => { const mensagens = await bx.responderChamado(u.empresaId, corpo.id, u.nome, texto(corpo.texto, 2, 4000, 'Escreva a mensagem.')); auditar(u, 'chamado.mensagem', `negocio:${Number(corpo.id)}`, null, ctx.ip); delete respostas[u.empresaId]; return { mensagens }; },
 
     'GET /api/materiais': async () => bx.materiais(),
     'GET /api/material': async (_u, _c, qs) => ({ arquivo: await bx.baixarMaterial(qs.get('id')) }),
 
-    'GET /api/avisos': async (u) => ({ ...AVISOS_PADRAO, ...JSON.parse(q('SELECT prefs FROM avisos WHERE usuario_id = ?').get(u.id)?.prefs || '{}') }),
+    'GET /api/avisos': async (u) => avisosDe(u),
     'POST /api/avisos': async (u, corpo) => {
       const p = {}; for (const k of Object.keys(AVISOS_PADRAO)) p[k] = corpo[k] === true;
       q('INSERT INTO avisos (usuario_id, prefs) VALUES (?,?) ON CONFLICT(usuario_id) DO UPDATE SET prefs = excluded.prefs').run(u.id, JSON.stringify(p));
@@ -962,7 +991,8 @@ function criarApp(opcoes = {}) {
 
   // A página vai comprimida (brotli ou gzip, feitos uma vez ao subir) e com ETag: na reabertura o navegador só confere (304)
   // e não baixa de novo. "no-cache" = sempre confere com o servidor, então uma versão nova do portal chega na hora.
-  const PAGINA = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
+  // As linhas que são só comentário ficam no arquivo e não viajam pela rede.
+  const PAGINA = Buffer.from(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replace(/^[ \t]*\/\/.*\n/gm, ''));
   const PAGINA_BR = zlib.brotliCompressSync(PAGINA, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: PAGINA.length } });
   const PAGINA_GZ = zlib.gzipSync(PAGINA, { level: 9 });
   const PAGINA_ETAG = `"${crypto.createHash('sha256').update(PAGINA).digest('base64url').slice(0, 22)}"`;

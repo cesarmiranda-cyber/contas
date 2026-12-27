@@ -35,6 +35,8 @@ function criar(opcoes = {}) {
     'user.get': (p) => ({ result: [].concat(p.FILTER?.ID ?? p.ID ?? []).map((id) => ({ ID: String(id), NAME: 'Dra. Helena', LAST_NAME: 'Prado' })) }),
     'crm.timeline.comment.add': (p) => { const id = ++seq; comentarios.push({ ID: id, CREATED: new Date().toISOString(), AUTHOR_ID: 1, ...p.fields }); return { result: id }; },
     'crm.timeline.comment.list': (p) => ({ result: comentarios.filter((c) => Number(c.ENTITY_ID) === Number(p.filter.ENTITY_ID)) }),
+    // só o que o Portal usa: comandos de leitura com filter[CAMPO]=valor
+    batch: (p) => { const result = {}; for (const [k, c] of Object.entries(p.cmd)) { const [nome, qs] = c.split('?'), filter = {}; for (const [a, v] of new URLSearchParams(qs)) { const x = /^filter\[(\w+)\]$/.exec(a); if (x) filter[x[1]] = v; } result[k] = m[nome]({ filter }).result; } return { result: { result, result_error: {} } }; },
     'disk.folder.getchildren': (p) => ({ result: [...pastas.values(), ...arquivos.values()].filter((f) => f.PAI === Number(p.id) && (!p.filter || f.NAME === p.filter.NAME)) }),
     'disk.folder.addsubfolder': (p) => { if ([...pastas.values()].some((f) => f.PAI === Number(p.id) && f.NAME === p.data.NAME)) return { error: 'DISK_OBJ_22000', error_description: 'Já existe uma pasta com este nome.' }; const id = ++seq; pastas.set(id, { ID: id, NAME: p.data.NAME, TYPE: 'folder', PAI: Number(p.id) }); return { result: { ID: id } }; },
     'disk.folder.uploadfile': (p) => { const id = ++seq, bytes = Buffer.from(p.fileContent[1], 'base64'); arquivos.set(id, { ID: id, NAME: p.data.NAME, TYPE: 'file', SIZE: bytes.length, PAI: Number(p.id), bytes, DOWNLOAD_URL: `https://falso/baixar/${id}` }); return { result: arquivos.get(id) }; },
