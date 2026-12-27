@@ -1135,3 +1135,15 @@ test('checklist: o 11º arquivo é recusado e dá para tirar um só', async () =
   const l = (await bx.naoSeAplica(7, id, item, null, 0)).find((i) => i.item === item);
   assert.deepEqual(l.arquivos.map((a) => a.nome).slice(0, 2), ['1.pdf', '2.pdf']); assert.equal(l.arquivos.length, 9); assert.equal(l.situacao, 'enviado');
 });
+
+test('cópia diária do banco: arquivo conferido, legível só pelo servidor e com os mesmos dados', () => {
+  const fs = require('node:fs'), path = require('node:path'), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dx-portal-copia-'));
+  const { db, copia } = criarApp({ banco: path.join(dir, 'portal.db'), bitrix: Falso.criar().bx, tokenInterno: SEGREDO });
+  try {
+    db.prepare("INSERT INTO parceiras (empresa_id, nome, criada_em) VALUES (7, 'Parceira', '2026-12-01')").run();
+    const c = copia.copiar('2026-12-14'), arq = path.join(dir, 'copias', c.nome);
+    assert.equal(c.nome, 'portal-2026-12-14.db'); assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
+    const lido = new (require('node:sqlite').DatabaseSync)(arq, { readOnly: true });
+    assert.equal(lido.prepare('SELECT nome FROM parceiras WHERE empresa_id = 7').get().nome, 'Parceira'); lido.close();
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

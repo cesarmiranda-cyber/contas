@@ -490,6 +490,9 @@ module.exports = (app) => {
   // As leituras de cada rodada saem num batch só (D.juntos).
   app.get('/api/prazos/painel', { modulo: 'prazos' }, (ctx) => D.juntos(ctx, () => painel(ctx)));
 
+  // Tarefa concluída no Bitrix24 → prazo cumprido no CRM (dominio/tarefas.js).
+  app.rotina('prazos.tarefas', { cadaMin: 5 }, (ctx) => D.tarefas.prazosConcluidos(ctx));
+
   // Selo do menu: prazos em curso com data interna até hoje (os dele; de todos, para quem vê todos).
   // Selo do menu: prazos em curso até hoje. Para o advogado, mais as diligências que a parceira devolveu (etapa "Com o advogado ·
   // validando") nos casos em que ele é o ADVOGADO: o retorno espera a validação dele. Os outros perfis seguem só com os prazos.

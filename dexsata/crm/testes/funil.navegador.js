@@ -104,12 +104,41 @@ async function comercialFunil() {
     c.ok(await noQuadro(n, 'Em qualificação', 'Carlos E. Souza'), 'Qualificar: o cartão vai para "Em qualificação"');
     c.igual(etapaDo(m, carlos), etapa(m, 'Em qualificação'), 'Qualificar: a etapa mudou no Bitrix24');
 
-    // ----- Enviar contrato (assinatura eletrônica não conectada) -----
+    // ----- Modelo e contrato em Word -----
     const ivan = idDoLead(m, 'Ivan O. Cunha');
+    await p.click('[data-a="funil.modelo"]');
+    c.ok(await comTexto(n, '.dx-modal', 'O escritório ainda não enviou o modelo'), 'Modelo: diz que falta enviar');
+    c.igual(await quantos(n, '[data-a="funil.modelo-enviar"]'), 0, 'Modelo: o comercial não troca o modelo');
+    const [ex] = await Promise.all([p.waitForEvent('download'), p.click('[data-a="funil.modelo-exemplo"]')]);
+    c.igual(ex.suggestedFilename(), 'Exemplo de modelo de contrato.docx', 'Modelo: baixa o exemplo');
+    await p.click('.dx-modal .dx-modal-x');
+    await semModal(n);
+    const abrirGerar = async () => {
+      await cartaoDe(n, 'Em qualificação', 'Ivan O. Cunha').locator('[data-acao="enviar-contrato"]').click();
+      await comTexto(n, '.dx-modal h2', 'Registrar envio do contrato');
+      await p.click('[data-a="funil.contrato-gerar"]');
+      await esperar(n, () => !!document.querySelector('input[name="profissao"]'));
+      await p.fill('input[name="profissao"]', 'Vendedor');
+    };
+    await abrirGerar();
+    await calado(async () => {
+      await p.locator('.dx-pergunta button[type=submit]').click();
+      c.ok(await esperar(n, () => [...document.querySelectorAll('.dx-pergunta-e')].some((e) => !e.hidden && e.textContent.includes('ainda não enviou o modelo'))), 'Gerar contrato sem modelo: explica no próprio formulário');
+    });
+    // a diretoria põe o modelo na pasta, direto no Bitrix24
+    const { contrato } = require('../dominio'), pastaM = m.f.pasta(require('../../bitrix/ids.json').drive['Modelos de peça'], 'Contratos');
+    m.f.arquivo(pastaM, 'Contrato de honorários.docx', contrato.exemplo());
+    const [ct] = await Promise.all([p.waitForEvent('download'), p.locator('.dx-pergunta button[type=submit]').click()]);
+    c.ok(/^Contrato de honorários - .*\.docx$/.test(ct.suggestedFilename()), 'Gerar contrato: baixa o Word');
+    c.ok(await avisou(n, 'Contrato gerado'), 'Gerar contrato: aviso na tela');
+    await p.locator('.dx-modal [data-a="funil.fechar"]').click();
+    await semModal(n); await limparAvisos(n);
+
+    // ----- Enviar contrato (assinatura eletrônica não conectada) -----
     await cartaoDe(n, 'Em qualificação', 'Ivan O. Cunha').locator('[data-acao="enviar-contrato"]').click();
     c.ok(await comTexto(n, '.dx-modal h2', 'Registrar envio do contrato'), 'Enviar contrato: abre o registro do envio');
     const nc = await texto(n, '.dx-modal .dx-nc');
-    c.ok(nc.includes('Assinatura eletrônica') && nc.includes('não conectado') && nc.includes('registre o envio aqui'), 'Enviar contrato: diz que a assinatura eletrônica não está conectada e o que fazer à mão');
+    c.ok(nc.includes('Assinatura eletrônica') && nc.includes('não conectado') && nc.includes('registre o envio'), 'Enviar contrato: diz que a assinatura eletrônica não está conectada e o que fazer à mão');
     let antes = retrato(m);
     await p.click('.dx-modal [data-a="funil.fechar"]');
     c.ok(await semModal(n), 'Enviar contrato: "Cancelar" fecha');
@@ -198,6 +227,9 @@ async function comercialFunil() {
     await p.click('main#tela a.dx-kpi');
     c.ok(await esperar(n, () => location.hash === '#followup' && document.body.dataset.pronto === '1'), 'o indicador "Follow-ups vencendo hoje" abre a agenda');
     const problemas = await n.problemas();
+    // o 409 provocado de propósito acima (gerar contrato sem modelo) sai uma vez no console
+    const provocado = problemas.findIndex((x) => x.includes('status of 409'));
+    if (provocado >= 0) problemas.splice(provocado, 1);
     c.ok(!problemas.length, `comercial #funil: sem erro de JavaScript nem violação de CSP: ${problemas.join(' | ')}`);
   } finally { await n.fechar(); }
 }

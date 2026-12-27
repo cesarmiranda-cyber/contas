@@ -936,6 +936,14 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     const taskId = exigeId(id), fields = camposDaTarefa(c, 'mudarTarefa');
     if (Object.keys(fields).length) await naTarefa('tasks.task.update', { taskId, fields });
   }
+  // tarefas(ids) → Map id → { concluida, fechadaPor, fechadaEm }; a que não existe mais fica de fora.
+  async function tarefas(ids) {
+    const mapa = new MapaDeIds(), unicos = [...new Set([].concat(ids ?? []).map(idDe).filter(Boolean))], lotes = [];
+    for (let i = 0; i < unicos.length; i += 50) lotes.push(unicos.slice(i, i + 50));
+    const paginas = await Promise.all(lotes.map((lote) => todos('tasks.task.list', { filter: { ID: lote }, select: ['ID', 'STATUS', 'CLOSED_BY', 'CLOSED_DATE'] })));
+    for (const t of paginas.flat()) if (idDe(t.id)) mapa.set(t.id, { concluida: String(t.status) === CONCLUIDA, fechadaPor: idDe(t.closedBy) ? String(t.closedBy) : '', fechadaEm: utc(t.closedDate) });
+    return mapa;
+  }
   const CONCLUIDA = '5';
   const concluirTarefa = async (id) => naTarefa('tasks.task.complete', { taskId: exigeId(id) }, (t) => String(t.status) === CONCLUIDA);
   const apagarTarefa = async (id) => naTarefa('tasks.task.delete', { taskId: exigeId(id) });
@@ -947,7 +955,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, corrigirContato, empresas, empresa, criarEmpresa, mudarEmpresa,
     comentarios, comentar,
     filhos, subpasta, enviar, baixar, dentroDe, arquivoDentro, apagarArquivo, pasta,
-    criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa,
+    criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa, tarefas,
   };
   // Sem webhook o app sobe e mostra as telas; só o que depende do Bitrix24 responde 503.
   if (!ligacao) for (const nome of Object.keys(api)) if (typeof api[nome] === 'function' && nome !== 'dx' && nome !== 'limparCache' && nome !== 'gravacoes' && nome !== 'juntos') api[nome] = async () => { throw new Erro(503, DESLIGADO); };

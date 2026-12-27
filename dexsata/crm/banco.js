@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS agenda (
 CREATE TABLE IF NOT EXISTS followups (
   id INTEGER PRIMARY KEY AUTOINCREMENT, caso_id INTEGER, cliente TEXT, quando TEXT, oque TEXT, detalhe TEXT,
   responsavel_id TEXT, responsavel_nome TEXT, canal TEXT, auto INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'aberto', feito_em TEXT, feito_por TEXT, criado_em TEXT
+  status TEXT NOT NULL DEFAULT 'aberto', feito_em TEXT, feito_por TEXT, criado_em TEXT, tarefa_id INTEGER, tarefa_sinal TEXT
 );
 CREATE TABLE IF NOT EXISTS providencias (chave TEXT PRIMARY KEY NOT NULL, feito_em TEXT, feito_por_id TEXT, feito_por_nome TEXT, nota TEXT);
 CREATE TABLE IF NOT EXISTS tempos (
@@ -287,13 +287,16 @@ function abrir(caminho) {
     }
   }
 
+  // Cópia de segurança do arquivo (lib/copia.js): quem copia é a rotina perfis.copia, uma vez por dia.
+  const { copiar, copias, ler: lerCopia } = require('../lib/copia').criar(bd, caminho, 'crm');
+
   function fechar() {
     if (!aberto) return;
     aberto = false;
     bd.close();
   }
 
-  return { all, get, run, ins, upd, tx, fechar };
+  return { all, get, run, ins, upd, tx, copiar, copias, lerCopia, fechar };
 }
 
 module.exports = { abrir };

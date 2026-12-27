@@ -13,7 +13,7 @@ const TOTP = require('./totp');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.3.8';
+const VERSAO = '0.3.9';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -1117,14 +1117,18 @@ function criarApp(opcoes = {}) {
     console.error(agora(), 'falha sem tratamento no pedido', req.method, String(req.url).slice(0, 200), e);
     try { if (!res.headersSent) json(res, 500, { erro: 'Erro interno. Tente de novo.' }); else res.destroy(); } catch { res.destroy(); }
   }));
-  return { servidor, db };
+  return { servidor, db, copia: require('../lib/copia').criar(db, arquivo, 'portal') };
 }
 
 if (require.main === module) {
   // Promessa esquecida ou exceção solta ficam no registro e não derrubam o servidor de todas as parceiras.
   process.on('unhandledRejection', (e) => console.error(agora(), 'promessa sem tratamento:', e));
   process.on('uncaughtException', (e) => console.error(agora(), 'exceção sem tratamento:', e));
-  const { servidor, db } = criarApp();
+  const { servidor, db, copia } = criarApp();
+  // Cópia de segurança dos acessos e aceites: uma por dia, as 7 últimas, em <pasta do banco>/copias. Confere ao acordar e de hora em hora.
+  const copiarHoje = () => { try { const dia = Bitrix.hojeBR(); if (!copia.copias().some((c) => c.dia === dia)) copia.copiar(dia); } catch (e) { console.error(agora(), 'cópia do banco:', e.message); } };
+  copiarHoje();
+  setInterval(copiarHoje, 3600000).unref();
   const porta = Number(process.env.PORT || 3000);
   servidor.listen(porta, () => console.log(`Portal do Parceiro ${VERSAO} na porta ${porta}`));
   process.on('SIGTERM', () => servidor.close(() => { db.close(); process.exit(0); }));

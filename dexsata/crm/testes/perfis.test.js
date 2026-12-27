@@ -60,7 +60,7 @@ test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da
   const a = await cena(t);
   const rotas = a.app.rotas.filter((r) => r.modulo === 'perfis');
   assert.deepEqual(rotas.map((r) => `${r.metodo} ${r.caminho}`).sort(), [
-    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/painel', 'GET /api/perfis/pendencias', 'GET /api/perfis/portal',
+    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/copia', 'GET /api/perfis/painel', 'GET /api/perfis/pendencias', 'GET /api/perfis/portal',
     'GET /api/perfis/portal/comunicados', 'GET /api/perfis/portal/materiais', 'GET /api/perfis/portal/material',
     'POST /api/perfis/atua-advogado', 'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
     'POST /api/perfis/portal/comunicado', 'POST /api/perfis/portal/comunicado-encerrar', 'POST /api/perfis/portal/convite',
@@ -72,7 +72,7 @@ test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da
     assert.deepEqual(r.regra, r.caminho.startsWith('/api/perfis/portal') ? { perfis: ['diretor'] } : { gestao: true }, r.caminho);
     if (r.caminho === '/api/perfis/portal/material-enviar') assert.equal(r.corpoMax, 14_500_000, 'material de até 10 MB, em base64');
   }
-  assert.deepEqual(a.app.rotinas.filter((r) => r.nome.startsWith('perfis')), [], 'o módulo não grava nada sozinho');
+  assert.deepEqual(a.app.rotinas.filter((r) => r.nome.startsWith('perfis')).map((r) => [r.nome, r.cadaMin]), [['perfis.copia', 60]], 'a única rotina é a cópia de segurança, que não toca no Bitrix24');
 });
 
 test('sem identidade é 401; os outros perfis e quem não tem perfil recebem 403 em todas as rotas, e nada é gravado nem consultado fora', async (t) => {

@@ -83,7 +83,8 @@ test('as rotas declaram o módulo "leads": ver para ler, editar para mudar; o se
   const a = await cena(t);
   const regras = Object.fromEntries(a.app.rotas.filter((r) => r.caminho.startsWith('/api/funil/')).map((r) => [`${r.metodo} ${r.caminho}`, r.regra]));
   assert.deepEqual(Object.keys(regras).sort(), [
-    'GET /api/funil/followups', 'GET /api/funil/painel', 'POST /api/funil/followup-adiar', 'POST /api/funil/followup-cancelar',
+    'GET /api/funil/contrato', 'GET /api/funil/contrato-exemplo', 'GET /api/funil/contrato-modelo', 'GET /api/funil/followups', 'GET /api/funil/painel',
+    'POST /api/funil/contrato-gerar', 'POST /api/funil/contrato-modelo', 'POST /api/funil/followup-adiar', 'POST /api/funil/followup-cancelar',
     'POST /api/funil/followup-concluir', 'POST /api/funil/followup-novo', 'POST /api/funil/recusa', 'POST /api/funil/transicao',
   ]);
   for (const [chave, regra] of Object.entries(regras)) assert.deepEqual(regra, { modulo: 'leads', acao: chave.startsWith('GET') ? 'ver' : 'editar' }, chave);

@@ -970,7 +970,7 @@ test('follow-up: o comercial agenda com dia ou com dia e hora; a lista calcula a
   const amanha = await c.ok(DIRETOR, 'followups.criar', { quando: '2026-12-11T09:30:00-03:00', oque: 'Retomar lead sem resposta', responsavelId: String(COMERCIAL) });
   const linha = (id) => c.linhas('followups', 'id = ?', id)[0];
   assert.deepEqual({ ...linha(doDia) }, { id: doDia, caso_id: lead.id, cliente: 'Diego Ferreira Lima', quando: HOJE, oque: 'Cobrar CTPS e holerites', detalhe: '3º aviso', responsavel_id: String(COMERCIAL), responsavel_nome: 'Lúcia Andrade',
-    canal: 'Ligação + WhatsApp', auto: 0, status: 'aberto', feito_em: null, feito_por: null, criado_em: AGORA });
+    canal: 'Ligação + WhatsApp', auto: 0, status: 'aberto', feito_em: null, feito_por: null, criado_em: AGORA, tarefa_id: null, tarefa_sinal: null });
   assert.equal(linha(comHora).quando, '2026-12-10T17:00:00.000Z', 'hora sem fuso é a de Brasília; guarda o instante em UTC');
   assert.equal(linha(comHora).cliente, 'Diego Ferreira Lima', 'sem o nome na chamada, vem das cópias do banco');
   assert.equal(linha(amanha).quando, '2026-12-11T12:30:00.000Z');

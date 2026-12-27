@@ -21,6 +21,7 @@ A faixa escura no topo de cada página do PDF ("PERFIL · … / layout · 11/25"
 
 ```
 dexsata/
+  lib/copia.js             cópia diária do banco em <pasta do banco>/copias (CRM e Portal), as 7 últimas
   lib/regras.js            regras puras (datas úteis, perfis, MAPA de permissões, teses, checklists) — já existe, não alterar
   bitrix/ids.json          ids de funis e pastas do Drive
   bitrix/etapas.json       etapas REAIS de cada funil: { "Indicações": [{id:"C17:NEW", nome:"Rascunho", tipo:"A"}, …] } (A andamento, G ganho, P perda)
@@ -923,3 +924,10 @@ Cliente do Bitrix24 (conferido contra o portal real)
 - Dados de exemplo: o elenco e os casos-vitrine estão no bloco de comentário do topo de `crm/demo.js` (leia só esse bloco: o arquivo passa de 160 KB) e `Demo.VITRINE` traz os ids. O núcleo (`crm/demo.js`) cria cerca de 390 negócios nos 7 funis (toda etapa com 2 ou mais), uns 130 clientes, 6 parceiras, uns 120 prazos, uns 20 follow-ups, uns 100 negócios em Faturas e outros 100 em Despesas, e o acervo com 24 jurisprudências e 21 modelos; as extensões de `crm/demo` somam o que é de cada módulo (publicações, prazos, conversas das IAs, faturas…) — uns 410 negócios no total. Esses números mudam sempre que um módulo acrescenta exemplo: para os de hoje, conte com node — `Demo.criar({ extensoes: [] })` dá só o núcleo, `Demo.criar()` o total (`m.f.negocios.size`, `m.db.get('SELECT COUNT(*) AS n FROM prazos').n`…). No núcleo a tabela `providencias` nasce vazia; a extensão `crm/demo/anuencias.js` grava uma providência feita (o pedido de novo aceite à parceira com os termos de conformidade vencidos), para a agenda de `#anuencias` mostrar os dois estados. As extensões (`crm/demo/<m>.js`) juntas não podem levar a criação a mais de meio segundo.
 - Módulo pronto e revisado, para servir de referência de estilo e de estrutura: `crm/modulos/ia.js`, `crm/public/telas/ia.js`, `crm/testes/ia.test.js`, `crm/testes/ia.navegador.js` e `crm/demo/ia.js`.
 
+## O que volta do Bitrix24 e a cópia do banco
+
+- `dominio/tarefas.js`, rotina `prazos.tarefas` (5 min): tarefa do prazo concluída no Bitrix24 cumpre o prazo no CRM (`sem_protocolo` diz quem e quando) e avisa o advogado. Prazo com o supervisor não muda.
+- Rotina `funil.tarefas` (5 min): cada follow-up aberto tem uma tarefa (`followups.tarefa_id`; `tarefa_sinal` é o resumo do que foi gravado, para não regravar). Adiar, concluir e cancelar no CRM vão para a tarefa; concluir a tarefa conclui o follow-up. Exceção: recusa de orçamento, que se decide no CRM.
+- Comentário sem nenhuma das três marcas foi escrito por alguém no Bitrix24: entra no histórico do caso (`origem: 'bitrix'`, `paraParceira: false`), nunca na conversa com a parceira.
+- `dominio/contrato.js`: o modelo é o .docx mais novo de "Modelos de peça/Contratos"; o contrato sai com os dados do caso e fica nas "Peças do escritório". O que o Bitrix24 não guarda (RG, endereço…) é digitado na hora e só vai para o documento.
+- `lib/copia.js`, rotina `perfis.copia`: uma cópia por dia, conferida, ficam 7. Baixar é só da diretoria. Fica no mesmo servidor.

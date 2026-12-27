@@ -8,4 +8,6 @@ module.exports = {
   ...require('./dominio/operacoes'),
   ...require('./dominio/portal'),
   ...require('./dominio/recusas'),
+  ...require('./dominio/tarefas'),
+  ...require('./dominio/contrato'),
 };

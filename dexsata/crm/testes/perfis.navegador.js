@@ -318,7 +318,7 @@ async function parametros(n) {
   const p = n.pagina, m = n.exemplo, ctx = { db: m.db };
   await n.ir('#perfis/parametros');
   const pagina = await texto(n, 'main#tela');
-  c.igual(await p.$$eval('main#tela section.dx-cartao h2', (l) => l.map((h) => h.textContent.trim())), ['Prazos e andamento', 'Faturas e cobrança', 'Honorários, impostos e repasses', 'Automações'], '#perfis/parametros: os grupos de parâmetros e as automações');
+  c.igual(await p.$$eval('main#tela section.dx-cartao h2', (l) => l.map((h) => h.textContent.trim())), ['Prazos e andamento', 'Faturas e cobrança', 'Honorários, impostos e repasses', 'Automações', 'Cópia de segurança'], '#perfis/parametros: os grupos de parâmetros e as automações');
   const numericos = Object.entries(D.PARAMS).filter(([, d]) => d.tipo !== 'sim_nao');
   c.ok(numericos.every(([, d]) => pagina.includes(d.rotulo)), '#perfis/parametros: cada parâmetro do escritório aparece com o rótulo dele');
   const semValor = numericos.filter(([k]) => D.param(ctx, k) === null).length;

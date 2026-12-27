@@ -161,7 +161,7 @@ test('prazos.criar grava o prazo com as cópias do caso, a tarefa-espelho, o his
   assert.ok(tarefa, 'o id da tarefa ficou no prazo');
   parte(tarefa, { title: 'Réplica · Ana Paula Ribeiro', responsibleId: '905', deadline: '2026-12-07T18:00:00-03:00', ufCrmTask: [`D_${caso}`], status: '2',
     description: [`Prazo nº ${id} do CRM DEXSATA · Réplica (nível N2)`, 'Processo: 0001234-56.2026.8.26.0100', 'Parceira: Revisa Mais Consultoria', 'Prazo fatal: 10/12/2026',
-      'Tarefa-espelho: o prazo é cumprido, reagendado e transferido no CRM, em "Meus prazos".'].join('\n') });
+      'Cumpra o prazo no CRM, em "Meus prazos", para anexar o comprovante. Concluir esta tarefa também encerra o prazo, sem comprovante. Reagendar e transferir é só no CRM.'].join('\n') });
 
   const texto = 'Réplica para Dra. Beatriz Lopes · data interna 07/12/2026 · prazo fatal 10/12/2026';
   assert.deepEqual(c.eventos(caso), [{ caso_id: caso, prazo_id: id, quando: AGORA, quem_id: '902', quem_nome: 'Carlos Mendes', tipo: 'prazo', titulo: 'Prazo criado', texto }]);
@@ -1093,7 +1093,7 @@ test('historico.doCaso junta as datas do negócio, os eventos do banco e a conve
   c.avancar(MIN);     // 13h03: mensagem posta por outra operação do CRM (casos.js e operacoes.js comentam direto e deixam o id do comentário na auditoria)
   const direto = await c.coord.bx.comentar(caso, `${B.MARCA_DEXSATA} Faltou o comprovante de residência.`);
   c.coord.auditar('casos.devolver', `caso:${caso}`, { comentario: direto, motivo: 'documento ilegível' });
-  c.avancar(MIN);     // 13h04: alguém escreve no próprio Bitrix24, com a marca (vai para a parceira) e sem ela (anotação solta: não entra)
+  c.avancar(MIN);     // 13h04: alguém escreve no próprio Bitrix24, com a marca (vai para a parceira) e sem ela (só a equipe vê)
   c.f.comentario(caso, `${B.MARCA_DEXSATA} Recado escrito no Bitrix24`, { autorId: COORD });
   c.f.comentario(caso, 'Anotação solta no Bitrix24', { autorId: COORD });
   c.avancar(MIN);     // 13h05: a parceira responde e, 700 ms depois (no mesmo segundo), entra um evento
@@ -1125,6 +1125,7 @@ test('historico.doCaso junta as datas do negócio, os eventos do banco e a conve
     item(h(2), 'parceira', 'Resposta à parceira', 'Citação expedida; aguardando o banco.', 'Carlos Mendes', 'crm', { paraParceira: true }),       // uma vez só: o comentário da entrega não repete
     item(h(3), 'parceira', 'Mensagem para a parceira', 'Faltou o comprovante de residência.', 'Carlos Mendes', 'dexsata', { paraParceira: true }),
     item(h(4), 'parceira', 'Mensagem para a parceira', 'Recado escrito no Bitrix24', 'Carlos Mendes', 'dexsata', { paraParceira: true }),
+    item(h(4), 'anotacao', 'Comentário no Bitrix24', 'Anotação solta no Bitrix24', 'Carlos Mendes', 'bitrix'),
     // o Bitrix24 guarda o comentário sem os milésimos: dentro do mesmo segundo a ordem é fixa (evento antes da conversa), não a dos milésimos
     item('2026-12-03T13:05:00.700Z', 'anotacao', 'No mesmo segundo', '', 'Dra. Beatriz Lopes', 'crm'),
     item(h(5), 'parceira', 'Mensagem da parceira', 'Obrigada!', 'Ana da Revisa', 'parceira'),

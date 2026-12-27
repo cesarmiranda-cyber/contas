@@ -290,7 +290,13 @@ async function principal() {
   const { criarApp } = require('../server');
   // No ensaio o cliente do CRM não espera o ritmo de 2 pedidos/s (o falso não tem limite); no real, o ritmo dele vale, e o da banca por cima.
   const opcoesBx = amb.nome === 'falso' ? { ritmo: 0 } : {};
-  const crmApp = criarApp({ banco: path.join(pastaTemp, 'crm.db'), dev: false, rotinas: false, demo: false, bitrix: Bitrix.criar(amb.base, g, opcoesBx) });
+  // O modelo do contrato mora na pasta da casa ("Modelos de peça"), onde a banca não grava: aqui a leitura dessa pasta devolve o exemplo.
+  const bxCrm = Bitrix.criar(amb.base, g, opcoesBx), MODELOS = IDS.drive['Modelos de peça'], PASTA_M = 900000001, ARQ_M = 900000002;
+  const { contrato: Contrato } = require('../dominio');
+  const comModelo = Object.freeze({ ...bxCrm,
+    filhos: async (id, ...r) => (Number(id) === MODELOS ? [{ id: PASTA_M, nome: 'Contratos', tipo: 'pasta', em: '' }] : Number(id) === PASTA_M ? [{ id: ARQ_M, nome: 'Contrato de honorários.docx', tipo: 'arquivo', em: '' }] : bxCrm.filhos(id, ...r)),
+    baixar: async (id, ...r) => (Number(id) === ARQ_M ? { nome: 'Contrato de honorários.docx', bytes: Contrato.exemplo() } : bxCrm.baixar(id, ...r)) });
+  const crmApp = criarApp({ banco: path.join(pastaTemp, 'crm.db'), dev: false, rotinas: false, demo: false, bitrix: comModelo });
   const portalBitrix = require(path.join(PORTAL_DIR, 'bitrix.js'));
   const { criarApp: criarPortal } = require(path.join(PORTAL_DIR, 'server.js'));
   const TOKEN = crypto.randomBytes(24).toString('base64url');
@@ -810,6 +816,21 @@ async function p2(x, H) {
     }
     E.prazo2 = p && p.id; void r;
   });
+  await passo('P2.43', { tela: 'Bitrix24 · tarefa concluída fecha o prazo', rota: 'CRM rotina prazos.tarefas', perfil: 'advogado', precisa: ['elaboracao1'] }, async (s) => {
+    s.ok(await crm('/api/pastas/prazo-novo', { id: E.caso1, tipo: 'Réplica', prioridade: 'P2', advogadoId: ADV, dataInterna: T.util(4), dataFatal: T.util(6) }, 'advogado'));
+    const p = prazosDoCaso(E.caso1).find((x) => x.tipo === 'Réplica');
+    await L.chamar('tasks.task.complete', { taskId: p.tarefa_id });
+    const r = await crmApp.rodarRotina('prazos.tarefas');
+    s.confere('rotina', JSON.stringify({ feitos: [p.id], falhas: [] }), JSON.stringify(r));
+    s.confere('prazo cumprido', 'cumprido', prazo(p.id).status);
+    s.confere('motivo', /^Tarefa concluída no Bitrix24/, prazo(p.id).sem_protocolo);
+  });
+  await passo('P2.44', { tela: 'Bitrix24 · comentário aparece no CRM', rota: 'CRM GET /api/pastas/abrir (histórico)', perfil: 'coord_tecnico', precisa: ['elaboracao1'] }, async (s) => {
+    await L.chamar('crm.timeline.comment.add', { fields: { ENTITY_TYPE: 'deal', ENTITY_ID: E.caso1, COMMENT: '[b]Anotação[/b] feita no Bitrix24 (teste automático)' } });
+    const h = s.ok(await crm(`/api/pastas/abrir?id=${E.caso1}&secao=historico`, undefined, 'coord_tecnico')).historico.find((i) => i.titulo === 'Comentário no Bitrix24');
+    s.confere('texto', 'Anotação feita no Bitrix24 (teste automático)', h && h.texto);
+    s.confere('só para a equipe', false, h && h.paraParceira);
+  });
   await passo('P2.22', { tela: 'Prazo · ciência', rota: crmRota('/api/prazo/ciencia'), perfil: 'advogado', precisa: ['prazo2'] }, async (s) => {
     s.ok(await crm('/api/prazo/ciencia', { id: E.prazo2 }, 'advogado'));
     s.confere('ciencia_em', naoVazio, prazo(E.prazo2).ciencia_em);
@@ -1245,6 +1266,12 @@ async function p4(x, H) {
     return s.etapa(id, TR, etapa);
   };
   await passo('P4.02', { tela: 'Funil · qualificar', rota: `${crmRota('/api/funil/transicao')} qualificar`, perfil: 'comercial', precisa: ['trab1'] }, async (s) => { await transicao(s, 'qualificar', {}, 'Em qualificação'); });
+  await passo('P4.13c', { tela: 'Funil · gerar contrato', rota: crmRota('/api/funil/contrato-gerar'), perfil: 'comercial', precisa: ['trab1'] }, async (s) => {
+    const r = s.ok(await crm('/api/funil/contrato-gerar', { id: E.trab1, nacionalidade: 'brasileiro(a)', endereco: 'Rua de Teste, 1' }, 'comercial'));
+    s.confere('nome', /^Contrato de honorários - /, r.nome);
+    s.confere('sem campo estranho', '[]', JSON.stringify(r.estranhos));
+    s.ok(await crm(`/api/funil/contrato?id=${E.trab1}&arquivo=${r.arquivo}`, undefined, 'comercial'));
+  });
   await passo('P4.03', { tela: 'Funil · contrato', rota: `${crmRota('/api/funil/transicao')} enviar-contrato`, perfil: 'comercial', precisa: ['trab1'] }, async (s) => { await transicao(s, 'enviar-contrato', {}, 'Contrato enviado'); });
   const reuniao = `${T.dias(2)}T14:00`;
   await passo('P4.04', { tela: 'Funil · contrato assinado', rota: `${crmRota('/api/funil/transicao')} contrato-assinado`, perfil: 'comercial', precisa: ['trab1'] }, async (s) => {
@@ -1282,6 +1309,18 @@ async function p4(x, H) {
   await passo('P4.11', { tela: 'Funil · follow-up', rota: crmRota('/api/funil/followup-cancelar'), perfil: 'comercial', precisa: ['fup3'] }, async (s) => {
     s.ok(await crm('/api/funil/followup-cancelar', { id: E.fup3, motivo: 'Não é mais necessário (teste).' }, 'comercial'));
     s.confere('status', 'cancelado', (db.get('SELECT status FROM followups WHERE id = ?', E.fup3) || {}).status);
+  });
+  await passo('P4.11b', { tela: 'Funil · follow-up vira tarefa', rota: 'CRM rotina funil.tarefas', perfil: 'comercial', precisa: ['trab1'] }, async (s) => {
+    const id = s.ok(await followup({ quando: T.dias(2), oque: 'Ligar para o cliente (teste)' })).id, f = () => db.get('SELECT * FROM followups WHERE id = ?', id);
+    db.run('UPDATE followups SET responsavel_id = ? WHERE status = ?', ADV, 'aberto');     // só quem está na lista da banca recebe tarefa
+    s.confere('sem falhas', '[]', JSON.stringify((await crmApp.rodarRotina('funil.tarefas')).falhas));
+    const t = ((await L.chamar('tasks.task.get', { taskId: f().tarefa_id, select: ['ID', 'TITLE', 'RESPONSIBLE_ID', 'UF_CRM_TASK'] })) || {}).task || {};
+    s.confere('responsável', ADV, String(t.responsibleId));
+    s.confere('ligada ao lead', true, [].concat(t.ufCrmTask || []).includes(`D_${E.trab1}`));
+    await L.chamar('tasks.task.complete', { taskId: f().tarefa_id });
+    const r = await crmApp.rodarRotina('funil.tarefas');
+    s.confere('concluído pela tarefa', JSON.stringify([id]), JSON.stringify(r.concluidos));
+    s.confere('follow-up', 'feito', f().status);
   });
   await passo('P4.12', { tela: 'Trabalhista · qualificação', rota: crmRota('/api/trabalhista/qualificacao'), perfil: 'comercial', precisa: ['trab1'] }, async (s) => {
     s.ok(await crm('/api/trabalhista/qualificacao', { id: E.trab1, pedidos: ['FGTS'], vinculo: 'Vendedor sem CTPS assinada', periodo: '01/2024 a 11/2026', reclamada: T.nomeTeste('Reclamada') }, 'comercial'));

@@ -24,6 +24,8 @@ const PERIODOS = ['hoje', 'semana'], ESCOPOS = ['meus', 'todos'];
 const QUEM_AGENDA = ['comercial', 'advogado', 'coord_tecnico', 'diretor'];
 const MAX_CARTOES = 60, MAX_DESQ = 100, MAX_LINHAS = 300;
 const HORA = 3600000;
+const COM_CONTRATO = ['Novo lead', 'Em qualificação', 'Contrato enviado'];
+const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 // Regras automáticas da página 18. `faz` é o que o CRM faz hoje: sem o WhatsApp, o lembrete da IA vira tarefa de uma pessoa.
 const REGRAS = [
@@ -487,7 +489,28 @@ module.exports = (app) => {
     status: 'aberto', ate: ctx.hoje(), ...(ctx.u.perfil === 'comercial' ? { responsavelId: ctx.u.id } : {}),
   }).length);
 
+  // ---------- contrato de honorários em Word ----------
+  app.get('/api/funil/contrato-modelo', { modulo: MODULO }, async (ctx) => {
+    const m = await D.contrato.acharModelo(ctx);
+    return { modelo: m ? { nome: m.nome, em: m.em } : null, podeEnviar: R.pode(ctx.u.perfil, 'acervo', 'editar') };
+  });
+  app.get('/api/funil/contrato-exemplo', { modulo: MODULO }, () => ({ arquivo: { nome: 'Exemplo de modelo de contrato.docx', tipo: WORD, bytes: D.contrato.exemplo() } }));
+  app.post('/api/funil/contrato-modelo', { modulo: MODULO, acao: 'editar', corpoMax: 14_500_000 }, async (ctx) => ({ ok: true, ...(await D.contrato.enviarModelo(ctx, ctx.corpo.arquivo)) }));
+  app.post('/api/funil/contrato-gerar', { modulo: MODULO, acao: 'editar' }, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Lead'), { d, caso } = await D.casoPorId(ctx, id, { modulo: MODULO, funil: FUNIL });
+    if (!COM_CONTRATO.includes(caso.etapa)) throw new Erro(409, 'O contrato é gerado antes da assinatura: com o lead novo, em qualificação ou com o contrato enviado.');
+    const r = await D.contrato.gerar(ctx, d, caso, ctx.corpo);
+    return { ok: true, id, arquivo: r.arquivo.id, nome: r.arquivo.nome, faltam: r.faltam, estranhos: r.estranhos };
+  });
+  app.get('/api/funil/contrato', { modulo: MODULO }, async (ctx) => {
+    const id = idDe(ctx.q.get('id'), 'Lead'), arquivo = idDe(ctx.q.get('arquivo'), 'Arquivo'), { d } = await D.casoPorId(ctx, id, { modulo: MODULO, funil: FUNIL });
+    const a = await D.arquivos.baixar(ctx, d, arquivo);
+    return { arquivo: { nome: a.nome, tipo: WORD, bytes: a.bytes } };
+  });
+
   app.rotina('funil.followups', { cadaMin: 30 }, automatizar);
+  // Follow-ups ↔ tarefas do Bitrix24 (dominio/tarefas.js).
+  app.rotina('funil.tarefas', { cadaMin: 5 }, (ctx) => D.tarefas.espelharFollowups(ctx));
 };
 module.exports.REGRAS = REGRAS;
 module.exports.AUTO = AUTO;

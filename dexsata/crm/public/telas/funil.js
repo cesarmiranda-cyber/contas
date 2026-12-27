@@ -202,7 +202,7 @@ function telaFunil(d) {
     ? ui.botao({ rotulo: '+ Cadastro manual', href: DX.rota('cadastro', { tese: 'Trabalhista' }) }) : '';
   return H`${ui.cabecalho({
     sobre: 'Tese trabalhista · leads do tráfego pago do escritório', titulo: 'Funil trabalhista',
-    acoes: H`${cadastro}${ui.botao({ rotulo: 'Agenda de follow-up', tipo: 'primario', href: DX.rota('followup') })}`,
+    acoes: H`${cadastro}${ui.botao({ rotulo: 'Modelo do contrato', acao: 'funil.modelo' })}${ui.botao({ rotulo: 'Agenda de follow-up', tipo: 'primario', href: DX.rota('followup') })}`,
   })}
   ${indicadores(d.indicadores)}
   ${d.cortado ? ui.nota(`Leitura parcial do funil: com mais de ${fmt.numero(d.corte)} casos em andamento ou encerrados, o quadro e os números contam os ${fmt.numero(d.corte)} mais recentes de cada grupo.`, 'cinza') : ''}
@@ -249,7 +249,8 @@ function modalDoContrato(k, acao) {
     <p><b>${k.cliente}</b> · ${k.numero}${k.contratoEnviadoEm ? H`<br><span class="dx-mt dx-pq">Contrato enviado ${fmt.dataHora(k.contratoEnviadoEm)}</span>` : ''}</p>
     ${ui.naoConectado(ASSINATURA, assinou
       ? 'A assinatura ainda não chega sozinha ao CRM: confira no serviço de assinatura (ou no papel) que o cliente assinou e registre aqui.'
-      : 'O contrato de honorários ainda não sai pelo CRM: envie pelo serviço de assinatura ou pelo WhatsApp do escritório e registre o envio aqui. A data fica no caso e conta para a cobrança de assinatura (24h e 72h).')}
+      : 'Gere o contrato em Word aqui, envie pelo serviço de assinatura ou pelo WhatsApp do escritório e registre o envio. A data fica no caso e conta para a cobrança de assinatura (24h e 72h).')}
+    ${assinou ? '' : H`<div>${ui.botao({ rotulo: 'Gerar contrato em Word', icone: 'baixar', acao: 'funil.contrato-gerar', dados: { id: k.id } })}</div>`}
     ${ui.campo({ nome: assinou ? 'assinadoEm' : 'enviadoEm', rotulo: assinou ? 'Assinado em' : 'Enviado em', tipo: 'data', valor: DX.hoje(), max: DX.hoje(), min: assinou && k.contratoEnviadoEm ? diaDoEnvio(k.contratoEnviadoEm) : null, ajuda: 'Mude se foi em outro dia. Não pode ser data futura.' })}
     ${assinou ? ui.campo({ nome: 'reuniaoEm', rotulo: 'Reunião de boas-vindas (opcional)', tipo: 'datahora', ajuda: 'Dia e hora combinados com o cliente. Pode ficar para depois.' }) : ''}
     <div class="dx-modal-pe">${ui.botao({ rotulo: 'Cancelar', acao: 'funil.fechar' })}${ui.botao({ rotulo: assinou ? 'Registrar assinatura' : 'Registrar envio', tipo: 'primario', enviar: true })}</div>
@@ -262,6 +263,39 @@ DX.form('funil.contrato', async (c) => {
   await DX.recarregar();
 });
 DX.acao('funil.fechar', () => DX.fecharModal());
+
+// Contrato em Word: o texto é o do modelo do escritório; aqui só entram os dados que o Bitrix24 não tem.
+DX.acao('funil.contrato-gerar', async ({ id }) => {
+  const k = cartaoDe(id);
+  if (!k) return;
+  const campo = (nome, rotulo) => ({ nome, rotulo, tipo: 'texto', max: 200 });
+  let r = null;
+  await DX.perguntar('Gerar contrato em Word', [campo('nacionalidade', 'Nacionalidade'), campo('estado_civil', 'Estado civil'), campo('profissao', 'Profissão'), campo('rg', 'RG'), campo('endereco', 'Endereço completo')], {
+    botao: 'Gerar', texto: `Nome, CPF, contato e dados da qualificação de ${k.cliente} saem do Bitrix24. Preencha o que tiver abaixo: vai só para o documento, e o que faltar fica com uma linha em branco.`,
+    enviar: async (v) => { r = await DX.api('/api/funil/contrato-gerar', Object.assign({}, v, { id: k.id })); },
+  });
+  if (!r) return;
+  await DX.baixar(DX.url('/api/funil/contrato', { id: k.id, arquivo: r.arquivo }));
+  DX.aviso(r.faltam.length ? `Contrato gerado. Falta preencher: ${r.faltam.join(', ')}.` : 'Contrato gerado e guardado na pasta do caso.');
+  if (r.estranhos.length) DX.aviso(`O modelo tem campos que o CRM não conhece: ${r.estranhos.join(', ')}.`, true);
+});
+DX.acao('funil.modelo', async () => {
+  const m = await DX.api('/api/funil/contrato-modelo');
+  DX.modal('Modelo do contrato de honorários', H`<div class="dx-pilha">
+    <p>${m.modelo ? H`Em uso: <b>${m.modelo.nome}</b>, enviado em ${fmt.data(m.modelo.em)}.` : 'O escritório ainda não enviou o modelo.'}</p>
+    <p>É um arquivo do Word (.docx) com o texto do escritório. Onde entra um dado do cliente, escreva o campo entre chaves, como {{cliente}} ou {{cpf}}. O exemplo traz todos os campos.</p>
+    <div class="dx-modal-pe">${ui.botao({ rotulo: 'Baixar exemplo', icone: 'baixar', acao: 'funil.modelo-exemplo' })}${m.podeEnviar ? ui.botao({ rotulo: m.modelo ? 'Trocar modelo' : 'Enviar modelo', tipo: 'primario', acao: 'funil.modelo-enviar' }) : ''}</div>
+  </div>`, { largura: 'media' });
+});
+DX.acao('funil.modelo-exemplo', () => DX.baixar('/api/funil/contrato-exemplo'));
+DX.acao('funil.modelo-enviar', async () => {
+  const arquivo = await DX.arquivo({ aceitar: '.docx', maxMB: 10 });
+  if (!arquivo) return;
+  const r = await DX.api('/api/funil/contrato-modelo', { arquivo: { nome: arquivo.nome, base64: arquivo.base64 } });
+  DX.fecharModal();
+  DX.aviso(`Modelo guardado, com ${fmt.plural(r.campos.length, 'campo')} do CRM.`);
+  if (r.estranhos.length) DX.aviso(`Campos que o CRM não conhece e vão ficar como estão: ${r.estranhos.join(', ')}.`, true);
+});
 
 async function enviarPasta(o) {
   if (!o.advogados.length) {

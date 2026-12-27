@@ -325,9 +325,18 @@ function telaParametros(d) {
           <p class="dx-pq">${a.ultimaGravacao ? `Última gravação registrada na auditoria: ${fmt.dataHora(a.ultimaGravacao)}.` : 'Nenhuma gravação desta automação na auditoria até agora.'}</p></div>
       </div>`)}</div>` : ui.vazio('Nenhuma automação cadastrada no CRM.'),
     }),
+    d.podeDefinir ? ui.cartao({
+      titulo: 'Cópia de segurança', sub: 'Uma cópia por dia dos dados que só existem no CRM: prazos, follow-ups, histórico, permissões e auditoria. Ficam as 7 últimas, no servidor. Baixe uma de vez em quando e guarde fora daqui: ela tem dados de clientes.',
+      corpo: ui.tabela({
+        colunas: [{ rotulo: 'Dia', forte: true, celula: (c) => fmt.data(c.dia) }, { rotulo: 'Tamanho', celula: (c) => `${fmt.numero(Math.max(1, Math.round(c.tamanho / 1024)))} KB` },
+          { rotulo: 'Ações', alinhar: 'direita', celula: (c) => ui.botao({ rotulo: 'Baixar', acao: 'perfis.copia', dados: { nome: c.nome }, pequeno: true }) }],
+        linhas: d.copias || [], altura: false, vazio: 'A primeira cópia é feita alguns minutos depois de o CRM ser aberto.',
+      }),
+    }) : null,
   ];
 }
 const itemDoParametro = (chave) => (dados.grupos || []).flatMap((g) => g.itens).find((i) => i.chave === chave);
+DX.acao('perfis.copia', ({ nome }) => DX.baixar(DX.url('/api/perfis/copia', { nome })));
 DX.acao('perfis.parametro', async ({ chave }) => {
   const i = itemDoParametro(chave);
   if (!i) return;

@@ -2642,6 +2642,7 @@ test('node crm/server.js como programa principal: módulos, telas e dados de exe
   fs.mkdirSync(path.join(crm, 'modulos'), { recursive: true });
   fs.mkdirSync(path.join(crm, 'public', 'telas'), { recursive: true });
   fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'regras.js'), path.join(raiz, 'lib', 'regras.js'));
+  fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'copia.js'), path.join(raiz, 'lib', 'copia.js'));
   for (const nome of ['server.js', 'banco.js']) fs.copyFileSync(path.join(__dirname, '..', nome), path.join(crm, nome));
   fs.writeFileSync(path.join(crm, 'bitrix.js'), "'use strict';\nexports.criar = (webhook) => ({ nome: webhook ? 'com webhook' : 'sem webhook', async dic() { return {}; }, async negocios() { return []; } });\n");
   fs.writeFileSync(path.join(crm, 'demo.js'), `'use strict';

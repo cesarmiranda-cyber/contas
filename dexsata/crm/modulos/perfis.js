@@ -231,7 +231,7 @@ function parametros(ctx) {
     const s = SOBRE[chave] || { grupo: GRUPOS.length - 1, unidade: def.tipo === 'percentual' ? '%' : '', explicacao: '' };
     grupos[s.grupo].itens.push({ chave, rotulo: def.rotulo, explicacao: s.explicacao, tipo: def.tipo, unidade: s.unidade, valor, padrao: def.padrao, doEscritorio: D.paramDefinido(ctx, chave) });
   }
-  return { podeDefinir: ctx.u.perfilReal === 'diretor', grupos: grupos.filter((g) => g.itens.length), automacoes };
+  return { podeDefinir: ctx.u.perfilReal === 'diretor', grupos: grupos.filter((g) => g.itens.length), automacoes, copias: daDiretoria(ctx) ? ctx.db.copias() : [] };
 }
 
 // ---------- auditoria ----------
@@ -666,6 +666,17 @@ module.exports = (app) => {
     const id = idDe(ctx.q.get('id'), 'Pessoa');
     if (!linhaDe(ctx, id)) throw new Erro(404, 'Esta pessoa não tem perfil no CRM.');
     return pendencias(ctx, id);
+  });
+
+  // Cópia de segurança do banco do CRM: uma por dia, as 7 últimas. Baixar é só da diretoria: tem os dados de todo o escritório.
+  app.rotina('perfis.copia', { cadaMin: 60 }, (ctx) => {
+    if (!ctx.db.copias().some((c) => c.dia === ctx.hoje())) ctx.db.copiar(ctx.hoje());
+  });
+  app.get('/api/perfis/copia', GESTAO, (ctx) => {
+    if (!daDiretoria(ctx)) throw new Erro(403, 'Só a diretoria baixa a cópia de segurança.');
+    const c = ctx.db.lerCopia(String(ctx.q.get('nome') || ''));
+    if (!c) throw new Erro(404, 'Esta cópia não existe mais.');
+    return { arquivo: { nome: c.nome, tipo: 'application/octet-stream', bytes: c.bytes } };
   });
 
   // Marca "também atua como advogado(a)": a pessoa passa a poder receber casos e prazos e aparece nas listas de advogados. O perfil

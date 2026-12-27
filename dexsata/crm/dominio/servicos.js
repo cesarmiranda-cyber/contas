@@ -123,6 +123,8 @@ for (const marca of [B.MARCA_DEXSATA, B.MARCA_PARCEIRA]) {
     throw new Error('serviços: a marca da cópia interna do histórico colide com uma marca do Portal do Parceiro.');
   }
 }
+// Os códigos de formatação do Bitrix24 ([b], [USER=1]…, [DISK FILE ID=…]) saem; o texto fica.
+const semCodigos = (t) => String(t).replace(/\[DISK FILE ID=[^\]]*\]/gi, '[arquivo no Bitrix24]').replace(/\[\/?(?:b|i|u|s|p|url|user|color|size|font|quote|list|img|\*)(?:=[^\]]*)?\]/gi, '').trim().slice(0, 4000);
 const textoDaCopia = (e) => [`${MARCA_INTERNA} ${e.titulo}`, e.texto, `— ${e.quem}`].filter(Boolean).join('\n');
 
 // Grava o evento (serve dentro de ctx.db.tx: é síncrona). Devolve o que a cópia precisa.
@@ -235,8 +237,8 @@ function negocioJaLido(d, id, funil) {
 
 // doCaso(ctx, casoId, { funil, negocio }) → [{ quando, tipo, titulo, texto, quem, origem, prazoId, paraParceira }], do mais antigo ao mais novo.
 // origem: 'crm' (evento do banco) · 'parceira' (ela escreveu no Portal) · 'dexsata' (mensagem para ela que não nasceu de
-// um evento) · 'negocio' (data do negócio). A cópia interna de um evento nunca volta do Bitrix24: de lá só se lê o que tem
-// marca do Portal. Com `negocio` (o negócio bruto já lido pelo módulo, como o `d` de D.casoPorId), o caso não é relido; quem
+// um evento) · 'negocio' (data do negócio) · 'bitrix' (comentário que alguém escreveu direto no Bitrix24). A cópia interna de um
+// evento nunca volta do Bitrix24. Com `negocio` (o negócio bruto já lido pelo módulo, como o `d` de D.casoPorId), o caso não é relido; quem
 // vê o histórico continua conferido do mesmo jeito.
 async function historicoDoCaso(ctx, casoId, opcoes) {
   const o = corpo(opcoes), id = inteiro(casoId), bx = ctx.bx;
@@ -286,6 +288,10 @@ async function historicoDoCaso(ctx, casoId, opcoes) {
       if (entregues.has(entregas.get(c.id))) continue;           // é a entrega de um evento que já está na lista
       itens.push({ t: t ?? 0, quando, tipo: 'parceira', titulo: 'Mensagem para a parceira', texto: c.texto.slice(B.MARCA_DEXSATA.length).trim(),
         quem: autores.get(c.id) || (await bx.nomeUsuario(c.autorId)) || 'DEXSATA', origem: 'dexsata', prazoId: null, paraParceira: true });
+    } else if (!c.texto.startsWith(MARCA_INTERNA)) {
+      // Escrito por alguém direto no Bitrix24: só a equipe vê, no histórico (sem marca, o Portal nunca mostra à parceira).
+      const limpo = semCodigos(c.texto);
+      if (limpo) itens.push({ t: t ?? 0, quando, tipo: 'anotacao', titulo: 'Comentário no Bitrix24', texto: limpo, quem: (await bx.nomeUsuario(c.autorId)) || 'Bitrix24', origem: 'bitrix', prazoId: null, paraParceira: false });
     }
   }
   // O Bitrix24 guarda a hora do comentário sem os milésimos: a ordem é pelo segundo e, no mesmo segundo, marco, evento, conversa.
@@ -510,7 +516,7 @@ function tarefaDe(p) {
   if (p.processo) linhas.push(`Processo: ${p.processo}`);
   if (p.parceira) linhas.push(`Parceira: ${p.parceira}`);
   if (p.data_fatal) linhas.push(`Prazo fatal: ${br(p.data_fatal)}`);
-  linhas.push('Tarefa-espelho: o prazo é cumprido, reagendado e transferido no CRM, em "Meus prazos".');
+  linhas.push('Cumpra o prazo no CRM, em "Meus prazos", para anexar o comprovante. Concluir esta tarefa também encerra o prazo, sem comprovante. Reagendar e transferir é só no CRM.');
   return { titulo: `${p.tipo} · ${p.cliente}`, descricao: linhas.join('\n'), responsavelId: p.advogado_id, prazo: p.data_interna, negocioId: p.caso_id };
 }
 // Leva à tarefa-espelho o que mudou no prazo (`p` já é a linha nova). Tarefa que nunca foi criada, ou que sumiu do Bitrix24,

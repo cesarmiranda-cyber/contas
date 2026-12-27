@@ -156,7 +156,8 @@ test('painel do caso: dados, procedimento, origem incidental, documentos, conver
   assert.deepEqual(r.checklist.slice(0, 2).map((i) => [i.item, i.situacao, i.arquivos.length, i.justificativa]), [['procuracao', 'enviado', 1, ''], ['rg_cpf', 'nao_aplica', 0, 'Cliente já tem cadastro.']]);
   assert.deepEqual(r.arquivos.map((p) => [p.categoria, p.arquivos.length]), [['Pedido da parceira', 1]]);
   assert.ok(r.historico.some((h) => h.origem === 'parceira' && /à tarde/.test(h.texto)));
-  assert.ok(!JSON.stringify(r.historico).includes('Anotação interna da equipe'), 'comentário sem marca do Portal não entra como conversa');
+  const interno = r.historico.find((h) => h.texto.includes('Anotação interna da equipe'));
+  assert.deepEqual([interno.origem, interno.paraParceira], ['bitrix', false], 'comentário escrito no Bitrix24 entra no histórico, nunca na conversa com a parceira');
   assert.deepEqual(r.chamados, [{ id: ch, numero: 'CH-0777', assunto: 'Dúvida', etapa: 'Aberto' }]);
   assert.deepEqual(r.diligencias.map((x) => [x.id, x.etapa]), [[dl, 'Em andamento']]);
   assert.match(r.proximo, /Anuências/);
