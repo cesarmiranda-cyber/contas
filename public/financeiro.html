@@ -573,13 +573,16 @@ async function cfgIntegracoesBase(){const [st,wl]=await Promise.all([api0('GET',
 async function cfgIntegracoes(){const b=await cfgBancos(),base=await cfgIntegracoesBase();setTimeout(b.wire);return base+b.html}
 const lerTxt=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result));r.onerror=()=>no(new Error('Não consegui ler o arquivo.'));r.readAsText(f)});
 async function cfgBancos(){let st;try{st=await api0('GET','/api/settings/integracoes')}catch(e){return{html:card('Bancos e assinatura',`<div class="cb"><p class="mut">${esc(e.message)}</p></div>`),wire(){}}}
-  const i=st.inter,a=st.autentique,it=st.itau,cert=i.certificado;let CRT='',KEY='';
+  const i=st.inter,a=st.autentique,it=st.itau,ia=st.ia||{},cert=i.certificado;let CRT='',KEY='';
   const wire=()=>{const lerPara=(id,set)=>{const el=$(id);if(el)el.onchange=async e=>{const f=e.target.files[0];if(f)set(await lerTxt(f));$(id+'N').textContent=f?f.name:''}};lerPara('#inCrt',v=>CRT=v);lerPara('#inKey',v=>KEY=v);
     const salvaInter=()=>act(async()=>{await api0('PUT','/api/settings/integracoes/inter',{clientId:$('#inId').value,clientSecret:$('#inSec').value,contaCorrente:$('#inCc').value,escopos:$('#inEsc').value,cert:CRT,key:KEY});toast('Banco Inter salvo');render()});
     $('#inSave').onclick=salvaInter;$('#inTest').onclick=()=>act(async()=>{const r=await api0('POST','/api/settings/integracoes/inter/testar');toast(`Conexão ok com o Inter · saldo disponível ${brl(r.saldoDisponivel)}`)});
     const rm=$('#inRm');if(rm)rm.onclick=()=>confirm('Desconectar o Banco Inter? As credenciais e o certificado serão apagados do servidor.')&&act(()=>api0('DELETE','/api/settings/integracoes/inter'),'Banco Inter desconectado').then(render);
     $('#auSave').onclick=()=>act(async()=>{await api0('PUT','/api/settings/integracoes/autentique',{token:$('#auTok').value,sandbox:$('#auSb').checked});toast('Autentique salva');render()});
     $('#auTest').onclick=()=>act(async()=>{const r=await api0('POST','/api/settings/integracoes/autentique/testar');toast(`Conexão ok com a Autentique${r.usuario?' · '+r.usuario:''}`)});
+    $('#iaSave').onclick=()=>act(async()=>{await api0('PUT','/api/settings/integracoes/ia',{key:$('#iaKey').value});toast('IA ativada');render()});
+    $('#iaTest').onclick=()=>act(async()=>{await api0('POST','/api/settings/integracoes/ia/testar');toast('A chave está ok e tem acesso à IA')});
+    const rm3=$('#iaRm');if(rm3)rm3.onclick=()=>confirm('Desativar a IA? A chave será apagada do servidor.')&&act(()=>api0('DELETE','/api/settings/integracoes/ia'),'IA desativada').then(render);
     const rm2=$('#auRm');if(rm2)rm2.onclick=()=>confirm('Desconectar a Autentique?')&&act(()=>api0('DELETE','/api/settings/integracoes/autentique'),'Autentique desconectada').then(render)};
   return{wire,html:`<div class="g2" style="margin-bottom:16px">
    ${card('Banco Inter (API)',`<div class="cb"><p style="margin-top:0">${pillOk(i.configurado,'Conectado','Não configurado')} ${cert&&!cert.erro?`<span class="${cert.diasParaVencer<30?'neg':'mut'}">certificado válido até ${dt(cert.validade)} (${cert.diasParaVencer} dia(s))</span>`:cert&&cert.erro?`<span class="neg">${esc(cert.erro)}</span>`:''}</p>
@@ -588,6 +591,10 @@ async function cfgBancos(){let st;try{st=await api0('GET','/api/settings/integra
      <label>Conta corrente (opcional, só se tiver mais de uma)<input id="inCc" value="${esc(i.contaCorrente)}" autocomplete="off"></label><label>Escopos<input id="inEsc" value="${esc(i.escopos)}" autocomplete="off"></label>
      <label>Certificado (.crt)<input id="inCrt" type="file" accept=".crt,.pem,.cer"><small id="inCrtN" class="mut"></small></label><label>Chave (.key)<input id="inKey" type="file" accept=".key,.pem"><small id="inKeyN" class="mut"></small></label></div>
      <div class="row"><button class="btn pri" id="inSave">Salvar</button><button class="btn" id="inTest" ${i.configurado?'':'disabled'}>Testar conexão</button>${i.configurado?'<button class="btn danger" id="inRm">Desconectar</button>':''}</div></div>`)}
+   ${card('IA do Bitrix24 (Vibecode)',`<div class="cb"><p style="margin-top:0">${pillOk(ia.configurado,'Ativada','Não ativada')} ${ia.chaveDica?`<span class="mut">chave ${esc(ia.chaveDica)}</span>`:''}</p>
+     <p class="hint">Confere rótulos e lê laudos escaneados nos Suplementos. Crie no Vibecode uma chave nova só para isso, com o escopo de IA (vibe:ai), e cole aqui. Cada leitura consome créditos do Vibecode.</p>
+     <div class="form" style="margin-bottom:8px"><label>Chave da API<input id="iaKey" type="password" autocomplete="new-password"></label></div>
+     <div class="row"><button class="btn pri" id="iaSave">Salvar e ativar</button><button class="btn" id="iaTest" ${ia.configurado?'':'disabled'}>Testar</button>${ia.configurado?'<button class="btn danger" id="iaRm">Desativar</button>':''}</div></div>`)}
    ${card('Autentique (assinatura de contratos)',`<div class="cb"><p style="margin-top:0">${pillOk(a.configurado,'Conectada','Não configurada')} ${a.tokenDica?`<span class="mut">token ${esc(a.tokenDica)}${a.sandbox?' · modo de testes (sandbox)':''}</span>`:''}</p>
      <p class="hint">No painel da Autentique: Perfil → Chaves de API → gerar um token. Com ele, a Carteira de clientes envia o contrato (PDF) para assinatura e acompanha quem já assinou.</p>
      <div class="form" style="margin-bottom:8px"><label>Token da API ${a.tokenDica?'<small class="mut">(deixe em branco para manter)</small>':''}<input id="auTok" type="password" autocomplete="new-password"></label><label class="chk"><input type="checkbox" id="auSb" ${a.sandbox?'checked':''}> Modo de testes (documentos de teste, sem validade jurídica)</label></div>

@@ -45,7 +45,7 @@ const { createDemandasApi } = require('./lib/demandasApi');
 const { createBancoInter } = require('./lib/bancoInter');
 const { createAutentique } = require('./lib/autentique');
 const { createIntegracoesApi } = require('./lib/integracoesApi');
-const inter = createBancoInter({ secrets }), autentique = createAutentique({ secrets }), integ = createIntegracoesApi({ secrets, inter, autentique, store });
+const inter = createBancoInter({ secrets }), autentique = createAutentique({ secrets }), ia = require('./lib/iaVibe').createIaVibe({ secrets }), integ = createIntegracoesApi({ secrets, inter, autentique, ia, store });
 const finApi = createFinApi({ fin, empresas, svc, bitrix, asaas, store, dataDir: DATA_DIR, inter });
 const { createBitrixLogin } = require('./lib/bitrixLogin');
 const bxLogin = createBitrixLogin({ bitrix, secrets, auth, log: (t, m) => store.log(t, m) });
@@ -53,7 +53,7 @@ const bx = createBxEmpresas({ bitrix }), funil = createBxFunil({ bitrix }), cnpj
 const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json') });
 const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, excluir: id => bkApi.empresaIds().has(String(id)) });
 const bkApiRef = {};
-const demApi = createDemandasApi({ bitrix, bx, funil, fin, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
+const demApi = createDemandasApi({ bitrix, bx, funil, fin, ia, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
 const bkApi = createBkApi({ fin, empresas, bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'bk-unidades.json') });
 bkApiRef.v = bkApi;
 const settings = createSettingsApi({ secrets, asaas: asaasBase, bitrix, store, svc });
@@ -138,7 +138,7 @@ const dealRoutes = {
   doc: async (c, body) => { await svc.setDoc(c.id, body.doc); return { ok: true }; },
 };
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 // Segurança: o app só aceita pedidos do próprio site (barra CSRF) e só pode ser embutido no Bitrix24.
 const FRAME = ["'self'", ...['com', 'com.br', 'eu', 'es', 'de', 'fr', 'it', 'pl', 'in', 'ru', 'ua', 'co.uk', 'com.tr', 'vn', 'id', 'kz', 'by', 'uk', 'jp', 'cn'].map(t => `https://*.bitrix24.${t}`)].join(' ');
 const SEC = {
@@ -243,7 +243,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname.startsWith('/api/settings/integracoes')) return send(res, 200, await integ.handle(req.method, u.pathname, () => readBody(req, 100000)));
     if (u.pathname.startsWith('/api/dem/')) {
-      const r = await demApi.handle(req.method, u.pathname, u, () => readBody(req, /\/ficha-comercial$/.test(u.pathname) ? 30e6 : /\/(laudos|arquivo)$/.test(u.pathname) ? 25e6 : 1e6), req.user);
+      const r = await demApi.handle(req.method, u.pathname, u, () => readBody(req, /\/ficha-comercial$/.test(u.pathname) ? 30e6 : /\/(laudos|laudos\/ia|ia\/rotulo|arquivo)$/.test(u.pathname) ? 25e6 : 1e6), req.user);
       return r ? send(res, 200, r.json) : send(res, 404, { error: 'não encontrado' });
     }
     if (u.pathname.startsWith('/api/car/')) {
