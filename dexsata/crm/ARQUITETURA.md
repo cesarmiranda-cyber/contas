@@ -642,6 +642,7 @@ O menu é o das páginas 11 a 25 do PDF com um item a mais: "Jurisprudências e 
 | AUTOMAÇÃO | IA Caroline · WhatsApp | `#ia` | diretor, coord_adm, coord_tecnico, advogado |
 | | Simulação de conversa | `#simulacao` | todos |
 | CONFIGURAÇÕES | Perfis e permissões | `#perfis` | diretor (ou administrador do Bitrix24). Quem decide é o servidor: o menu segue só o `gestao` de `/api/eu`, nunca o `admin` |
+| SUPORTE | Ajuda | `#ajuda` | todos |
 Rodapé do menu: iniciais, nome e perfil; para a diretoria, a troca "Ver como…" e a chave "Dados de exemplo". Em modo de exemplo ou "ver como", faixa fixa no topo da tela dizendo isso, com botão para sair.
 Se o modo guardado não abre na entrada (o servidor recusa `/api/eu` com ele, por exemplo 503 do exemplo que não foi montado), a casca entra sem o modo — chave velha não tranca ninguém — e, para a diretoria, avisa: aviso de erro e faixa vermelha "Os dados de exemplo não abriram agora — você está nos dados reais do Bitrix24…" (ou "O "ver como" não abriu agora…"), com o motivo do servidor, "Tentar de novo" (o do exemplo só se o servidor tem o exemplo, `podeDemo`) e "Continuar nos dados reais" (ou "Continuar no meu perfil"). A faixa fica até a pessoa escolher ou trocar de modo.
 
@@ -682,6 +683,7 @@ Cada módulo é dono de `crm/modulos/<m>.js`, `crm/public/telas/<m>.js`, `crm/te
 | `anuencias` | 15 | `#anuencias` |
 | `cadastro` | 16 | `#cadastro` |
 | `ia` | 24 (e a conversa das páginas 13 e 19) | `#ia` IA Caroline · WhatsApp; `#simulacao` Simulação de conversa |
+| `ajuda` | — (pedido do escritório) | `#ajuda` e `#ajuda/<tópico>`: o passo a passo de cada tela |
 | `funil` | 17 e 18 | `#funil` Funil trabalhista; `#followup` Agenda de follow-up |
 | `trabalhista` | 19 | `#trabalhista` lista; `#trabalhista/<casoId>/<seção>` pasta trabalhista |
 | `acordos` | 20 | `#acordos` |
@@ -932,3 +934,9 @@ Cliente do Bitrix24 (conferido contra o portal real)
 - Comentário sem nenhuma das três marcas foi escrito por alguém no Bitrix24: entra no histórico do caso (`origem: 'bitrix'`, `paraParceira: false`), nunca na conversa com a parceira.
 - `dominio/contrato.js`: o modelo é o .docx mais novo de "Modelos de peça/Contratos"; o contrato sai com os dados do caso e fica nas "Peças do escritório". O que o Bitrix24 não guarda (RG, endereço…) é digitado na hora e só vai para o documento.
 - `lib/copia.js`, rotina `perfis.copia`: uma cópia por dia, conferida, ficam 7. Baixar é só da diretoria. Fica no mesmo servidor.
+
+## Ajuda (passo a passo)
+
+- CRM: `public/telas/ajuda.js`, só no navegador (sem módulo no servidor). `TOPICOS` tem um tópico por item do menu, mais os de "Comece por aqui". O tópico aparece se a pessoa abre a tela dele (`DX.podeAbrir`); o guia com `quem` só para aqueles perfis (D, T, A, F, V, C).
+- Portal: `const AJUDA` em `portal/public/index.html` (`#ajuda`); a terceira posição marca o que é só do administrador da empresa.
+- `[[Texto]]` é o nome exato de botão, aba, campo ou menu. `testes/ajuda.test.js` e `portal.test.js` falham se o nome sumir da tela ou se um item do menu ficar sem passo a passo: ao mudar uma tela, corrija o guia dela.

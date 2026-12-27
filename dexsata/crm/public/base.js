@@ -49,6 +49,7 @@
  *                                  Use no lugar de ouvir 'hashchange': com as telas sob demanda, o arquivo da tela pode chegar
  *                                  depois da troca que trouxe a pessoa até ela.
  *  DX.titulo(texto)                troca o título do documento depois de carregar.    DX.titulo('Réplica · Ana C. Prado')
+ *  DX.podeAbrir(rota)              a pessoa vê este item do menu? (a tela Ajuda mostra só o que ela usa)   DX.podeAbrir('dre')
  *  DX.selos()                      atualiza já os selos do menu (depois de POST isso acontece sozinho).
  *
  * ───────────────────────────── AÇÕES E FORMULÁRIOS ─────────────────────────────
@@ -131,7 +132,7 @@
  *  DX.ui.prioridade('P1')          P1 vermelho, P2 laranja, P3 azul, Auto cinza.
  *  DX.ui.avatar(nome, { tamanho }) círculo com as iniciais ('p' | 'm' | 'g').
  *  DX.ui.variacao(13)              ▲ 13% verde, ▼ 39% vermelho ({ inverso: true } quando cair é bom).
- *  DX.ui.icone(nome)               ícone de linha: relogio pessoas caixa documento mais-circulo grafico calendario dinheiro cartao conversa play escudo
+ *  DX.ui.icone(nome)               ícone de linha: relogio pessoas caixa documento mais-circulo grafico calendario dinheiro cartao conversa play escudo ajuda
  *                                  busca fechar check alerta info seta baixar enviar anexo planilha lapis lixeira olho cadeado tomada atualizar
  *                                  mais sino pasta usuario telefone robo balanca filtro externo copiar menu recolher expandir.
  *
@@ -616,6 +617,7 @@ function relatar(e) {
 /* ───────────── 6. Ícones e marca ───────────── */
 
 const ICONES = {
+  ajuda: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 3.7 2.5c-.8.4-1.2.9-1.2 1.8M12 16.6v.1"/>',
   relogio: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
   pessoas: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18.3 14.9c1.8.8 2.9 2.5 3.2 5.1"/>',
   caixa: '<path d="M3 13l2.7-7.3A1.9 1.9 0 0 1 7.5 4.5h9a1.9 1.9 0 0 1 1.8 1.2L21 13v5.2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.2z"/><path d="M3 13h5.2l1.4 2.5h4.8l1.4-2.5H21"/>',
@@ -1657,6 +1659,9 @@ const MENU = [
   { grupo: 'CONFIGURAÇÕES', itens: [
     { rota: 'perfis', rotulo: 'Perfis e permissões', icone: 'escudo', perfis: ['diretor'], gestao: true },
   ] },
+  { grupo: 'SUPORTE', itens: [
+    { rota: 'ajuda', rotulo: 'Ajuda', icone: 'ajuda', todos: true },
+  ] },
 ];
 
 let eu = null;
@@ -2233,6 +2238,7 @@ const DX = {
     return !acaoPedida || acaoPedida === 'ver' ? true : acaoPedida === 'editar' ? NIVEIS_QUE_EDITAM.includes(n) : n === 'total';
   },
   nivel: (modulo) => (eu && eu.niveis && eu.niveis[modulo]) || '',
+  podeAbrir: (rotaDoItem) => { const it = itemDoMenu(rotaDoItem); return !!it && ve(it); },
   conexao: (nome) => !!(eu && eu.conexoes && eu.conexoes[nome] === true),
   hoje,
   api, url,

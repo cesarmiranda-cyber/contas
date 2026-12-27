@@ -1240,3 +1240,19 @@ test('desempenho: a conexão com o Bitrix24 é reaproveitada depois de 5 s parad
   await ir(); await new Promise((ok) => setTimeout(ok, 5200)); await ir();
   assert.equal(conexoes, 1);
 });
+
+// Tela Ajuda: cada nome entre [[ ]] é um botão, campo ou menu que existe na página (fora do próprio texto da ajuda), e toda tela do menu tem passo a passo.
+test('ajuda: os nomes citados no passo a passo existem na página e todo o menu está coberto', () => {
+  const pagina = require('node:fs').readFileSync(require('node:path').join(__dirname, 'public', 'index.html'), 'utf8');
+  const i = pagina.indexOf('const AJUDA = ['), f = pagina.indexOf('const passoAjuda'), texto = pagina.slice(i, f), resto = pagina.slice(0, i) + pagina.slice(f);
+  assert.ok(i > 0 && f > i);
+  const AJUDA = JSON.parse(require('node:vm').runInNewContext(`${texto.replace('const AJUDA =', 'AJUDA =')}; JSON.stringify(AJUDA)`));
+  const nomes = [...texto.matchAll(/\[\[([^\]\[]+)\]\]/g)].map((m) => m[1]);
+  assert.ok(nomes.length > 60);
+  assert.deepEqual([...new Set(nomes)].filter((n) => !resto.includes(n)), []);
+  const menu = [...pagina.slice(pagina.indexOf('const MENU = '), pagina.indexOf('function moldura()')).matchAll(/\['([a-z]+)', '[^']+'/g)].map((m) => m[1]);
+  assert.ok(menu.length >= 12);
+  const cobertas = AJUDA.map((a) => a[0]);
+  assert.deepEqual(menu.filter((m) => !['ajuda', 'comunicados'].includes(m) && !cobertas.includes(m)), []);
+  assert.deepEqual(cobertas.filter((c) => !menu.includes(c)), []);
+});

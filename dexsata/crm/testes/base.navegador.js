@@ -45,15 +45,16 @@ const TABELA_7 = [
   ['AUTOMAÇÃO', 'ia', 'IA Caroline · WhatsApp', { perfis: ['diretor', 'coord_adm', 'coord_tecnico', 'advogado'] }],
   ['AUTOMAÇÃO', 'simulacao', 'Simulação de conversa', { todos: true }],
   ['CONFIGURAÇÕES', 'perfis', 'Perfis e permissões', { perfis: ['diretor'] }],
+  ['SUPORTE', 'ajuda', 'Ajuda', { todos: true }],
 ];
 // O que cada perfil tem de ver, escrito à mão a partir da tabela (o teste também confere esta lista contra as regras).
 const MENU_ESPERADO = {
-  diretor: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'acervo', 'publicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['executiva', 'dre', 'faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['CONFIGURAÇÕES', ['perfis']]],
-  coord_tecnico: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'acervo', 'publicacoes', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
-  coord_adm: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
-  financeiro: [['TESE TRABALHISTA', ['acordos']], ['GESTÃO', ['dre', 'faturas']], ['AUTOMAÇÃO', ['simulacao']]],
-  advogado: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']]],
-  comercial: [['OPERAÇÃO', ['prazos', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['simulacao']]],
+  diretor: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'acervo', 'publicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['executiva', 'dre', 'faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['CONFIGURAÇÕES', ['perfis']], ['SUPORTE', ['ajuda']]],
+  coord_tecnico: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'acervo', 'publicacoes', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['SUPORTE', ['ajuda']]],
+  coord_adm: [['OPERAÇÃO', ['prazos', 'pastas', 'indicacoes', 'anuencias', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['GESTÃO', ['faturas']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['SUPORTE', ['ajuda']]],
+  financeiro: [['TESE TRABALHISTA', ['acordos']], ['GESTÃO', ['dre', 'faturas']], ['AUTOMAÇÃO', ['simulacao']], ['SUPORTE', ['ajuda']]],
+  advogado: [['OPERAÇÃO', ['prazos', 'pastas', 'acervo']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['ia', 'simulacao']], ['SUPORTE', ['ajuda']]],
+  comercial: [['OPERAÇÃO', ['prazos', 'cadastro']], ['TESE TRABALHISTA', ['funil', 'followup', 'trabalhista', 'acordos']], ['AUTOMAÇÃO', ['simulacao']], ['SUPORTE', ['ajuda']]],
 };
 const ROTULO = Object.fromEntries(TABELA_7.map((l) => [l[1], l[2]]));
 const PESSOAS = {
@@ -974,7 +975,7 @@ async function rodar() {
     await secao('menu: administrador do Bitrix24, busca e selos', async (s) => {
       const { page, estado } = s;
       const m = await menuDaTela(page);
-      igual(m.map(([g, itens]) => [g, itens.map((i) => i.rota)]), MENU_ESPERADO.financeiro.concat([['CONFIGURAÇÕES', ['perfis']]]), 'administrador do Bitrix24 com outro perfil também vê "Perfis e permissões"');
+      igual(m.map(([g, itens]) => [g, itens.map((i) => i.rota)]), [...MENU_ESPERADO.financeiro.slice(0, -1), ['CONFIGURAÇÕES', ['perfis']], ['SUPORTE', ['ajuda']]], 'administrador do Bitrix24 com outro perfil também vê "Perfis e permissões"');
       // busca sem acento
       await page.fill('#dx-mbusca', 'simulacao');
       igual((await menuDaTela(page)).map(([g, itens]) => [g, itens.map((i) => i.rota)]), [['AUTOMAÇÃO', ['simulacao']]], 'busca ignora acento e esconde grupo sem item');
@@ -985,17 +986,17 @@ async function rodar() {
       await page.fill('#dx-mbusca', 'acord');
       await page.press('#dx-mbusca', 'Enter');
       await page.waitForFunction(() => DX.atual().nome === 'acordos' && document.body.dataset.pronto === '1');
-      igual([await page.inputValue('#dx-mbusca'), (await menuDaTela(page)).length], ['', 4], 'Enter abre o primeiro resultado e limpa a busca');
+      igual([await page.inputValue('#dx-mbusca'), (await menuDaTela(page)).length], ['', 5], 'Enter abre o primeiro resultado e limpa a busca');
       await page.fill('#dx-mbusca', 'fat');
       await page.press('#dx-mbusca', 'Escape');
-      igual([await page.inputValue('#dx-mbusca'), (await menuDaTela(page)).length], ['', 4], 'Esc limpa a busca');
+      igual([await page.inputValue('#dx-mbusca'), (await menuDaTela(page)).length], ['', 5], 'Esc limpa a busca');
       // selos: depois de um POST, de novo; 99+; zero some; valor que não é número some
       const antes = pedidosDe(s, '/api/selos').length;
       estado.selos = { acordos: 150, dre: 0, faturas: '<img src=x onerror=window.__xss=1>', simulacao: 4, inexistente: 9 };
       await page.evaluate(() => Promise.all([DX.api('/api/eco', { a: 1 }), DX.api('/api/eco', { a: 2 }), DX.api('/api/eco', { a: 3 })]));
       await page.waitForFunction(() => document.querySelector('#menu [data-selo="acordos"]').textContent === '99+');
       igual(pedidosDe(s, '/api/selos').length, antes + 1, 'três POST seguidos atualizam os selos uma vez só');
-      igual(await page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('#menu .dx-selo')).map((x) => [x.dataset.selo, x.hidden ? null : x.textContent]))), { acordos: '99+', dre: null, faturas: null, simulacao: '4', perfis: null }, 'selo: 99+ acima de 99, some com zero ou com valor inválido');
+      igual(await page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('#menu .dx-selo')).map((x) => [x.dataset.selo, x.hidden ? null : x.textContent]))), { acordos: '99+', dre: null, faturas: null, simulacao: '4', perfis: null, ajuda: null }, 'selo: 99+ acima de 99, some com zero ou com valor inválido');
       const n = pedidosDe(s, '/api/selos').length;
       await page.evaluate(() => DX.api('/api/eco'));
       await page.waitForTimeout(700);
@@ -1731,7 +1732,7 @@ async function rodar() {
       await foto(page, 'faixa-ver-como', { inteira: false });
       await page.click('[data-a="dx.como.sair"]');
       await page.waitForFunction(() => DX.eu.como === false && document.body.dataset.pronto === '1');
-      igual([await chaves(), await faixa(), (await menuDaTela(page)).length, await page.evaluate(() => document.querySelector('.dx-chave input').checked)], [[null, null, null], null, 5, false], '"Voltar ao meu perfil" limpa tudo: sem faixa, menu da diretoria');
+      igual([await chaves(), await faixa(), (await menuDaTela(page)).length, await page.evaluate(() => document.querySelector('.dx-chave input').checked)], [[null, null, null], null, 6, false], '"Voltar ao meu perfil" limpa tudo: sem faixa, menu da diretoria');
       await page.evaluate(() => DX.api('/api/eco', {}));
       igual(modo(ultimo(pedidosDe(s, '/api/eco'))), [null, null, null], 'e os pedidos voltam a sair sem cabeçalho de modo');
       // a tela aberta some do menu do novo perfil → vai para o início dele

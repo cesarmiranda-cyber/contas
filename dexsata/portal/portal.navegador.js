@@ -616,6 +616,18 @@ async function funcoes(navegador) {
     ok(await p.locator('[data-b=prazos]').isHidden(), 'menu: sem prazos novos, o selo some');
 
     // ----- suporte: abrir chamado (duplo clique), responder, abrir existente, materiais -----
+    // Ajuda: índice, abrir um passo a passo, busca com e sem resultado
+    await ir(p, 'ajuda');
+    ok(await p.locator('#ajuda .cd').count() >= 10, 'ajuda: um cartão por tela');
+    await p.locator('#ajuda summary', { hasText: 'Enviar uma indicação' }).click();
+    ok((await texto(p, '#ajuda')).includes('Só PDF, até 10 MB cada'), 'ajuda: o passo a passo abre');
+    ok(!/\[\[|\]\]/.test(await texto(p, '#tela')), 'ajuda: nenhum colchete aparece');
+    await p.fill('#bajuda', 'CITACAO');
+    igual(await p.locator('#ajuda details:visible').evaluateAll((l) => l.length > 0 && l.every((d) => d.open && /cita[cç]/i.test(d.closest('.cd').textContent))), true, 'ajuda: a busca acha sem acento e já abre');
+    await p.fill('#bajuda', 'xyzxyz');
+    ok(await p.locator('#ajuda-nada').isVisible(), 'ajuda: busca sem resultado avisa');
+    await p.fill('#bajuda', '');
+    await p.locator('#ajuda a[href="#suporte"]').click(); await pronto(p);
     await ir(p, 'suporte');
     await p.check('[data-f=chamado] [name=destino][value=Sistemas]');
     await p.selectOption('[data-f=chamado] [name=casoId]', String(S.ativo));
@@ -749,6 +761,8 @@ async function funcoes(navegador) {
     await aceitarConvite(p, t, tk);
     await entrar(p, t, 'outro@prado.test');
     igual(await p.locator('#menu a[data-m=equipe]').count(), 0, 'usuário comum: sem menu Equipe');
+    await ir(p, 'ajuda');
+    ok(!(await texto(p, '#tela')).includes('Usuários da sua empresa'), 'usuário comum: a ajuda não traz o passo a passo da Equipe');
     await ir(p, 'consulta');
     igual(await p.locator('[data-f=monitorado]').count(), 0, 'usuário comum: sem incluir monitorados');
     igual(await p.locator('[data-a=remover-mon]').count(), 0, 'usuário comum: sem remover monitorados');
@@ -783,7 +797,7 @@ async function layout(navegador) {
       igual(await transborda(p), [], `layout ${l}: entrada sem estouro`);
       await entrar(p, t);
       const rascunho = (await p.evaluate((x) => api('/api/indicacoes', { tese: 'Revisão de imóveis', nome: 'Teste Layout', cpf: x, telefone: '51999990000', procedimento: 'Financiamento imobiliário', resumo: '' }), cpfNovo())).id;
-      for (const h of ['painel', 'nova', `nova/${rascunho}`, 'incidental', 'consulta', 'defesa', 'carteira', `caso/${S.ativo}`, `caso/${S.ativo}/prazos`, `caso/${S.ativo}/documentos`, `caso/${S.ativo}/outros`, `caso/${S.ativo}/historico`, `caso/${S.ativo}/observacoes`, 'prazos', `prazo/${S.p1}`, 'faturas', 'suporte', `suporte/${S.ch1}`, 'equipe', 'conta', 'comunicados']) {
+      for (const h of ['painel', 'ajuda', 'nova', `nova/${rascunho}`, 'incidental', 'consulta', 'defesa', 'carteira', `caso/${S.ativo}`, `caso/${S.ativo}/prazos`, `caso/${S.ativo}/documentos`, `caso/${S.ativo}/outros`, `caso/${S.ativo}/historico`, `caso/${S.ativo}/observacoes`, 'prazos', `prazo/${S.p1}`, 'faturas', 'suporte', `suporte/${S.ch1}`, 'equipe', 'conta', 'comunicados']) {
         await ir(p, h);
         igual(await transborda(p), [], `layout ${l}: #${h} sem estouro horizontal`);
         await imagem(p, `${l}-${h.replace(/\//g, '-')}.png`);

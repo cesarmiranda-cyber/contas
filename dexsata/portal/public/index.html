@@ -45,6 +45,7 @@ table{width:100%;border-collapse:collapse}th{font-size:11.5px;text-transform:upp
 #dlg{position:fixed;inset:0;background:rgba(15,29,58,.45);display:grid;place-items:center;z-index:10;padding:12px;overflow-y:auto}#dlg[hidden]{display:none}#dlg .cd{width:100%;max-width:460px;margin:0}
 .ct{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 10px}.lm{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #f0f2f5}.lm>span{min-width:0;overflow-wrap:anywhere}
 .qr{display:block;width:200px;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid var(--ln);border-radius:8px;margin:8px 0}.cods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace}.cods span{background:var(--cz2);border-radius:6px;padding:5px 8px;text-align:center}.chave{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;background:var(--cz2);border-radius:6px;padding:6px 8px;display:block}#login .cx .bt.lg{width:100%;text-align:left;margin-top:8px;white-space:normal}
+#ajuda details{border-top:1px solid #f0f2f5;padding:9px 0}#ajuda summary{cursor:pointer;font-weight:600}#ajuda details[open] summary{margin-bottom:8px}#ajuda details p{margin:6px 0 0}
 ol.pa{margin:0;padding-left:18px}ol.pa li{margin-bottom:6px}.vz{padding:22px;text-align:center;color:var(--mt)}
 @media(max-width:980px){.col,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.col{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){#menu{position:fixed;left:-260px;z-index:8;transition:left .2s}#menu.ab{left:0}#hmb{display:inline-block;margin-bottom:10px}#tela{padding:14px}.g2,.g6,.g4,.g3,.tl{grid-template-columns:minmax(0,1fr)}}
@@ -239,7 +240,7 @@ const redesenharDp = () => { if (S.dpObrigatorio) return telaDoisPassosObrigator
 
 /* ---------- moldura ---------- */
 const MENU = [['', [['painel', 'Painel']]], ['INDICAÇÕES', [['nova', 'Nova indicação'], ['incidental', 'Indicação incidental']]], ['DEFESAS', [['consulta', 'Consulta CPF/CNPJ', 'defesas'], ['defesa', 'Pedido manual de defesa']]],
-  ['ACOMPANHAMENTO', [['carteira', 'Clientes e processos'], ['prazos', 'Prazos e diligências', 'prazos']]], ['CONTA', [['faturas', 'Faturas'], ['comunicados', 'Comunicados', 'comunicados'], ['suporte', 'Suporte DEXSATA'], ['equipe', 'Equipe', '', 1], ['conta', 'Minha conta']]]];
+  ['ACOMPANHAMENTO', [['carteira', 'Clientes e processos'], ['prazos', 'Prazos e diligências', 'prazos']]], ['CONTA', [['faturas', 'Faturas'], ['comunicados', 'Comunicados', 'comunicados'], ['suporte', 'Suporte DEXSATA'], ['ajuda', 'Ajuda'], ['equipe', 'Equipe', '', 1], ['conta', 'Minha conta']]]];
 function moldura() {
   const ini = S.eu.empresa.split(/\s+/).filter((p) => p.length > 2).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || 'PR';
   $('#raiz').innerHTML = `<div id="app"><nav id="menu"><div class="lg">DEXSATA<small>PORTAL DO PARCEIRO</small></div><input type="search" id="bmenu" placeholder="Buscar no menu" aria-label="Buscar no menu">
@@ -502,10 +503,78 @@ T.suporte = async (id) => {
   <div class="g2"><div><label class="c">Cliente (pasta) — opcional</label><select name="casoId"><option value="">Nenhum</option>${casos.filter((c) => c.etapa !== 'Rascunho').map((c) => `<option value="${c.id}">${esc(c.numero)} · ${esc(c.cliente || c.autor)}</option>`).join('')}</select></div><div><label class="c">Assunto</label><input type="text" name="assunto" required minlength="5" maxlength="160"></div></div>
   <label class="c" style="margin-top:10px">Mensagem</label><textarea name="mensagem" required minlength="10" maxlength="4000"></textarea><div class="dr" style="margin-top:8px"><button class="bt p">Abrir chamado</button></div></form>
   <div class="cd"><h2>Meus chamados</h2>${chs.length ? `<div class="tb"><table><tr><th>Nº</th><th>Assunto</th><th>Destino</th><th>Aberto</th><th>Responsável</th><th>Espera</th><th>Situação</th></tr>${chs.map((c) => `<tr class="lk" data-a="abrir" data-id="${c.id}" data-r="suporte"><td><a href="#suporte/${c.id}">${esc(c.numero)}</a></td><td>${esc(c.assunto)}</td><td>${esc(c.destino)}</td><td>${dt(c.abertoEm)}</td><td>${esc(c.responsavel || '—')}</td><td>${c.etapa === 'Respondido' ? 'respondido' : c.etapaTipo === 'A' && c.primeiraResposta ? 'aguardando a DEXSATA' : c.etapaTipo === 'A' ? `${Math.max(0, -dias(c.abertoEm))} d` : '—'}</td><td>${chip(c)}</td></tr>`).join('')}</table></div>` : vazio('Nenhum chamado aberto.')}</div></div>
-  <div><div class="cd"><h3>Perguntas frequentes</h3>${FAQ.map(([p, r]) => `<details style="margin-bottom:6px"><summary><b>${p}</b></summary><div class="pq mt" style="padding:4px 0 4px 14px">${r}</div></details>`).join('')}</div>
+  <div><div class="cd"><h3>Perguntas frequentes</h3>${FAQ.map(([p, r]) => `<details style="margin-bottom:6px"><summary><b>${p}</b></summary><div class="pq mt" style="padding:4px 0 4px 14px">${r}</div></details>`).join('')}<p class="pq" style="margin:10px 0 0"><a href="#ajuda">Ver o passo a passo de cada tela →</a></p></div>
   <div class="cd"><h3>Materiais</h3>${!mats ? '<span class="mt pq">Não foi possível carregar os materiais agora. Atualize a página.</span>' : mats.length ? mats.map((m) => `<div class="pq" style="padding:4px 0"><a href="/api/material?id=${m.id}" data-a="baixar">${esc(m.nome)}</a> <span class="mt">· ${Math.max(1, Math.round(m.tamanho / 1024))} KB</span></div>`).join('') : '<span class="mt pq">Modelos e guias publicados pela DEXSATA aparecem aqui.</span>'}</div>
   <div class="cd"><h3>Contato direto</h3><p class="pq" style="margin:0">O canal oficial é o chamado: fica registrado, e a resposta aparece aqui e no painel. Para prazo judicial correndo, escreva em <b>Observações</b> na pasta do cliente e ligue para a DEXSATA.</p></div></div></div>`;
 };
+
+/* ---- ajuda: o passo a passo de cada tela ---- */
+// [tela, título, só administrador, [[pergunta, passos, observação]]]. [[Assim]] é o nome exato de um botão, campo ou menu: portal.test.js confere que existe na página.
+const AJUDA = [
+  ['painel', 'Primeiros passos', 0, [
+    ['Entrar pela primeira vez', ['Abra o link que a DEXSATA ou o administrador da sua empresa enviou. Ele vale 72 horas e serve uma vez.', 'Crie a sua senha: pelo menos 10 caracteres, com letras e números.', 'Clique em [[Criar senha]]. Nas próximas vezes, entre com o seu e-mail e essa senha.']],
+    ['Esqueci a senha ou o link venceu', ['Na tela de entrada, clique em [[Esqueci minha senha]], informe o e-mail e clique em [[Pedir novo link]].', 'O administrador da sua empresa e a DEXSATA recebem o pedido e mandam um novo link pelo canal que vocês já usam.']],
+    ['Usar o painel', ['Os cartões do topo mostram o que pede atenção: orçamento, prazo, documento, fatura ou resposta da DEXSATA.', 'Clique no botão do cartão para ir direto ao que precisa ser feito.', 'Embaixo ficam as suas indicações, a fase dos processos e as faturas.']],
+  ]],
+  ['nova', 'Indicar um cliente', 0, [
+    ['Enviar uma indicação', ['Abra [[Nova indicação]] e escolha o serviço.', 'Preencha [[Nome completo]], [[CPF]], [[Telefone (WhatsApp)]] e o resumo do caso. Clique em [[Salvar rascunho e continuar]].', 'Em cada documento, clique em [[Anexar PDF]]. Só PDF, até 10 MB cada.', 'Se o documento não existe para este cliente, clique em [[Não se aplica]] e explique o motivo.', 'Na revisão, leia e marque os quatro aceites e clique em [[Enviar indicação]].'], 'Antes de indicar, avise o cliente: ele vai receber um WhatsApp do escritório pedindo a anuência. Sem o SIM dele, a indicação não segue.'],
+    ['Parar no meio e continuar depois', ['Clique em [[Salvar rascunho e sair]].', 'No [[Painel]], o rascunho aparece com o botão [[Continuar]].', 'Desistiu? Abra o rascunho e clique em [[Cancelar rascunho]].'], 'A DEXSATA só recebe a indicação depois do envio.'],
+    ['O que acontece depois do envio', ['A DEXSATA pede a anuência ao cliente.', 'Revisão de imóveis, agronegócio e exibição de documentos passam por orçamento, que a sua empresa aprova aqui.', 'Um advogado confere os documentos. Se faltar algo, a indicação volta para você completar.', 'Com a pasta aprovada, a ação é elaborada e protocolada. Você acompanha a fase na pasta do cliente.']],
+  ]],
+  ['incidental', 'Novo pedido de um cliente antigo', 0, [
+    ['Fazer uma indicação incidental', ['Abra [[Indicação incidental]] e escolha o [[Cliente (pasta existente)]].', 'Escolha o [[Novo serviço]] e descreva [[O que é o novo pedido]].', 'Clique em [[Criar rascunho e anexar documentos]].', 'Anexe os documentos do novo pedido, marque [[Não se aplica]] nos demais e envie.']],
+  ]],
+  ['consulta', 'Processos contra a empresa', 0, [
+    ['Decidir sobre um processo encontrado', ['Abra [[Consulta CPF/CNPJ]]. O processo novo aparece como “Captado · novo”.', 'Quer a defesa? Clique em [[Enviar para defesa]]: a DEXSATA envia o orçamento.', 'Não quer? [[Arquivar]]. Não é da sua empresa? [[Não reconheço]].', 'Quando o orçamento chegar, clique em [[Aprovar valor]] ou [[Recusar]].', 'Aprovado, clique em [[Enviar documentos]] e anexe os itens pedidos.', 'Mudou de ideia sobre um arquivado? Clique em [[Reabrir]].']],
+    ['Incluir um CPF ou CNPJ no monitoramento', ['Em [[Documentos monitorados]], preencha [[CPF ou CNPJ]], [[Nome]] e [[Vínculo]].', 'Clique em [[Incluir CPF ou CNPJ]].', 'Para tirar, clique em [[Remover]].'], 'Só o administrador da sua empresa inclui e remove.'],
+  ]],
+  ['defesa', 'Recebi uma citação', 0, [
+    ['Pedir a defesa', ['Abra [[Pedido manual de defesa]] no mesmo dia em que receber a citação.', 'Preencha [[Nº do processo (CNJ)]], [[Tribunal e vara]], [[Autor da ação]] e a [[Data de recebimento do AR (citação)]].', 'Clique em [[Salvar rascunho e anexar documentos]] e anexe os 5 documentos em PDF.', 'Clique em [[Pedir encaminhamento]].', 'A DEXSATA envia o orçamento. Aprove aqui para o advogado assumir.'], 'O prazo da contestação corre desde o recebimento do AR. Se faltarem poucos dias, ligue também para a DEXSATA.'],
+  ]],
+  ['carteira', 'Acompanhar clientes e processos', 0, [
+    ['Achar um caso e ver a fase', ['Abra [[Clientes e processos]] e busque por nome, CPF, número do caso ou do processo.', 'Filtre por tipo, fase ou situação se a lista for grande.', 'Clique no caso. O [[Resumo]] mostra a fase e o que fazer agora.']],
+    ['Completar documentos que o advogado devolveu', ['Abra a pasta do cliente e leia a orientação do advogado.', 'Na aba de documentos, troque ou anexe o que foi pedido.', 'Clique em [[Devolver pasta ao advogado]].']],
+    ['O cliente respondeu NÃO', ['Fale com o cliente e esclareça a dúvida dele.', 'Se ele aceitar, clique em [[Cliente aceita: pedir de novo]].', 'Se não quiser mesmo, clique em [[Pedir o cancelamento]].']],
+    ['Falar com o advogado', ['Na pasta do cliente, abra [[Observações]].', 'Escreva e clique em [[Enviar]]. A resposta aparece ali e no painel.']],
+    ['Levar o relatório da carteira', ['Em [[Clientes e processos]], filtre o que quiser.', 'Clique em [[Exportar para Excel]] ou [[Imprimir / PDF]].']],
+  ]],
+  ['prazos', 'Prazos e diligências', 0, [
+    ['Atender um pedido do advogado', ['Abra [[Prazos e diligências]] e clique no prazo.', 'Clique em [[Dar ciência do prazo]].', 'Em cada item pedido, clique em [[Anexar PDF]].', 'Clique em [[Entregar ao advogado]]. Ele valida ou devolve com orientação.']],
+    ['Preciso de mais tempo', ['Abra o prazo e use [[Pedir mais prazo]], com o motivo.', 'Acompanhe a decisão do advogado na mesma tela.'], 'O pedido não muda a data sozinho: até o advogado responder, vale o vencimento atual.'],
+    ['Não consegui os documentos', ['Tente falar com o cliente pelo menos 3 vezes.', 'No prazo, em [[Pedir baixa sem entregar]], escolha o motivo e registre cada tentativa: data, meio e resultado.', 'Leia e marque o termo de ciência de risco.', 'Clique em [[Pedir baixa ao advogado]].']],
+    ['Escolher quais avisos aparecem', ['No fim da tela [[Prazos e diligências]], em [[Avisos]], marque o que quer ver no painel e no sino.'], 'Prazo vencido, processo contra a empresa e documentos pendentes aparecem sempre.'],
+  ]],
+  ['faturas', 'Faturas', 0, [
+    ['Ver e pagar', ['Abra [[Faturas]] para ver o que está em aberto e o histórico.', 'Se houver boleto ou Pix, use [[Boleto]] ou [[Copiar Pix]].', 'Se não houver, clique em [[Pedir boleto ou Pix ao Financeiro]].', 'Depois de confirmado pelo Financeiro, a fatura passa para paga.']],
+  ]],
+  ['suporte', 'Falar com a DEXSATA', 0, [
+    ['Abrir um chamado', ['Abra [[Suporte DEXSATA]] e escolha o assunto em [[Novo chamado]].', 'Se for sobre um cliente, escolha a pasta dele.', 'Escreva o [[Assunto]] e a [[Mensagem]] e clique em [[Abrir chamado]].', 'A resposta aparece em [[Meus chamados]] e no painel. Clique no chamado para continuar a conversa.']],
+    ['Ver avisos e materiais', ['Os avisos da DEXSATA ficam em [[Comunicados]]: leia e clique em [[Marcar como lido]].', 'Modelos e guias ficam em [[Materiais]], na tela [[Suporte DEXSATA]].']],
+  ]],
+  ['equipe', 'Usuários da sua empresa', 1, [
+    ['Criar um usuário', ['Abra [[Equipe]] e preencha [[Nome completo]] e [[E-mail]] em [[Novo usuário]].', 'Marque [[Administrador]] só para quem vai cuidar dos usuários e dos documentos monitorados.', 'Clique em [[Criar e gerar link]] e envie o link à pessoa por um canal seguro. Ele vale 72 horas e serve uma vez.']],
+    ['Resolver problemas de acesso', ['Esqueceu a senha ou o link venceu: [[Novo link]].', 'Nome ou e-mail errado: [[Editar]].', 'Perdeu o celular do código: [[Desativar dois passos]].', 'Saiu da empresa: [[Bloquear]].']],
+  ]],
+  ['conta', 'Sua conta e segurança', 0, [
+    ['Trocar a senha ou o nome', ['Abra [[Minha conta]].', 'Em [[Trocar senha]], informe a atual e a nova duas vezes. As outras sessões abertas são encerradas.', 'O nome que aparece nas suas ações muda em [[Salvar nome]].']],
+    ['Proteger com o código do celular', ['Instale um app autenticador no celular, como Google Authenticator ou Microsoft Authenticator.', 'Em [[Minha conta]], clique em [[Ativar confirmação em dois passos]].', 'Leia o QR code com o app e digite o código de 6 dígitos.', 'Guarde os códigos de recuperação fora do celular: eles servem se você perder o aparelho.']],
+    ['Trocar de empresa', ['Se o seu e-mail serve para mais de uma empresa, clique em [[Trocar de empresa]] no pé do menu.', 'Escolha a empresa e confirme a senha daquela conta.']],
+  ]],
+];
+const passoAjuda = (s) => esc(s).replace(/\[\[(.+?)\]\]/g, '<b>$1</b>');
+const semAcento = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function filtrarAjuda(texto) {
+  const ps = semAcento(texto).split(/\s+/).filter(Boolean); let n = 0;
+  document.querySelectorAll('#ajuda .cd').forEach((cd) => {
+    const area = semAcento(cd.querySelector('h2').textContent); let tem = 0;
+    cd.querySelectorAll('details').forEach((d) => { const t = area + ' ' + semAcento(d.textContent), ok = ps.every((p) => t.includes(p)); d.hidden = !ok; d.open = ok && !!ps.length; if (ok) { tem++; n++; } });
+    cd.hidden = !tem;
+  });
+  $('#ajuda-nada').hidden = !!n;
+}
+T.ajuda = async () => topo('Ajuda', 'Passo a passo de cada tela do Portal') + `<input type="search" id="bajuda" placeholder="O que você quer fazer? Ex.: indicar, citação, senha" aria-label="Buscar na ajuda" maxlength="80" style="margin-bottom:16px">
+  <div id="ajuda">${AJUDA.filter((a) => !a[2] || S.eu.admin).map(([h, n, , guias]) => `<div class="cd"><div class="fl sp"><h2>${n}</h2><a class="pq" href="#${h}">Abrir esta tela →</a></div>${guias.map(([p, passos, obs]) => `<details><summary>${p}</summary><ol class="pa">${passos.map((x) => `<li>${passoAjuda(x)}</li>`).join('')}</ol>${obs ? `<p class="pq mt">${passoAjuda(obs)}</p>` : ''}</details>`).join('')}</div>`).join('')}</div>
+  <div id="ajuda-nada" hidden>${vazio('Nada com essas palavras. Tente uma palavra só ou abra um chamado no Suporte DEXSATA.')}</div>`;
 
 /* ---- comunicados da DEXSATA ---- */
 // Texto puro: tudo passa por esc() e as quebras de linha aparecem pelo CSS (.ct), nunca como HTML.
@@ -704,7 +773,7 @@ document.addEventListener('click', (ev) => {
 });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $('#menu.ab')) $('#menu').classList.remove('ab'); if (ev.key === 'Escape' && !$('#dlg').hidden) AC.fechar(); });
 document.addEventListener('submit', (ev) => { const f = ev.target.closest('[data-f]'); if (!f) return; ev.preventDefault(); executar(FM[f.dataset.f], f); });
-document.addEventListener('input', (ev) => { if (ev.target.id === 'bmenu') { const q = ev.target.value.toLowerCase(); document.querySelectorAll('#menu a').forEach((a) => { a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none'; }); } });
+document.addEventListener('input', (ev) => { if (ev.target.id === 'bajuda') filtrarAjuda(ev.target.value); if (ev.target.id === 'bmenu') { const q = ev.target.value.toLowerCase(); document.querySelectorAll('#menu a').forEach((a) => { a.style.display = a.textContent.toLowerCase().includes(q) ? '' : 'none'; }); } });
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.name === 'cpf' && el.form?.dataset.f === 'rascunho') { const cx = $('#jacad'); cx.innerHTML = ''; const n = el.value.replace(/\D/g, ''); if (n.length !== 11) return;
