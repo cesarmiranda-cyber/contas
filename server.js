@@ -23,9 +23,11 @@ try {
   }
 } catch { /* sem .env */ }
 
+process.umask(0o077);   // tudo o que o app gravar fica legível só para ele
 const PORT = +process.env.PORT || 3000;
 const SYNC_MIN = +process.env.SYNC_MINUTES || 10;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+try { for (const f of fs.readdirSync(DATA_DIR)) if (/\.json$/.test(f)) fs.chmodSync(path.join(DATA_DIR, f), 0o600); } catch { /* primeiro uso */ }
 const store = createStore(DATA_DIR);
 const auth = createAuth({ dir: DATA_DIR, log: (t, m) => store.log(t, m) });
 const secrets = createSecrets(DATA_DIR);
@@ -145,10 +147,15 @@ const SEC = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Content-Security-Policy': `default-src 'self'; script-src 'self' 'unsafe-inline' https://api.bitrix24.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors ${FRAME}`,
 };
+// Segundo limite de tentativas, pelo último salto da conexão (que o visitante não consegue falsificar no X-Forwarded-For). Folgado porque a equipe pode compartilhar o mesmo salto.
+const ENTRADAS = ['/api/auth/login', '/auth/bitrix/codigo', '/auth/bitrix/codigo/confirmar'], tentativas = new Map(), MAX_SALTO = 60;
+const saltoDe = req => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '?';
+const recentes = k => { const t = Date.now(), l = (tentativas.get(k) || []).filter(x => t - x < 5 * 60000); if (l.length) tentativas.set(k, l); else tentativas.delete(k); return l; };
 const server = http.createServer(async (req, res) => {
-  const u = new URL(req.url, 'http://x');
+  let u; try { u = new URL(req.url, 'http://x'); } catch { req.resume(); return send(res, 400, { error: 'Endereço inválido.' }); }
   for (const [k, v] of Object.entries(SEC)) res.setHeader(k, v);
   try {
+    if (req.method === 'POST' && ENTRADAS.includes(u.pathname) && recentes(saltoDe(req)).length >= MAX_SALTO) { req.resume(); return send(res, 429, { error: 'Muitas tentativas. Aguarde alguns minutos e tente de novo.' }); }
     // Login com Bitrix24 (rotas públicas: a validação é feita no próprio portal Bitrix24).
     const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim() === 'http' ? 'http' : 'https', origem = `${proto}://${req.headers.host}`;
     const paraApp = (r, extra = '') => { res.writeHead(303, { Location: `${extra}#bx=${r.token}`, 'Cache-Control': 'no-store' }); res.end(); };
@@ -212,7 +219,7 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname.startsWith('/api/auth/')) {
         const k = `${req.method} ${u.pathname}`, m = u.pathname.match(/^\/api\/auth\/usuarios\/([\w-]+)$/);
         if (k === 'GET /api/auth/me') return send(res, 200, { usuario: auth.publico(g.user), perfis: auth.PERFIS, areas: auth.AREAS });
-        if (k === 'POST /api/auth/logout') { store.log('acesso', `Saída de ${g.user.usuario}`); return send(res, 200, { ok: true }); }
+        if (k === 'POST /api/auth/logout') { auth.encerrar(g.sid); res.removeHeader('X-Auth-Token'); store.log('acesso', `Saída de ${g.user.usuario}`); return send(res, 200, { ok: true }); }
         if (k === 'POST /api/auth/trocar-senha') return send(res, 200, await auth.trocarSenha(g.user, await readBody(req, 10000)));
         if (k === 'GET /api/auth/bitrix/usuarios') return send(res, 200, await bxLogin.usuariosBitrix());
         if (k === 'POST /api/auth/bitrix/liberar') return send(res, 200, auth.liberarBitrix(await readBody(req, 10000)));
@@ -285,7 +292,9 @@ const server = http.createServer(async (req, res) => {
     }
     send(res, 404, { error: 'não encontrado' });
   } catch (e) {
+    if (e.status === 401 && ENTRADAS.includes(u.pathname)) { const k = saltoDe(req); tentativas.set(k, [...recentes(k), Date.now()]); }
     store.log('erro', `${req.method} ${u.pathname}: ${e.message}`);
+    if (res.headersSent) { res.destroy(); return; }
     send(res, e.status && e.status < 500 ? e.status : 500, { error: e.message });
   }
 });

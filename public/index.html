@@ -197,6 +197,7 @@ const volta = () => { const v = new URLSearchParams(location.search).get('voltar
 })();
 const mostra = id => { for (const s of ['#vLogin', '#vSenha', '#vHub']) $(s).hidden = s !== id; };
 const focaLogin = () => ($('#fBx').hidden ? $('#usuario') : $('#bxEmail')).focus();
+const apar = () => { try { return JSON.parse(localStorage.getItem('nm.ap')) || {}; } catch { return {}; } };   // aparelho conhecido por usuário
 const sair = async () => { try { await nmFetch('/api/auth/logout', { method: 'POST', body: {} }); } catch { /* sai mesmo assim */ } NM.token = ''; mostra('#vLogin'); $('#senha').value = ''; $('#passoCodigo').hidden = true; $('#passoEmail').hidden = false; $('#bxCod').value = ''; focaLogin(); };
 $('#ver').onclick = () => { const i = $('#senha'), v = i.type === 'password'; i.type = v ? 'text' : 'password'; $('#ver').textContent = v ? 'Ocultar' : 'Mostrar'; };
 $('#sair1').onclick = $('#sair2').onclick = sair;
@@ -248,7 +249,7 @@ $('#fBx').onsubmit = async e => {
 $('#bxVoltar').onclick = () => { $('#passoCodigo').hidden = true; $('#passoEmail').hidden = false; $('#bxCod').value = ''; bxErro(''); $('#bxEmail').focus(); };
 $('#fLogin').onsubmit = async e => {
   e.preventDefault(); const er = $('#eLogin'); er.hidden = true; $('#bLogin').disabled = true;
-  try { const r = await nmFetch('/api/auth/login', { method: 'POST', body: { usuario: $('#usuario').value, senha: $('#senha').value } }), j = await r.json().catch(() => ({}));
+  try { const r = await nmFetch('/api/auth/login', { method: 'POST', body: { usuario: $('#usuario').value, senha: $('#senha').value, aparelho: apar()[$('#usuario').value.trim().toLowerCase()] } }), j = await r.json().catch(() => ({})); if (j.aparelho) try { localStorage.setItem('nm.ap', JSON.stringify({ ...apar(), [$('#usuario').value.trim().toLowerCase()]: j.aparelho })); } catch { /* sem armazenamento */ }
     if (!r.ok) throw new Error(j.error || 'Não foi possível entrar.');
     NM.token = j.token; $('#senha').value = ''; await entrou(j.usuario);
   } catch (x) { er.textContent = x.message; er.hidden = false; } finally { $('#bLogin').disabled = false; }
