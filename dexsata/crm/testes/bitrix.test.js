@@ -215,11 +215,18 @@ describe('dicionário, etapas e listas', () => {
     await f.bx.dic();
     assert.equal(conta(), 7, 'ainda dentro dos 10 minutos');
     r.avanca(2000);
-    await f.bx.dic();
-    assert.equal(conta(), 14, 'passou dos 10 minutos: busca de novo');
+    assert.equal(await f.bx.dic(), a, 'venceu há pouco: a tela não espera, segue com o de antes');
+    await new Promise((ok) => setTimeout(ok, 30));
+    assert.equal(conta(), 14, 'e o novo já foi buscado por trás');
+    assert.notEqual(await f.bx.dic(), a);
+    r.avanca(41 * 60000);
+    f.falhar('crm.status.list', 1);
+    await recusa(() => f.bx.dic(), 502, FORA);            // vencido há muito: espera o novo (e diz se falhou)
+    await new Promise((ok) => setTimeout(ok, 30));        // as outras buscas daquela carga terminam
     f.bx.limparCache();
+    const antes = conta();
     await f.bx.dic();
-    assert.equal(conta(), 21);
+    assert.equal(conta(), antes + 7);
   });
   test('pedidos simultâneos do dicionário viram uma busca só; falha não fica guardada', async () => {
     const f = Falso.criar();

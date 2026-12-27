@@ -270,7 +270,7 @@ const SECAO = {
 module.exports = (app) => {
   // A lista de #pastas. Etapa, tese, advogado e parceira são filtrados no Bitrix24; a busca também (nome no título do
   // negócio, número do caso, número do processo, ou o CPF completo pelo contato). As em andamento vêm primeiro, das mais novas para as mais antigas.
-  app.get('/api/pastas/lista', { modulo: 'indicacoes' }, async (ctx) => {
+  app.get('/api/pastas/lista', { modulo: 'indicacoes' }, (ctx) => D.juntos(ctx, async () => {
     const bx = ctx.bx, q = ctx.q, dic = await bx.dic(), proprios = ctx.proprios('indicacoes');
     const etapas = dic.etapas[FUNIL].map((e) => e.nome), teses = (dic.listas.TESE || []).map((i) => i.nome).filter((n) => n !== 'Trabalhista');
     const f = {
@@ -321,7 +321,7 @@ module.exports = (app) => {
       opcoes: { etapas, teses, advogados: proprios ? null : advogadosAtivos(ctx), parceiras: parceiras.map((e) => ({ id: e.id, nome: e.nome })) },
       itens: casos.slice(0, MAX_LISTA).map(daLista),
     };
-  });
+  }));
 
   // Tudo o que a pasta aberta mostra, numa chamada só: o caso, as ações desta pessoa nesta etapa, os prazos, a conversa da
   // IA e a seção pedida. base=0: a tela já tem a contagem dos documentos e das jurisprudências e não precisa lê-las de novo.

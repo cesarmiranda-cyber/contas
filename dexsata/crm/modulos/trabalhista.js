@@ -202,7 +202,7 @@ function dadosDaAcao(acao, v) {
 
 module.exports = (app) => {
   // #trabalhista — os casos do funil que a pessoa vê (advogado: só os dele), filtrados por etapa e por busca.
-  app.get('/api/trabalhista/lista', { modulo: MODULO }, async (ctx) => {
+  app.get('/api/trabalhista/lista', { modulo: MODULO }, (ctx) => D.juntos(ctx, async () => {
     const busca = textoDe(ctx.q.get('busca'), 'Busca', { max: 80, linha: true });
     const pedida = ctx.q.get('etapa') || '';
     const doFunil = (await ctx.bx.dic()).etapas[FUNIL] || [];
@@ -231,7 +231,7 @@ module.exports = (app) => {
       casos: naEtapa.slice(0, MAX_LISTA).map(casoDaLista),
       foraDaLista: Math.max(0, naEtapa.length - MAX_LISTA),
     };
-  });
+  }));
 
   // #trabalhista/<id>/<seção> — tudo o que as seções da pasta mostram, numa chamada só.
   app.get('/api/trabalhista/pasta', { modulo: MODULO }, async (ctx) => {

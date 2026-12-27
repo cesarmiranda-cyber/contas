@@ -303,7 +303,7 @@ test('lista: etapa, tese, advogado e parceira são filtrados no Bitrix24, e os f
   assert.deepEqual(await ids(`parceira=${a.empresas[CJ]}`), [outra, emp]);
   a.f.chamadas.length = 0;
   assert.deepEqual(await ids(`etapa=${encodeURIComponent('Com o advogado · conferência')}&advogado=${RENATA}&parceira=${a.empresas[CJ]}&tese=${encodeURIComponent('Revisão de veículos')}`), [outra]);
-  const filtro = a.f.chamadas.find((c) => c.metodo === 'crm.deal.list').params.filter;
+  const filtro = a.f.comandos().find((c) => c.metodo === 'crm.deal.list').params.filter;
   assert.equal(filtro.STAGE_ID, a.f.etapa(FUNIL, 'Com o advogado · conferência'));
   assert.equal(String(filtro[dx('ADVOGADO')]), String(RENATA));
   assert.equal(Number(filtro.COMPANY_ID), a.empresas[CJ]);

@@ -449,7 +449,8 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   // A carga é de todos os que esperam por ela: roda como um pedido à parte (raia própria, sem desistência), e quem desiste
   // não a cancela para os outros.
   const guardados = [];
-  function guardar(carregar, validade) {
+  // `folga`: por esse tempo depois de vencer, o valor antigo ainda serve na hora enquanto a carga nova corre por trás.
+  function guardar(carregar, validade, folga = 0) {
     let valor, ate = 0, indo = null, versao = 0;
     const obter = () => {
       if (valor !== undefined && cfg.agora() < ate) return Promise.resolve(valor);
@@ -459,8 +460,9 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
         const soltar = () => { if (indo === p) indo = null; };
         p.then(soltar, soltar);
         indo = p;
+        if (valor !== undefined) p.catch(() => {});
       }
-      return indo;
+      return valor !== undefined && cfg.agora() < ate + folga ? Promise.resolve(valor) : indo;
     };
     guardados.push(() => { versao++; valor = undefined; ate = 0; indo = null; });
     return obter;
@@ -487,7 +489,17 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     const etapas = {};
     FUNIS.forEach((funil, i) => { etapas[funil] = porFunil[i].sort((a, b) => Number(a.SORT) - Number(b.SORT)).map((s) => ({ id: String(s.STATUS_ID), nome: String(s.NAME), tipo: tipoEtapa(s) })); });
     return congelar({ etapas, listas, listasEmpresa });
-  }, DEZ_MIN);
+  }, DEZ_MIN, 3 * DEZ_MIN);
+  // Deixa a ligação pronta antes do primeiro pedido (a página está abrindo): o dicionário carregado e a conexão aberta. Não faz nada
+  // se houve conversa há pouco. Nunca lança: é só adiantamento, quem precisar de verdade recebe o erro.
+  let aquecidoEm = 0;
+  function aquecer() {
+    const agora = Date.now();
+    if (!ligacao || agora - aquecidoEm < 40000) return Promise.resolve();
+    aquecidoEm = agora;
+    return noPedido(null, () => Promise.all([juntos(dic), umPedido(`${ligacao.base}server.time`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', redirect: 'error' }, 10000, false, null)]))
+      .then(() => {}, () => {});
+  }
 
   async function etapa(funil, nome) {
     categoria(funil);
@@ -584,7 +596,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   async function contar(funil, filtro = {}) {
     const cat = categoria(funil), seguro = filtroSeguro(filtro, 'contar', 'negocio');
     if (!seguro) return 0;
-    const d = await pedir('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: ['ID'], order: { ID: 'DESC' }, start: 0 });
+    const d = await primeiraPagina('crm.deal.list', { filter: { ...seguro, CATEGORY_ID: cat }, select: ['ID'], order: { ID: 'DESC' } });
     if (d.total !== undefined && d.total !== null && Number.isSafeInteger(Number(d.total))) return Number(d.total);
     const pagina = paginaDe(d.result);
     return d.next == null ? pagina.length : (await negocios(funil, filtro, { select: ['ID'], quieto: true })).length;
@@ -954,6 +966,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     negocios, contar, negocio, criarNegocio, mudarNegocio, moverNegocio, apagarNegocio,
     usuarios, nomeUsuario, contatos, contatoPorDoc, criarContato, mudarContato, corrigirContato, empresas, empresa, criarEmpresa, mudarEmpresa,
     comentarios, comentar,
+    aquecer,
     filhos, subpasta, enviar, baixar, dentroDe, arquivoDentro, apagarArquivo, pasta,
     criarTarefa, mudarTarefa, concluirTarefa, apagarTarefa, tarefas,
   };

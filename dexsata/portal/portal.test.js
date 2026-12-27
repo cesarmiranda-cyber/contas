@@ -286,8 +286,7 @@ test('B3: às 22h de 31/12 em Brasília, número e data do AR usam o dia de Bras
 test('B4: aberturas simultâneas carregam os dicionários uma vez só', async () => {
   const { bx, conta } = bancada();
   await Promise.all([bx.opcoes(), bx.opcoes(), bx.opcoes(), bx.casos(501)]);
-  assert.equal(conta['crm.deal.userfield.list'], 1);
-  assert.equal(conta['crm.status.list'], 4);
+  assert.deepEqual([conta.batch, conta['crm.deal.userfield.list'], conta['crm.status.list']], [1, undefined, undefined], 'uma vez e numa ida só');
 });
 
 test('B5: envio interrompido no meio é encerrado sem virar erro interno', async (t) => {
@@ -1033,7 +1032,7 @@ test('painel: novidades trazem a última resposta da DEXSATA, por pessoa, e some
   const n = await nov(cA);
   assert.deepEqual(n.respostas.map((r) => [r.tipo, r.numero, r.texto]).sort(), [['caso', 'SOL-1', 'Primeira'], ['chamado', 'CH-1', 'Dia 10']]);
   assert.ok(!JSON.stringify(n).includes('nota interna'));
-  assert.equal(conta.batch, 1, 'uma ida só para todas as conversas');
+  assert.equal(conta.batch, 2, 'uma ida para o dicionário e uma só para todas as conversas');
   assert.deepEqual((await nov(cB)).respostas, [], 'a outra empresa não vê nada');
   const c = (await app.chamar(`/api/caso?id=${caso}`, null, { Cookie: cA })).corpo;
   assert.equal((await nov(cA)).respostas.length, 2, 'abrir o caso não dá a mensagem por lida');
@@ -1211,4 +1210,33 @@ test('CPF já cadastrado por outra parceira: o Portal não revela o nome; a equi
   assert.ok(!JSON.stringify(await f.bx.caso(b, r.id)).includes('Marina'));
   assert.equal((await f.bx.casos(a))[0].cliente, 'Marina Segredo Lopes');
   assert.ok(JSON.stringify(f.comentarios).includes('diferente do cadastro'));
+});
+
+// ───────────── desempenho (0.4.1) ─────────────
+test('desempenho: as páginas de uma lista grande vêm completas, sem repetir e na ordem; o dicionário que falha no lote é lido à parte', async () => {
+  const feitas = [], total = 173;
+  const rede = async (url, o) => {
+    const m = metodoDe(url), p = JSON.parse(o.body); feitas.push([m, p.start]);
+    if (m === 'batch') return resposta(200, { result: { result: {}, result_error: {} } });
+    if (m === 'crm.status.list') return resposta(200, { result: [{ STATUS_ID: 'E1', NAME: 'Uma', SORT: 1 }] });
+    if (m === 'crm.deal.userfield.list') return resposta(200, { result: [] });
+    if (m === 'crm.deal.list') {
+      const ini = p.start || 0; await new Promise((ok) => setTimeout(ok, ini === 50 ? 20 : 1));
+      return resposta(200, { result: Array.from({ length: Math.min(50, total - ini) }, (_, i) => ({ ID: String(1000 - ini - i), TITLE: `F${ini + i}`, STAGE_ID: 'E1', CATEGORY_ID: String(p.filter.CATEGORY_ID), COMPANY_ID: '7' })), total, ...(ini + 50 < total ? { next: ini + 50 } : {}) });
+    }
+    return resposta(200, { result: [] });
+  };
+  const bx = Bitrix.criar('https://falso/rest/1/x/', rede, RAPIDO), l = await bx.faturas(7);
+  assert.deepEqual(l.map((x) => x.titulo), Array.from({ length: total }, (_, i) => `F${i}`));
+  assert.deepEqual(feitas.filter(([m]) => m === 'crm.deal.list').map(([, s]) => s), [0, 50, 100, 150]);
+  assert.equal(feitas.filter(([m]) => m === 'crm.status.list').length, 4);
+});
+
+test('desempenho: a conexão com o Bitrix24 é reaproveitada depois de 5 s parada', async (t) => {
+  const { buscar } = require('../lib/rede'), http = require('node:http'); let conexoes = 0;
+  const s = http.createServer((q, r) => { q.resume(); r.end('{}'); }); s.keepAliveTimeout = 60000; s.on('connection', () => { conexoes++; });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+  const ir = async () => (await buscar(`http://127.0.0.1:${s.address().port}/`)).text();
+  await ir(); await new Promise((ok) => setTimeout(ok, 5200)); await ir();
+  assert.equal(conexoes, 1);
 });

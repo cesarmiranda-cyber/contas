@@ -9,6 +9,7 @@ const path = require('node:path');
 const util = require('node:util');
 const R = require('../lib/regras');
 const { enderecoDe } = require('../lib/origem');
+const { buscar } = require('../lib/rede');
 const Banco = require('./banco');
 const Bitrix = require('./bitrix');
 // Cada pedido (e cada rotina) roda como um pedido do cliente do Bitrix24: raia própria na fila e desistência (crm/bitrix.js).
@@ -492,7 +493,7 @@ function criarApp(opcoes = {}) {
     });
     app.get('/api/selos', { livre: true }, async (ctx) => {
       const { real, sinal } = bastidores.get(ctx);
-      const pares = await Promise.all(selos.map(async (s) => {
+      const contagens = () => Promise.all(selos.map(async (s) => {
         if (!permite(s.regra, ctx.u, real)) return [s.nome, 0];
         try {
           const n = await s.fn(ctx);
@@ -512,7 +513,8 @@ function criarApp(opcoes = {}) {
           return [s.nome, 0];
         }
       }));
-      return Object.fromEntries(pares);
+      // as contagens de todos os módulos numa ida só ao Bitrix24
+      return Object.fromEntries(await (ctx.bx && typeof ctx.bx.juntos === 'function' ? ctx.bx.juntos(contagens) : contagens()));
     });
     app.post('/api/demo/restaurar', { gestao: true }, async (ctx) => {
       if (!ctx.u.demo) throw new Erro(409, 'Os dados de exemplo só são refeitos dentro do modo de exemplo.');
@@ -710,6 +712,7 @@ function criarApp(opcoes = {}) {
     json(res, status || 500, { erro: (status && e.message) || T.generico }, e && e.cortar ? { Connection: 'close' } : undefined);
   }
 
+  const aquecer = () => { if (!opcoes.bitrix && bx && typeof bx.aquecer === 'function') Promise.resolve(bx.aquecer()).catch(() => {}); };   // só adianta: a falha aparece a quem pedir
   async function tratar(req, res) {
     const metodo = req.method, bruto = req.url || '', corte = bruto.indexOf('?');
     // Caminho comparado como chegou: sem decodificar, sem tirar barra, sem resolver "..".
@@ -721,6 +724,7 @@ function criarApp(opcoes = {}) {
       if (caminho.startsWith('/api/')) return await api(req, res, metodo, caminho, corte < 0 ? '' : bruto.slice(corte + 1));
       const arquivo = metodo === 'GET' ? publico().get(caminho) : undefined;
       if (!arquivo) return json(res, 404, { erro: T.naoExiste });
+      if (caminho === '/') aquecer();            // enquanto o navegador monta a página, a ligação com o Bitrix24 já fica pronta
       return estatico(req, res, arquivo, corte < 0 ? '' : bruto.slice(corte + 1));
     } catch (e) {
       return falhar(res, metodo, caminho, e);
@@ -765,7 +769,7 @@ function criarApp(opcoes = {}) {
   }
 
   try {
-    bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK);
+    bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK, buscar);
     rotasDoNucleo();
     carregarModulos();
     registrando = false;
@@ -786,7 +790,7 @@ function criarApp(opcoes = {}) {
 
   const achar = (nome) => { const r = rotinas.find((x) => x.nome === nome); if (!r) throw new Error(`Rotina desconhecida: ${mostra(nome)}.`); return r; };
   return {
-    servidor, db, fechar,
+    servidor, db, fechar, aquecer,
     // Para os testes: roda uma rotina agora e devolve a promessa dela (erro incluído).
     rodarRotina: (nome) => rodar(achar(nome)),
     rotas: Object.freeze([...rotas.values()].map((r) => Object.freeze({ metodo: r.metodo, caminho: r.caminho, modulo: r.modulo, regra: r.regra, corpoMax: r.corpoMax }))),
@@ -811,6 +815,7 @@ if (require.main === module) {
   app.servidor.on('error', (e) => { registrar('CRM DEXSATA: o servidor não subiu —', e.message); process.exit(1); });
   app.servidor.listen(porta, () => {
     console.log(`CRM DEXSATA ${VERSAO} na porta ${app.servidor.address().port}`);
+    app.aquecer();
     if (process.env.DX_DEV === '1') console.log('Modo de desenvolvimento (DX_DEV=1): identidade fixa de administrador para pedido que não vem do Gateway.');
   });
   let saindo = false;

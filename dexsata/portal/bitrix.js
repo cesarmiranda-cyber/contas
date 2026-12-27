@@ -25,7 +25,7 @@ const erro = (status, msg) => Object.assign(new Error(msg), { status });
 const FORA = 'O Bitrix24 não respondeu como esperado. Tente de novo em instantes.';
 const OCUPADO = 'O Bitrix24 está ocupado ou fora de alcance agora. Aguarde um instante e tente de novo.';
 // Só leitura é repetida depois de limite, 503 ou queda de rede: repetir add/upload/comentário poderia gravar duas vezes.
-const LEITURA = /(^|\.)(get|list|getchildren|fields)$|^batch$/;   // o batch daqui só leva leituras (veja ultimasRespostas)
+const LEITURA = /(^|\.)(get|list|getchildren|fields)$|^batch$|^server\.time$/;   // o batch daqui só leva leituras (veja ultimasRespostas)
 const MAX_PAGINAS = 40;
 // Dia de hoje em Brasília (AAAA-MM-DD): às 22h de 31/12 aqui ainda é 31/12, embora em UTC já seja 1º/1.
 const DIA_BR = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -87,6 +87,13 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
     for (let i = 0; ; i++) {
       const d = await chamar(metodo, { ...params, start: inicio });
       itens.push(...(Array.isArray(d.result) ? d.result : []));
+      // a 1ª página diz o total: as outras vêm ao mesmo tempo (pela fila), e não uma atrás da outra
+      const passo = Number(d.next), total = Number(d.total);
+      if (i === 0 && passo > 0 && total > passo && Math.ceil(total / passo) <= MAX_PAGINAS) {
+        const resto = await Promise.all(Array.from({ length: Math.ceil(total / passo) - 1 }, (_, k) => chamar(metodo, { ...params, start: passo * (k + 1) })));
+        for (const r of resto) itens.push(...(Array.isArray(r.result) ? r.result : []));
+        break;
+      }
       if (d.next == null) break;
       if (i + 1 >= MAX_PAGINAS) { console.error(new Date().toISOString(), `Bitrix24: ${metodo} cortado em ${MAX_PAGINAS} páginas (${itens.length} de ${d.total ?? '?'} itens).`); break; }
       inicio = d.next;
@@ -97,13 +104,18 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   // ---- dicionários (etapas e listas), renovados a cada 10 minutos; quem chega durante a carga espera a mesma carga ----
   let meta = null, metaEm = 0, carregando = null;
   async function carregar() {
+    // as etapas de todos os funis e as listas dos campos numa ida só; o que não vier inteiro no lote é lido à parte
+    const funis = Object.entries(FUNIL), cmd = Object.fromEntries(funis.map(([nome, id]) => [nome, `crm.status.list?${new URLSearchParams([['filter[ENTITY_ID]', `DEAL_STAGE_${id}`], ['order[SORT]', 'ASC']])}`]));
+    cmd.listas = `crm.deal.userfield.list?${new URLSearchParams([['filter[USER_TYPE_ID]', 'enumeration']])}`;
+    const lote = (await chamar('batch', { halt: 0, cmd })).result || {}, veio = lote.result || {}, segue = lote.result_next || {};
+    const lidas = (k, metodo, params) => (Array.isArray(veio[k]) && veio[k].length && segue[k] == null ? veio[k] : todos(metodo, params));
     const etapas = {};
-    for (const [nome, id] of Object.entries(FUNIL)) {
-      const l = await todos('crm.status.list', { filter: { ENTITY_ID: `DEAL_STAGE_${id}` }, order: { SORT: 'ASC' } });
+    for (const [nome, id] of funis) {
+      const l = await lidas(nome, 'crm.status.list', { filter: { ENTITY_ID: `DEAL_STAGE_${id}` }, order: { SORT: 'ASC' } });
       etapas[nome] = l.map((s) => ({ id: s.STATUS_ID, nome: s.NAME, tipo: s.SEMANTICS === 'S' ? 'G' : s.SEMANTICS === 'F' ? 'P' : 'A' }));
     }
     const listas = {};
-    for (const f of await todos('crm.deal.userfield.list', { filter: { USER_TYPE_ID: 'enumeration' } })) {
+    for (const f of await lidas('listas', 'crm.deal.userfield.list', { filter: { USER_TYPE_ID: 'enumeration' } })) {
       if (f.FIELD_NAME.startsWith('UF_CRM_DX_')) listas[f.FIELD_NAME] = (f.LIST || []).map((v) => ({ id: String(v.ID), nome: v.VALUE }));
     }
     meta = { etapas, listas }; metaEm = Date.now();
@@ -111,8 +123,16 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
   }
   function dic() {
     if (meta && Date.now() - metaEm < 600000) return Promise.resolve(meta);
-    if (!carregando) carregando = carregar().finally(() => { carregando = null; });
-    return carregando;
+    if (!carregando) { carregando = carregar().finally(() => { carregando = null; }); carregando.catch(() => {}); }
+    // venceu há pouco: a tela segue com o de antes e o novo chega por trás
+    return meta && Date.now() - metaEm < 2400000 ? Promise.resolve(meta) : carregando;
+  }
+  // A página está abrindo: dicionário carregado e conexão aberta antes do primeiro pedido. Só adianta; nunca lança.
+  let aquecidoEm = 0;
+  function aquecer() {
+    if (base === '/' || Date.now() - aquecidoEm < 40000) return Promise.resolve();
+    aquecidoEm = Date.now();
+    return Promise.all([dic(), chamar('server.time')]).then(() => {}, () => {});
   }
 
   // ---- uma gravação por vez em cada negócio: quem chega depois espera e relê o negócio já gravado ----
@@ -344,6 +364,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
 
   const casosNoAr = new Map();
   const api = {
+    aquecer,
     FUNIL, TESES_PORTAL, COM_ORCAMENTO, COM_PROCEDIMENTO, DEFESA,
     async opcoes() { const m = await dic(); return { teses: TESES_PORTAL, comOrcamento: COM_ORCAMENTO, comProcedimento: COM_PROCEDIMENTO, procedimentos: (m.listas[dx('PROCED')] || []).map((v) => v.nome), motivosBaixa: (m.listas[dx('MOTBAIXA')] || []).map((v) => v.nome), destinos: (m.listas[dx('DESTINO')] || []).map((v) => v.nome) }; },
 

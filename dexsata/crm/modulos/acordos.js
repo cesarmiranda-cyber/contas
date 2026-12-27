@@ -399,7 +399,7 @@ module.exports = (app) => {
   app.get('/api/acordos/painel', { modulo: 'acordos' }, async (ctx) => {
     const mes = mesDe(ctx.q.get('mes'), ctx.hoje().slice(0, 7));
     const caso = vazio(ctx.q.get('caso')) ? 0 : idDe(ctx.q.get('caso'), 'Caso');
-    return montarPainel(ctx, mes, caso);
+    return D.juntos(ctx, () => montarPainel(ctx, mes, caso));
   });
 
   app.post('/api/acordos/registrar', { modulo: 'acordos', acao: 'total' }, registrar);

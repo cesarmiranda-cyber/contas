@@ -713,13 +713,13 @@ test('selo do menu: só conta (1 página, só o ID), fica guardado um minuto par
   const a = await cena(t, { relogio: () => new Date(relogio.ms) }), c = caso(a);
   for (let i = 0; i < 120; i++) pub(a, { processo: c.processo });
   caso(a, { etapa: LIVRE, advogado: null, processo: '' });
-  const listas = (de) => a.f.chamadas.slice(de).filter((x) => x.metodo === 'crm.deal.list' || x.metodo === 'batch');
+  const listas = (de) => a.f.comandos(de).filter((x) => x.metodo === 'crm.deal.list');
   const selo = async (usuario = COORD) => (await a.get('/api/selos', { usuario })).corpo.publicacoes;
   let de = a.f.chamadas.length;
   assert.equal(await selo(), 121);
   const lidas = listas(de);
   assert.equal(lidas.length, 2, lidas.map((x) => x.metodo).join(', '));
-  assert.ok(lidas.every((x) => x.params.start === 0 && JSON.stringify(x.params.select) === '["ID"]'), JSON.stringify(lidas.map((x) => x.params)));
+  assert.ok(lidas.every((x) => Number(x.params.start) === 0 && JSON.stringify(Object.values(x.params.select)) === '["ID"]'), JSON.stringify(lidas.map((x) => x.params)));
   de = a.f.chamadas.length;
   assert.equal(await selo(DIRETOR), 121);
   relogio.ms += 50000;
@@ -728,6 +728,7 @@ test('selo do menu: só conta (1 página, só o ID), fica guardado um minuto par
   relogio.ms += 11000;
   assert.equal(await selo(), 121);
   assert.equal(listas(de).length, 2, 'passado o minuto, conta de novo');
+  assert.equal(a.f.chamadas.slice(de).filter((x) => x.metodo === 'batch' || x.metodo === 'crm.deal.list').length, 1, 'as contagens numa ida só');
   // o CRM gravou no Bitrix24: a contagem é lida de novo na hora
   de = a.f.chamadas.length;
   await a.f.bx.mudarNegocio(c.id, { TITLE: 'gravado pelo CRM' });

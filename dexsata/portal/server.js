@@ -14,7 +14,7 @@ const TOTP = require('./totp');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.4.0';
+const VERSAO = '0.4.1';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -141,7 +141,8 @@ function criarApp(opcoes = {}) {
   // o banco (e-mails, resumos de senha, aceites) é só do usuário do serviço
   const soDoDono = () => { if (arquivo !== ':memory:') for (const fim of ['', '-wal', '-shm']) try { fs.chmodSync(`${arquivo}${fim}`, 0o600); } catch { /* ainda não existe */ } };
   soDoDono();
-  const bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK);
+  const bx = opcoes.bitrix || Bitrix.criar(process.env.DX_BITRIX_WEBHOOK, require('../lib/rede').buscar);
+  const aquecer = () => { if (!opcoes.bitrix) bx.aquecer(); };
   const TOKEN_INTERNO = String(opcoes.tokenInterno || process.env.DX_INTERNO_TOKEN || '');
   // O segredo é comparado pelo resumo SHA-256 (mesmo tamanho dos dois lados) em tempo constante: nem o conteúdo nem o tamanho vazam.
   const RESUMO_INTERNO = TOKEN_INTERNO.length >= INTERNO_MIN ? crypto.createHash('sha256').update(TOKEN_INTERNO).digest() : null;
@@ -1094,6 +1095,7 @@ function criarApp(opcoes = {}) {
     'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src ${ROTEIROS}; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com` };
   const aceita = (req, tipo) => String(req.headers['accept-encoding'] || '').toLowerCase().split(',').some((p) => { const [nome, ...par] = p.split(';').map((x) => x.trim()); const q = par.find((x) => x.startsWith('q=')); return nome === tipo && (!q || Number(q.slice(2)) > 0); });
   function pagina(req, res) {
+    aquecer();                                   // enquanto o navegador monta a página, a ligação com o Bitrix24 já fica pronta
     const etags = String(req.headers['if-none-match'] || '').split(',').map((e) => e.trim().replace(/^W\//, ''));
     if (etags.includes(PAGINA_ETAG)) { res.writeHead(304, CABECALHOS_PAGINA); return res.end(); }
     const [corpo, codif] = aceita(req, 'br') ? [PAGINA_BR, 'br'] : aceita(req, 'gzip') ? [PAGINA_GZ, 'gzip'] : [PAGINA, null];
@@ -1174,20 +1176,20 @@ function criarApp(opcoes = {}) {
     console.error(agora(), 'falha sem tratamento no pedido', req.method, String(req.url).slice(0, 200), e);
     try { if (!res.headersSent) json(res, 500, { erro: 'Erro interno. Tente de novo.' }); else res.destroy(); } catch { res.destroy(); }
   }));
-  return { servidor, db, copia: require('../lib/copia').criar(db, arquivo, 'portal') };
+  return { servidor, db, aquecer, copia: require('../lib/copia').criar(db, arquivo, 'portal') };
 }
 
 if (require.main === module) {
   // Promessa esquecida ou exceção solta ficam no registro e não derrubam o servidor de todas as parceiras.
   process.on('unhandledRejection', (e) => console.error(agora(), 'promessa sem tratamento:', e));
   process.on('uncaughtException', (e) => console.error(agora(), 'exceção sem tratamento:', e));
-  const { servidor, db, copia } = criarApp();
+  const { servidor, db, copia, aquecer } = criarApp();
   // Cópia de segurança dos acessos e aceites: uma por dia, as 7 últimas, em <pasta do banco>/copias. Confere ao acordar e de hora em hora.
   const copiarHoje = () => { try { const dia = Bitrix.hojeBR(); if (!copia.copias().some((c) => c.dia === dia)) copia.copiar(dia); } catch (e) { console.error(agora(), 'cópia do banco:', e.message); } };
   copiarHoje();
   setInterval(copiarHoje, 3600000).unref();
   const porta = Number(process.env.PORT || 3000);
-  servidor.listen(porta, () => console.log(`Portal do Parceiro ${VERSAO} na porta ${porta}`));
+  servidor.listen(porta, () => { console.log(`Portal do Parceiro ${VERSAO} na porta ${porta}`); aquecer(); });
   process.on('SIGTERM', () => servidor.close(() => { db.close(); process.exit(0); }));
 }
 module.exports = { criarApp };

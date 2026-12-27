@@ -611,7 +611,7 @@ module.exports = (app) => {
   });
 
   // Casos ativos de quem pede (para criar diligência, anotar, delegar e falar com o cliente) e os colaboradores ativos.
-  app.get('/api/prazos/casos', { modulo: 'prazos' }, async (ctx) => {
+  app.get('/api/prazos/casos', { modulo: 'prazos' }, (ctx) => D.juntos(ctx, async () => {
     const { alvo } = alvoDe(ctx, ctx.q.get('advogado')), bx = ctx.bx, eu = String(ctx.u.id);
     const funis = Object.keys(MODULO_DO_FUNIL).filter((f) => ctx.nivel(MODULO_DO_FUNIL[f]));
     const dic = await bx.dic();
@@ -631,7 +631,7 @@ module.exports = (app) => {
       cortado: listas.some((l) => l.length >= MAX_CASOS), corte: MAX_CASOS,
       colaboradores: usuarios.filter((u) => u.ativo && u.id !== eu).map((u) => ({ id: u.id, nome: u.nome, cargo: u.cargo || '' })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
     };
-  });
+  }));
 
   // "Delegar ao assistente": tarefa do Bitrix24 para um colaborador ativo, com prazo.
   app.post('/api/prazos/delegar', { modulo: 'prazos', acao: 'editar' }, async (ctx) => {
