@@ -65,7 +65,7 @@ test('fichas no app: formulário preenche a ficha, erro grave trava, liberar com
   let n = await call('GET', D); assert.equal(n.respostasCliente, 3); const f0 = await call('GET', `${D}/ficha-comercial`); assert.equal(f0.sugestao.campos.validadeMeses, '6'); assert.equal(f0.sugestao.alergenicos.Trigo, 'sim');
   await call('POST', `${D}/ficha-comercial`, { dados: { produto: 'Biscoito', ingredientes: 'Farinha de trigo, açúcar', gluten: 'nao', alergenicos: { Trigo: 'sim' } } });
   n = await call('GET', D); assert.equal(n.etapa, 'f4'); assert.equal(n.sugestao, null, 'com erro grave não aparece como pronto'); await assert.rejects(call('POST', `${D}/mover`, { etapa: 'f5' }), /erro grave.*glúten/i); await assert.rejects(call('POST', `${D}/cliente-aprovou`), /conferência/);
-  await assert.rejects(call('POST', `${D}/liberar`, { item: 'gluten', motivo: 'ok' }), /justificativa/); n = await call('POST', `${D}/liberar`, { item: 'gluten', motivo: 'Trigo com glúten removido, laudo anexo' }); assert.equal(n.sugestao.etapa, 'f5'); assert.equal((await call('POST', `${D}/mover`, { etapa: 'f5' })).etapa, 'f5');
+  await assert.rejects(call('POST', `${D}/liberar`, { item: 'gluten', motivo: 'ok' }), /justificativa/); n = await call('POST', `${D}/liberar`, { item: 'gluten', motivo: 'Trigo com glúten removido, laudo anexo' }); assert.equal(n.sugestao, null, 'sem revisão interna não aparece como pronto'); n = await call('POST', `${D}/aprovacao`, { decisao: 'aprovado' }); assert.equal(n.sugestao.etapa, 'f5'); assert.equal((await call('POST', `${D}/mover`, { etapa: 'f5' })).etapa, 'f5');
   resp = { tipo: 'rotulo', textos: {}, alergenicos: [{ n: 1, situacao: 'contem', trecho: '' }, { n: 9, situacao: 'contem', trecho: '' }] }; await call('POST', `${D}/ia/ler-doc`, { colado: 'rótulo', arquivo: 'r.pdf' }); n = await call('GET', D); assert.ok(n.conferenciaFicha.some(i => i.id === 'rotulo' && i.status === 'erro' && /amendoim/.test(i.nota)));
   n = await call('DELETE', `${D}/leitura/rotulo`); assert.ok(!n.conferenciaFicha.some(i => i.id === 'rotulo' && i.status === 'erro'));
   const pd = (await call('GET', `${D}/pendencias`)).itens.map(i => i.id); assert.ok(pd.includes('laudo') && pd.includes('nutri') && !pd.includes('ingredientes') && !pd.includes('questionario')); resp = null; const m = await call('POST', `${D}/ia/pendencias`, { ids: ['laudo'] }); assert.match(m.assunto, /Pendências da ficha técnica Biscoito/); assert.match(m.corpo, /1\. Enviar o laudo microbiológico/);
@@ -85,4 +85,8 @@ test('processo das fichas: não conclui sem ficha e aprovação, versão nova in
   await call('POST', `${D}/cliente-aprovou`); assert.equal(await et(D), 'f6'); await assert.rejects(ficha(D, { codigo: '3' }), /concluído ou cancelado/); await mover(D, 'f4'); await salva(D); assert.equal(await et(D), 'f4', 'reaberto fica reaberto');
   await mover(D, 'f3'); await salva(D); assert.equal(await et(D), 'f3'); await ficha(D, { codigo: '4' }); assert.equal(await et(D), 'f4');
   await call('POST', `${D}/link`, { nome: 'Aprovação do cliente (e-mail)', url: 'https://x.com/a' }); assert.equal(await et(D), 'f6', 'e-mail de aprovação anexado conclui');
+});
+
+test('multas: o auto é registrado logo após o aviso, antes do atendimento técnico', () => {
+  const e = require('../lib/demandasApi').FUNIS.multas.etapas.map(z => z.id); assert.deepEqual(e.slice(0, 4), ['m1', 'm3', 'm2', 'm4']);
 });
