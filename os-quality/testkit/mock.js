@@ -52,6 +52,11 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/notifications') { db.notif.push(b); return { data: { notificationId: 1 } }; }
     if (p === '/v1/tasks' && m === 'GET') return { data: db.tarefas.filter(t => t.xmlId === q.get('filter[xmlId]')) };
     if (p === '/v1/tasks') { db.tarefas.push({ id: db.tarefas.length + 1, ...b }); return { data: { id: db.tarefas.length } }; }
+    if (p === '/v1/openline-configs') return { data: [{ id: 3, name: 'Outra empresa', active: true }, { id: 21, name: 'WhatsApp Quality', active: true }] };
+    if (p === '/v1/openlines/sessions/search') return { data: { sessions: zap.sessoes.filter(s => mock.vaza || s.configId === b.configId), hasNextPage: false } };
+    if (p === '/v1/deals/search') return busca(zap.negocios, b);
+    if ((x = p.match(/^\/v1\/chats\/chat(\d+)\/messages$/))) { const l = zap.msgs.filter(z => z.chatId === +x[1]); return { data: { messages: [...l].reverse(), users: [{ id: 500, name: 'João', connector: true }, { id: 9, name: 'Atendente', connector: false }, { id: 1, name: 'Edmilson', connector: false }], files: zap.arquivos.filter(f => f.chatId === +x[1]) } }; }
+    if (p === '/v1/openlines/crm/messages') { const s = zap.sessoes.find(z => z.chatId === b.chatId && z.crmEntityId === b.crmEntityId && z.crmEntityType === b.crmEntityType); if (!s) throw [404, 'ENTITY_NOT_FOUND', 'CRM chat not found']; zap.diz(b.chatId, b.userId, b.message); return { data: { chatId: b.chatId, messageId: zap.msgs.at(-1).id } }; }
     if (p === '/v1/users') return { data: usuarios };
     if (p === '/v1/contacts/search') return busca(contatos, b);
     if (p === '/v1/companies/search') return busca(empresas, b);
@@ -66,9 +71,13 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/requisites' || p === '/v1/addresses') return { data: [] };
     throw [404, 'ROUTE_NOT_FOUND', p];
   }
+  const zap = db.zap = { negocios: [{ id: 71, contactId: 11 }, { id: 72, contactId: 0 }], arquivos: [], msgs: [],
+    sessoes: [{ id: 3, configId: 21, chatId: 901, userCode: 'mandazap|21|5562999990001|500', status: 'answered', dateCreate: new Date().toISOString(), crmEntityType: 'deal', crmEntityId: 71, messageCount: 0 }, { id: 2, configId: 21, chatId: 902, userCode: 'mandazap|21|5562977776666|500', status: 'closed', dateCreate: '2026-12-01T10:00:00Z', crmEntityType: 'deal', crmEntityId: 72, messageCount: 0 }, { id: 1, configId: 3, chatId: 903, userCode: 'x|3|5562911112222|500', status: 'answered', dateCreate: new Date().toISOString(), crmEntityType: 'deal', crmEntityId: 72, messageCount: 0 }],
+    diz(chatId, authorId, text, fileId) { zap.msgs.push({ id: 1000 + zap.msgs.length, chatId, authorId, date: new Date().toISOString(), text, params: fileId ? { fileId: [fileId] } : {} }); zap.sessoes.find(s => s.chatId === chatId).messageCount++; } };
   const server = http.createServer((req, res) => {
     const ch = []; req.on('data', c => ch.push(c)); req.on('end', () => {
       const u = new URL(req.url, 'http://x'), d = u.pathname.match(/\/files\/\w+\/(\d+)\/download$/);
+      const zf = u.pathname.match(/^\/v1\/files\/(\d+)\/download$/); if (zf) { const f = db.zap.arquivos.find(z => z.id === +zf[1]); res.writeHead(f ? 200 : 404); return res.end(f?.buf || ''); }
       if (d) { const f = db.arquivos.get(+d[1]); res.writeHead(f ? 200 : 404); return res.end(f ? Buffer.from(f[1], 'base64') : ''); }
       let c = 200, o; db.log.push(`${req.method} ${u.pathname}`);
       try { if (mock.falha?.(req.method, u.pathname)) { req.socket.destroy(); return; } o = { success: true, ...rota(req.method, u.pathname, u.searchParams, ch.length ? JSON.parse(Buffer.concat(ch)) : null) }; if (mock.falhaDepois?.(req.method, u.pathname)) { req.socket.destroy(); return; } }

@@ -12,5 +12,11 @@ const { createMock } = require('./mock'), base = require('./base'), { createVibe
       if (i) await app.os.mudarStatus(o.id, { stageId: et[[0, 1, 3, 7, 12, 3, 1, 13, 4, 6, 7, 11, 1, 7][i]].id }, u);
     }
   }
+  const z = mock.db.zap, fs_ = f => (process.env[f] && fs.existsSync(process.env[f]) ? fs.readFileSync(process.env[f]) : Buffer.alloc(0));
+  z.arquivos.push({ id: 51, chatId: 901, name: 'peca.jpg', type: 'image', extension: 'jpg', size: 1000, buf: fs_('FOTO') });
+  z.diz(901, 500, 'Boa tarde! Minha S10 2.8 2017 tá falhando em alta e batendo'); z.diz(901, 9, 'Boa tarde! Pode trazer. São quantos bicos?'); z.diz(901, 500, 'Vou deixar 2 bicos bosch aí amanhã, manda a foto de um'); z.diz(901, 500, '', 51);
+  z.diz(902, 500, 'Obrigado, ficou ótimo');
+  app.config.dados.tecnicos = [7, 8]; app.config.dados.precos = [{ id: 1, tipo: 'servico', nome: 'Teste de bico', para: 'Bico injetor', codigo: '', valor: 80 }, { id: 2, tipo: 'servico', nome: 'Reparo de bico common rail', para: 'Bico injetor', codigo: '', valor: 350 }, { id: 3, tipo: 'peca', nome: 'Kit de vedação do bico', para: 'Bico injetor', codigo: 'KV1', valor: 95.5 }];
+  if (process.env.CONTROLE) require('http').createServer((q, r) => { const u = new URL(q.url, 'http://x'); z.diz(901, 500, u.searchParams.get('t')); r.end('ok'); }).listen(+process.env.CONTROLE, '127.0.0.1');
   app.server.listen(+process.env.PORT || 3999, '127.0.0.1', () => console.log('dev: http://127.0.0.1:' + (process.env.PORT || 3999)));
 })();

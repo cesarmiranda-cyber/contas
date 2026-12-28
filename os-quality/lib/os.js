@@ -372,6 +372,6 @@ function createOs({ vibe, spa, config }) {
     }
     return { tecnicos: [...tec].map(([id, t]) => ({ id, ...t, horas: R.cent(t.horas) })), vendas: [...ven].map(([nome, t]) => ({ nome, ...t })), tempo: m.etapas.filter(e => tempo.has(e.id)).map(e => ({ nome: etNome.get(e.id), n: tempo.get(e.id).n, horas: R.cent(tempo.get(e.id).h / tempo.get(e.id).n) })), cortada: r.cortada };
   }
-  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes: crm.buscar, detalheCliente: crm.detalhe, novoCliente: crm.criar, usuarios, produtos, ronda, relatorios, agoraBR };
+  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes: crm.buscar, detalheCliente: crm.detalhe, novoCliente: crm.criar, usuarios, produtos, comentar, ronda, relatorios, agoraBR };
 }
 module.exports = { createOs, paraJson };

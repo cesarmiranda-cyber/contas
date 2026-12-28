@@ -1,0 +1,84 @@
+'use strict';
+// WhatsApp pelo Canal Aberto do Bitrix. Só enxerga o canal da Quality: os outros canais do portal são de outras empresas.
+const { erro, txt } = require('./regras');
+const { fone } = require('./crm');
+
+const deIso = v => { const t = Date.parse(v); return isNaN(t) ? '' : new Date(t - 3 * 36e5).toISOString().slice(0, 16); };
+const semBB = s => String(s || '').replace(/\[br\]/gi, '\n').replace(/\[url=([^\]]*)\]\s*\[\/url\]/gi, '$1').replace(/\[\/?[a-z*]+(?:=[^\]]*)?\]/gi, '').trim();
+const TIPOS = { mpga: 'audio', mp3: 'audio', ogg: 'audio', oga: 'audio', opus: 'audio', m4a: 'audio', wav: 'audio', aac: 'audio', jpg: 'imagem', jpeg: 'imagem', png: 'imagem', webp: 'imagem', pdf: 'pdf' };
+
+function createZap({ vibe, config }) {
+  let canal = null, sess = null; const nomes = new Map(), msgs = new Map(), enviadas = new Map();
+  const canais = async () => ((await vibe.get('/v1/openline-configs')).data || []).filter(c => c.active !== false).map(c => ({ id: Number(c.id), nome: c.name }));
+  async function linha() {
+    if (canal && Date.now() - canal.em < 600000 && (!config.dados.canal || config.dados.canal === canal.id)) return canal;
+    const l = await canais(), c = config.dados.canal ? l.find(x => x.id === config.dados.canal) : l.find(x => /quality/i.test(x.nome));
+    if (!c) throw erro(503, 'Escolha o canal do WhatsApp em Configurações.');
+    canal = { ...c, em: Date.now() }; sess = null; return canal;
+  }
+  async function sessoes(fresco) {
+    const c = await linha(); if (sess && !fresco && Date.now() - sess.em < 15000) return sess.v;
+    const r = (await vibe.post('/v1/openlines/sessions/search', { configId: c.id, limit: 200 })).data.sessions || [], v = new Map();
+    // Uma conversa tem várias sessões; vale a mais recente. O canal é conferido de novo aqui.
+    for (const s of r) if (Number(s.configId) === c.id && !v.has(Number(s.chatId))) v.set(Number(s.chatId), { chatId: Number(s.chatId), telefone: String(s.userCode || '').split('|')[2]?.replace(/\D/g, '') || '', aberta: s.status !== 'closed' && s.status !== 'spam', em: deIso(s.dateCreate), n: Number(s.messageCount) || 0, tipo: s.crmEntityType || '', ent: Number(s.crmEntityId) || 0 });
+    sess = { em: Date.now(), v }; return v;
+  }
+  // Nome vem do CRM: negócio → contato.
+  async function identificar(l) {
+    const falta = l.filter(s => s.ent && !nomes.has(`${s.tipo}${s.ent}`)), porId = async (rota, ids) => { const m = new Map(); for (let i = 0; i < ids.length; i += 50) for (const x of (await vibe.post(`/v1/${rota}/search`, { filter: { id: { $in: ids.slice(i, i + 50) } }, limit: 50 })).data || []) m.set(Number(x.id), x); return m; };
+    if (falta.length) {
+      const neg = await porId('deals', [...new Set(falta.filter(s => s.tipo === 'deal').map(s => s.ent))]);
+      const ctId = s => (s.tipo === 'contact' ? s.ent : s.tipo === 'deal' ? Number(neg.get(s.ent)?.contactId) || 0 : 0);
+      const ct = await porId('contacts', [...new Set(falta.map(ctId).filter(Boolean))]);
+      for (const s of falta) { const c = ct.get(ctId(s)); nomes.set(`${s.tipo}${s.ent}`, { nome: c ? [c.name, c.lastName].filter(Boolean).join(' ') : '', contactId: ctId(s), companyId: Number(neg.get(s.ent)?.companyId) || Number(c?.companyId) || (s.tipo === 'company' ? s.ent : 0) }); }
+    }
+    return l.map(s => ({ ...s, ...(nomes.get(`${s.tipo}${s.ent}`) || { nome: '', contactId: 0, companyId: 0 }) }));
+  }
+  async function conversa(chatId) {
+    const id = Number(chatId), s = (await sessoes()).get(id) || (await sessoes(true)).get(id);
+    if (!s) throw erro(404, 'Conversa não encontrada no canal da Quality.');
+    return (await identificar([s]))[0];
+  }
+  async function mensagens(chatId, fresco, folga = 8000) {
+    const s = await conversa(chatId), g = msgs.get(s.chatId); if (g && !fresco && g.n === s.n && Date.now() - g.em < folga) return g.v;
+    const d = (await vibe.get(`/v1/chats/chat${s.chatId}/messages?limit=50`)).data || {}, us = new Map((d.users || []).map(u => [Number(u.id), u])), fs = new Map((d.files || []).map(f => [Number(f.id), f]));
+    const v = (d.messages || []).filter(m => Number(m.authorId)).sort((a, b) => a.id - b.id).map(m => {
+      const u = us.get(Number(m.authorId)) || {}, ids = [].concat(m.params?.fileId || m.params?.FILE_ID || []).map(Number);
+      return { id: Number(m.id), de: u.connector ? 'cliente' : 'equipe', nome: u.name || '', em: deIso(m.date), texto: txt(semBB(m.text), 6000), arquivos: ids.filter(i => fs.has(i)).map(i => { const f = fs.get(i); return { id: i, nome: txt(f.name, 120), tipo: TIPOS[String(f.extension || '').toLowerCase()] || (f.type === 'image' ? 'imagem' : 'arquivo'), tamanho: Number(f.size) || 0 }; }) };
+    }).filter(m => m.texto || m.arquivos.length);
+    if (msgs.size > 100) msgs.clear(); msgs.set(s.chatId, { em: Date.now(), n: s.n, v }); return v;
+  }
+  async function listar() {
+    const l = [...(await sessoes()).values()].slice(0, 80), r = await identificar(l), ab = r.filter(s => s.aberta).slice(0, 15);
+    // Última mensagem só das conversas abertas, e só relê quando o contador do Bitrix muda, para não estourar o limite do Bitrix.
+    for (let i = 0; i < ab.length; i += 8) await Promise.all(ab.slice(i, i + 8).map(async s => { const u = (await mensagens(s.chatId, false, 180000).catch(() => [])).at(-1); if (u) Object.assign(s, { em: u.em, ultima: u.texto.slice(0, 90) || { audio: 'Áudio', imagem: 'Foto', pdf: 'PDF' }[u.arquivos[0]?.tipo] || 'Arquivo', espera: u.de === 'cliente' }); }));
+    return r.sort((a, b) => (b.aberta - a.aberta) || b.em.localeCompare(a.em)).map(({ ent, tipo, n, ...s }) => s);
+  }
+  async function daOs(os) {
+    const ts = [os.campos.telefone, os.campos.telefone2].map(fone).filter(Boolean), l = [...(await sessoes()).values()], p = l.find(s => ts.includes(fone(s.telefone)));
+    if (p) return conversa(p.chatId);
+    // Telefone diferente do cadastro: vale o mesmo contato do CRM, só se a OS não tem telefone para contradizer.
+    return !ts.length && os.contactId ? (await identificar(l)).find(s => s.contactId === os.contactId) || null : null;
+  }
+  async function arquivo(chatId, fileId) {
+    // Só entrega arquivo que está mesmo nesta conversa: o ID sozinho abriria qualquer arquivo do Drive.
+    const f = (await mensagens(chatId)).flatMap(m => m.arquivos).find(a => a.id === Number(fileId)) || (await mensagens(chatId, true)).flatMap(m => m.arquivos).find(a => a.id === Number(fileId));
+    if (!f) throw erro(404, 'Arquivo não encontrado nesta conversa.'); if (f.tamanho > 15e6) throw erro(413, 'Arquivo grande demais para abrir aqui. Abra pelo Bitrix.');
+    const r = await vibe.raw('GET', `/v1/files/${f.id}/download`, undefined, { timeout: 60000 }); if (!r.ok) throw erro(502, 'Não foi possível abrir o arquivo.');
+    return { ...f, buf: Buffer.from(await r.arrayBuffer()) };
+  }
+  async function enviar(chatId, texto, chave, u) {
+    texto = txt(texto, 4000); if (!texto) throw erro(400, 'Escreva a mensagem.'); if (!/^[a-z0-9-]{16,40}$/i.test(chave || '')) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
+    if (enviadas.has(chave)) return enviadas.get(chave);
+    const p = (async () => {
+      const s = await conversa(chatId); if (!s.ent || !['lead', 'deal', 'company', 'contact'].includes(s.tipo)) throw erro(409, 'Esta conversa não está ligada ao CRM. Responda pelo Bitrix.');
+      try { await vibe.post('/v1/openlines/crm/messages', { crmEntityType: s.tipo, crmEntityId: s.ent, userId: u.id, chatId: s.chatId, message: texto }); }
+      catch (e) { msgs.delete(s.chatId); if (e.http === 403) throw erro(403, 'O Bitrix não deixou você enviar por este canal. Peça para entrar na fila do canal.'); if (!e.http || e.http >= 500) throw erro(502, 'O Bitrix não confirmou o envio. Veja na conversa se a mensagem chegou antes de repetir.'); throw e; }
+      msgs.delete(s.chatId); return { ok: true };
+    })();
+    enviadas.set(chave, p); if (enviadas.size > 500) enviadas.delete(enviadas.keys().next().value);
+    p.catch(e => { if (e.status < 500) enviadas.delete(chave); }); return p;
+  }
+  return { linha, canais, listar, conversa, mensagens, daOs, arquivo, enviar };
+}
+module.exports = { createZap, semBB };

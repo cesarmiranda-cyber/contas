@@ -230,3 +230,64 @@ test('IA: chave própria, permissões, nada inventado e sem dados pessoais no la
   st = 402; assert.equal(st_(await api(9, 'POST', '/api/ia/pedido', { texto: 'qualquer texto longo' })), 503);
   for (let i = 0; i < 60; i++) try { ia.freio(77); } catch { assert.fail(); } assert.throws(() => ia.freio(77), /muitas vezes/);
 });
+
+// IA de mentira: devolve o que o teste mandar, por nome do esquema.
+const iaFalsa = (resp, idas = []) => require('../lib/ia').createIa({ base: 'http://ia', key: 'so-ia', buscar: async (u, o) => { const b = typeof o.body === 'string' ? JSON.parse(o.body) : {}; idas.push(b); const v = resp[b.response_format?.json_schema.name]; return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(v) } }], text: 'fala do cliente' }) }; } });
+
+test('WhatsApp: só o canal da Quality, só arquivo da conversa, envio único e com permissão', async t => {
+  const { api, mock } = await mundo(t, { ia: iaFalsa({}) }), z = mock.db.zap; mock.vaza = true;
+  z.arquivos.push({ id: 51, chatId: 901, name: 'a.mpga', type: 'file', extension: 'mpga', size: 9, buf: Buffer.from('ID3abcdefghijkl') }, { id: 99, chatId: 903, name: 'x.pdf', extension: 'pdf', size: 9, buf: Buffer.from('%PDF') });
+  z.diz(901, 500, '[b]Oi[/b] [URL=http://a.b]site[/URL]'); z.diz(901, 0, 'sistema'); z.diz(901, 500, '', 51); z.diz(903, 500, 'segredo de outra empresa');
+  const l = await api(9, 'GET', '/api/conversas'); assert.equal(l.s, 200); assert.deepEqual(l.j.lista.map(x => x.chatId), [901, 902]); assert.equal(l.j.lista[0].nome, 'João Exemplo'); assert.equal(l.j.lista[0].espera, true);
+  assert.equal((await api(7, 'GET', '/api/conversas')).s, 403); assert.equal((await api(30, 'GET', '/api/conversas/901')).s, 403);
+  assert.equal((await api(9, 'GET', '/api/conversas/903')).s, 404); assert.equal((await api(9, 'GET', '/api/conversas/901/arquivo/99')).s, 404); assert.equal((await api(7, 'GET', '/api/conversas/901/arquivo/51')).s, 403);
+  const a = await api(9, 'GET', '/api/conversas/901/arquivo/51'); assert.equal(a.s, 200); assert.equal(a.h.get('content-type'), 'audio/mpeg');
+  const m = (await api(9, 'GET', '/api/conversas/901')).j.mensagens; assert.deepEqual(m.map(x => x.texto), ['Oi site', '']);
+  const b = { texto: 'Olá', chave: 'chave-unica-de-envio-1' }; await Promise.all([api(9, 'POST', '/api/conversas/901', b), api(9, 'POST', '/api/conversas/901', b)]);
+  assert.equal(z.msgs.filter(x => x.authorId === 9 && x.text === 'Olá').length, 1);
+  assert.equal((await api(7, 'POST', '/api/conversas/901', { ...b, chave: 'chave-unica-de-envio-2' })).s, 403); assert.equal((await api(9, 'POST', '/api/conversas/903', { ...b, chave: 'chave-unica-de-envio-3' })).s, 404);
+  mock.falhaDepois = (x, p) => p === '/v1/openlines/crm/messages'; const c = { texto: 'Dois', chave: 'chave-unica-de-envio-4' };
+  assert.equal((await api(9, 'POST', '/api/conversas/901', c)).s, 502); assert.equal((await api(9, 'POST', '/api/conversas/901', c)).s, 502); assert.equal(z.msgs.filter(x => x.text === 'Dois').length, 1);
+});
+
+test('conversa vira rascunho e resposta do cliente só vale com a frase dele', async t => {
+  const resp = { os: { cliente: 'Nome Ouvido Errado', telefone: '', documento: '', email: '', quemAutoriza: '', veiculo: 'S10', defeito: 'falha', acessorios: '', observacoes: '', prioridade: '', previsao: '', itens: [{ tipo: 'Outro', quantidade: 2, marca: '', modelo: '', series: [], descricao: 'bicos injetores' }] }, resposta: { decisao: 'autorizou', trecho: 'pode fazer' } };
+  const { api, mock, app, et } = await mundo(t, { ia: iaFalsa(resp) }), z = mock.db.zap; z.diz(901, 500, 'S10 falha, 2 bicos injetores');
+  const r = (await api(9, 'POST', '/api/conversas/901/rascunho')).j; assert.equal(r.campos.clienteNome, 'João Exemplo'); assert.equal(r.campos.telefone, '(62) 99999-0001'); assert.equal(r.contactId, 11); assert.deepEqual(r.itens.map(i => i.tipo), ['Bico injetor', 'Bico injetor']);
+  const o = (await api(9, 'POST', '/api/os', nova())).j; await api(9, 'POST', `/api/os/${o.id}/status`, { stageId: et('Aguardando autorização do cliente') });
+  z.diz(901, 500, 'quanto tempo demora?'); assert.equal((await api(9, 'GET', `/api/os/${o.id}/conversa`)).j.resposta.decisao, 'dúvida');
+  z.diz(901, 500, 'Pode fazer, obrigado'); const c = (await api(9, 'GET', `/api/os/${o.id}/conversa`)).j; assert.deepEqual([c.resposta.decisao, c.resposta.trecho], ['autorizou', 'pode fazer']);
+  assert.equal((await api(9, 'GET', `/api/os/${o.id}`)).j.campos.orcAprovado, false);
+  const n = mock.db.notas?.length ?? 0; assert.equal((await app.as.ronda()).respostas, 1); assert.equal((await app.as.ronda()).respostas, 0);
+});
+
+test('bancada e orçamento: item certo, preço só da tabela', async t => {
+  const resp = {}, { api, app } = await mundo(t, { ia: iaFalsa(resp) }), o = (await api(9, 'POST', '/api/os', nova())).j;
+  resp.teste = { itens: [{ item: 2, resultado: 'Reprovado', observacao: 'retorno alto', medidas: [{ nome: 'Retorno', valor: '85 ml', faixa: '' }, { nome: 'Pressão', valor: '1600 bar', faixa: '' }] }, { item: 99, resultado: 'Aprovado', observacao: '', medidas: [] }] };
+  const r = (await api(1, 'POST', '/api/ia/teste', { id: o.id, texto: 'bico 1 ruim, retorno 85' })).j; assert.deepEqual(r.itens.map(i => [i.id, i.resultado]), [[o.itens[1].id, 'Reprovado']]); assert.deepEqual(r.conferir, ['1600']); assert.match(r.valoresMedidos, /BI-001/);
+  assert.equal((await api(9, 'POST', '/api/ia/teste', { id: o.id, texto: 'bico 1 ruim' })).s, 403);
+  assert.equal((await api(9, 'POST', '/api/ia/orcamento', { id: o.id })).s, 400);
+  assert.equal((await api(9, 'PUT', '/api/precos', { precos: [] })).s, 403); assert.equal((await api(1, 'PUT', '/api/precos', { precos: [{ nome: 'x', valor: -1 }] })).s, 400);
+  assert.equal((await api(1, 'PUT', '/api/precos', { precos: [{ tipo: 'servico', nome: 'Reparo de bico', valor: 350 }, { tipo: 'peca', nome: 'Kit', valor: 95.5 }] })).s, 200);
+  resp.orcamento = { linhas: [{ preco: 1, item: 2, quantidade: 1, valor: 1 }, { preco: 2, item: 2, quantidade: 1 }, { preco: 2, item: 3, quantidade: 1 }, { preco: 77, item: 1, quantidade: 1 }], semPreco: ['Válvula'] };
+  const q = (await api(9, 'POST', '/api/ia/orcamento', { id: o.id })).j; assert.deepEqual(q.servicos.map(s => [s.descricao, s.valor, s.itemId]), [['Reparo de bico', 350, o.itens[1].id]]); assert.deepEqual(q.pecas.map(p => [p.qtd, p.valor]), [[2, 95.5]]);
+  assert.equal((await api(9, 'PUT', `/api/os/${o.id}`, { versao: o.versao, servicos: q.servicos, pecas: q.pecas })).j.campos.total, 541);
+  const pl = (await api(1, 'POST', '/api/precos/ler', { texto: 'Descrição\tPreço\nTeste de bico\t80,00\nVálvula Bosch\tF00VC01359\tpeça\t1.250,90\nReparo bomba CP3 - R$ 1.200\nLimpeza 120\nBico 0445110682\nKit reparo 2 vias R$ 95,5 un' })).j;
+  assert.deepEqual(pl.linhas.map(l => [l.tipo, l.nome, l.codigo, l.valor, l.para]), [['servico', 'Teste de bico', '', 80, 'Bico injetor'], ['peca', 'Válvula Bosch', 'F00VC01359', 1250.9, ''], ['servico', 'Reparo bomba CP3', '', 1200, 'Bomba de alta'], ['servico', 'Limpeza', '', 120, ''], ['peca', 'Kit reparo 2 vias un', '', 95.5, '']]); assert.deepEqual(pl.fora, ['Bico 0445110682']);
+});
+
+test('gestão: sugestão pela fila, consulta calculada e resumo uma vez por dia', async t => {
+  const resp = {}, { api, app, mock } = await mundo(t, { ia: iaFalsa(resp) }), cfg = app.config.dados;
+  assert.equal((await api(9, 'POST', '/api/sugestao', { itens: 2 })).s, 400); cfg.tecnicos = [7, 8];
+  const o = (await api(9, 'POST', '/api/os', nova({ campos: { previsao: '2026-01-05' } }))).j;
+  const s = (await api(9, 'POST', '/api/sugestao', { itens: 2, prioridade: 'Normal' })).j; assert.equal(s.tecnico, 8); assert.ok(new Date(`${s.previsao}T12:00Z`).getUTCDay() % 6);
+  const its = o.itens.map((i, k) => ({ ...i, resultado: k < 3 ? 'Reprovado' : 'Aprovado' })); await api(1, 'PUT', `/api/os/${o.id}`, { versao: o.versao, itens: its });
+  resp.consulta = { assunto: 'ordens de serviço', medida: 'itens', situacao: 'todas', cliente: 'joao', veiculo: '', serie: '', tecnico: '', status: '', tipoItem: 'Bico injetor', marca: '', resultado: 'Reprovado', data: 'entrada', de: '', ate: '', agrupar: 'técnico' };
+  const c = (await api(7, 'POST', '/api/ia/pergunta', { texto: 'quantos bicos do João reprovaram?' })).j; assert.equal(c.valor, 2); assert.equal((await api(7, 'POST', '/api/ia/pergunta', { texto: 'quantos bicos passaram?' })).j.valor, 4); assert.deepEqual(c.grupos, [{ nome: 'Matheus', valor: 2 }]);
+  resp.consulta.assunto = 'outro'; assert.equal((await api(7, 'POST', '/api/ia/pergunta', { texto: 'qual a capital?' })).s, 400);
+  resp.prioridades = { prioridades: [{ os: o.campos.numero, acao: 'Ligar para o cliente' }, { os: 555, acao: 'Inventada' }] };
+  const r = (await api(7, 'GET', '/api/resumo')).j; assert.equal(r.atrasadas.length, 1); assert.deepEqual(r.prioridades.map(p => p.acao), ['Ligar para o cliente']);
+  assert.match(app.as.textoResumo(r, i => `http://x/${i}`), /1 em aberto, 1 atrasada/); assert.equal((await api(30, 'GET', '/api/resumo')).s, 403);
+  Object.assign(cfg, { resumoAtivo: true, resumoPara: [1], resumoHora: '00:00' }); const util = new Date(Date.now() - 108e5).getUTCDay() % 6 ? 1 : 0;
+  assert.equal((await app.as.ronda()).resumos, util); assert.equal((await app.as.ronda()).resumos, 0);
+});

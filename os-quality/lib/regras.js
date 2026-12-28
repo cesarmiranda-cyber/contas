@@ -21,6 +21,7 @@ const idLinha = v => /^[a-z0-9]{4,16}$/.test(String(v || '')) ? String(v) : Math
 const PAPEIS = {
   tecnico: { nome: 'Técnico', pode: ['status', 'laudo', 'fotos', 'servicos', 'itensTecnico'] },
   atendimento: { nome: 'Atendimento', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'fotos', 'orcamento', 'valores', 'tarefa'] },
+  tecatende: { nome: 'Técnico e atendimento', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'laudo', 'fotos', 'orcamento', 'valores', 'tarefa'] },
   administrativo: { nome: 'Administrativo', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa'] },
   admin: { nome: 'Administrador', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'laudo', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa', 'desconto', 'cancelar', 'config'] },
   leitura: { nome: 'Somente leitura', pode: [] },

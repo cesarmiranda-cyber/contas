@@ -13,7 +13,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; export T
 printf 'X-Api-Key: %s\n' "$VIBE_API_KEY" > "$T/h"
 P=$(curl -fsS -m 60 "$API/v1/me" -H @"$T/h" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"].get("portal",""))')
 [ "$P" = "$PORTAL" ] || { echo "Esta chave é do portal '$P', não de '$PORTAL'. Nada foi publicado."; exit 1; }
-tar czf "$T/app.tgz" server.js package.json lib public scripts
+tar czf "$T/app.tgz" server.js package.json LICENSE-pdfjs.txt lib public scripts
 python3 - <<'PY' > "$T/d.json"
 import base64, json, os
 e = os.environ

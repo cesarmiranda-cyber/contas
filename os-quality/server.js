@@ -8,8 +8,11 @@ const R = require('./lib/regras');
 const { erro, PAPEIS, pode } = R;
 const { createPublico } = require('./lib/publico');
 const { createIa } = require('./lib/ia');
+const { createZap } = require('./lib/zap');
+const { createAssistente } = require('./lib/assistente');
+const { limparPrecos, lerPrecos } = require('./lib/gestao');
 
-const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, avisadas: {}, ultimaOs: 0 };
+const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, ultimaOs: 0 };
 function criarConfig(dir) {
   const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
   if (fs.existsSync(arq)) dados = { ...dados, ...JSON.parse(fs.readFileSync(arq, 'utf8')) };   // arquivo corrompido derruba a partida: melhor que perder os perfis em silêncio
@@ -19,10 +22,10 @@ const SEC = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://*.bitrix24.com.br https://*.bitrix24.com",
 };
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), ia = createIa() }) {
-  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config });
+  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), as = createAssistente({ vibe, spa, os, zap, ia, config });
   // Identidade injetada pelo gateway da Vibecode; o navegador não consegue forjar estes cabeçalhos.
   function quem(req) {
     if (dev) return { ...dev, papel: req.headers['x-dev-papel'] || dev.papel };
@@ -37,7 +40,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
   const rotas = [
     ['GET', /^\/api\/inicio$/, async (_, u) => {
       const m = await os.meta(), p = PAPEIS[u.papel];
-      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios: await os.usuarios(), portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, agora: os.agoraBR() };
+      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios: await os.usuarios(), portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, precos: config.dados.precos.length, agora: os.agoraBR() };
     }],
     ['GET', /^\/api\/os$/, async ({ q }) => os.listar({ q: q.get('q') || '', fresco: q.get('fresco') === '1' })],
     ['POST', /^\/api\/os$/, async ({ b }, u) => { exige(u, 'criar'); return os.criar(b, u); }],
@@ -57,15 +60,35 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['POST', /^\/api\/ia\/laudo$/, async ({ b }, u) => { comIa(u, 'laudo'); return ia.laudo(await os.obter(idDe(b.id))); }],
     ['POST', /^\/api\/ia\/mensagem$/, async ({ b }, u) => { comIa(u, 'status'); const o = await os.obter(idDe(b.id)), m = await os.meta(); return ia.mensagem(o, m.etapas.find(e => e.id === o.stageId)?.nome || '', b.pedido); }],
     ['POST', /^\/api\/ia\/transcrever$/, async ({ b }, u) => { comIa(u, 'status'); return ia.transcrever(b.base64, b.tipo); }],
+    ['POST', /^\/api\/ia\/teste$/, async ({ b }, u) => { comIa(u, 'laudo'); return ia.lerTeste((await os.obter(idDe(b.id))).itens, b.texto); }],
+    ['POST', /^\/api\/ia\/folha$/, async ({ b }, u) => { comIa(u, 'laudo'); return ia.lerFolha((await os.obter(idDe(b.id))).itens, b.imagens); }],
+    ['POST', /^\/api\/ia\/orcamento$/, async ({ b }, u) => { comIa(u, 'orcamento'); return ia.orcamento(await os.obter(idDe(b.id)), config.dados.precos); }],
+    ['POST', /^\/api\/precos\/ler$/, async ({ b }, u) => { exige(u, 'config'); return lerPrecos(b.texto); }],
+    ['POST', /^\/api\/ia\/pergunta$/, async ({ b }, u) => { comIa(u, 'status'); return as.perguntar(b.texto); }],
+    ['POST', /^\/api\/sugestao$/, async ({ b }, u) => { exige(u, 'cabecalho'); return as.sugerir(b); }],
+    ['GET', /^\/api\/resumo$/, async ({ q }, u) => { exige(u, 'status'); return as.resumo(q.get('fresco') === '1'); }],
+    ['GET', /^\/api\/precos$/, async (_, u) => { exige(u, 'orcamento'); return config.dados.precos; }],
+    ['PUT', /^\/api\/precos$/, async ({ b }, u) => { exige(u, 'config'); config.dados.precos = limparPrecos(b.precos); config.gravar(); return { ok: true, total: config.dados.precos.length }; }],
+    ['GET', /^\/api\/canais$/, async (_, u) => { exige(u, 'config'); return { lista: await zap.canais(), atual: (await zap.linha().catch(() => null))?.id || 0 }; }],
+    // Conversas têm dados de clientes: só quem atende.
+    ['GET', /^\/api\/conversas$/, async (_, u) => { exige(u, 'cliente'); return { canal: (await zap.linha()).nome, lista: await zap.listar() }; }],
+    ['GET', /^\/api\/conversas\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); return { conversa: await zap.conversa(p[0]), mensagens: await zap.mensagens(p[0]), os: await as.osDaConversa(p[0]) }; }],
+    ['POST', /^\/api\/conversas\/(\d+)$/, async ({ p, b }, u) => { exige(u, 'cliente'); const r = await zap.enviar(p[0], b.texto, b.chave, u); if (b.os) await os.comentar(idDe(b.os), `WhatsApp enviado por ${u.nome}: ${R.txt(b.texto, 500)}`); return r; }],
+    ['POST', /^\/api\/conversas\/(\d+)\/rascunho$/, async ({ p }, u) => { comIa(u, 'criar'); exige(u, 'cliente'); return as.rascunho(p[0]); }],
+    ['GET', /^\/api\/os\/(\d+)\/conversa$/, async ({ p }, u) => { exige(u, 'cliente'); return as.daOs(p[0], ia.ligada && config.dados.ia); }],
+    ['POST', /^\/api\/os\/(\d+)\/guardar$/, async ({ p, b }, u) => { exige(u, 'cliente'); if (!['fotosEntrada', 'autorizacaoArq'].includes(b.campo)) throw erro(400, 'Campo inválido.'); const f = await zap.arquivo(idDe(b.chatId), idDe(b.arquivo)); return os.anexar(p[0], b.campo, { nome: f.nome, base64: f.buf.toString('base64') }, u); }],
     ['GET', /^\/api\/produtos$/, async ({ q }) => os.produtos(q.get('q') || '')],
     ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
-    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, ...c } = config.dados; return { ...c, iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, precos, respostas, resumoDia, ...c } = config.dados; return { ...c, iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
       if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'leitura') n[id] = p; d.perfis = n; }
       if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
-      for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia']) if (typeof b[k] === 'boolean') d[k] = b[k];
+      for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia', 'avisaResposta', 'resumoAtivo']) if (typeof b[k] === 'boolean') d[k] = b[k];
+      for (const k of ['tecnicos', 'resumoPara']) if (Array.isArray(b[k])) d[k] = [...new Set(b[k].map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 100);
+      if (b.canal !== undefined) { const n = Number(b.canal) || 0; if (n && !(await zap.canais()).some(c => c.id === n)) throw erro(400, 'Este canal não existe mais no Bitrix.'); d.canal = n; }
+      if (b.resumoHora !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.resumoHora)) throw erro(400, 'Hora do resumo inválida.'); d.resumoHora = b.resumoHora; }
       if (b.proximaOs !== undefined) {
         const n = Number(b.proximaOs), min = await os.maiorNumero() + 1;
         if (!Number.isInteger(n) || n < min || n > 9999999) throw erro(400, `O número da próxima OS precisa ser ${min} ou maior.`);
@@ -91,19 +114,20 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       if (url.pathname === '/health') return envia(res, 200, { ok: true, chave: vibe.pronto, ia: ia.ligada });
       if (!url.pathname.startsWith('/api/')) {
         const f = url.pathname === '/' ? '/index.html' : url.pathname, ext = path.extname(f);
-        if (!/^\/[\w-]+\.(html|js|css|svg)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
+        if (!/^\/[\w-]+\.(html|js|mjs|css|svg)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
         const dados = await fs.promises.readFile(path.join(__dirname, 'public', f)).catch(() => null);
         if (!dados) return envia(res, 404, { erro: 'Não encontrado.' });
         res.writeHead(200, { ...SEC, 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache' }); return res.end(dados);
       }
       const u = quem(req); if (!u) throw erro(401, 'Abra o app pelo Bitrix24 para se identificar.');
       if (req.method !== 'GET' && !mesmaOrigem(req)) throw erro(403, 'Origem não permitida.');
-      const arq = req.method === 'GET' && url.pathname.match(/^\/api\/os\/(\d+)\/arquivo\/(\w+)\/(\d+)$/);
-      if (arq) {
-        const r = await os.baixar(arq[1], arq[2], arq[3]), buf = Buffer.from(await r.arrayBuffer());
+      const arq = req.method === 'GET' && url.pathname.match(/^\/api\/os\/(\d+)\/arquivo\/(\w+)\/(\d+)$/), zarq = req.method === 'GET' && url.pathname.match(/^\/api\/conversas\/(\d+)\/arquivo\/(\d+)$/);
+      if (arq || zarq) {
+        if (zarq) exige(u, 'cliente');
+        const buf = zarq ? (await zap.arquivo(zarq[1], zarq[2])).buf : Buffer.from(await (await os.baixar(arq[1], arq[2], arq[3])).arrayBuffer());
         // O tipo vem do conteúdo, nunca do nome: um arquivo disfarçado não vira página no domínio do app.
         const hx = buf.subarray(0, 12).toString('latin1');
-        const tipo = hx.startsWith('\xff\xd8\xff') ? 'image/jpeg' : hx.startsWith('\x89PNG') ? 'image/png' : hx.startsWith('GIF8') ? 'image/gif' : hx.startsWith('RIFF') && hx.slice(8) === 'WEBP' ? 'image/webp' : hx.startsWith('%PDF') ? 'application/pdf' : 'application/octet-stream';
+        const tipo = hx.startsWith('\xff\xd8\xff') ? 'image/jpeg' : hx.startsWith('\x89PNG') ? 'image/png' : hx.startsWith('GIF8') ? 'image/gif' : hx.startsWith('RIFF') && hx.slice(8) === 'WEBP' ? 'image/webp' : hx.startsWith('%PDF') ? 'application/pdf' : hx.startsWith('ID3') || /^\xff[\xe2-\xfb]/.test(hx) ? 'audio/mpeg' : hx.startsWith('OggS') ? 'audio/ogg' : hx.startsWith('RIFF') && hx.slice(8) === 'WAVE' ? 'audio/wav' : hx.slice(4, 8) === 'ftyp' ? 'audio/mp4' : 'application/octet-stream';
         res.writeHead(200, { ...SEC, 'Content-Type': tipo, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': tipo === 'application/octet-stream' ? 'attachment' : 'inline' }); return res.end(buf);
       }
       for (const [met, re, fn] of rotas) {
@@ -117,7 +141,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       if (!res.headersSent) envia(res, e.status || 500, { erro: e.status ? e.message : 'Erro interno. Tente de novo.' }); else res.end();
     }
   });
-  return { server, os, config };
+  return { server, os, config, zap, as };
 }
 module.exports = { createApp };
 
@@ -128,6 +152,6 @@ if (require.main === module) {
   const app = createApp({ vibe, ia, spa: Number(process.env.SPA_ID) || 1078, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
   app.server.listen(+process.env.PORT || 3000, '0.0.0.0', () => console.log('OS Quality no ar'));
   let rodando = false;
-  const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); if (r.acertadas || r.avisos) console.log('ronda', r); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };
+  const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); const x = await app.as.ronda(); if (r.acertadas || r.avisos || x.resumos || x.respostas) console.log('ronda', { ...r, ...x }); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };
   setTimeout(ronda, 20000).unref(); setInterval(ronda, 15 * 60000).unref();
 }

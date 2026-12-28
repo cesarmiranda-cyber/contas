@@ -27,3 +27,14 @@ Ordem de Serviço da Quality Diesel. Cada OS é um card do SPA **1078** em `orig
 
 ## Desenvolver
 `npm run dev` sobe em http://127.0.0.1:3999 com a API imitada e dados fictícios. `npm test` roda os testes.
+
+## Conversas, laboratório e assistente
+
+- **Conversas** (`lib/zap.js`): lê e responde o canal aberto do WhatsApp escolhido em Configurações (sem escolha, usa o que tem "Quality" no nome). Conversa ou arquivo de outro canal responde 404. O envio usa uma chave por mensagem: repetir o clique não reenvia, e quando o Bitrix não confirma o app avisa em vez de tentar de novo. Só abre conversa que já existe; sem conversa, usa o link `wa.me`.
+- **Rascunho da OS**: áudios são transcritos e fotos de etiqueta lidas; nome e telefone vêm do CRM e do canal.
+- **Bancada** (`/api/ia/teste`, `/api/ia/folha`): fala, foto ou PDF (convertido em imagem no navegador por `public/pdf.mjs`, pdf.js 4.10.38, Apache-2.0). Nada é gravado sem conferência.
+- **Orçamento** (`/api/ia/orcamento`): a IA escolhe linhas da tabela de preços; nome e valor vêm sempre da tabela. A tabela colada é lida por regra (`gestao.lerPrecos`).
+- **Resposta do cliente**: só vale com a frase exata dele. O app sugere; quem registra a autorização é uma pessoa.
+- **Pergunte à IA**: a IA só traduz a pergunta em filtros; as contas são do servidor, e filtro que a pergunta não cita é descartado.
+- **Resumo do dia**: sai na primeira ronda depois da hora marcada, em dia útil. Com o servidor dormindo, sai quando alguém abrir o app; para sair na hora, crie uma janela em `wake-schedules`.
+- Extração em lista (bancada, orçamento, perguntas, prioridades) usa o modelo de visão: o de texto devolvia lista vazia.
