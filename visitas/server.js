@@ -84,7 +84,7 @@ const sameOrigin = req => {
 
 // Identidade: cabeçalhos injetados pelo gateway da Vibecode (o navegador não os forja).
 function usuario(headers) {
-  if (process.env.AUTH_DISABLED === '1' && process.env.NODE_ENV !== 'production') return { id: '0', nome: 'Desenvolvimento', portalAdmin: true, papel: 'admin', config: true };
+  if (process.env.AUTH_DISABLED === '1' && process.env.NODE_ENV !== 'production' && !process.env.VIBE_RUNTIME) return { id: '0', nome: 'Desenvolvimento', portalAdmin: true, papel: 'admin', config: true };
   const id = String(headers['x-vibe-user-id'] || '');
   if (!/^\d{1,12}$/.test(id)) return null;
   let nome = ''; try { nome = decodeURIComponent(String(headers['x-vibe-user-name-encoded'] || '')); } catch { /* sem nome */ }

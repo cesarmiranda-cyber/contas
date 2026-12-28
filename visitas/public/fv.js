@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = iso => iso ? iso.split('-').reverse().join('/') : '—';
 let eu = {}, aba = 'minhas', dados = null, users = [], foco = 'abertas';
 const VD = { per: 'mes', de: '', ate: '' };   // filtro de data: '' (qualquer) | hoje | semana | mes (padrão: só o mês corrente) | custom
@@ -351,7 +351,7 @@ async function verRegistro(id) {
       ${(g.contatos || []).length ? `<div class="rg-f"><label>${g.contatos.length > 1 ? 'Contatos da visita' : 'Contato da visita'}</label><div>${g.contatos.map(contatoTip).join('<br>')}</div></div>` : ''}
       ${g.supervisor ? `<div class="rg-f"><label>Supervisor que acompanhou</label><div>👔 <b>${esc(g.supervisor.nome)}</b></div></div>` : ''}
       ${(g.edicoes || []).length ? `<div class="rg-f"><label>Edições</label>${g.edicoes.map(e => `<div class="hint">Editado por <b>${esc(e.por)}</b> em ${esc(dhBR(e.at))}: ${esc((e.mudancas || []).map(m => m.campo).join(', '))}</div>`).join('')}</div>` : ''}
-      ${g.campos.length ? g.campos.map(f => `<div class="rg-f ${f.destaque ? 'dest' : ''}"><label>${esc(f.titulo)}</label>${f.tipo === 'arquivo' ? `<div>${f.arquivos.map(a => a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">📎 ${esc(a.nome)}</a>` : `📎 ${esc(a.nome)}`).join('<br>')}</div>` : `<div class="rg-t">${esc(f.texto)}</div>`}</div>`).join('') : '<div class="hint">Nenhum campo preenchido neste registro.</div>'}
+      ${g.campos.length ? g.campos.map(f => `<div class="rg-f ${f.destaque ? 'dest' : ''}"><label>${esc(f.titulo)}</label>${f.tipo === 'arquivo' ? `<div>${f.arquivos.map(a => a.url && /^https?:\/\//i.test(a.url) ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">📎 ${esc(a.nome)}</a>` : `📎 ${esc(a.nome)}`).join('<br>')}</div>` : `<div class="rg-t">${esc(f.texto)}</div>`}</div>`).join('') : '<div class="hint">Nenhum campo preenchido neste registro.</div>'}
     </div>`).join('') : '<div class="info">Não encontrei um registro de visita ligado a este card. Se a visita foi lançada direto no Bitrix, abra o card para ver.</div>';
   modal(`<div class="sh-h"><h3>Registro da visita</h3><div class="chips"><span class="tag seg">${esc(c.empresa)}</span><span class="tag">${esc(c.segmento)}</span><span class="tag">${esc(c.cargo)}</span></div></div>
     <div class="sh-b">${corpo}${(r.contatosHistorico || []).length ? `<div class="rg"><div class="rg-h"><b>Contatos que já tiveram visita</b><span class="hint">do mais recente ao mais antigo</span></div>${r.contatosHistorico.map(c => `<div class="rg-f"><div>${contatoTip(c)} <span class="hint">· ${c.visitas} visita(s)${c.ultima ? ' · última em ' + esc(dhBR(c.ultima).slice(0, 10)) : ''}</span></div></div>`).join('')}</div>` : ''}</div><div class="sh-f"><button class="btn" data-fecha="1">Fechar</button></div>`);
