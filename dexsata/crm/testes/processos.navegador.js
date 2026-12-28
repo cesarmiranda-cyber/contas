@@ -70,8 +70,8 @@ async function publicacaoPrazoPasta() {
     c.ok(!(await texto(n, 'main#tela')).includes(`publicacoes-pub-${V.publicacaoId}`) && !(await p.locator(`${alvo} form`).count()), 'processo 1: a publicação distribuída sai da fila de distribuição');
     await sem(n, 'processo 1 (publicações)');
     if (!prazo) return;
-    // 2. a advogada vê o prazo em #prazos (mês: a data interna da réplica pode cair depois desta semana)
-    await persona(n, 905, '#prazos?periodo=mes');
+    // 2. a advogada vê o prazo em #prazos (todos: com o recesso, a data interna da réplica pode cair depois do mês)
+    await persona(n, 905, '#prazos?periodo=todos');
     c.ok(await esperar(n, (id) => !!document.querySelector(`main#tela [data-a="prazos.abrir"][data-id="${id}"], main#tela a[href="#prazo/${id}"]`), prazo.id), 'processo 1: o prazo novo aparece em "Meus prazos" da advogada');
     // 3. abre o prazo pela lista
     await p.evaluate(() => { document.body.dataset.pronto = '0'; });

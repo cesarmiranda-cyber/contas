@@ -73,7 +73,7 @@ const TOPICOS = [
   // ───────────── Operação ─────────────
   { id: 'prazos', rota: 'prazos', grupo: 'OPERAÇÃO', titulo: 'Meus prazos', resumo: 'Fila de prazos, retornos das parceiras, agenda e ferramentas.', guias: [
     { t: 'Ver o que vence', passos: [
-      'Abra [[Meus prazos]] e escolha [[Hoje]], [[Semana]] ou [[Mês]].',
+      'Abra [[Meus prazos]] e escolha [[Hoje]], [[Semana]], [[Mês]] ou [[Todos]]. [[Todos]] mostra também o que vence depois do mês.',
       'Confira os números do topo: [[Prazos de hoje]], [[Em atraso]] e [[Esta semana]].',
       'Clique em um prazo para abrir a tela dele, com documentos, modelos e ações.',
       'Para levar a lista ao Excel, use [[Exportar prazos para Excel]].',
@@ -107,7 +107,7 @@ const TOPICOS = [
       'Para levar os compromissos ao Google ou Outlook, abra [[Sincronizar com Google/Outlook]] e use [[Baixar agenda (.ics)]]: depois importe o arquivo na sua agenda.',
     ], obs: 'A ligação automática com Google e Outlook ainda não existe: mudou a agenda, baixe o arquivo de novo.' },
     { t: 'Ferramentas do advogado', quem: 'DTV', passos: [
-      '[[Calculadora de prazos]]: informe a intimação, os dias e a contagem, e clique em [[Calcular]]. Ela considera feriados nacionais; confira os do tribunal.',
+      '[[Calculadora de prazos]]: informe a intimação, os dias e a contagem, e clique em [[Calcular]]. Ela considera feriados nacionais e o recesso de 20/12 a 20/01; confira os do tribunal. Se a causa corre no recesso, marque [[Conta (causa que corre no recesso)]].',
       '[[Checklist de protocolo]]: marque cada item antes de protocolar.',
       '[[Modelos de petição]] e [[Banco de teses]]: abrem o acervo do escritório.',
     ] },

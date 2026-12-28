@@ -38,6 +38,22 @@ function uteisEntre(a, b, extras) {
   while (d !== b) { d = somaDias(d, s); if (diaUtil(d, extras)) n += s; if (Math.abs(n) > 5000) break; }
   return n;
 }
+// Recesso forense: de 20/12 a 20/01, os dois dias inclusive, o prazo processual não corre (CPC, art. 220; CLT, art. 775-A).
+// Só a data fatal do processo usa isto. A data interna, a agenda e os limites do escritório seguem em dias úteis comuns.
+// Intimação dentro do recesso: o primeiro dia contado é o primeiro útil depois de 20/01 (a leitura mais curta, a favor da segurança).
+const recesso = (iso) => { const d = iso.slice(5); return d >= '12-20' || d <= '01-20'; };
+const diaProcessual = (iso) => diaUtil(iso) && !recesso(iso);
+function somaProcessuais(iso, n) {
+  let d = iso, r = n;
+  while (r > 0) { d = somaDias(d, 1); if (diaProcessual(d)) r--; }
+  return d;
+}
+// Dias processuais depois de a até b (0 quando b não passa de a).
+function processuaisEntre(a, b) {
+  let n = 0;
+  for (let d = a; d < b;) { d = somaDias(d, 1); if (diaProcessual(d)) n++; }
+  return n;
+}
 const horasDesde = iso => (iso ? (Date.now() - Date.parse(iso)) / 36e5 : 0);
 
 // ---------- perfis e permissões (mapa da página 25 do layout) ----------
@@ -193,7 +209,7 @@ const txt = (v, max = 500) => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000
 const num = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN; };
 
 module.exports = {
-  erro, agora, hojeBR, ehData, somaDias, somaUteis, uteisEntre, diaUtil, horasDesde,
+  erro, agora, hojeBR, ehData, somaDias, somaUteis, uteisEntre, diaUtil, recesso, somaProcessuais, processuaisEntre, horasDesde,
   PERFIS, INTERNOS, MODULOS, MAPA, ORDEM, nivel, pode, exige,
   TESES, TESES_INDICACAO, checklist, ACEITES, STATUS, FUNIL, EM_ANDAMENTO, FASES, FASES_TRAB, NIVEIS, TIPOS_PRAZO,
   soDigitos, docValido, mascara, fmtDoc, txt, num,

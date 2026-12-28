@@ -1129,7 +1129,7 @@ async function p3(x, H) {
     const r = s.ok(await portal('/api/defesas', { processo: E.cnjD1, tribunal: 'TJRS · 3ª Vara Cível de Teste', autor: T.nomeTeste('Autor'), tipoAcao: 'Ação de cobrança', ar, audiencia: false, resumo: 'Cobrança contra a parceira (teste automático).', contra: 'CNPJ da empresa' }));
     const d = await s.etapa(r.id, IND, 'Rascunho');
     s.campo(d, 'COMPANY_ID', String(E.empresa));
-    await s.ufs(d, { TESE: 'Defesa da empresa', ORIGEM: 'Defesa manual', PROCESSO: E.cnjD1, AUTOR: T.nomeTeste('Autor'), AREM: ar, PRZDEFESA: R.somaUteis(ar, 15), CONTRA: 'CNPJ da empresa', ORCSIT: 'Aguardando' });
+    await s.ufs(d, { TESE: 'Defesa da empresa', ORIGEM: 'Defesa manual', PROCESSO: E.cnjD1, AUTOR: T.nomeTeste('Autor'), AREM: ar, PRZDEFESA: R.somaProcessuais(ar, 15), CONTRA: 'CNPJ da empresa', ORCSIT: 'Aguardando' });
     E.def1 = r.id;
   });
   await passo('P3.02', { tela: 'Portal · documentos da defesa', rota: `${portalRota('/api/caso/anexar')} (defesa)`, perfil: 'parceira admin', precisa: ['def1'] }, async (s) => {

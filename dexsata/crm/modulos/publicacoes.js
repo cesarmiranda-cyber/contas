@@ -120,6 +120,8 @@ function dataNoTexto(t) {
 }
 const menorCarga = (advs) => advs.reduce((m, a) => (!m || a.carga < m.carga ? a : m), null);
 
+const CORRE_NO_RECESSO = /tutela|liminar|alimentos|urgen|plantao/;
+
 // sugerir(publicação mapeada, caso mapeado | null, advogados com carga, hoje, { tipo }?) → o que a regra propõe e por quê.
 // `completa` diz se dá para distribuir sem ninguém mexer; `falta` diz o que falta quando não dá. `conferir` diz por que uma pessoa
 // tem de confirmar as datas: caso trabalhista (os prazos da CLT não são os desta tabela) ou prazo no texto que a regra não leu. Aí a
@@ -133,7 +135,7 @@ function sugerir(pub, caso, advs, hoje, forcar) {
     titulo: regra ? (typeof regra.titulo === 'function' ? regra.titulo(t) : regra.titulo) : /juntada/.test(t) ? 'Ato ordinatório: ciência de juntada' : CITACAO.test(t) ? 'Citação da parte contrária' : 'Ato sem prazo para o escritório',
     semPrazo: !tipo, tipo, nivel: tipo ? R.TIPOS_PRAZO[tipo] : '', pista: regra && regra.tipo === tipo ? regra.pista : '',
     dias: null, diasDoTexto: false, folga: tipo ? FOLGA[R.TIPOS_PRAZO[tipo]] : 0, inicio: hoje, dataFatal: '', dataInterna: '', prioridade: '', motivoPrioridade: '',
-    advogadoId: '', advogado: '', motivoAdvogado: '', completa: false, falta: '', conferir: '',
+    advogadoId: '', advogado: '', motivoAdvogado: '', completa: false, falta: '', conferir: '', recesso: '',
   };
   if (!tipo) { s.falta = 'A regra não encontrou intimação nem prazo no texto.'; return s; }
 
@@ -143,7 +145,12 @@ function sugerir(pub, caso, advs, hoje, forcar) {
   s.diasDoTexto = !!noTexto;
   if (tipo === 'Audiência') { s.dias = null; s.diasDoTexto = false; s.folga = 0; s.dataFatal = dataNoTexto(t); s.dataInterna = s.dataFatal; }
   else if (s.dias) {
-    s.dataFatal = R.somaUteis(base, s.dias);
+    // No recesso o prazo para, menos nas causas que correm nele (CPC, art. 215): aí vale a data mais curta e uma pessoa confirma.
+    // Toda defesa nasce marcada como urgente: nela a marca não diz nada sobre o recesso.
+    const semParar = R.somaUteis(base, s.dias), parando = R.somaProcessuais(base, s.dias), corre = (caso && caso.urgente && !caso.defesa) || CORRE_NO_RECESSO.test(t);
+    s.recesso = semParar === parando ? '' : corre ? 'corre' : 'suspende';
+    s.dataFatal = s.recesso === 'suspende' ? parando : semParar;
+    if (s.recesso === 'corre') s.conferir = [s.conferir, 'Caso ou texto com urgência: confira se este prazo corre no recesso (20/12 a 20/01). A data sugerida é a mais curta, sem suspensão.'].filter(Boolean).join(' ');
     const interna = uteisAntes(s.dataFatal, FOLGA[s.nivel]);
     s.dataInterna = interna >= hoje ? interna : s.dataFatal < hoje ? s.dataFatal : hoje;
   }

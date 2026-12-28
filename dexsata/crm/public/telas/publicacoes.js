@@ -182,7 +182,8 @@ function explicacao(p) {
     s.pista ? `tipo pela expressão "${s.pista}" no texto` : 'tipo: intimação sem palavra-chave conhecida',
     `${s.prioridade}: ${s.motivoPrioridade}`,
     s.folga ? `data interna ${fmt.plural(s.folga, 'dia útil', 'dias úteis')} antes do fatal` : '',
-    'a conta usa dias úteis e feriados nacionais, sem recesso forense nem suspensões do tribunal: confira o fatal',
+    s.recesso === 'suspende' ? 'o recesso de 20/12 a 20/01 foi descontado' : s.recesso === 'corre' ? 'o recesso de 20/12 a 20/01 não foi descontado' : '',
+    'a conta usa dias úteis, feriados nacionais e o recesso forense, sem as suspensões do tribunal: confira o fatal',
   ], ' · ');
   return H`<p class="publicacoes-dica">${s.conferir ? `${s.conferir} ` : ''}Sugestão por regra: ${fatal}.${s.advogado ? ` Sugerido: ${s.advogado} — ${s.motivoAdvogado}.` : ''} ${ui.botao({ rotulo: 'Corrigir o prazo fatal', tipo: 'texto', pequeno: true, acao: 'publicacoes.fatal' })}</p><p class="publicacoes-regra">Como a regra decidiu: ${regra}.</p>`;
 }

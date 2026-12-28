@@ -218,11 +218,22 @@ test('sugestão por regra: o tipo sai das palavras do texto, com o nível e a pr
   for (const [texto, tipo, nivel, prioridade, dias, doTexto] of casos) {
     const s = regra(texto);
     assert.deepEqual([s.semPrazo, s.tipo, s.nivel, s.prioridade, s.dias, s.diasDoTexto, s.completa], [false, tipo, nivel, prioridade, dias, doTexto, true], texto);
-    assert.equal(s.dataFatal, R.somaUteis(HOJE, dias), texto);
+    assert.equal(s.dataFatal, R.somaProcessuais(HOJE, dias), texto);
   }
   assert.equal(regra('Julgo procedente o pedido.').titulo, 'Sentença de procedência');
   assert.equal(regra('Julgo improcedentes os pedidos.').titulo, 'Sentença de improcedência');
   assert.equal(regra('Cite-se a ré para contestar, sob pena de revelia.', { caso: { ...CASO, defesa: true } }).tipo, 'Contestação');
+});
+
+test('sugestão por regra: o recesso para o prazo; com urgência vale a data mais curta e alguém confirma', () => {
+  const comum = regra(REPLICA);
+  assert.deepEqual([comum.recesso, comum.completa], ['suspende', true]);
+  for (const s of [regra(REPLICA, { caso: { ...CASO, urgente: true } }), regra(`Deferida a tutela. ${REPLICA}`)]) {
+    assert.deepEqual([s.recesso, s.dataFatal, s.completa], ['corre', R.somaUteis(HOJE, 15), false]);
+    assert.match(s.falta, /corre no recesso/);
+  }
+  assert.equal(regra(REPLICA, { caso: { ...CASO, urgente: true, defesa: true } }).recesso, 'suspende', 'defesa nasce urgente: não muda a conta');
+  assert.equal(regra('Intime-se para manifestação no prazo de 2 dias.').recesso, '');
 });
 
 test('sugestão por regra: sem intimação nem prazo no texto, a publicação é só para ciência', () => {
@@ -236,7 +247,7 @@ test('sugestão por regra: sem intimação nem prazo no texto, a publicação é
 
 test('sugestão por regra: datas — fatal em dias úteis a partir da publicação, interna com a folga do nível e nunca no passado', () => {
   const s = regra(REPLICA);                                                             // N2: dois dias úteis antes do fatal
-  assert.deepEqual([s.inicio, s.dataFatal, s.dataInterna, s.folga], [HOJE, R.somaUteis(HOJE, 15), '2027-01-05', 2]);   // 07/01 menos 2 úteis, como o 21/12 do fatal 23/12 do layout
+  assert.deepEqual([s.inicio, s.dataFatal, s.dataInterna, s.folga], [HOJE, '2027-02-05', '2027-02-03', 2]);   // 3 dias até 18/12, recesso, mais 12 a partir de 21/01
   const provas = regra('Intimem-se para especificar provas em 5 dias.', { em: '2026-12-09' });     // N3: um dia útil antes
   assert.deepEqual([provas.dataFatal, provas.dataInterna], ['2026-12-16', '2026-12-15']);
   const curta = regra('Intime-se para manifestação no prazo de 1 dias.');               // a folga cairia antes de hoje
@@ -273,7 +284,7 @@ test('sugestão por regra: caso trabalhista é sempre incompleto, sem data pelo 
   assert.deepEqual([s.completa, s.semPrazo, s.dias, s.dataFatal, s.dataInterna], [false, false, null, '', '']);
   assert.match(s.falta, /^Caso trabalhista: confira o tipo e o prazo\.$/);
   const comDias = regra('Intime-se o reclamante para se manifestar no prazo de 8 dias.', { caso: trab });
-  assert.deepEqual([comDias.completa, comDias.dias, comDias.dataFatal], [false, 8, R.somaUteis(HOJE, 8)]);
+  assert.deepEqual([comDias.completa, comDias.dias, comDias.dataFatal], [false, 8, R.somaProcessuais(HOJE, 8)]);
 });
 
 test('sugestão por regra: prazo em horas, "dia" no singular ou por extenso deixa a sugestão incompleta; o número com o extenso entre parênteses é lido', () => {
@@ -420,9 +431,9 @@ test('distribuir pela sugestão: cria o prazo com a publicação, move para "Dis
   const a = await cena(t), c = caso(a, { advogado: BEATRIZ }), p = pub(a, { processo: c.processo });
   const r = await a.post('/api/publicacoes/distribuir', { id: p }, { usuario: COORD });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
-  const linha = a.db.get('SELECT * FROM prazos WHERE id = ?', r.corpo.prazoId), fatal = R.somaUteis(HOJE, 15);
+  const linha = a.db.get('SELECT * FROM prazos WHERE id = ?', r.corpo.prazoId), fatal = R.somaProcessuais(HOJE, 15);
   assert.deepEqual([linha.caso_id, linha.tipo, linha.nivel, linha.prioridade, linha.advogado_id, linha.inicio, linha.data_interna, linha.data_fatal, linha.status, linha.publicacao_id, linha.criado_por],
-    [c.id, 'Réplica', 'N2', 'P2', '905', HOJE, '2027-01-05', fatal, 'aberto', p, 'Carlos Mendes']);
+    [c.id, 'Réplica', 'N2', 'P2', '905', HOJE, '2027-02-03', fatal, 'aberto', p, 'Carlos Mendes']);
   const d = bruto(a, p);
   assert.equal(etapaDe(a, PUB, p), 'Distribuída · prazo criado');
   assert.deepEqual([Number(d[dx('PRZCRIADO')]), String(d[dx('ADVOGADO')]), String(d[dx('PRZFATAL')]).slice(0, 10), Number(d[dx('CASO')]), String(d.ASSIGNED_BY_ID)], [linha.id, '905', fatal, c.id, '905']);

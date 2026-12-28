@@ -330,7 +330,11 @@ async function advogada() {
     await p.fill('.dx-modal [name="inicio"]', '2026-12-18');
     await p.fill('.dx-modal [name="dias"]', '5');
     await p.click('.dx-modal button[type=submit]');
-    c.ok(await comTexto(n, '.prazos-calc-r', '28 de dezembro de 2026'), 'calculadora: 5 dias úteis a partir de 18/12/2026 vencem em 28/12/2026');
+    c.ok(await comTexto(n, '.prazos-calc-r', '27 de janeiro de 2027'), 'calculadora: 5 dias úteis a partir de 18/12/2026 vencem em 27/01/2027, depois do recesso');
+    c.ok((await texto(n, '.prazos-calc-r')).includes('foi descontado'), 'calculadora: avisa que o recesso foi descontado');
+    await p.locator('.dx-modal label.dx-opcao', { hasText: 'corre no recesso' }).click();
+    await p.click('.dx-modal button[type=submit]');
+    c.ok(await comTexto(n, '.prazos-calc-r', '28 de dezembro de 2026'), 'calculadora: causa que corre no recesso vence em 28/12/2026');
     c.ok((await texto(n, '.prazos-calc-r')).includes('Feriados no caminho: 25/12'), 'calculadora: mostra o feriado no caminho');
     await p.locator('.dx-modal label.dx-opcao', { hasText: 'Dias corridos' }).click();
     await p.fill('.dx-modal [name="dias"]', '2');

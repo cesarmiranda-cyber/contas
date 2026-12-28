@@ -331,7 +331,7 @@ test('a tabela vem por prioridade (P1, P2, automático, P3) e os períodos Hoje,
   const atrasado = c.novoPrazo(k, { tipo: 'Provas', prioridade: 'P3', data_interna: ONTEM });
   const amanha = c.novoPrazo(k, { tipo: 'Contrarrazões', prioridade: 'P1', data_interna: AMANHA });
   const noMes = c.novoPrazo(k, { tipo: 'Apelação', prioridade: 'P2', data_interna: '2026-12-28', data_fatal: '2027-01-05' });
-  c.novoPrazo(k, { tipo: 'Recurso especial', prioridade: 'P1', data_interna: '2027-02-10', data_fatal: '2027-02-20' });       // além do mês
+  const longe = c.novoPrazo(k, { tipo: 'Recurso especial', prioridade: 'P1', data_interna: '2027-02-10', data_fatal: '2027-02-20' });       // além do mês
   c.novoPrazo(k, { tipo: 'Manifestação', status: 'cumprido', cumprido_em: '2026-12-09T18:00:00.000Z' });
   c.novoPrazo(k, { tipo: 'Manifestação antiga', status: 'cumprido', cumprido_em: '2026-11-20T18:00:00.000Z' });
   c.novoPrazo(k, { tipo: 'Cancelado', status: 'cancelado' });
@@ -347,6 +347,7 @@ test('a tabela vem por prioridade (P1, P2, automático, P3) e os períodos Hoje,
 
   assert.deepEqual((await c.painel(BEATRIZ, '?periodo=semana')).prazos.map((x) => x.id), [p1, amanha, p2, auto, atrasado]);
   assert.deepEqual((await c.painel(BEATRIZ, '?periodo=mes')).prazos.map((x) => x.id), [p1, amanha, p2, noMes, auto, atrasado]);
+  assert.deepEqual((await c.painel(BEATRIZ, '?periodo=todos')).prazos.map((x) => x.id), [p1, amanha, longe, p2, noMes, auto, atrasado]);
   assert.deepEqual((await c.painel(BEATRIZ, `?dia=${AMANHA}`)).prazos.map((x) => x.id), [amanha]);
   const proxima = await c.painel(BEATRIZ, '?periodo=semana&semana=1');
   assert.deepEqual(proxima.semana, { de: '2026-12-17', ate: '2026-12-23' });
@@ -718,7 +719,10 @@ test('calculadora de prazos: dias úteis pulam fim de semana e feriado; dias cor
   const c = await cena(t);
   const calc = async (q) => { const r = await c.a.get(`/api/prazos/calcular?${q}`, { usuario: BEATRIZ }); return r.status === 200 ? r.corpo : r.status; };
   assert.deepEqual(await calc('inicio=2026-12-18&dias=5&tipo=uteis'),
-    { inicio: '2026-12-18', dias: 5, tipo: 'uteis', fim: '2026-12-28', vence: '2026-12-28', prorrogado: false, feriados: ['2026-12-25'], uteis: 5, corridos: 10 });
+    { inicio: '2026-12-18', dias: 5, tipo: 'uteis', fim: '2027-01-27', vence: '2027-01-27', prorrogado: false, feriados: [], recesso: 'descontado', uteis: 5, corridos: 40 });
+  assert.equal(await calc('inicio=2026-12-18&dias=5&tipo=uteis&recesso=talvez'), 400);
+  assert.deepEqual(await calc('inicio=2026-12-18&dias=5&tipo=uteis&recesso=corre'),
+    { inicio: '2026-12-18', dias: 5, tipo: 'uteis', fim: '2026-12-28', vence: '2026-12-28', prorrogado: false, feriados: ['2026-12-25'], recesso: 'contado', uteis: 5, corridos: 10 });
   const sabado = await calc(`inicio=${HOJE}&dias=2&tipo=corridos`);
   assert.deepEqual([sabado.fim, sabado.vence, sabado.prorrogado], ['2026-12-12', SEGUNDA, true]);
   const natal = await calc('inicio=2026-12-15&dias=10&tipo=corridos');

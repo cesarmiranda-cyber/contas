@@ -214,8 +214,8 @@ test('consulta de CNPJ acha o cliente pessoa jurídica pelo mesmo campo do conta
 test('prazo da defesa: AR + 15 dias úteis, como o Portal calcula', async (t) => {
   const a = await cena(t);
   const r = (await a.get('/api/cadastro/prazo?ar=2026-12-10', { usuario: COORD_TEC })).corpo;
-  assert.deepEqual(r, { ar: '2026-12-10', prazo: R.somaUteis('2026-12-10', 15), diasUteis: 15, futuro: false, vencido: false, faltam: R.uteisEntre(HOJE, R.somaUteis('2026-12-10', 15)) });
-  assert.equal(r.prazo, '2027-01-04');
+  assert.deepEqual(r, { ar: '2026-12-10', prazo: '2027-02-02', diasUteis: 15, futuro: false, vencido: false, faltam: 13, recesso: true });
+  assert.equal(r.prazo, '2027-02-02');
   assert.equal((await a.get('/api/cadastro/prazo?ar=2026-11-01', { usuario: COORD_TEC })).corpo.vencido, true);
   for (const ar of ['2026-02-30', '14/12/2026', '']) assert.equal((await a.get(`/api/cadastro/prazo?ar=${ar}`, { usuario: COORD_TEC })).status, 400, ar);
 });
@@ -328,22 +328,22 @@ test('defesa de empresa: captada em "Captado · novo", urgente, prazo AR + 15 di
   const a = await cena(t);
   const contatos = a.f.contatos.size;
   const r = await criar(a, defesa(a, { processo: CNJ.replace(/\D/g, ''), audienciaEm: '2027-01-20T14:30' }), COORD_TEC);
-  assert.deepEqual([r.funil, r.etapa, r.tese, r.rota, r.prazoDefesa, r.numero], ['Indicações', 'Captado · novo', 'Defesa da empresa', 'pasta', '2027-01-04', `SOL-2026-${r.id}`]);
+  assert.deepEqual([r.funil, r.etapa, r.tese, r.rota, r.prazoDefesa, r.numero], ['Indicações', 'Captado · novo', 'Defesa da empresa', 'pasta', '2027-02-02', `SOL-2026-${r.id}`]);
   const d = negocio(a, r.id);
   assert.deepEqual([d.STAGE_ID, d.COMPANY_ID, d.CONTACT_ID, d.ASSIGNED_BY_ID, d.TITLE], [a.f.etapa('Indicações', 'Captado · novo'), String(a.empresas[RM]), null, String(COORD_TEC), `Defesa · ${CNJ} — João da Silva`]);
   assert.deepEqual(['TESE', 'ORIGEM', 'CAPTFORMA', 'CONTRA', 'ORCSIT', 'URGENTE', 'AUDIENCIA'].map((c) => uf(a, r.id, c)), [
     lista(a, 'TESE', 'Defesa da empresa'), lista(a, 'ORIGEM', 'Defesa captada'), lista(a, 'CAPTFORMA', 'Pedido manual'), lista(a, 'CONTRA', 'CNPJ da empresa'), lista(a, 'ORCSIT', 'Aguardando'), '1', '1',
   ]);
   assert.deepEqual(['PROCESSO', 'TRIBUNAL', 'AUTOR', 'TIPOACAO', 'RESUMO'].map((c) => uf(a, r.id, c)), [CNJ, 'TJRS · 2ª Vara Cível de Canoas', 'João da Silva', 'Ação de cobrança', 'Cobrança de serviços contra a empresa parceira.']);
-  assert.deepEqual([uf(a, r.id, 'AREM').slice(0, 10), uf(a, r.id, 'PRZDEFESA').slice(0, 10)], ['2026-12-10', '2027-01-04']);
+  assert.deepEqual([uf(a, r.id, 'AREM').slice(0, 10), uf(a, r.id, 'PRZDEFESA').slice(0, 10)], ['2026-12-10', '2027-02-02']);
   assert.equal(instante(uf(a, r.id, 'AUDEM')), '2027-01-20T17:30:00.000Z', 'a hora digitada é de Brasília');
   assert.equal(instante(uf(a, r.id, 'CAPTEM')), AGORA);
   assert.equal(a.f.contatos.size, contatos);
   const [ev] = eventosDe(a, r.id);
   assert.equal(ev.titulo, 'Defesa cadastrada à mão');
-  assert.match(ev.texto, /AR recebido em 10\/12\/2026; prazo de defesa até 04\/01\/2027 \(15 dias úteis\)\.\nAudiência designada\./);
+  assert.match(ev.texto, /AR recebido em 10\/12\/2026; prazo de defesa até 02\/02\/2027 \(15 dias úteis, sem contar o recesso de 20\/12 a 20\/01\)\.\nAudiência designada\./);
   assert.match(ev.texto, /Pedido de Revisa Mais Consultoria recebido por e-mail ou pelo site do escritório em 14\/12\/2026/);
-  assert.deepEqual(auditoria(a).map((l) => [l.alvo, l.detalhe.prazoDefesa, l.detalhe.processo]), [[`caso:${r.id}`, '2027-01-04', CNJ]]);
+  assert.deepEqual(auditoria(a).map((l) => [l.alvo, l.detalhe.prazoDefesa, l.detalhe.processo]), [[`caso:${r.id}`, '2027-02-02', CNJ]]);
   const semAudiencia = await criar(a, defesa(a, { processo: CNJ2, contra: 'Sócio' }));
   assert.deepEqual([uf(a, semAudiencia.id, 'AUDIENCIA'), uf(a, semAudiencia.id, 'AUDEM'), uf(a, semAudiencia.id, 'CONTRA')], ['0', '', lista(a, 'CONTRA', 'Sócio')]);
 });
@@ -361,7 +361,7 @@ test('virada do dia em Brasília: o ano do número, a data da anuência e o limi
   assert.deepEqual([amanha.status, amanha.corpo.erro], [400, 'Recebimento do AR: a data não pode ser depois de hoje.']);
   assert.equal(foto(a), antes);
   const d = await criar(a, defesa(a, { arEm: '2026-12-31' }), COORD_TEC);
-  assert.deepEqual([d.numero, d.prazoDefesa], [`SOL-2026-${d.id}`, R.somaUteis('2026-12-31', 15)]);
+  assert.deepEqual([d.numero, d.prazoDefesa], [`SOL-2026-${d.id}`, '2027-02-12']);
 
   const b = await cena(t, { relogio: () => new Date('2027-01-01T03:30:00.000Z') });      // 0h30 de 1º/1 em Brasília
   assert.equal((await b.get('/api/cadastro/painel', { usuario: COORD_ADM })).corpo.hoje, '2027-01-01');
@@ -369,7 +369,7 @@ test('virada do dia em Brasília: o ano do número, a data da anuência e o limi
   assert.equal(r2.numero, `TRB-2027-${r2.id}`);
   assert.match(eventosDe(b, r2.id)[1].texto, /pessoalmente em 01\/01\/2027\./);
   const d2 = await criar(b, defesa(b, { arEm: '2027-01-01' }), COORD_TEC);
-  assert.deepEqual([d2.numero, d2.prazoDefesa], [`SOL-2027-${d2.id}`, R.somaUteis('2027-01-01', 15)]);
+  assert.deepEqual([d2.numero, d2.prazoDefesa], [`SOL-2027-${d2.id}`, '2027-02-12']);
 });
 
 // ---------- contato (pasta única) e textos: o que vem da base ----------

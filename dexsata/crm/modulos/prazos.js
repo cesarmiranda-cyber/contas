@@ -8,7 +8,7 @@ const D = require('../dominio');
 const { Erro } = D;
 
 const EM_CURSO = ['aberto', 'com_supervisor'];
-const PERIODOS = ['hoje', 'semana', 'mes'];
+const PERIODOS = ['hoje', 'semana', 'mes', 'todos'];
 const MAX_SEMANA = 3;                           // o seletor vai até a quarta semana: o mesmo alcance do arquivo .ics
 const DIAS_DO_MES = 30;
 const SEMANAS_DO_ICS = 4;
@@ -268,7 +268,8 @@ async function painel(ctx) {
     if (filtros.periodo === 'mes') return p.data_interna <= mesAte;
     return p.data_interna <= janela.ate && (!filtros.semana || p.data_interna >= janela.de);
   };
-  const listados = emCurso.filter(noPeriodo).sort(porPrioridade), linhas = listados.slice(0, MAX_LINHAS);
+  // "Todos": também o que vence depois do mês (com o recesso, o fatal pode cair a mais de 30 dias).
+  const listados = (filtros.periodo === 'todos' && !filtros.dia ? todosEmCurso : emCurso.filter(noPeriodo)).slice().sort(porPrioridade), linhas = listados.slice(0, MAX_LINHAS);
   const parados = emCurso.filter(andamento);
   const porDia = new Map();
   for (const p of emCurso) porDia.set(p.data_interna, (porDia.get(p.data_interna) || []).concat(p));
@@ -599,15 +600,19 @@ module.exports = (app) => {
 
   // ----- ferramentas do advogado -----
   // Calculadora: só lê. O dia do começo não conta; prazo em dias corridos que termina em dia não útil vai para o próximo útil.
+  // Em dias úteis, o recesso (20/12 a 20/01) não conta, a menos que a pessoa diga que o prazo corre nele; em dias corridos conta sempre.
   app.get('/api/prazos/calcular', { modulo: 'prazos' }, async (ctx) => {
     const inicio = diaDe(ctx.q.get('inicio'), 'Início'), dias = inteiroDe(ctx.q.get('dias'), 'Dias', 1, 3650), tipo = umDe(ctx.q.get('tipo'), ['uteis', 'corridos'], 'Contagem');
-    const fim = tipo === 'uteis' ? R.somaUteis(inicio, dias) : R.somaDias(inicio, dias), vence = R.diaUtil(fim) ? fim : R.somaUteis(fim, 1);
+    const suspende = tipo === 'uteis' && umDe(ctx.q.get('recesso') || 'suspende', ['suspende', 'corre'], 'Recesso') === 'suspende';
+    const fim = tipo === 'uteis' ? (suspende ? R.somaProcessuais : R.somaUteis)(inicio, dias) : R.somaDias(inicio, dias), vence = R.diaUtil(fim) ? fim : R.somaUteis(fim, 1);
     const feriados = [];
+    let recesso = '';
     for (let d = R.somaDias(inicio, 1); d <= vence; d = R.somaDias(d, 1)) {
+      if (R.recesso(d)) { recesso = suspende ? 'descontado' : 'contado'; if (suspende) continue; }
       const semana = new Date(`${d}T12:00:00Z`).getUTCDay();
       if (semana !== 0 && semana !== 6 && !R.diaUtil(d)) feriados.push(d);
     }
-    return { inicio, dias, tipo, fim, vence, prorrogado: vence !== fim, feriados, uteis: R.uteisEntre(inicio, vence), corridos: diasEntre(inicio, vence) };
+    return { inicio, dias, tipo, fim, vence, prorrogado: vence !== fim, feriados, recesso, uteis: (suspende ? R.processuaisEntre : R.uteisEntre)(inicio, vence), corridos: diasEntre(inicio, vence) };
   });
 
   // Casos ativos de quem pede (para criar diligência, anotar, delegar e falar com o cliente) e os colaboradores ativos.

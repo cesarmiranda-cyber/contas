@@ -272,7 +272,7 @@ async function criarDefesa(ctx, b, base, nomes) {
   if (b.anuencia !== true) throw new Erro(400, 'Marque que o pedido da empresa foi registrado para cadastrar a defesa.');
   const responsavel = await responsavelDe(ctx, b.responsavelId);
   const empresa = await parceiraDe(ctx, b.empresaId, 'Empresa parceira');
-  const prazoDefesa = R.somaUteis(arEm, DIAS_DEFESA);
+  const prazoDefesa = R.somaProcessuais(arEm, DIAS_DEFESA);
   const digitos = R.soDigitos(processo);
 
   return umPorVez(`defesa:${empresa.id}:${digitos}`, async () => {
@@ -295,7 +295,7 @@ async function criarDefesa(ctx, b, base, nomes) {
     }, 'O Bitrix24 não confirmou a criação da defesa. Tente de novo em instantes: se ela tiver sido criada, o CRM mostra antes de criar outra do mesmo processo.');
     const linhas = [
       `Processo ${processo} · ${tribunal}.`, `${autor} · ${tipoAcao} · contra: ${contra}.`,
-      `AR recebido em ${br(arEm)}; prazo de defesa até ${br(prazoDefesa)} (${DIAS_DEFESA} dias úteis).`,
+      `AR recebido em ${br(arEm)}; prazo de defesa até ${br(prazoDefesa)} (${DIAS_DEFESA} dias úteis${prazoDefesa === R.somaUteis(arEm, DIAS_DEFESA) ? '' : ', sem contar o recesso de 20/12 a 20/01'}).`,
       audienciaEm ? 'Audiência designada.' : '',
       `Pedido de ${empresa.nome} recebido ${origem.como} em ${br(ctx.hoje())} (origem: ${origem.id}). Responsável: ${responsavel.nome}.`,
       'A parceira decide no Portal se envia a defesa.',
@@ -348,8 +348,8 @@ module.exports = (app) => {
   });
 
   app.get('/api/cadastro/prazo', ACESSO, async (ctx) => {
-    const ar = dataDe(ctx.q.get('ar'), 'Recebimento do AR'), hoje = ctx.hoje(), prazo = R.somaUteis(ar, DIAS_DEFESA);
-    return { ar, prazo, diasUteis: DIAS_DEFESA, futuro: ar > hoje, vencido: prazo < hoje, faltam: R.uteisEntre(hoje, prazo) };
+    const ar = dataDe(ctx.q.get('ar'), 'Recebimento do AR'), hoje = ctx.hoje(), prazo = R.somaProcessuais(ar, DIAS_DEFESA);
+    return { ar, prazo, diasUteis: DIAS_DEFESA, futuro: ar > hoje, vencido: prazo < hoje, faltam: R.processuaisEntre(hoje, prazo), recesso: prazo !== R.somaUteis(ar, DIAS_DEFESA) };
   });
 
   app.post('/api/cadastro/criar', ACESSO, async (ctx) => {

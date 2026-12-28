@@ -281,6 +281,8 @@ test('B3: às 22h de 31/12 em Brasília, número e data do AR usam o dia de Bras
   const defesa = { processo: '0001234-56.2026.8.21.0001', tribunal: 'TJRS 1ª Vara', autor: 'Fulano', tipoAcao: 'Cobrança' };
   assert.equal((await app.chamar('/api/defesas', { ...defesa, ar: '2027-01-01' }, { Cookie: ck })).status, 400, 'AR de amanhã (em Brasília) é recusado');
   assert.equal((await app.chamar('/api/defesas', { ...defesa, ar: '2026-12-31' }, { Cookie: ck })).status, 200, 'AR de hoje (em Brasília) vale');
+  const d = (await bx.casos(501)).find((c) => c.defesa);
+  assert.equal(String(d.prazoDefesa).slice(0, 10), '2027-02-12', 'prazo de defesa sem contar o recesso nem o Carnaval');
 });
 
 test('B4: aberturas simultâneas carregam os dicionários uma vez só', async () => {

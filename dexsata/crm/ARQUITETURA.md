@@ -940,3 +940,7 @@ Cliente do Bitrix24 (conferido contra o portal real)
 - CRM: `public/telas/ajuda.js`, só no navegador (sem módulo no servidor). `TOPICOS` tem um tópico por item do menu, mais os de "Comece por aqui". O tópico aparece se a pessoa abre a tela dele (`DX.podeAbrir`); o guia com `quem` só para aqueles perfis (D, T, A, F, V, C).
 - Portal: `const AJUDA` em `portal/public/index.html` (`#ajuda`); a terceira posição marca o que é só do administrador da empresa.
 - `[[Texto]]` é o nome exato de botão, aba, campo ou menu. `testes/ajuda.test.js` e `portal.test.js` falham se o nome sumir da tela ou se um item do menu ficar sem passo a passo: ao mudar uma tela, corrija o guia dela.
+
+## Recesso forense (20/12 a 20/01)
+
+`R.somaProcessuais` e `R.processuaisEntre` (`lib/regras.js`) contam dias úteis sem o recesso, os dois extremos inclusive (CPC, art. 220; CLT, art. 775-A). Valem só para a data fatal do processo: prazo de defesa pelo AR (CRM e Portal), fatal sugerido na publicação e calculadora em dias úteis. Datas internas, agenda e limites do escritório continuam em `R.somaUteis`. Intimação dentro do recesso: o primeiro dia contado é o primeiro útil depois de 20/01. Publicação de caso urgente (menos defesa, que já nasce urgente), ou com tutela, liminar ou alimentos no texto, fica com a data sem suspensão e nunca é distribuída sozinha. Suspensões de cada tribunal não estão cadastradas.

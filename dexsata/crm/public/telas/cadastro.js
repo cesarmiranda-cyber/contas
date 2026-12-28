@@ -144,7 +144,7 @@ function notaDaParceira(id) {
 function notaDoPrazo(p) {
   if (!p) return ui.nota(`Informe o recebimento do AR: o prazo de defesa é contado dele (${painel.diasDefesa} dias úteis).`, 'cinza');
   if (p.futuro) return ui.nota('O AR não pode ter sido recebido depois de hoje: confira a data.', 'vermelho');
-  const quando = fmt.data(p.prazo), conta = `AR + ${p.diasUteis} dias úteis`;
+  const quando = fmt.data(p.prazo), conta = `AR + ${p.diasUteis} dias úteis${p.recesso ? ', sem contar o recesso de 20/12 a 20/01' : ''}`;
   if (p.vencido) return ui.nota(H`<b>Prazo de defesa vencido em ${quando}</b> (${conta}). Cadastre e avise o coordenador técnico já.`, 'vermelho');
   const falta = p.faltam <= 0 ? 'vence hoje' : p.faltam === 1 ? 'falta 1 dia útil' : `faltam ${p.faltam} dias úteis`;
   return ui.nota(H`<b>Prazo de defesa: ${quando}</b> (${conta}) · ${falta}.`, p.faltam <= 3 ? 'laranja' : 'azul');

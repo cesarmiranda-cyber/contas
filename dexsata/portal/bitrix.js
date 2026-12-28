@@ -192,7 +192,7 @@ function criar(webhook, buscar = fetch, opcoes = {}) {
 
   // ---- processo da defesa ----
   const processoDaDefesa = (m, dados) => ({ TITLE: `Defesa · ${dados.processo} — ${dados.autor}`, [dx('CONTRA')]: idDe(m, 'CONTRA', dados.contra), [dx('PROCESSO')]: dados.processo, [dx('TRIBUNAL')]: dados.tribunal, [dx('AUTOR')]: dados.autor,
-    [dx('TIPOACAO')]: dados.tipoAcao, [dx('AREM')]: dados.ar, [dx('PRZDEFESA')]: dados.ar ? R.somaUteis(dados.ar, 15) : '', [dx('AUDIENCIA')]: dados.audienciaEm ? 1 : 0, [dx('AUDEM')]: dados.audienciaEm, [dx('RESUMO')]: dados.resumo });
+    [dx('TIPOACAO')]: dados.tipoAcao, [dx('AREM')]: dados.ar, [dx('PRZDEFESA')]: dados.ar ? R.somaProcessuais(dados.ar, 15) : '', [dx('AUDIENCIA')]: dados.audienciaEm ? 1 : 0, [dx('AUDEM')]: dados.audienciaEm, [dx('RESUMO')]: dados.resumo });
   // O mesmo processo (20 dígitos) em outra defesa em andamento da própria empresa, captada ou pedida à mão.
   async function semDefesaRepetida(m, empresaId, processo, menos) {
     const so = (v) => String(v || '').replace(/\D/g, ''), n = so(processo);

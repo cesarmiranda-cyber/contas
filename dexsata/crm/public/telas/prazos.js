@@ -88,7 +88,7 @@ a.prazos-item:hover, button.prazos-item:hover { box-shadow: 0 1px 6px rgba(15, 2
 }
 `);
 
-const PERIODOS = [{ id: 'hoje', rotulo: 'Hoje' }, { id: 'semana', rotulo: 'Semana' }, { id: 'mes', rotulo: 'Mês' }];
+const PERIODOS = [{ id: 'hoje', rotulo: 'Hoje' }, { id: 'semana', rotulo: 'Semana' }, { id: 'mes', rotulo: 'Mês' }, { id: 'todos', rotulo: 'Todos' }];
 const SEMANAS = ['Semana atual', 'Próxima semana', 'Daqui a 2 semanas', 'Daqui a 3 semanas'];
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -272,6 +272,7 @@ function tituloDaTabela(d) {
   if (f.dia) return `Prazos de ${fmt.diaSemana(f.dia).toLowerCase()} · por prioridade`;
   if (f.periodo === 'semana') return `${f.semana ? `Prazos até ${fmt.data(d.semana.ate)}` : 'Prazos da semana'} · por prioridade`;
   if (f.periodo === 'mes') return 'Prazos do mês · por prioridade';
+  if (f.periodo === 'todos') return 'Todos os prazos em curso · por prioridade';
   return 'Prazos de hoje · por prioridade';
 }
 function celulaDoPrazo(p) {
@@ -732,19 +733,21 @@ DX.acao('prazos.calculadora', () => {
       { rotulo: 'Data da intimação (início)', nome: 'inicio', tipo: 'data', obrigatorio: true, valor: painel.hoje },
       { rotulo: 'Prazo em dias', nome: 'dias', tipo: 'numero', obrigatorio: true, min: 1, max: 3650, valor: 15 },
       { rotulo: 'Contagem', nome: 'tipo', tipo: 'escolha', opcoes: [{ valor: 'uteis', rotulo: 'Dias úteis' }, { valor: 'corridos', rotulo: 'Dias corridos' }], valor: 'uteis', largo: true },
+      { rotulo: 'Recesso da Justiça (20/12 a 20/01)', nome: 'recesso', tipo: 'escolha', opcoes: [{ valor: 'suspende', rotulo: 'Não conta' }, { valor: 'corre', rotulo: 'Conta (causa que corre no recesso)' }], valor: 'suspende', largo: true },
     ], { colunas: 2 })}
-    ${ui.nota('O dia do início não conta. A conta considera fins de semana e feriados nacionais (fixos e móveis); feriados estaduais, municipais e suspensões do tribunal ainda não estão cadastrados: confira no calendário do tribunal.', 'cinza')}
+    ${ui.nota('O dia do início não conta. A conta considera fins de semana, feriados nacionais (fixos e móveis) e, em dias úteis, o recesso de 20/12 a 20/01; feriados estaduais, municipais e suspensões do tribunal ainda não estão cadastrados: confira no calendário do tribunal.', 'cinza')}
     <div class="dx-modal-pe">${ui.botao({ rotulo: 'Calcular', tipo: 'primario', enviar: true })}</div>
     <div class="prazos-calc-r" aria-live="polite"></div>
   </form>`, { largura: 'media' });
 });
 DX.form('prazos.calcular', async (c, form) => {
-  const r = await DX.api(DX.url('/api/prazos/calcular', { inicio: c.inicio, dias: c.dias, tipo: c.tipo }));
+  const r = await DX.api(DX.url('/api/prazos/calcular', { inicio: c.inicio, dias: c.dias, tipo: c.tipo, recesso: c.recesso }));
   DX.montar(form.querySelector('.prazos-calc-r'), ui.pilha([
     ui.fatos([
       { rotulo: 'Vence em', valor: fmt.dataLonga(r.vence), sub: r.prorrogado ? `A contagem terminou em ${fmt.data(r.fim)}, que não é dia útil: vai para o próximo dia útil.` : null },
       { rotulo: 'Contagem', valor: `${r.dias} ${r.tipo === 'uteis' ? 'dias úteis' : 'dias corridos'}`, sub: `${plural(r.uteis, 'dia útil', 'dias úteis')} · ${plural(r.corridos, 'dia corrido', 'dias corridos')} desde ${fmt.data(r.inicio)}` },
     ]),
+    r.recesso ? ui.nota(r.recesso === 'descontado' ? 'O recesso da Justiça, de 20/12 a 20/01, foi descontado: o prazo não corre nesses dias.' : 'O período passa pelo recesso da Justiça, de 20/12 a 20/01, e esses dias foram contados.', r.recesso === 'descontado' ? 'azul' : 'laranja') : '',
     r.feriados.length ? ui.nota(`Feriados no caminho: ${r.feriados.map((f) => fmt.data(f)).join(', ')}.`, 'azul') : '',
   ]));
 });

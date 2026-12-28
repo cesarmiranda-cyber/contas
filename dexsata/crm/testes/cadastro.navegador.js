@@ -210,7 +210,7 @@ async function coordenacao() {
     await p.fill(F('input[name=tribunal]'), 'TJRS · 2ª Vara Cível de Canoas');
     await p.fill(F('input[name=autor]'), 'João da Silva');
     await p.fill(F('input[name=tipoAcao]'), 'Ação de cobrança');
-    const ar = R.somaDias(hoje, -3), prazo = R.somaUteis(ar, 15);
+    const ar = R.somaDias(hoje, -3), prazo = R.somaProcessuais(ar, 15);
     await p.fill(F('input[name=arEm]'), ar);
     await sair(n, 'arEm');
     const prazoBr = await p.evaluate((x) => window.DX.fmt.data(x), prazo);
