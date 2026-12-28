@@ -87,6 +87,10 @@ test('processo das fichas: não conclui sem ficha e aprovação, versão nova in
   await call('POST', `${D}/link`, { nome: 'Aprovação do cliente (e-mail)', url: 'https://x.com/a' }); assert.equal(await et(D), 'f6', 'e-mail de aprovação anexado conclui');
 });
 
-test('multas: o auto é registrado logo após o aviso, antes do atendimento técnico', () => {
-  const e = require('../lib/demandasApi').FUNIS.multas.etapas.map(z => z.id); assert.deepEqual(e.slice(0, 4), ['m1', 'm3', 'm2', 'm4']);
+test('multas: ordem das etapas e defesa protocolada tira o cartão da Elaboração da defesa', async () => {
+  const e = require('../lib/demandasApi').FUNIS.multas.etapas.map(z => z.id); assert.deepEqual(e, ['m1', 'm3', 'm2', 'm4', 'm8', 'm5', 'm6', 'm7']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-')), bitrix = { enabled: false, base: '', call: async () => ({ result: [] }) };
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir }), call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { nome: 'Ana' })).json; };
+  const M = `/multas/negocios/${(await call('POST', '/multas/negocios', { titulo: 'Auto loja' })).id}`; const n = await call('POST', `${M}/mover`, { etapa: 'm8' }); assert.equal(n.etapaNome, 'Elaboração da defesa');
+  await call('POST', `${M}/link`, { nome: 'Defesa protocolada (comprovante)', url: 'https://x.com/a' }); assert.equal((await call('GET', M)).etapa, 'm5');
 });
