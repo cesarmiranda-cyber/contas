@@ -15,7 +15,7 @@ const PESADOS = new Set(['jItens', 'jServicos', 'jPecas', 'jVendas', 'jHistorico
 const MAX = 2000;
 
 function createOs({ vibe, spa, config }) {
-  let meta = null, metaEm = 0, cache = new Map(), usuariosCache = null;
+  let meta = null, metaEm = 0, cache = new Map(), usuariosCache = null, catalogo = 0;
   const travas = new Map();
   const trava = (id, fn) => { const p = (travas.get(id) || Promise.resolve()).catch(() => {}).then(fn); travas.set(id, p); p.catch(() => {}).finally(() => { if (travas.get(id) === p) travas.delete(id); }); return p; };
   const sujar = () => cache.clear();
@@ -23,12 +23,15 @@ function createOs({ vibe, spa, config }) {
   async function carregarMeta(forcar) {
     if (meta && !forcar && Date.now() - metaEm < 60000) return meta;
     const [s, f, eu] = await Promise.all([lerSpa(vibe, spa), vibe.get(`/v1/items/${spa}/fields`), meta ? null : vibe.get('/v1/me')]);
-    const schema = f.data.fields || f.data, nome = {}, enumId = {}, enumNome = {}, faltam = [];
+    const schema = f.data.fields || f.data, nome = {}, uf = {}, enumId = {}, enumNome = {}, faltam = [];
     const porLimpo = new Map(Object.keys(schema).map(k => [limpo(k), k]));
     for (const c of CAMPOS) {
       const k = porLimpo.get(limpo(`UFCRM${s.typeId}${c.code}`));
       if (!k) { faltam.push(c.label); continue; }
       nome[c.key] = k;
+      // Gravar sempre pelo nome original: no nome curto a Vibecode descarta em silêncio campos com letra isolada
+      // (OSQ_J_ITENS), respondendo sucesso. Na busca é o contrário: filter e select só aceitam o nome curto.
+      uf[c.key] = `UF_CRM_${s.typeId}_${c.code}`;
       if (c.lista) {
         const it = schema[k].items || [];
         enumId[c.key] = new Map(it.map(o => [String(o.VALUE ?? o.value), o.ID ?? o.id]));
@@ -41,7 +44,7 @@ function createOs({ vibe, spa, config }) {
       return { id: /^DT/.test(e.statusId) ? e.statusId : `DT${spa}_${s.cat.id}:${e.statusId}`, nome: e.name, cor: /^#?[0-9a-f]{6}$/i.test(e.color || '') ? '#' + e.color.replace('#', '') : '#8A8FB5', fechada: !!sem, papel };
     });
     const portal = eu ? eu.data.portal : meta.portal;
-    meta = { typeId: s.typeId, catId: s.cat.id, nome, enumId, enumNome, etapas, faltam, portal, amount: s.tipo.isLinkWithProductsEnabled === true || s.tipo.isLinkWithProductsEnabled === 'Y' };
+    meta = { typeId: s.typeId, catId: s.cat.id, nome, uf, enumId, enumNome, etapas, faltam, portal, amount: s.tipo.isLinkWithProductsEnabled === true || s.tipo.isLinkWithProductsEnabled === 'Y' };
     metaEm = Date.now();
     return meta;
   }
@@ -75,8 +78,9 @@ function createOs({ vibe, spa, config }) {
       os.arquivos = arquivos;
       for (const [k, f] of Object.entries(JSONS)) {
         const v = it[m.nome[f]];
-        if (!v) { os[k] = []; continue; }
-        // Conteúdo ilegível nunca é tratado como vazio: gravar por cima apagaria os dados.
+        // Card criado direto no Bitrix ainda não tem listas; numa OS do app, até a lista sem itens é gravada como "[]".
+        if (!v && !campos.numero) { os[k] = []; continue; }
+        // Conteúdo ausente ou ilegível nunca é tratado como vazio: gravar por cima apagaria os dados.
         try { os[k] = JSON.parse(v); if (!Array.isArray(os[k])) throw 0; } catch { throw erro(409, `A OS ${os.id} tem dados internos danificados (${POR_KEY[f].label}). Restaure o campo pelo histórico do Bitrix antes de editar.`); }
       }
     }
@@ -93,11 +97,11 @@ function createOs({ vibe, spa, config }) {
       else if (c.tipo === 'enumeration') { if (!v) v = null; else { const id = m.enumId[c.key].get(v); if (id === undefined) throw erro(400, `${c.label}: a opção "${v}" não existe mais no Bitrix.`); v = id; } }
       else if (c.tipo === 'datetime') v = isoBR(v);
       else if (v === '' || v === undefined || (c.tipo === 'employee' && !v)) v = null;
-      b[m.nome[c.key]] = v;
+      b[m.uf[c.key]] = v;
     }
-    for (const k of R.LISTAS_OS) b[m.nome[JSONS[k]]] = paraJson(os[k]);
-    b[m.nome.jHistorico] = paraJson(historico);
-    for (const f of Object.values(JSONS)) if (b[m.nome[f]].length > 60000) throw erro(400, 'Esta OS tem texto demais nas listas. Reduza as descrições ou abra outra OS.');
+    for (const k of R.LISTAS_OS) b[m.uf[JSONS[k]]] = paraJson(os[k]);
+    b[m.uf.jHistorico] = paraJson(historico);
+    for (const f of Object.values(JSONS)) if (b[m.uf[f]].length > 60000) throw erro(400, 'Esta OS tem texto demais nas listas. Reduza as descrições ou abra outra OS.');
     b.title = txt(`OS ${os.campos.numero || ''} · ${os.campos.clienteNome || 'Sem cliente'}${os.campos.veiculo ? ` · ${os.campos.veiculo}` : ''}`, 250);
     if (os.assignedById) b.assignedById = os.assignedById;
     // Zero desfaz o vínculo; só vai quando havia um.
@@ -115,7 +119,7 @@ function createOs({ vibe, spa, config }) {
   async function listar({ q = '', completo = false, fresco = false } = {}) {
     const m = await exigirMeta(), nq = norm(q), chave = `${nq}|${completo}`, c = cache.get(chave);
     if (c && !fresco && Date.now() - c.em < 15000) return c.v;
-    const select = ['id', 'stageId', 'contactId', 'companyId', 'assignedById', 'createdTime', 'movedTime', 'updatedTime', ...CAMPOS.filter(x => x.tipo !== 'file' && (completo || !PESADOS.has(x.key))).map(x => m.nome[x.key])];
+    const select = completo ? ['*'] : ['id', 'stageId', 'contactId', 'companyId', 'assignedById', 'createdTime', 'movedTime', 'updatedTime', ...CAMPOS.filter(x => x.tipo !== 'file' && !PESADOS.has(x.key)).map(x => m.nome[x.key])];
     const r = await vibe.post(`/v1/items/${spa}/search`, { select, sort: '-id', limit: MAX, ...(nq ? { filter: { [m.nome.busca]: { $contains: nq } } } : {}) }, { timeout: 60000 });
     const ruins = [];
     const lista = (r.data || []).flatMap(it => { try { return [ler(m, it, completo)]; } catch { ruins.push(it.id); return []; } });
@@ -148,6 +152,16 @@ function createOs({ vibe, spa, config }) {
     return hist;
   }
 
+  // Sequência própria: o ID do card no Bitrix pula números. Reservar e gravar acontecem dentro da mesma trava.
+  async function maiorNumero(m) {
+    const r = (await vibe.post(`/v1/items/${spa}/search`, { select: ['id', m.nome.numero], sort: `-${m.nome.numero}`, limit: 1 })).data?.[0];
+    return Math.max(Number(config.dados.ultimaOs) || 0, Number(r?.[m.nome.numero]) || 0);
+  }
+  const comNumero = (m, os, fn) => trava('numero', async () => {
+    const n = await maiorNumero(m) + 1; os.campos.numero = n;
+    const r = await fn(); config.dados.ultimaOs = n; config.gravar(); return r;
+  });
+
   async function criar(b, u) {
     const m = await exigirMeta();
     const chave = String(b.chave || ''); if (!/^[a-z0-9-]{16,40}$/i.test(chave)) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
@@ -162,18 +176,18 @@ function createOs({ vibe, spa, config }) {
       R.calcular(os);
       // Se uma tentativa anterior chegou a gravar (queda de rede), continua nela em vez de duplicar.
       const xmlId = `osq-${chave}`;
-      const ja = (await vibe.post(`/v1/items/${spa}/search`, { filter: { xmlId }, select: ['id', 'stageId'], limit: 1 })).data?.[0];
+      const ja = (await vibe.post(`/v1/items/${spa}/search`, { filter: { xmlId }, select: ['id', 'stageId', m.nome.numero], limit: 1 })).data?.[0];
       const inicial = m.etapas.find(e => !e.fechada); if (!inicial) throw erro(503, 'O funil não tem etapa inicial.');
       os.stageId = ja?.stageId || inicial.id;
       const hist = entrarNaEtapa(m, os, os.stageId, u, agoraBR());
-      const id = ja ? Number(ja.id) : Number((await vibe.post(`/v1/items/${spa}`, { ...gravar(m, os, hist), xmlId, categoryId: m.catId, stageId: os.stageId })).data.id);
-      // O número é o próprio ID do card: sequencial e nunca reutilizado pelo Bitrix, mesmo com duas pessoas abrindo OS juntas.
-      os.id = id; os.campos.numero = id;
+      if (ja) os.campos.numero = Number(ja[m.nome.numero]);
+      const id = ja ? Number(ja.id) : await comNumero(m, os, async () => Number((await vibe.post(`/v1/items/${spa}`, { ...gravar(m, R.calcular(os), hist), xmlId, categoryId: m.catId, stageId: os.stageId })).data.id));
+      os.id = id;
       await marcarRetorno(os).catch(e => console.error(`retorno OS ${id}: ${e.message}`));
       R.calcular(os);
       await vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, os, hist));
       sujar();
-      if (!ja) await comentar(id, `OS ${id} aberta por ${u.nome}.`);
+      if (!ja) await comentar(id, `OS ${os.campos.numero} aberta por ${u.nome}.`);
       return obter(id);
     });
   }
@@ -187,11 +201,11 @@ function createOs({ vibe, spa, config }) {
       if (e?.papel === 'cancelada') throw erro(409, 'Esta OS está cancelada e não pode ser alterada.');
       const os = { ...atual, ...R.mesclar(atual, b, u.papel) };
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
-      if (!os.campos.numero) os.campos.numero = os.id;
       if (os.campos.orcAprovado && !atual.campos.orcAprovado) { if (!os.campos.orcData) os.campos.orcData = agoraBR(); if (!os.campos.orcPor) throw erro(400, 'Informe quem aprovou o orçamento.'); }
       R.calcular(os);
       if (R.seriesDe(os).join() !== R.seriesDe(atual).join()) await marcarRetorno(os);
-      await vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, os, atual.historico, atual));
+      const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, R.calcular(os), atual.historico, atual));
+      await (os.campos.numero ? grava() : comNumero(m, os, grava));
       sujar();
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) await comentar(id, os.campos.orcAprovado ? `Orçamento aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
       return obter(id);
@@ -209,9 +223,9 @@ function createOs({ vibe, spa, config }) {
       if (antes?.papel === 'cancelada' && u.papel !== 'admin') throw erro(403, 'Só o administrador reabre uma OS cancelada.');
       const hist = entrarNaEtapa(m, os, stageId, u, agoraBR());
       if (e.papel === 'cancelada') os.campos.motivoCancel = motivo;
-      if (!os.campos.numero) os.campos.numero = os.id;
       R.calcular(os);
-      await vibe.patch(`/v1/items/${spa}/${id}`, { ...gravar(m, os, hist), stageId });
+      const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, { ...gravar(m, R.calcular(os), hist), stageId });
+      await (os.campos.numero ? grava() : comNumero(m, os, grava));
       sujar();
       await comentar(id, `Status: ${antes?.nome || os.stageId} → ${e.nome}, por ${u.nome}.${motivo ? ` Motivo: ${txt(motivo, 500)}` : ''}`);
       let aviso = '';
@@ -253,7 +267,7 @@ function createOs({ vibe, spa, config }) {
       if (etapa(m, os.stageId)?.papel === 'cancelada') throw erro(409, 'Esta OS está cancelada.');
       if (tinha.length >= 30) throw erro(400, 'Limite de 30 arquivos por seção.');
       if (!tinha.length) await vibe.post(`/v1/items/${spa}/${id}/files/${m.nome[key]}`, { fileName: nome, fileContent: base64 }, { timeout: 90000 });
-      else await vibe.patch(`/v1/items/${spa}/${id}`, { [m.nome[key]]: [...tinha.map(x => ({ id: x })), [nome, base64]] }, { timeout: 90000 });
+      else await vibe.patch(`/v1/items/${spa}/${id}`, { [m.uf[key]]: [...tinha.map(x => ({ id: x })), [nome, base64]] }, { timeout: 90000 });
       const depois = await obter(id), ids = depois.arquivos[key].map(a => a.id);
       if (ids.length !== tinha.length + 1 || tinha.some(x => !ids.includes(x))) { console.error(`anexo OS ${id} ${key}: antes ${tinha}, depois ${ids}`); throw erro(502, 'O Bitrix não confirmou o anexo como esperado. Confira os arquivos no card antes de reenviar.'); }
       sujar();
@@ -325,7 +339,12 @@ function createOs({ vibe, spa, config }) {
   }
   async function produtos(q) {
     q = txt(q, 80); if (q.length < 2) return [];
-    return (await vibe.post('/v1/products/search', { filter: { name: { $contains: q }, active: true }, limit: 20 })).data.map(p => ({ id: Number(p.id), nome: p.name, preco: Number(p.price) || 0, codigo: p.code && !/^[a-z0-9_-]*[a-z]{4,}[a-z0-9_-]*$/.test(p.code) ? p.code : '' }));
+    // Só o catálogo novo busca por parte do nome; preço e código vêm da rota antiga.
+    if (!catalogo) { const cs = (await vibe.get('/v1/catalogs')).data || []; catalogo = (cs.find(c => !c.productIblockId) || cs[0])?.iblockId; }
+    if (!catalogo) return [];
+    const ids = (await vibe.post('/v1/catalog-products/search', { filter: { iblockId: catalogo, active: true, name: { $contains: q } }, select: ['id', 'iblockId', 'name'], limit: 20 })).data.map(p => Number(p.id));
+    if (!ids.length) return [];
+    return (await vibe.post('/v1/products/search', { filter: { id: { $in: ids } }, limit: 20 })).data.map(p => ({ id: Number(p.id), nome: p.name, preco: Number(p.price) || 0, codigo: p.code && !/^[a-z0-9_-]*[a-z]{4,}[a-z0-9_-]*$/.test(p.code) ? p.code : '' }));
   }
 
   // Acerta OS movidas direto no kanban do Bitrix e avisa as paradas. Roda de tempos em tempos.
@@ -370,6 +389,6 @@ function createOs({ vibe, spa, config }) {
     }
     return { tecnicos: [...tec].map(([id, t]) => ({ id, ...t, horas: R.cent(t.horas) })), vendas: [...ven].map(([nome, t]) => ({ nome, ...t })), tempo: m.etapas.filter(e => tempo.has(e.id)).map(e => ({ nome: etNome.get(e.id), n: tempo.get(e.id).n, horas: R.cent(tempo.get(e.id).h / tempo.get(e.id).n) })), cortada: r.cortada };
   }
-  return { meta: carregarMeta, obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes, detalheCliente, novoCliente, usuarios, produtos, ronda, relatorios, agoraBR };
+  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes, detalheCliente, novoCliente, usuarios, produtos, ronda, relatorios, agoraBR };
 }
 module.exports = { createOs, paraJson };

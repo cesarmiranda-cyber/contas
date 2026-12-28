@@ -31,8 +31,9 @@ async function setup(vibe, spa, { aplicar = false, log = () => {} } = {}) {
   // Etapas: as padrão de um SPA vazio são aproveitadas; se já houver OS, nada existente é renomeado.
   const vazio = !((await vibe.post(`/v1/items/${spa}/search`, { limit: 1, select: ['id'] })).data || []).length;
   const suf = st => String(st.statusId).split(':').pop();
-  for (let i = 0; i < ETAPAS.length; i++) {
-    const e = ETAPAS[i], sort = (i + 1) * 10;
+  // As finais vão primeiro: o Bitrix24 recusa etapa nova com ordem maior que a da etapa de sucesso.
+  const ordem = ETAPAS.map((e, i) => ({ e, sort: (i + 1) * 10 })).sort((a, b) => !!b.e.semantics - !!a.e.semantics || a.sort - b.sort);
+  for (const { e, sort } of ordem) {
     if (s.etapas.some(x => suf(x) === e.code || limpo(x.name) === limpo(e.nome))) continue;
     const padrao = e.reuso && s.etapas.find(x => suf(x) === e.reuso);
     if (padrao && (vazio || e.semantics === 'S')) await passo(`Etapa "${padrao.name}" → "${e.nome}"`, () => vibe.patch(`/v1/statuses/${padrao.id}`, { name: e.nome, color: e.cor, sort }));
@@ -43,12 +44,13 @@ async function setup(vibe, spa, { aplicar = false, log = () => {} } = {}) {
 
   // Campos
   const prefixo = `UF_CRM_${s.typeId}_`;
-  const defs = (await vibe.get(`/v1/items/${spa}/userfields`)).data || [];
-  const existe = new Map(defs.map(d => [String(d.fieldName).toUpperCase(), d]));
+  // GET .../userfields devolve só os 50 primeiros e ignora paginação; o esquema do item traz todos.
+  const esq = (await vibe.get(`/v1/items/${spa}/fields`)).data;
+  const existe = new Map(Object.entries(esq.fields || esq).map(([k, d]) => [limpo(k), d]));
   for (let i = 0; i < CAMPOS.length; i++) {
-    const c = CAMPOS[i], nome = prefixo + c.code, tem = existe.get(nome);
+    const c = CAMPOS[i], nome = prefixo + c.code, tem = existe.get(limpo(nome));
     if (tem) {
-      if (tem.userTypeId && tem.userTypeId !== c.tipo) plano.push({ txt: `Campo ${nome} existe com tipo ${tem.userTypeId} (esperado ${c.tipo})`, ok: false, erro: 'tipo diferente; corrigir manualmente' });
+      if (tem.type && tem.type !== c.tipo) plano.push({ txt: `Campo ${nome} existe com tipo ${tem.type} (esperado ${c.tipo})`, ok: false, erro: 'tipo diferente; corrigir manualmente' });
       continue;
     }
     await passo(`Criar campo "${c.label}" (${c.tipo}${c.multi ? ', múltiplo' : ''})`, () => vibe.post(`/v1/items/${spa}/userfields`, {

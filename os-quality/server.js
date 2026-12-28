@@ -7,7 +7,7 @@ const { LISTAS } = require('./lib/campos');
 const R = require('./lib/regras');
 const { erro, PAPEIS, pode } = R;
 
-const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, avisadas: {} };
+const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, avisadas: {}, ultimaOs: 0 };
 function criarConfig(dir) {
   const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
   if (fs.existsSync(arq)) dados = { ...dados, ...JSON.parse(fs.readFileSync(arq, 'utf8')) };   // arquivo corrompido derruba a partida: melhor que perder os perfis em silêncio
@@ -48,13 +48,18 @@ function createApp({ vibe, spa, dataDir, dev = null }) {
     ['POST', /^\/api\/clientes$/, async ({ b }, u) => { exige(u, 'cliente'); return os.novoCliente(b); }],
     ['GET', /^\/api\/produtos$/, async ({ q }) => os.produtos(q.get('q') || '')],
     ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
-    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ...c } = config.dados; return { ...c, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, ...c } = config.dados; return { ...c, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
       if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'leitura') n[id] = p; d.perfis = n; }
       if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
       for (const k of ['alertaParada', 'tarefaPronto']) if (typeof b[k] === 'boolean') d[k] = b[k];
+      if (b.proximaOs !== undefined) {
+        const n = Number(b.proximaOs), min = await os.maiorNumero() + 1;
+        if (!Number.isInteger(n) || n < min || n > 9999999) throw erro(400, `O número da próxima OS precisa ser ${min} ou maior.`);
+        d.ultimaOs = n - 1;
+      }
       config.gravar(); return { ok: true };
     }],
     ['POST', /^\/api\/setup$/, async ({ b }, u) => { exige(u, 'config'); const r = await setup(vibe, spa, { aplicar: b.aplicar === true }); await os.meta(true); return r; }],

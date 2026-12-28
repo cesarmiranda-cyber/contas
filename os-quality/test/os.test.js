@@ -129,3 +129,25 @@ test('tarefa para o laboratório, orçamento, relatórios e etapa renomeada', as
 });
 
 test('SPA não preparado responde com orientação', async t => { const { api } = await mundo(t, { preparar: false }); assert.equal((await api(1, 'GET', '/api/os')).s, 503); assert.ok((await api(1, 'GET', '/api/inicio')).j.faltam > 0); });
+
+test('listas internas sumidas bloqueiam a edição em vez de virar OS sem itens', async t => {
+  const { api, mock } = await mundo(t), o = (await api(9, 'POST', '/api/os', nova())).j;
+  assert.equal(o.itens.length, 5);
+  mock.db.itens.get(o.id)[mock.camel('UF_CRM_12_OSQ_J_ITENS')] = '';
+  assert.equal((await api(9, 'GET', `/api/os/${o.id}`)).s, 409);
+  assert.equal((await api(9, 'PUT', `/api/os/${o.id}`, { versao: o.versao, campos: { obsGerais: 'x' } })).s, 409);
+});
+
+test('numeração própria: sem buracos, sem repetir em aberturas simultâneas e com início configurável', async t => {
+  const { api } = await mundo(t);
+  const rs = await Promise.all([1, 2, 3].map(() => api(9, 'POST', '/api/os', nova())));
+  assert.deepEqual(rs.map(r => r.j.campos.numero).sort(), [1, 2, 3]); assert.ok(rs.some(r => r.j.id !== r.j.campos.numero));
+  assert.equal((await api(1, 'PUT', '/api/config', { proximaOs: 3 })).s, 400);
+  assert.equal((await api(1, 'PUT', '/api/config', { proximaOs: 5000 })).s, 200);
+  assert.equal((await api(9, 'POST', '/api/os', nova())).j.campos.numero, 5000);
+  assert.equal((await api(1, 'GET', '/api/config')).j.proximaOs, 5001);
+});
+test('produto é achado por parte do nome', async t => {
+  const { api } = await mundo(t), r = await api(9, 'GET', '/api/produtos?q=reparo');
+  assert.equal(r.j.length, 1); assert.equal(r.j[0].preco, 145.9);
+});

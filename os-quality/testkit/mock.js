@@ -7,10 +7,13 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
   [['NEW', 'Início', null], ['PREPARATION', 'Preparação', null], ['CLIENT', 'Cliente', null], ['SUCCESS', 'Sucesso', 'S'], ['FAIL', 'Falha', 'F']].forEach(([c, n, s], i) => db.etapas.push({ id: ++eseq, entityId: 'DYNAMIC_1078_STAGE_7', statusId: `DT1078_7:${c}`, name: n, sort: (i + 1) * 10, color: '#39A8EF', semantics: s }));
   const camel = f => 'ufCrm' + TID + '_' + f.replace(`UF_CRM_${TID}_`, '').split('_').map((p, i) => i ? p[0] + p.slice(1).toLowerCase() : p.toLowerCase()).join('');
   const agora = () => new Date(Date.now() + (relogio++ % 50) * 1000).toISOString().replace('Z', '+00:00');
+  // Como na API real: o nome original sempre vale; o curto perde campos com letra isolada, sem avisar.
+  const curto = k => (/^UF_CRM_/.test(k) ? camel(k) : db.campos.some(c => camel(c.fieldName) === k && /_[A-Z]_/.test(c.fieldName)) ? null : k);
   const defs = () => new Map(db.campos.map(c => [camel(c.fieldName), c]));
   function grava(it, b) {
     const d = defs();
-    for (const [k, v] of Object.entries(b)) {
+    for (const [orig, v] of Object.entries(b)) {
+      const k = curto(orig); if (!k) continue;
       if (['id', 'createdTime', 'updatedTime'].includes(k)) throw [400, 'READONLY_FIELD', k];
       if (k.startsWith('ufCrm')) {
         const c = d.get(k); if (!c) continue;
@@ -27,21 +30,22 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     }
     it.updatedTime = agora();
   }
-  const casa = (it, f) => Object.entries(f || {}).every(([k, v]) => v && typeof v === 'object' && '$contains' in v ? String(it[k] ?? '').toUpperCase().includes(String(v.$contains).toUpperCase()) : Array.isArray(v) ? v.map(Number).includes(Number(it[k])) : String(it[k]) === String(v));
-  const busca = (arr, b) => { const r = arr.filter(x => casa(x, b.filter)); return { data: r.slice(0, b.limit || 50), meta: { hasMore: r.length > (b.limit || 50) } }; };
+  const casa = (it, f) => Object.entries(f || {}).every(([k, v]) => { if (/^UF_/.test(k) || (k.startsWith('ufCrm') && !curto(k))) throw [400, 'UNKNOWN_FILTER_FIELD', k]; return  v && typeof v === 'object' && '$contains' in v ? String(it[k] ?? '').toUpperCase().includes(String(v.$contains).toUpperCase()) : Array.isArray(v?.$in ?? v) ? (v.$in ?? v).map(Number).includes(Number(it[k])) : String(it[k]) === String(v); });
+  const recorta = (it, s) => (!s || s.includes('*') ? it : Object.fromEntries(['id', ...s].filter(k => !k.startsWith('ufCrm') || curto(k)).map(k => [k, it[k]])));
+  const busca = (arr, b) => { const r = arr.filter(x => casa(x, b.filter)); const o = /^-(ufCrm.+)$/.exec(b.sort || ''); if (o) r.sort((a, z) => (z[o[1]] || 0) - (a[o[1]] || 0)); return { data: r.slice(0, b.limit || 50).map(x => recorta(x, b.select)), meta: { hasMore: r.length > (b.limit || 50) } }; };
   function rota(m, p, q, b) {
     let x;
     if (p === '/v1/me') return { data: { portal: 'originallocacoes.bitrix24.com.br' } };
     if (p === `/v1/smart-processes/${S}`) return { data: { id: TID, entityTypeId: S, title: 'Ordem Serviço Quality', isClientEnabled: true, isStagesEnabled: true, isLinkWithProductsEnabled: false } };
     if (p === `/v1/categories/${S}`) return { data: [{ id: 7, name: 'Geral', isDefault: true }] };
     if (p === '/v1/statuses' && m === 'GET') return { data: db.etapas };
-    if (p === '/v1/statuses') { db.etapas.push({ id: ++eseq, semantics: null, ...b, statusId: `DT1078_7:${b.statusId}` }); return { data: { id: eseq } }; }
+    if (p === '/v1/statuses') { const fim = db.etapas.find(e => e.semantics === 'S'); if (!b.semantics && fim && b.sort >= fim.sort) throw [422, 'BITRIX_ERROR', 'etapa após a final']; db.etapas.push({ id: ++eseq, semantics: null, ...b, statusId: `DT1078_7:${b.statusId}` }); return { data: { id: eseq } }; }
     if ((x = p.match(/^\/v1\/statuses\/(\d+)$/))) { Object.assign(db.etapas.find(e => e.id === +x[1]), b); return { data: {} }; }
-    if (p === `/v1/items/${S}/userfields` && m === 'GET') return { data: db.campos };
+    if (p === `/v1/items/${S}/userfields` && m === 'GET') return { data: db.campos.slice(0, 50), meta: { total: db.campos.length } };
     if (p === `/v1/items/${S}/userfields`) { if (!b.fieldName.startsWith(`UF_CRM_${TID}_`) || db.campos.some(c => c.fieldName === b.fieldName)) throw [422, 'BITRIX_ERROR', 'nome']; db.campos.push({ ...b, id: ++eseq, ...(b.enum ? { enum: b.enum.map(o => ({ ...o, id: ++eseq })) } : {}) }); return { data: { id: String(eseq) } }; }
     if (p === `/v1/items/${S}/fields`) return { data: { fields: Object.fromEntries(db.campos.map(c => [camel(c.fieldName), { type: c.userTypeId, ...(c.enum ? { items: c.enum.map(o => ({ ID: String(o.id), VALUE: o.value })) } : {}) }])) } };
     if (p === `/v1/items/${S}/search`) return busca([...db.itens.values()].reverse(), b);
-    if (p === `/v1/items/${S}` && m === 'POST') { const it = { id: ++seq, createdTime: agora(), movedTime: agora() }; const st = b.stageId; grava(it, { ...b, stageId: undefined }); it.stageId = st; db.itens.set(seq, it); return { data: it }; }
+    if (p === `/v1/items/${S}` && m === 'POST') { seq += seq ? 2 : 1; const it = { id: seq, createdTime: agora(), movedTime: agora() }; const st = b.stageId; grava(it, { ...b, stageId: undefined }); it.stageId = st; db.itens.set(seq, it); return { data: it }; }
     if ((x = p.match(/^\/v1\/items\/1078\/(\d+)$/))) { const it = db.itens.get(+x[1]); if (!it) throw [404, 'ENTITY_NOT_FOUND', 'x']; if (m === 'PATCH') grava(it, b); return { data: it }; }
     if ((x = p.match(/^\/v1\/items\/1078\/(\d+)\/files\/(\w+)$/))) { const it = db.itens.get(+x[1]); if (it[x[2]]?.length) throw [409, 'FIELD_NOT_EMPTY', 'x']; const id = ++fseq; db.arquivos.set(id, [b.fileName, b.fileContent]); it[x[2]] = [{ id }]; return { data: { outcome: 'applied', fileId: id } }; }
     if (p === '/v1/timelines') { db.coment.push(b); return { data: { id: db.coment.length } }; }
@@ -51,6 +55,9 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/users') return { data: usuarios };
     if (p === '/v1/contacts/search') return busca(contatos, b);
     if (p === '/v1/companies/search') return busca(empresas, b);
+    if (p === '/v1/catalogs') return { data: [{ iblockId: 15, productIblockId: null }, { iblockId: 17, productIblockId: 15 }] };
+    if (p === '/v1/catalog-products/search') { if (!b.filter?.iblockId) throw [400, 'MISSING_REQUIRED_FILTER', 'iblockId']; return busca(produtos.map(o => ({ active: true, iblockId: 15, ...o })), b); }
+    if (p === '/v1/products/search' && b.filter?.name?.$contains) throw [400, 'UNSUPPORTED_FILTER', 'name'];
     if (p === '/v1/products/search') return busca(produtos.map(o => ({ active: true, ...o })), b);
     if (p === '/v1/duplicates/find') return { data: { contacts: [], companies: [] } };
     if (p === '/v1/contacts') { contatos.push({ id: contatos.length + 100, ...b }); return { data: contatos.at(-1) }; }
