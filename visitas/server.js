@@ -259,7 +259,7 @@ if (require.main === module) server.listen(PORT, () => {
   }, 4000);
   if (process.env.PREPARAR === '1' && bitrix.enabled) setTimeout(() => svc.preparar().then(r => console.log('preparar', JSON.stringify(r))).catch(e => console.error('preparar', e.message)), 3000);
   // Varredura leve a cada sweepSegundos; sincronização completa a cada hora e no job diário (a partir de horaJob, Brasília).
-  let ultimoJob = '', ultimaHora = Date.now();      // após um reinício não sincroniza tudo de imediato (o dado já está no Bitrix); a cadência horária e o job diário seguem
+  let ultimoJob = store.config.ultimoJob || '', ultimaHora = Date.now();      // após um reinício não sincroniza tudo de imediato (o dado já está no Bitrix); a cadência horária e o job diário seguem
   let ultimoAquec = 0, ultimaReconc = 0;
   const aquece = () => { ultimoAquec = Date.now(); return svc.aquecer().catch(e => store.log('erro', `aquecer: ${e.message}`.slice(0, 200))); };
   setTimeout(aquece, 1500);
@@ -271,7 +271,7 @@ if (require.main === module) server.listen(PORT, () => {
       if (Date.now() - ultimaReconc > 300000) { ultimaReconc = Date.now(); const r = await svc.reconciliar(); if (r.movidos) store.log('reconcilia', `Reconciliação: ${r.movidos} card(s) encerrado(s) por já terem registro`); }
       const h = svc.hoje(), horaBR = +new Intl.DateTimeFormat('en-GB', { timeZone: R.TZ, hour: '2-digit', hour12: false }).format(new Date());
       if (Date.now() - ultimaHora > 3600e3) { ultimaHora = Date.now(); await svc.sync(); }
-      if (ultimoJob !== h && horaBR >= store.config.horaJob) { ultimoJob = h; await svc.sync(); store.log('job', 'Job diário concluído'); }
+      if (ultimoJob !== h && horaBR >= store.config.horaJob) { ultimoJob = h; await svc.sync(); store.setConfig({ ultimoJob: h }); store.log('job', 'Job diário concluído'); }
     } catch (e) { store.log('erro', `rotina: ${e.message}`.slice(0, 300)); }
   };
   const agenda = () => setTimeout(async () => { await tique(); agenda(); }, Math.max(30, store.config.sweepSegundos) * 1000);

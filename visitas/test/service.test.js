@@ -766,3 +766,33 @@ test('registro de visita fica com quem registrou, mesmo que o responsável do ca
   assert.equal(String(f.s.itens[1032][0].assignedById), '1');
   assert.equal(String(card.assignedById), String(vendedor.id));      // o card segue com o responsável original
 });
+const espera = ms => new Promise(ok => setTimeout(ok, ms));
+test('cache: depois de registrar, o dashboard responde na hora com o anterior e se atualiza sozinho', async () => {
+  const { f, svc } = mundo(); await svc.sync();
+  const card = fila(f).find(c => c.companyId == 100), antes = JSON.stringify(await svc.dashboardFv(admin, {}));
+  await svc.registrar(card.id, { dataHora: '2026-11-18T10:00', fatos: 'ok' }, vendedor);
+  const orig = f.bx.call; f.bx.call = async (...a) => { await espera(40); return orig(...a); };
+  const t = Date.now(), r1 = JSON.stringify(await svc.dashboardFv(admin, {}));
+  assert.equal(r1, antes); assert.ok(Date.now() - t < 40, 'não esperou o Bitrix');
+  await espera(1000);
+  assert.notEqual(JSON.stringify(await svc.dashboardFv(admin, {})), antes);
+});
+test('cache: gravação durante uma atualização em segundo plano não prende o dado velho', async () => {
+  const { f, svc } = mundo(); await svc.sync(); await svc.dashboardFv(admin, {}); await svc.listarFv(admin, { status: 'todas' });
+  const real = Date.now, orig = f.bx.call; let desl = 60000; Date.now = () => real() + desl;
+  try {
+    let solta; const trava = new Promise(ok => { solta = ok; });
+    f.bx.call = async (m, p) => { const r = await orig(m, p); if (m === 'crm.item.list' && +p.entityTypeId === 1036) { const c = structuredClone(r); await trava; return c; } return r; };
+    await svc.listarFv(admin, { status: 'todas' });                       // devolve o antigo e atualiza em segundo plano (parado na trava)
+    f.bx.call = orig; svc.invalidar('outra');                            // gravação no meio: muda a época
+    fila(f)[0].stageId = 'DT1036_19:UC_EFR0YE'; solta(); await espera(20);
+    await svc.listarFv(admin, { status: 'todas' }); await espera(20);     // dispara nova leitura
+    assert.equal((await svc.listarFv(admin, { status: 'finalizado' })).total, 1);
+  } finally { Date.now = real; f.bx.call = orig; }
+});
+test('empresa que o Bitrix não devolve não é buscada de novo a cada tela', async () => {
+  const { f, svc, store } = mundo(); await svc.sync();
+  f.s.itens[1036].push({ ...fila(f)[0], id: 999, companyId: '777' }); store.setConfig({ exigirUltimaVisita: true }); svc.invalidar();
+  await svc.listarFv(admin, { ord: 'empresa' }); f.s.chamadas.length = 0;
+  await svc.listarFv(admin, { ord: 'empresa' }); assert.equal(f.s.chamadas.filter(c => c === 'crm.company.list').length, 0);
+});

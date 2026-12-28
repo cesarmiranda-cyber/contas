@@ -24,7 +24,13 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
   // ---------- caches e travas ----------
   let modeloC = null, modeloAt = 0;
   async function modelo(force) {
-    if (!force && modeloC && Date.now() - modeloAt < 300000) return modeloC;
+    if (!force && modeloC) {
+      if (Date.now() - modeloAt >= 300000) {      // renova em segundo plano: ninguém espera a releitura dos campos (que mudam raramente)
+        const ant = modeloC; modeloAt = Date.now();
+        F.descobrir(bx, cfg().mapa).then(n => { if (modeloC === ant) modeloC = n; }).catch(() => {});
+      }
+      return modeloC;
+    }
     modeloC = await F.descobrir(bx, cfg().mapa); modeloAt = Date.now(); return modeloC;
   }
   const memo = new Map();
@@ -35,14 +41,19 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     if (temV && idade < ttl) return c.v;
     if (c?.p) return stale && temV && idade < stale ? c.v : c.p;
     const e0 = epoca;
-    const p = fn().then(v => { if (e0 === epoca) memo.set(key, { at: Date.now(), v }); return v; }, err => { const cur = memo.get(key); if (cur?.p === p) { if (cur.v === undefined) memo.delete(key); else delete cur.p; } throw err; });
+    const p = fn().then(v => {
+      if (e0 === epoca) memo.set(key, { at: Date.now(), v });
+      else { const cur = memo.get(key); if (cur?.p === p) { if (cur.v === undefined) memo.delete(key); else delete cur.p; } }     // houve gravação no meio: descarta o resultado e libera a próxima leitura para buscar de novo
+      return v;
+    }, err => { const cur = memo.get(key); if (cur?.p === p) { if (cur.v === undefined) memo.delete(key); else delete cur.p; } throw err; });
     memo.set(key, { at: c?.at || 0, v: c?.v, p });
     if (stale && temV && idade < stale) { p.catch(() => {}); return c.v; }
     return p;
   }
   const invalidar = (...ks) => { epoca++; for (const k of ks.length ? ks : [...memo.keys()]) memo.delete(k); };
   // Invalidação "suave": o dado derivado (dashboard, registros) passa a velho mas continua sendo servido na hora enquanto é refeito em segundo plano.
-  const velho = (...ks) => { epoca++; for (const k of ks) { const c = memo.get(k); if (c && c.v !== undefined) memo.set(k, { at: 0, v: c.v }); else memo.delete(k); } };
+  const VELHO_MS = 200000;     // acima do ttl e abaixo do `stale` de 'dash' (5 min) e 'regs' (10 min)
+  const velho = (...ks) => { epoca++; for (const k of ks) { const c = memo.get(k); if (c && c.v !== undefined) memo.set(k, { at: Math.min(c.at, Date.now() - VELHO_MS), v: c.v }); else memo.delete(k); } };
   const travas = new Map();
   async function comTrava(k, fn) {
     const ant = travas.get(k) || Promise.resolve();
@@ -141,22 +152,27 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     await carregaUltimas(m, cards.filter(c => c.etapa !== 'FAIL').map(c => c.empresaId));
     registrosC(m).catch(() => {}); baseDashFv(m).catch(() => {});      // dashboard e registros ficam sempre prontos (renovados em segundo plano)
   }
+  const ausentes = new Map();     // id que o Bitrix respondeu não existir (apagado/sem acesso): só pergunta de novo após 10 min
+  const ausente = k => Date.now() - (ausentes.get(k) ?? -Infinity) < 600000;
+  const marcaAusentes = (pre, ids) => { for (const i of ids) if (!memo.get(`${pre}:${i}`)) ausentes.set(`${pre}:${i}`, Date.now()); };
   async function tituloEmpresas(ids) {
-    const falta = [...new Set(ids)].filter(i => !memo.get(`emp:${i}`));
+    const falta = [...new Set(ids)].filter(i => !memo.get(`emp:${i}`) && !ausente(`emp:${i}`));
     for (let i = 0; i < falta.length; i += 50) {
       const r = await bx.call('crm.company.list', { filter: { ID: falta.slice(i, i + 50) }, select: ['ID', 'TITLE'] });
       for (const c of r.result || []) memo.set(`emp:${c.ID}`, { at: Date.now(), v: c.TITLE });
+      marcaAusentes('emp', falta.slice(i, i + 50));
     }
     return id => memo.get(`emp:${id}`)?.v || `Empresa #${id}`;
   }
 
   // ---------- usuários e escopo ----------
   async function nomes(ids) {
-    const falta = [...new Set(ids.map(String).filter(Boolean))].filter(i => !memo.get(`u:${i}`));
+    const falta = [...new Set(ids.map(String).filter(Boolean))].filter(i => !memo.get(`u:${i}`) && !ausente(`u:${i}`));
     for (let i = 0; i < falta.length; i += 50) {
       try {
         const r = await bx.call('user.get', { FILTER: { ID: falta.slice(i, i + 50) } });
         for (const u of r.result || []) memo.set(`u:${u.ID}`, { at: Date.now(), v: [u.NAME, u.LAST_NAME].filter(Boolean).join(' ') || u.EMAIL || `#${u.ID}` });
+        marcaAusentes('u', falta.slice(i, i + 50));
       } catch { /* sem escopo user */ }
     }
     return id => memo.get(`u:${id}`)?.v || `Usuário #${id}`;
@@ -1236,7 +1252,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const m = await modelo(); if (q.novo === '1') invalidar('dash', 'cards', 'regs');
     const b = await baseDashFv(m), esc = await escopo(user), uid = String(user.id), todos = esc === null;
     const cards = b.cards.filter(c => todos || esc.has(String(c._v)) || c._p.includes(uid)), ids = new Set(cards.map(c => String(c.id)));
-    const vis = new Map((await visiveis(user, await cardsC(m))).map(c => [String(c.id), c]));
+    const vis = todos ? new Map() : new Map((await visiveis(user, await cardsC(m))).map(c => [String(c.id), c]));
     const strip = ({ _v, _p, ...x }) => x, okVisita = v => todos || (v.card ? vis.has(String(v.card)) : esc.has(String(v._v)));
     return { base: b.base, hoje: b.hoje, geradoEm: b.geradoEm, visao: todos ? 'tudo' : 'equipe', cards: cards.map(strip),
       visitas: b.visitas.filter(okVisita).map(strip), reprog: b.reprog.filter(r => todos || vis.has(String(r.card))),
