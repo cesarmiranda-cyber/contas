@@ -91,6 +91,6 @@ test('multas: ordem das etapas e defesa protocolada tira o cartão da Elaboraç�
   const e = require('../lib/demandasApi').FUNIS.multas.etapas.map(z => z.id); assert.deepEqual(e, ['m1', 'm3', 'm2', 'm4', 'm8', 'm5', 'm6', 'm7']);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-')), bitrix = { enabled: false, base: '', call: async () => ({ result: [] }) };
   const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir }), call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { nome: 'Ana' })).json; };
-  const M = `/multas/negocios/${(await call('POST', '/multas/negocios', { titulo: 'Auto loja' })).id}`; const n = await call('POST', `${M}/mover`, { etapa: 'm8' }); assert.equal(n.etapaNome, 'Elaboração da defesa');
+  const M = `/multas/negocios/${(await call('POST', '/multas/negocios', { titulo: 'Auto loja' })).id}`; await call('PUT', `${M}/campos`, { orgao: 'VISA', numeroAuto: '1', dataCiencia: '2026-12-01', prazoDias: '15' }); await call('POST', `${M}/link`, { nome: 'Auto de infração / notificação', url: 'https://x.com/a' }); const n = await call('POST', `${M}/mover`, { etapa: 'm8' }); assert.equal(n.etapaNome, 'Elaboração da defesa');
   await call('POST', `${M}/link`, { nome: 'Defesa protocolada (comprovante)', url: 'https://x.com/a' }); assert.equal((await call('GET', M)).etapa, 'm5');
 });
