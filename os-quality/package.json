@@ -1,0 +1,9 @@
+{
+  "name": "os-quality",
+  "version": "1.0.0",
+  "description": "Ordem de Serviço da Quality Diesel sobre um SPA do Bitrix24",
+  "private": true,
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "dev": "node testkit/dev.js", "test": "node --test" },
+  "engines": { "node": ">=20" }
+}

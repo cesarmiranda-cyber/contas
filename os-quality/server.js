@@ -1,0 +1,115 @@
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path');
+const { createVibe } = require('./lib/vibe');
+const { createOs } = require('./lib/os');
+const { setup } = require('./lib/setup');
+const { LISTAS } = require('./lib/campos');
+const R = require('./lib/regras');
+const { erro, PAPEIS, pode } = R;
+
+const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, avisadas: {} };
+function criarConfig(dir) {
+  const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
+  if (fs.existsSync(arq)) dados = { ...dados, ...JSON.parse(fs.readFileSync(arq, 'utf8')) };   // arquivo corrompido derruba a partida: melhor que perder os perfis em silêncio
+  return { dados, gravar() { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(arq + '.tmp', JSON.stringify(dados), { mode: 0o600 }); fs.renameSync(arq + '.tmp', arq); } };
+}
+const SEC = {
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://*.bitrix24.com.br https://*.bitrix24.com",
+};
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+
+function createApp({ vibe, spa, dataDir, dev = null }) {
+  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config });
+  // Identidade injetada pelo gateway da Vibecode; o navegador não consegue forjar estes cabeçalhos.
+  function quem(req) {
+    if (dev) return { ...dev, papel: req.headers['x-dev-papel'] || dev.papel };
+    const id = String(req.headers['x-vibe-user-id'] || ''); if (!/^\d{1,12}$/.test(id)) return null;
+    let nome = ''; try { nome = decodeURIComponent(String(req.headers['x-vibe-user-name-encoded'] || '')); } catch { /* sem nome */ }
+    const portalAdmin = String(req.headers['x-vibe-user-role'] || '').toUpperCase() === 'ADMIN';
+    return { id: +id, nome: R.txt(nome, 120) || `Usuário ${id}`, papel: portalAdmin ? 'admin' : PAPEIS[config.dados.perfis[id]] ? config.dados.perfis[id] : 'leitura' };
+  }
+  const exige = (u, a) => { if (!pode(u.papel, a)) throw erro(403, 'Seu perfil não permite esta ação.'); };
+  const rotas = [
+    ['GET', /^\/api\/inicio$/, async (_, u) => {
+      const m = await os.meta(), p = PAPEIS[u.papel];
+      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios: await os.usuarios(), portal: m.portal, spa, diasParada: config.dados.diasParada, agora: os.agoraBR() };
+    }],
+    ['GET', /^\/api\/os$/, async ({ q }) => os.listar({ q: q.get('q') || '', fresco: q.get('fresco') === '1' })],
+    ['POST', /^\/api\/os$/, async ({ b }, u) => { exige(u, 'criar'); return os.criar(b, u); }],
+    ['GET', /^\/api\/os\/(\d+)$/, async ({ p }) => os.obter(p[0])],
+    ['PUT', /^\/api\/os\/(\d+)$/, async ({ p, b }, u) => { if (!PAPEIS[u.papel].pode.length) exige(u, 'cabecalho'); return os.salvar(p[0], b, u); }],
+    ['POST', /^\/api\/os\/(\d+)\/status$/, async ({ p, b }, u) => { exige(u, 'status'); return os.mudarStatus(p[0], b, u); }],
+    ['POST', /^\/api\/os\/(\d+)\/tarefa$/, async ({ p, b }, u) => { exige(u, 'tarefa'); return os.criarTarefa(p[0], b, u); }],
+    ['POST', /^\/api\/os\/(\d+)\/arquivo\/(\w+)$/, async ({ p, b }, u) => os.anexar(p[0], p[1], b, u)],
+    ['GET', /^\/api\/serie$/, async ({ q }) => os.porSerie(q.get('s') || '', q.get('menos') || 0)],
+    ['GET', /^\/api\/clientes$/, async ({ q }) => os.buscarClientes(q.get('q') || '')],
+    ['GET', /^\/api\/clientes\/(\w+)\/(\d+)$/, async ({ p }) => os.detalheCliente(p[0], p[1])],
+    ['POST', /^\/api\/clientes$/, async ({ b }, u) => { exige(u, 'cliente'); return os.novoCliente(b); }],
+    ['GET', /^\/api\/produtos$/, async ({ q }) => os.produtos(q.get('q') || '')],
+    ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ...c } = config.dados; return { ...c, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
+    ['PUT', /^\/api\/config$/, async ({ b }, u) => {
+      exige(u, 'config');
+      const d = config.dados;
+      if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'leitura') n[id] = p; d.perfis = n; }
+      if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
+      for (const k of ['alertaParada', 'tarefaPronto']) if (typeof b[k] === 'boolean') d[k] = b[k];
+      config.gravar(); return { ok: true };
+    }],
+    ['POST', /^\/api\/setup$/, async ({ b }, u) => { exige(u, 'config'); const r = await setup(vibe, spa, { aplicar: b.aplicar === true }); await os.meta(true); return r; }],
+  ];
+  const envia = (res, code, o) => { res.writeHead(code, { ...SEC, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+  const corpo = req => new Promise((ok, no) => {
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return no(erro(415, 'Content-Type deve ser application/json.'));
+    const ch = []; let n = 0, morto = false;
+    req.on('data', c => { n += c.length; if (n > 15e6) { if (!morto) { morto = true; ch.length = 0; no(erro(413, 'Arquivo acima de 10 MB.')); } } else if (!morto) ch.push(c); });
+    req.on('end', () => { if (morto) return; try { const v = JSON.parse(Buffer.concat(ch).toString('utf8') || '{}'); if (!v || typeof v !== 'object' || Array.isArray(v)) throw 0; ok(v); } catch { no(erro(400, 'JSON inválido.')); } });
+    req.on('error', () => no(erro(400, 'Requisição interrompida.')));
+  });
+  const mesmaOrigem = req => { const s = req.headers['sec-fetch-site']; if (s) return s === 'same-origin' || s === 'none'; const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/health') return envia(res, 200, { ok: true, chave: vibe.pronto });
+      if (!url.pathname.startsWith('/api/')) {
+        const f = url.pathname === '/' ? '/index.html' : url.pathname, ext = path.extname(f);
+        if (!/^\/[\w-]+\.(html|js|css|svg)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
+        const dados = await fs.promises.readFile(path.join(__dirname, 'public', f)).catch(() => null);
+        if (!dados) return envia(res, 404, { erro: 'Não encontrado.' });
+        res.writeHead(200, { ...SEC, 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache' }); return res.end(dados);
+      }
+      const u = quem(req); if (!u) throw erro(401, 'Abra o app pelo Bitrix24 para se identificar.');
+      if (req.method !== 'GET' && !mesmaOrigem(req)) throw erro(403, 'Origem não permitida.');
+      const arq = req.method === 'GET' && url.pathname.match(/^\/api\/os\/(\d+)\/arquivo\/(\w+)\/(\d+)$/);
+      if (arq) {
+        const r = await os.baixar(arq[1], arq[2], arq[3]), buf = Buffer.from(await r.arrayBuffer());
+        // O tipo vem do conteúdo, nunca do nome: um arquivo disfarçado não vira página no domínio do app.
+        const hx = buf.subarray(0, 12).toString('latin1');
+        const tipo = hx.startsWith('\xff\xd8\xff') ? 'image/jpeg' : hx.startsWith('\x89PNG') ? 'image/png' : hx.startsWith('GIF8') ? 'image/gif' : hx.startsWith('RIFF') && hx.slice(8) === 'WEBP' ? 'image/webp' : hx.startsWith('%PDF') ? 'application/pdf' : 'application/octet-stream';
+        res.writeHead(200, { ...SEC, 'Content-Type': tipo, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': tipo === 'application/octet-stream' ? 'attachment' : 'inline' }); return res.end(buf);
+      }
+      for (const [met, re, fn] of rotas) {
+        const mt = met === req.method && url.pathname.match(re); if (!mt) continue;
+        const b = req.method === 'GET' ? null : await corpo(req);
+        return envia(res, 200, await fn({ p: mt.slice(1), q: url.searchParams, b }, u) ?? {});
+      }
+      throw erro(404, 'Não encontrado.');
+    } catch (e) {
+      if (!e.status) console.error(e);
+      if (!res.headersSent) envia(res, e.status || 500, { erro: e.status ? e.message : 'Erro interno. Tente de novo.' }); else res.end();
+    }
+  });
+  return { server, os, config };
+}
+module.exports = { createApp };
+
+if (require.main === module) {
+  const vibe = createVibe({ base: process.env.VIBE_URL, key: process.env.VIBE_API_KEY });
+  const app = createApp({ vibe, spa: Number(process.env.SPA_ID) || 1078, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
+  app.server.listen(+process.env.PORT || 3000, '0.0.0.0', () => console.log('OS Quality no ar'));
+  let rodando = false;
+  const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); if (r.acertadas || r.avisos) console.log('ronda', r); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };
+  setTimeout(ronda, 20000).unref(); setInterval(ronda, 15 * 60000).unref();
+}
