@@ -21,9 +21,11 @@ async function api(path, opt = {}) {
 }
 // A identidade vem do gateway do Bitrix24 (cabeçalhos que o navegador não forja): não há seletor "Quem é você?".
 async function init() {
+  const pUsers = api('/api/fv/usuarios').catch(() => []);          // pedido em paralelo com o de identidade: a tela não espera um depois do outro
   try { eu = await api('/api/fv/eu'); } catch (e) { $('#main').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
-  try { users = eu.webhook ? await api('/api/fv/usuarios') : []; } catch { users = []; }
+  users = [];
   montaAbas(); carrega();
+  if (eu.webhook) users = await pUsers; else pUsers.catch(() => {});
 }
 function montaAbas() {
   const abas = [['minhas', 'Registro de Visitas'], ['hist', 'Visita Alterada']];

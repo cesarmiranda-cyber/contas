@@ -41,6 +41,8 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     return p;
   }
   const invalidar = (...ks) => { epoca++; for (const k of ks.length ? ks : [...memo.keys()]) memo.delete(k); };
+  // Invalidação "suave": o dado derivado (dashboard, registros) passa a velho mas continua sendo servido na hora enquanto é refeito em segundo plano.
+  const velho = (...ks) => { epoca++; for (const k of ks) { const c = memo.get(k); if (c && c.v !== undefined) memo.set(k, { at: 0, v: c.v }); else memo.delete(k); } };
   const travas = new Map();
   async function comTrava(k, fn) {
     const ant = travas.get(k) || Promise.resolve();
@@ -98,7 +100,10 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
   async function lerEmpresas(m, ids) {
     const sel = ['ID', ...ufsEmpresa(m)], lotes = [];
     for (let i = 0; i < ids.length; i += 50) lotes.push(ids.slice(i, i + 50));
-    await Promise.all(lotes.map(async l => { for (const c of (await bx.call('crm.company.list', { filter: { ID: l }, select: sel })).result || []) guardaEmpresa(m, c); }));
+    await Promise.all(lotes.map(async l => {
+      for (const c of (await bx.call('crm.company.list', { filter: { ID: l }, select: sel })).result || []) guardaEmpresa(m, c);
+      for (const id of l) if (!ultEmp.has(String(id))) ultEmp.set(String(id), Date.now());     // empresa que o Bitrix não devolveu (apagada/sem acesso): não repete a busca a cada tela
+    }));
   }
   async function carregaUltimas(m, ids) {
     const unicos = [...new Set(ids.map(String))], agora = Date.now();
@@ -126,7 +131,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const alvo = todos.filter(c => !ultDados.get(chaveUlt(c))?.ultima && !store.admitido(c.id));
     const n = store.admitir(alvo.map(c => c.id));
     store.log('admitir', `${n} card(s) já agendados para o futuro incluídos no app por ${user.nome || user.id} (sem Última visita no cadastro)`);
-    invalidar('cards', 'dash');
+    invalidar('cards'); velho('dash');
     return { ok: true, admitidos: n, totalAdmitidos: store.totalAdmitidos };
   }
   // Aquece os caches (modelo, cards e datas do cadastro) para a 1ª abertura da tela não esperar o Bitrix.
@@ -134,6 +139,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     if (!bx.enabled) return;
     const m = await modelo(), cards = await cardsC(m);
     await carregaUltimas(m, cards.filter(c => c.etapa !== 'FAIL').map(c => c.empresaId));
+    registrosC(m).catch(() => {}); baseDashFv(m).catch(() => {});      // dashboard e registros ficam sempre prontos (renovados em segundo plano)
   }
   async function tituloEmpresas(ids) {
     const falta = [...new Set(ids)].filter(i => !memo.get(`emp:${i}`));
@@ -341,7 +347,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       if (!previa) {
         // Executa em pequenos lotes; a primeira data também grava a "Próxima visita" no cadastro.
         for (let i = 0; i < acoes.length; i += 8) await Promise.all(acoes.slice(i, i + 8).map(f => f().catch(e => store.log('erro', `sync: ${e.message}`.slice(0, 300)))));
-        invalidar('cards', 'dash');
+        invalidar('cards'); velho('dash');
       }
       if (r.detalhes) r.detalhes = r.detalhes.slice(0, 30);
       store.log('sync', `${previa ? 'Prévia' : 'Sincronização'}: ${r.criados} a criar, ${r.removidos} removidos, ${r.atualizados} atualizados, ${r.naoRealizadas} não realizadas`);
@@ -456,7 +462,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       const tk = store.tarefa(id);
       if (tk) { await bx.call('tasks.task.complete', { taskId: tk }).catch(() => {}); store.setTarefa(id, null); }
       store.log('visita', `Visita registrada (#${vid}) em ${card.titulo} por ${user.nome || user.id}`, { card: id });
-      invalidar('cards', 'dash', 'regs');
+      invalidar('cards'); velho('dash', 'regs');
       return { ok: true, registro: vid, proximoCard: prox, avisos };
     });
   }
@@ -472,7 +478,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       await mover(m, id, R.etapaPorData(data, hoje()), { [m.fila.data]: dataParaBitrix(m, data) });
       await atualizarEmpresa(m, card.empresaId, card.segmento, { proxima: data });
       store.addHistorico({ at: new Date().toISOString(), card: id, titulo: card.titulo, vendedorId: card.vendedorId, segmento: card.segmento, classe: card.classe, de: card.data, para: data, motivo, usuario: user.nome || String(user.id) });
-      invalidar('dash');
+      velho('dash');
       return { ok: true };
     });
   }
@@ -505,7 +511,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       }
       const prox = await gerarProximo(m, card, hoje());
       store.log('naoreal', `Não realizada: ${card.titulo} (${motivo})`, { card: id });
-      invalidar('dash');
+      velho('dash');
       return { ok: true, proximoCard: prox };
     });
   }
@@ -517,7 +523,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       await mover(m, id, 'FAIL'); store.marcarRemovido(id);
       const prox = gerarProxima ? await gerarProximo(m, card, card.data && card.data > hoje() ? card.data : hoje()) : null;
       store.log('exclusao', `Card excluído: ${card.titulo} por ${user.nome || user.id}`, { card: id });
-      invalidar('dash'); return { ok: true, proximoCard: prox };
+      velho('dash'); return { ok: true, proximoCard: prox };
     });
   }
   async function restaurar(id, user) {
@@ -538,7 +544,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     const lista = [...new Set(A(ids).map(String).filter(x => /^[1-9]\d{0,11}$/.test(x)))].slice(0, 50);
     store.setParticipantes(id, lista);
     store.log('participantes', `Participantes do card ${id} definidos por ${user.nome || user.id}: ${lista.length}`, { card: id });
-    invalidar('dash');
+    velho('dash');
     const nm = await nomes(lista);
     return { ok: true, participantes: lista.map(i => ({ id: +i, nome: nm(i) })) };
   }
@@ -556,7 +562,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     if (!Object.keys(extra).length) throw fail(422, 'O SPA da fila não tem os campos de motivo. Use "Preparar Bitrix" em Configurações.');
     await atualizarCard(id, extra);
     store.log('naoreal', `Motivo informado: ${card.titulo} (${motivo})`, { card: id });
-    invalidar('dash');
+    velho('dash');
     return { ok: true };
   }
 
@@ -627,7 +633,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     if (b.dataHora && /^\d{4}-\d{2}-\d{2}/.test(b.dataHora)) f[m.visita.data] = b.dataHora;
     await bx.call('crm.item.update', { entityTypeId: ETYPE.visita, id: vid, fields: f });
     store.log('edicao', `Registro #${vid} editado por ${user.nome || user.id}`, { visita: vid, por: user.nome || String(user.id) });
-    invalidar('regs', 'dash'); return { ok: true };
+    invalidar('regs'); velho('dash'); return { ok: true };
   }
   async function contatos(empresaId) {
     const r = await bx.listAll('crm.contact.list', { filter: { COMPANY_ID: empresaId }, select: ['ID', 'NAME', 'LAST_NAME', 'POST', 'PHONE'] });
@@ -688,7 +694,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
     return { hoje: h, de, ate, opcoes, etapasReais: { LATE: !!m.etapaReal?.LATE, NAOREAL: !!m.etapas.NAOREAL }, ocultos: cu.ocultos, agendados: cu.agendados, exigirUltima: cfg().exigirUltimaVisita, total: cards.length, totalGrupos: unidades.length, page, pageSize: size, pages, porEtapa, kpis, itens: fatia.map(c => ({ ...c, situacao: sit(c), prazo: c.data && ABERTAS.includes(c.etapa) ? R.dayDiff(h, c.data) : null, ciclo: cicloDe(c.classe), diasUltima: (ultDados.get(chaveUlt(c))?.ultima) ? Math.max(0, R.dayDiff(ultDados.get(chaveUlt(c)).ultima, h)) : null, empresa: tit(c.empresaId), vendedor: c.vendedorId ? nm(c.vendedorId) : 'Sem vendedor', podeExcluir: podeExcluir(user), ultimaVisita: ultDados.get(chaveUlt(c))?.ultima || '', reprogramado: !!store.snap(c.id), atrasoDias: c.data && ABERTAS.includes(c.etapa) ? Math.max(0, R.dayDiff(c.data, h)) : 0 })) };
   }
   const escopoDe = equipeDe;
-  async function registrosC(m) { return cached('regs', 60000, async () => (await bx.listAll('crm.item.list', { entityTypeId: ETYPE.visita, select: camposSel(m), order: { id: 'DESC' } })).map(i => paraRegistro(m, i)), 600000); }
+  async function registrosC(m) { return cached('regs', 120000, async () => (await bx.listAll('crm.item.list', { entityTypeId: ETYPE.visita, select: camposSel(m), order: { id: 'DESC' } })).map(i => paraRegistro(m, i)), 600000); }
   // Cards no escopo do usuário + filtros do painel (período na data programada). `sem` ignora um filtro (para as opções dos seletores).
   async function filtrados(user, q = {}, sem = []) {
     const m = await modelo();
@@ -825,7 +831,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       try { await atualizarCard(c.id, { stageId: destino(c) }); ok++; store.log('restaura', `Card ${c.id} (${c.title}) restaurado de Removido para ${nomeEtapa(destino(c))}`, { card: c.id }); }
       catch (e) { erros++; store.log('erro', `restaurar ${c.id}: ${e.message}`.slice(0, 300)); }
     }
-    invalidar('cards', 'dash');
+    invalidar('cards'); velho('dash');
     return { confirmado: true, desde: limite, restaurados: ok, erros, voltamPara: porEtapa };
   }
   // ---- Reconciliação e auditoria do processo (card da fila x registro de visita x cadastro da empresa) ----
@@ -861,7 +867,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
         } catch (e) { erros++; store.log('erro', `reconciliar ${c.id}: ${e.message}`.slice(0, 300), { card: c.id }); }
       });
     }
-    invalidar('cards', 'dash', 'regs');
+    invalidar('cards'); velho('dash', 'regs');
     return { ok: true, verificados: abertos.length, movidos, erros };
   }
   // Auditoria (somente leitura): confere se o ciclo está íntegro. Devolve cada verificação com contagem e exemplos.
@@ -940,7 +946,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       passo('Gerando as próximas visitas que faltam…');
       for (const c of raw.semProximo) { try { const base = c.etapa === 'NAOREAL' ? (c.data > hoje() ? c.data : hoje()) : (c.data || hoje()); if (await gerarProximo(m, c, base)) n++; } catch (e) { erros++; store.log('erro', `auditoria sem_proximo ${c.id}: ${e.message}`.slice(0, 300)); } }
     } else throw fail(400, 'Esta verificação não tem correção automática.');
-    invalidar('cards', 'dash');
+    invalidar('cards'); velho('dash');
     return { id, ok: true, corrigidos: n, erros };
   }
 
@@ -1000,7 +1006,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
       } catch (e) { r.erro = e.message; }
       res.push(r);
     }
-    invalidar('cards', 'dash', 'regs');
+    invalidar('cards'); velho('dash', 'regs');
     return { resultados: res, gravados: res.filter(x => x.ok).length };
   }
   // Visitas registradas (registros PREENCHIDOS do SPA 1032), no período e filtros do painel: busca, paginação e permissão de edição.
@@ -1189,7 +1195,7 @@ function createService({ bitrix: bx, store, now = () => new Date() }) {
   }
   // Dados em nível de linha para o dashboard (a tela agrega e filtra). O cálculo é igual para todos e fica em cache; cada pessoa recebe só o seu recorte.
   async function baseDashFv(m) {
-    return cached('dash', 30000, async () => {
+    return cached('dash', 60000, async () => {
       const h = hoje(), corte = R.addMonths(`${h.slice(0, 7)}-01`, -13);
       let todos = (await cardsC(m)).filter(c => c.etapa !== 'FAIL' && c.etapa !== 'OUTRA');
       todos = (await comUltima(m, todos)).cards;

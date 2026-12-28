@@ -20,6 +20,7 @@ const lerWebhook = () => process.env.BITRIX_WEBHOOK || (() => { try { return fs.
 bitrix.configure(lerWebhook());
 const svc = createService({ bitrix, store });
 
+let ultimoUso = 0;        // última chamada de um usuário: sem ninguém usando o app, o aquecimento de cache fica espaçado
 const jobs = createJobs({ diagnostico: (b, passo) => svc.diagnosticoDatas(passo), sincronizar: b => svc.sync({ forcar: !!b.forcar, previa: !!b.previa }), preparar: () => svc.preparar(), reconciliar: () => svc.reconciliar(), auditoria: (b, passo) => svc.auditoria(passo), corrigir: (b, passo) => svc.corrigirAuditoria(String(b.id || ''), passo), restaurar: (b, passo) => svc.restaurarRemovidos({ confirmar: b.confirmar === true, desde: b.desde }, passo) });
 const bad = (code, msg) => { const e = new Error(msg); e.status = code; return e; };
 const SEC = {
@@ -188,7 +189,7 @@ const server = http.createServer(async (req, res) => {
     const key = `${req.method} ${u.pathname}`;
     if (u.pathname === '/health') return send(res, 200, { ok: true });
     if (u.pathname.startsWith('/api/')) {
-      const user = usuario(req.headers);
+      const user = usuario(req.headers); if (user) ultimoUso = Date.now();
       if (!user) throw bad(401, 'Não consegui identificar seu usuário. Abra o app pelo Bitrix24.');
       if (u.pathname !== '/api/eu' && u.pathname !== '/api/fv/eu' && !(await svc.temAcesso(user))) throw bad(403, 'Seu departamento não tem acesso a este app. Peça a um administrador.');
       const w = ['POST', 'PUT', 'DELETE'].includes(req.method);
@@ -263,7 +264,7 @@ if (require.main === module) server.listen(PORT, () => {
   const aquece = () => { ultimoAquec = Date.now(); return svc.aquecer().catch(e => store.log('erro', `aquecer: ${e.message}`.slice(0, 200))); };
   setTimeout(aquece, 1500);
   const tique = async () => {
-    if (bitrix.enabled && Date.now() - ultimoAquec > 120000) await aquece();
+    if (bitrix.enabled && Date.now() - ultimoAquec > (Date.now() - ultimoUso < 900000 ? 40000 : 300000)) await aquece();
     if (!bitrix.enabled || !store.ativo) return;
     try {
       await svc.varrer();
