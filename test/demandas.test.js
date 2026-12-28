@@ -587,3 +587,15 @@ test('multas: corrigir a ciência refaz o prazo calculado, mas não passa por ci
   assert.equal((await call('PUT', P + '/campos', { dataCiencia: '2026-10-10', prazoDias: '15' })).prazo, '2026-10-25'); assert.equal((await call('PUT', P + '/campos', { dataCiencia: '2026-10-05' })).prazo, '2026-10-20'); assert.equal((await call('PUT', P + '/campos', { prazoDias: '10' })).prazo, '2026-10-15');
   await call('PUT', P, { prazo: '2026-10-12' }); const z = await call('PUT', P + '/campos', { dataCiencia: '2026-10-06' }); assert.equal(z.prazo, '2026-10-12'); assert.ok(JSON.stringify(z).includes('seria 2026-10-16'));
 });
+
+test('multas: lista os cartões em andamento cujo prazo não bate com a ciência, primeiro os sem defesa protocolada', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-')), bitrix = fake();
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir }), call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { id: 'u1', nome: 'Ana' })).json; };
+  const cria = async (titulo, campos, prazo) => { const n = await call('POST', '/multas/negocios', { titulo, empresaId: '5' }), P = `/multas/negocios/${n.id}`; await call('PUT', P + '/campos', campos); if (prazo) await call('PUT', P, { prazo }); return P; };
+  await cria('Certo', { dataCiencia: '2026-12-01', prazoDias: '15' }); const prot = await cria('Protocolada', { dataCiencia: '2026-12-01', prazoDias: '15' }, '2026-12-20'); await call('POST', prot + '/link', { nome: 'Defesa protocolada (comprovante)', url: 'https://a.b/c' });
+  await cria('Sem dados', {}, '2026-12-30'); const man = await cria('À mão', { dataCiencia: '2026-12-10', prazoDias: '15' }, '2026-12-28'); const fim = await cria('Resolvida', { dataCiencia: '2026-12-01', prazoDias: '15' }, '2026-12-20'); await call('POST', fim + '/mover', { etapa: 'm6' });
+  // cartão antigo: a ciência foi corrigida, mas o prazo calculado antes ficou
+  const velho = await cria('Antigo', { dataCiencia: '2026-12-05', prazoDias: '15' }); await call('PUT', velho + '/campos', { dataCiencia: '2026-12-02' }); await call('PUT', velho, { prazo: '2026-12-20' });
+  const l = (await call('GET', '/multas/quadro')).conferirPrazos; assert.deepEqual(l.map(x => [x.titulo, x.motivo, x.legal]), [['Antigo', 'desatualizado', '2026-12-17'], ['À mão', 'manual', '2026-12-25'], ['Sem dados', 'incompleto', ''], ['Protocolada', 'manual', '2026-12-16']]);
+  assert.equal((await call('GET', man)).prazo, '2026-12-28'); assert.equal((await call('GET', '/rotulagem/quadro')).conferirPrazos, undefined);   // só lista, não altera
+});
