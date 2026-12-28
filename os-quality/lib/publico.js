@@ -13,9 +13,10 @@ const titulo = s => txt(s, 200).toLowerCase().replace(/(^|[\s.\-/(])(\p{L})/gu, 
 
 function createPublico({ cnpjUrl = 'https://brasilapi.com.br/api/cnpj/v1/', cepUrl = 'https://viacep.com.br/ws/', buscar = fetch } = {}) {
   const cache = new Map();
+  // A BrasilAPI responde 403 ao cliente padrão do Node; por isso o app se identifica.
   async function pega(url, oque) {
     const c = cache.get(url); if (c && Date.now() - c.em < 864e5) return c.v;
-    let r, j; try { r = await buscar(url, { signal: AbortSignal.timeout(10000) }); j = await r.json(); } catch { throw erro(502, `A consulta de ${oque} não respondeu. Preencha à mão ou tente de novo.`); }
+    let r, j; try { r = await buscar(url, { headers: { 'User-Agent': 'ordem-de-servico/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); j = await r.json(); } catch { throw erro(502, `A consulta de ${oque} não respondeu. Preencha à mão ou tente de novo.`); }
     if (r.status === 404 || r.status === 400 || j?.erro) throw erro(404, `${oque} não encontrado.`);
     if (!r.ok) throw erro(502, `A consulta de ${oque} está indisponível agora. Preencha à mão ou tente de novo.`);
     if (cache.size > 500) cache.clear(); cache.set(url, { em: Date.now(), v: j }); return j;
