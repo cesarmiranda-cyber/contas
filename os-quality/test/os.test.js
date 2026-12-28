@@ -291,3 +291,21 @@ test('gestão: sugestão pela fila, consulta calculada e resumo uma vez por dia'
   Object.assign(cfg, { resumoAtivo: true, resumoPara: [1], resumoHora: '00:00' }); const util = new Date(Date.now() - 108e5).getUTCDay() % 6 ? 1 : 0;
   assert.equal((await app.as.ronda()).resumos, util); assert.equal((await app.as.ronda()).resumos, 0);
 });
+
+test('auditoria: reabertura, garantia por item, aprovação, pendências, privacidade e conversa antiga', async t => {
+  const { api, mock, et } = await mundo(t), cod = async (id, n, x = {}) => (await api(1, 'POST', `/api/os/${id}/status`, { stageId: et(n), ...x })).j;
+  const its = nova().itens; its[0] = { ...its[0], garantiaDias: 10 }; const o = (await api(1, 'POST', '/api/os', nova({ itens: its }))).j, s0 = o.itens[0].serie, s1 = o.itens[1].serie;
+  let r = await cod(o.id, 'Entregue / Encerrado', { conferir: true }); assert.ok(r.pendencias.some(p => /resultado/.test(p)) && r.pendencias.some(p => /laudo/.test(p))); assert.equal((await api(1, 'GET', `/api/os/${o.id}`)).j.stageId, o.stageId);
+  await cod(o.id, 'Pronto — cliente avisado'); r = await cod(o.id, 'Entregue / Encerrado'); assert.ok(r.campos.saida && r.campos.pronto);
+  const g = async s => (await api(1, 'GET', `/api/serie?s=${s}`)).j[0].garantiaAte; assert.equal(await g(s1), r.campos.garantiaAte); assert.ok(await g(s0) < r.campos.garantiaAte);
+  r = await cod(o.id, 'Em produção'); assert.deepEqual([r.campos.saida, r.campos.pronto, r.campos.garantiaAte], ['', '', '']);
+  const put = async c => { const a = (await api(1, 'GET', `/api/os/${o.id}`)).j; return api(1, 'PUT', `/api/os/${o.id}`, { versao: a.versao, semCrm: true, ...c }); };
+  r = (await put({ servicos: [{ descricao: 'Teste', valor: 100, qtd: 1 }], campos: { orcAprovado: true, orcPor: 'Ana', orcData: '2026-01-02T10:00' } })).j;
+  r = (await put({ campos: { outros: 50 } })).j; assert.match(r.aviso, /mudou de R\$\s100,00 para R\$\s150,00/);
+  r = (await put({ campos: { orcAprovado: false } })).j; assert.deepEqual([r.campos.orcData, r.campos.orcPor], ['', '']);
+  assert.equal((await put({ campos: { saida: '2020-01-01T10:00' } })).s, 400);
+  await cod(o.id, 'Cancelada', { motivo: 'aberta por engano' }); const o2 = (await api(1, 'POST', '/api/os', nova())).j; assert.equal(o2.campos.retorno, false);
+  for (const p of ['/api/clientes?q=joao', '/api/clientes/contact/11']) { assert.equal((await api(30, 'GET', p)).s, 403); assert.equal((await api(9, 'GET', p)).s, 200); }
+  const z = mock.db.zap; for (let i = 0; i < 230; i++) z.sessoes.push({ ...z.sessoes[0], id: -i, chatId: 5000 + i, userCode: `m|21|55629888${String(10000 + i)}|1` });
+  assert.equal((await api(9, 'GET', '/api/conversas/5229')).s, 200); assert.equal((await api(9, 'GET', '/api/conversas/9999')).s, 404);
+});

@@ -53,7 +53,7 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/tasks' && m === 'GET') return { data: db.tarefas.filter(t => t.xmlId === q.get('filter[xmlId]')) };
     if (p === '/v1/tasks') { db.tarefas.push({ id: db.tarefas.length + 1, ...b }); return { data: { id: db.tarefas.length } }; }
     if (p === '/v1/openline-configs') return { data: [{ id: 3, name: 'Outra empresa', active: true }, { id: 21, name: 'WhatsApp Quality', active: true }] };
-    if (p === '/v1/openlines/sessions/search') return { data: { sessions: zap.sessoes.filter(s => mock.vaza || s.configId === b.configId), hasNextPage: false } };
+    if (p === '/v1/openlines/sessions/search') { const l = zap.sessoes.filter(s => mock.vaza || s.configId === b.configId), o = b.offset || 0; return { data: { sessions: l.slice(o, o + b.limit), hasNextPage: l.length > o + b.limit } }; }
     if (p === '/v1/deals/search') return busca(zap.negocios, b);
     if ((x = p.match(/^\/v1\/chats\/chat(\d+)\/messages$/))) { const l = zap.msgs.filter(z => z.chatId === +x[1]); return { data: { messages: [...l].reverse(), users: [{ id: 500, name: 'João', connector: true }, { id: 9, name: 'Atendente', connector: false }, { id: 1, name: 'Edmilson', connector: false }], files: zap.arquivos.filter(f => f.chatId === +x[1]) } }; }
     if (p === '/v1/openlines/crm/messages') { const s = zap.sessoes.find(z => z.chatId === b.chatId && z.crmEntityId === b.crmEntityId && z.crmEntityType === b.crmEntityType); if (!s) throw [404, 'ENTITY_NOT_FOUND', 'CRM chat not found']; zap.diz(b.chatId, b.userId, b.message); return { data: { chatId: b.chatId, messageId: zap.msgs.at(-1).id } }; }

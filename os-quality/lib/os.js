@@ -131,15 +131,18 @@ function createOs({ vibe, spa, config }) {
   }
 
   // OS anteriores com exatamente esta série (entrada, venda ou casco).
-  async function porSerie(serie, menos = 0) {
+  async function porSerie(serie, menos = 0, leve = false) {
     const s = norm(serie); if (s.length < 3) return [];
-    const { lista } = await listar({ q: s });
-    return lista.filter(o => o.id !== +menos).filter(o => [o.campos.series, o.campos.seriesVendidas, o.campos.cascos].join('\n').split('\n').some(x => norm(x) === s))
-      .map(o => ({ id: o.id, numero: o.campos.numero || o.id, cliente: o.campos.clienteNome, entrada: o.campos.entrada, garantiaAte: o.campos.garantiaAte, stageId: o.stageId, vendida: String(o.campos.seriesVendidas || '').split('\n').some(x => norm(x) === s) }));
+    const m = await exigirMeta(), { lista } = await listar({ q: s }), fora = o => etapa(m, o.stageId)?.papel === 'cancelada';
+    const r = lista.filter(o => o.id !== +menos).filter(o => [o.campos.series, o.campos.seriesVendidas, o.campos.cascos].join('\n').split('\n').some(x => norm(x) === s))
+      .map(o => ({ id: o.id, numero: o.campos.numero || o.id, cliente: o.campos.clienteNome, entrada: o.campos.entrada, garantiaAte: fora(o) ? '' : o.campos.garantiaAte, saida: o.campos.saida, cancelada: fora(o), stageId: o.stageId, vendida: String(o.campos.seriesVendidas || '').split('\n').some(x => norm(x) === s) }));
+    // Item ou venda pode ter prazo próprio, diferente do geral da OS.
+    if (!leve) await Promise.all(r.filter(x => x.saida && !x.cancelada).slice(0, 10).map(async x => { const o = await obter(x.id).catch(() => null), l = o && [...o.itens, ...o.vendas].find(y => norm(y.serie) === s); if (l && l.garantiaDias !== '' && l.garantiaDias != null) x.garantiaAte = Number(l.garantiaDias) > 0 ? R.somaDias(x.saida.slice(0, 10), Number(l.garantiaDias)) : ''; }));
+    return r;
   }
   async function marcarRetorno(os) {
     const achou = [];
-    for (const s of R.seriesDe(os).slice(0, 60)) achou.push(...await porSerie(s, os.id));
+    for (const s of R.seriesDe(os).slice(0, 60)) achou.push(...(await porSerie(s, os.id, true)).filter(o => !o.cancelada));
     os.campos.retorno = achou.length > 0;
   }
 
@@ -147,7 +150,10 @@ function createOs({ vibe, spa, config }) {
   const etapa = (m, id) => m.etapas.find(e => e.id === id);
   function entrarNaEtapa(m, os, para, quem, em) {
     const e = etapa(m, para), hist = [...os.historico, { de: os.stageId === para && !os.historico.length ? '' : (os.historico.at(-1)?.para || os.stageId), para, nome: e?.nome || para, em, por: quem.nome, porId: quem.id }].slice(-200);
+    const veio = etapa(m, os.historico.at(-1)?.para || os.stageId)?.papel;
     os.campos.statusDesde = em;
+    // OS que volta para a oficina perde as datas antigas: senão nunca conta atraso e a garantia corre da primeira entrega.
+    if (e && !e.fechada && ['pronto', 'entregue', 'devolvida'].includes(veio)) { os.campos.saida = ''; if (e.papel !== 'pronto') os.campos.pronto = ''; }
     if (e?.papel === 'pronto' && !os.campos.pronto) os.campos.pronto = em;
     if (e?.papel === 'entregue' && !os.campos.saida) os.campos.saida = em;
     return hist;
@@ -166,6 +172,8 @@ function createOs({ vibe, spa, config }) {
   const criar = async (b, u) => automacoes(await abrirOs(b, u), null, u);
   async function salvar(id, b, u) { const { antes, os } = await gravarOs(id, b, u); return automacoes(os, antes, u); }
 
+  const reais = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  function datas(c) { for (const [k, n] of [['pronto', 'A data de pronto'], ['saida', 'A data de entrega']]) if (c[k] && c.entrada && c[k] < c.entrada) throw erro(400, `${n} é anterior à entrada da OS.`); }
   async function abrirOs(b, u) {
     const m = await exigirMeta();
     const chave = String(b.chave || ''); if (!/^[a-z0-9-]{16,40}$/i.test(chave)) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
@@ -177,6 +185,7 @@ function createOs({ vibe, spa, config }) {
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (!os.itens.length && !os.vendas.length) throw erro(400, 'Inclua pelo menos um item de entrada ou uma venda.');
       if (!os.campos.entrada) os.campos.entrada = agoraBR();
+      datas(os.campos);
       R.calcular(os);
       // Se uma tentativa anterior chegou a gravar (queda de rede), continua nela em vez de duplicar.
       const xmlId = `osq-${chave}`;
@@ -207,24 +216,41 @@ function createOs({ vibe, spa, config }) {
       const os = { ...atual, ...R.mesclar(atual, b, u.papel) };
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (os.campos.orcAprovado && !atual.campos.orcAprovado) { if (!os.campos.orcData) os.campos.orcData = agoraBR(); if (!os.campos.orcPor) throw erro(400, 'Informe quem aprovou o orçamento.'); }
-      R.calcular(os);
+      if (!os.campos.orcAprovado && atual.campos.orcAprovado) os.campos.orcData = os.campos.orcPor = '';   // a próxima aprovação tem data e nome próprios
+      datas(os.campos); R.calcular(os);
       if (R.seriesDe(os).join() !== R.seriesDe(atual).join()) await marcarRetorno(os);
-      const aviso = await ligarCrm(os, b, u);
+      let aviso = await ligarCrm(os, b, u);
+      const mudou = os.campos.orcAprovado && atual.campos.orcAprovado && os.campos.total !== atual.campos.total;
       const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, R.calcular(os), atual.historico, atual));
       await (os.campos.numero ? grava() : comNumero(m, os, grava));
       sujar();
-      if (os.campos.orcAprovado !== atual.campos.orcAprovado) await comentar(id, os.campos.orcAprovado ? `Orçamento aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
+      if (os.campos.orcAprovado !== atual.campos.orcAprovado) await comentar(id, os.campos.orcAprovado ? `Orçamento de ${reais(os.campos.total)} aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
+      if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; await comentar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [`OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
       return { antes: atual, os: { ...await obter(id), aviso } };
     });
   }
 
-  async function mudarStatus(id, { stageId, motivo }, u) {
+  // O que costuma faltar em cada passagem. Só avisa: a oficina decide se segue.
+  function pendencias(m, os, e) {
+    const c = os.campos, cod = e.id.split(':').pop(), l = [];
+    if (cod === 'OSQ_AUTORIZACAO' && !c.total) l.push('O orçamento ainda não tem valores.');
+    if ((['OSQ_AUTORIZADO', 'OSQ_PEDIR_PECAS', 'OSQ_PECAS', 'OSQ_PRODUCAO', 'OSQ_FINAL', 'OSQ_EMBALAGEM'].includes(cod) || ['pronto', 'entregue'].includes(e.papel)) && os.itens.length && c.total > 0 && !c.orcAprovado) l.push('O orçamento não está marcado como aprovado.');
+    if (['pronto', 'entregue'].includes(e.papel)) {
+      const n = os.itens.filter(i => !i.resultado).length; if (n) l.push(n === 1 ? '1 item está sem resultado do teste.' : `${n} itens estão sem resultado do teste.`);
+      if (os.itens.length && !c.laudo) l.push('O laudo está vazio.');
+    }
+    if (e.papel === 'entregue') { if (!c.total) l.push('A OS está sem valor.'); else if (c.statusPgto !== 'Pago') l.push(`Pagamento: ${(c.statusPgto || 'Pendente').toLowerCase()} (total de ${reais(c.total)}).`); }
+    return l;
+  }
+
+  async function mudarStatus(id, { stageId, motivo, conferir }, u) {
     const m = await exigirMeta(), e = etapa(m, stageId);
     if (!e) throw erro(400, 'Status inexistente. Recarregue a página.');
     if (e.papel === 'cancelada') { if (!R.pode(u.papel, 'cancelar')) throw erro(403, 'Só o administrador cancela uma OS.'); motivo = txt(motivo, 500); if (motivo.length < 5) throw erro(400, 'Descreva o motivo do cancelamento.'); }
     return trava(String(id), async () => {
       const os = ler(m, await bruto(id), true);
       if (os.stageId === stageId) return os;
+      if (conferir === true) { const p = pendencias(m, os, e); if (p.length) return { pendencias: p }; }
       const antes = etapa(m, os.stageId);
       if (antes?.papel === 'cancelada' && u.papel !== 'admin') throw erro(403, 'Só o administrador reabre uma OS cancelada.');
       const hist = entrarNaEtapa(m, os, stageId, u, agoraBR());
@@ -244,7 +270,7 @@ function createOs({ vibe, spa, config }) {
   const link = (m, id) => `https://${m.portal}/crm/type/${spa}/details/${id}/`;
   async function tarefaPronto(os) {
     if (!config.dados.tarefaPronto || !os.assignedById) return;
-    const m = await exigirMeta(), x = `osq-pronto-${os.id}`;
+    const m = await exigirMeta(), x = `osq-pronto-${os.id}-${String(os.campos.pronto || '').replace(/\D/g, '')}`;   // voltou e ficou pronta de novo: novo aviso
     if ((await vibe.get(`/v1/tasks?filter[xmlId]=${x}&limit=1`)).data?.length) return;
     await vibe.post('/v1/tasks', { title: `Avisar cliente: OS ${os.campos.numero || os.id} pronta (${txt(os.campos.clienteNome, 80)})`, responsibleId: os.assignedById, description: `Telefone: ${os.campos.telefone || 'não informado'}\n${link(m, os.id)}`, xmlId: x, ufCrmTask: vinculo(os.id) });
   }

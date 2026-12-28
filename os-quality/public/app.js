@@ -132,8 +132,11 @@ function lista(l) {
   l.length > 500 && h('p', { class: 'vazio' }, `Mostrando 500 de ${l.length}. Use os filtros para reduzir.`));
 }
 async function trocarStatus(id, stageId) {
-  const e = etapa(stageId), envia = async motivo => { const r = await api('POST', `/api/os/${id}/status`, { stageId, motivo }); avisar(`OS ${r.campos.numero}: ${e.nome}`); if (r.aviso) avisar(r.aviso, true); return r; };
-  if (e.papel !== 'cancelada') return envia();
+  const e = etapa(stageId), envia = async (motivo, conferir) => { const r = await api('POST', `/api/os/${id}/status`, { stageId, motivo, conferir }); if (r.pendencias) return r; avisar(`OS ${r.campos.numero}: ${e.nome}`); if (r.aviso) avisar(r.aviso, true); return r; };
+  if (e.papel !== 'cancelada') {
+    const r = await envia('', true); if (!r.pendencias) return r;
+    return new Promise(ok => { let feito = false; const cx = h('ul', { class: 'pend' }, r.pendencias.map(t => h('li', null, t))); modal(`Antes de mover para "${e.nome}"`, [h('p', null, 'Confira o que falta nesta OS:'), cx], fechar => h('button', { class: 'b p', type: 'button', 'data-t': 'Movendo…', onclick: ev => ocupado(ev.currentTarget, async () => { const x = await envia(''); feito = true; fechar(); ok(x); }) }, 'Mover assim mesmo')); const ob = new MutationObserver(() => { if (!cx.isConnected) { ob.disconnect(); setTimeout(() => !feito && ok(null), 0); } }); ob.observe($('#camada'), { childList: true, subtree: true }); });
+  }
   return new Promise(ok => { const t = h('textarea', { required: true }); let feito = false; const f = modal('Cancelar a OS', h('label', null, 'Motivo do cancelamento', t), fechar => h('button', { class: 'b p', type: 'button', onclick: ev => ocupado(ev.currentTarget, async () => { const r = await envia(t.value); feito = true; fechar(); ok(r); }) }, 'Cancelar OS')); const ob = new MutationObserver(() => { if (!t.isConnected) { ob.disconnect(); setTimeout(() => !feito && ok(null), 0); } }); ob.observe($('#camada'), { childList: true }); });
 }
 async function mover(o, st) { arrastando = false; const antes = o.stageId; o.stageId = st; pintar(); try { const r = await trocarStatus(o.id, st); if (!r) { o.stageId = antes; return pintar(); } Object.assign(o, { campos: { ...o.campos, ...r.campos }, movida: r.movida, stageId: r.stageId }); } catch (e) { o.stageId = antes; avisar(e.message, true); } if (!E) pintar(); }

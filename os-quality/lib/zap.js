@@ -8,20 +8,26 @@ const semBB = s => String(s || '').replace(/\[br\]/gi, '\n').replace(/\[url=([^\
 const TIPOS = { mpga: 'audio', mp3: 'audio', ogg: 'audio', oga: 'audio', opus: 'audio', m4a: 'audio', wav: 'audio', aac: 'audio', jpg: 'imagem', jpeg: 'imagem', png: 'imagem', webp: 'imagem', pdf: 'pdf' };
 
 function createZap({ vibe, config }) {
-  let canal = null, sess = null; const nomes = new Map(), msgs = new Map(), enviadas = new Map();
+  let canal = null, sess = null, velhas = null; const nomes = new Map(), msgs = new Map(), enviadas = new Map();
   const canais = async () => ((await vibe.get('/v1/openline-configs')).data || []).filter(c => c.active !== false).map(c => ({ id: Number(c.id), nome: c.name }));
   async function linha() {
     if (canal && Date.now() - canal.em < 600000 && (!config.dados.canal || config.dados.canal === canal.id)) return canal;
     const l = await canais(), c = config.dados.canal ? l.find(x => x.id === config.dados.canal) : l.find(x => /quality/i.test(x.nome));
     if (!c) throw erro(503, 'Escolha o canal do WhatsApp em Configurações.');
-    canal = { ...c, em: Date.now() }; sess = null; return canal;
+    canal = { ...c, em: Date.now() }; sess = velhas = null; return canal;
   }
   async function sessoes(fresco) {
     const c = await linha(); if (sess && !fresco && Date.now() - sess.em < 15000) return sess.v;
-    const r = (await vibe.post('/v1/openlines/sessions/search', { configId: c.id, limit: 200 })).data.sessions || [], v = new Map();
-    // Uma conversa tem várias sessões; vale a mais recente. O canal é conferido de novo aqui.
-    for (const s of r) if (Number(s.configId) === c.id && !v.has(Number(s.chatId))) v.set(Number(s.chatId), { chatId: Number(s.chatId), telefone: String(s.userCode || '').split('|')[2]?.replace(/\D/g, '') || '', aberta: s.status !== 'closed' && s.status !== 'spam', em: deIso(s.dateCreate), n: Number(s.messageCount) || 0, tipo: s.crmEntityType || '', ent: Number(s.crmEntityId) || 0 });
-    sess = { em: Date.now(), v }; return v;
+    const v = new Map(); juntar(v, (await pagina(c, 0)).sessions, c); sess = { em: Date.now(), v }; return v;
+  }
+  const pagina = async (c, offset) => (await vibe.post('/v1/openlines/sessions/search', { configId: c.id, limit: 200, offset })).data;
+  // Uma conversa tem várias sessões; vale a mais recente. O canal é conferido de novo aqui.
+  const juntar = (v, l, c) => { for (const s of l || []) if (Number(s.configId) === c.id && !v.has(Number(s.chatId))) v.set(Number(s.chatId), { chatId: Number(s.chatId), telefone: String(s.userCode || '').split('|')[2]?.replace(/\D/g, '') || '', aberta: s.status !== 'closed' && s.status !== 'spam', em: deIso(s.dateCreate), n: Number(s.messageCount) || 0, tipo: s.crmEntityType || '', ent: Number(s.crmEntityId) || 0 }); };
+  // A primeira página cobre poucas semanas. As antigas só são buscadas quando a conversa não está nela.
+  async function antigas() {
+    const c = await linha(); if (velhas && Date.now() - velhas.em < 30 * 60000) return velhas.v;
+    const v = new Map(); for (let o = 200; o <= 1000; o += 200) { const p = await pagina(c, o); juntar(v, p.sessions, c); if (!p.hasNextPage) break; }
+    velhas = { em: Date.now(), v }; return v;
   }
   // Nome vem do CRM: negócio → contato.
   async function identificar(l) {
@@ -35,7 +41,7 @@ function createZap({ vibe, config }) {
     return l.map(s => ({ ...s, ...(nomes.get(`${s.tipo}${s.ent}`) || { nome: '', contactId: 0, companyId: 0 }) }));
   }
   async function conversa(chatId) {
-    const id = Number(chatId), s = (await sessoes()).get(id) || (await sessoes(true)).get(id);
+    const id = Number(chatId), s = (await sessoes()).get(id) || (await sessoes(true)).get(id) || (await antigas()).get(id);
     if (!s) throw erro(404, 'Conversa não encontrada no canal da Quality.');
     return (await identificar([s]))[0];
   }
@@ -55,7 +61,7 @@ function createZap({ vibe, config }) {
     return r.sort((a, b) => (b.aberta - a.aberta) || b.em.localeCompare(a.em)).map(({ ent, tipo, n, ...s }) => s);
   }
   async function daOs(os) {
-    const ts = [os.campos.telefone, os.campos.telefone2].map(fone).filter(Boolean), l = [...(await sessoes()).values()], p = l.find(s => ts.includes(fone(s.telefone)));
+    const ts = [os.campos.telefone, os.campos.telefone2].map(fone).filter(Boolean), l = [...(await sessoes()).values()], acha = x => x.find(s => ts.includes(fone(s.telefone))), p = ts.length ? acha(l) || acha([...(await antigas()).values()]) : null;
     if (p) return conversa(p.chatId);
     // Telefone diferente do cadastro: vale o mesmo contato do CRM, só se a OS não tem telefone para contradizer.
     return !ts.length && os.contactId ? (await identificar(l)).find(s => s.contactId === os.contactId) || null : null;

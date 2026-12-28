@@ -50,8 +50,8 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['POST', /^\/api\/os\/(\d+)\/tarefa$/, async ({ p, b }, u) => { exige(u, 'tarefa'); return os.criarTarefa(p[0], b, u); }],
     ['POST', /^\/api\/os\/(\d+)\/arquivo\/(\w+)$/, async ({ p, b }, u) => os.anexar(p[0], p[1], b, u)],
     ['GET', /^\/api\/serie$/, async ({ q }) => os.porSerie(q.get('s') || '', q.get('menos') || 0)],
-    ['GET', /^\/api\/clientes$/, async ({ q }) => os.buscarClientes(q.get('q') || '')],
-    ['GET', /^\/api\/clientes\/(\w+)\/(\d+)$/, async ({ p }) => os.detalheCliente(p[0], p[1])],
+    ['GET', /^\/api\/clientes$/, async ({ q }, u) => { exige(u, 'cliente'); return os.buscarClientes(q.get('q') || ''); }],
+    ['GET', /^\/api\/clientes\/(\w+)\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); return os.detalheCliente(p[0], p[1]); }],
     ['POST', /^\/api\/clientes$/, async ({ b }, u) => { exige(u, 'cliente'); return os.novoCliente(b); }],
     ['GET', /^\/api\/cnpj$/, async ({ q }, u) => { exige(u, 'cliente'); return publico.cnpj(q.get('n') || ''); }],
     ['GET', /^\/api\/cep$/, async ({ q }, u) => { exige(u, 'cliente'); return publico.cep(q.get('n') || ''); }],
@@ -153,5 +153,7 @@ if (require.main === module) {
   app.server.listen(+process.env.PORT || 3000, '0.0.0.0', () => console.log('OS Quality no ar'));
   let rodando = false;
   const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); const x = await app.as.ronda(); if (r.acertadas || r.avisos || x.resumos || x.respostas) console.log('ronda', { ...r, ...x }); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };
+  // Aquece etapas, campos e usuários para o primeiro acesso não esperar.
+  if (vibe.pronto) Promise.all([app.os.meta(), app.os.usuarios()]).catch(e => console.error('partida:', e.message));
   setTimeout(ronda, 20000).unref(); setInterval(ronda, 15 * 60000).unref();
 }
