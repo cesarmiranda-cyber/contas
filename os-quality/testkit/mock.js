@@ -30,7 +30,7 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     }
     it.updatedTime = agora();
   }
-  const casa = (it, f) => Object.entries(f || {}).every(([k, v]) => { if (/^UF_/.test(k) || (k.startsWith('ufCrm') && !curto(k))) throw [400, 'UNKNOWN_FILTER_FIELD', k]; return  v && typeof v === 'object' && '$contains' in v ? String(it[k] ?? '').toUpperCase().includes(String(v.$contains).toUpperCase()) : Array.isArray(v?.$in ?? v) ? (v.$in ?? v).map(Number).includes(Number(it[k])) : String(it[k]) === String(v); });
+  const casa = (it, f) => Object.entries(f || {}).every(([k, v]) => { if (/^UF_/.test(k) || (k.startsWith('ufCrm') && !curto(k))) throw [400, 'UNKNOWN_FILTER_FIELD', k]; return  v && typeof v === 'object' && '$contains' in v ? String(it[k] ?? '').toUpperCase().includes(String(v.$contains).toUpperCase()) : Array.isArray(v?.$in ?? v) ? (v.$in ?? v).map(String).includes(String(it[k])) : String(it[k]) === String(v); });
   const recorta = (it, s) => (!s || s.includes('*') ? it : Object.fromEntries(['id', ...s].filter(k => !k.startsWith('ufCrm') || curto(k)).map(k => [k, it[k]])));
   const busca = (arr, b) => { const r = arr.filter(x => casa(x, b.filter)); const o = /^-(ufCrm.+)$/.exec(b.sort || ''); if (o) r.sort((a, z) => (z[o[1]] || 0) - (a[o[1]] || 0)); return { data: r.slice(0, b.limit || 50).map(x => recorta(x, b.select)), meta: { hasMore: r.length > (b.limit || 50) } }; };
   function rota(m, p, q, b) {
@@ -59,9 +59,9 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/catalog-products/search') { if (!b.filter?.iblockId) throw [400, 'MISSING_REQUIRED_FILTER', 'iblockId']; return busca(produtos.map(o => ({ active: true, iblockId: 15, ...o })), b); }
     if (p === '/v1/products/search' && b.filter?.name?.$contains) throw [400, 'UNSUPPORTED_FILTER', 'name'];
     if (p === '/v1/products/search') return busca(produtos.map(o => ({ active: true, ...o })), b);
-    if (p === '/v1/duplicates/find') return { data: { contacts: [], companies: [] } };
+    if (p === '/v1/companies/fields') return { data: { fields: { title: { type: 'string', label: 'Company Name' }, ...Object.fromEntries(['CNPJ', 'Cep', 'Endereço', 'Número', 'Bairro', 'Cidade'].map((l, i) => [`ufCrm_${101 + i}`, { type: l === 'Cep' ? 'double' : 'string', label: l }])), ufCrm_107: { type: 'enumeration', label: 'Estado', items: [{ ID: '1', VALUE: 'São Paulo' }, { ID: '2', VALUE: 'Goiás' }] } } } };
     if (p === '/v1/contacts') { contatos.push({ id: contatos.length + 100, ...b }); return { data: contatos.at(-1) }; }
-    if (p === '/v1/companies') { empresas.push({ id: empresas.length + 100, ...b }); return { data: empresas.at(-1) }; }
+    if (p === '/v1/companies') { empresas.push({ id: empresas.length + 100, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k.replace(/^UF_CRM_/, 'ufCrm_'), v])) }); return { data: empresas.at(-1) }; }
     if ((x = p.match(/^\/v1\/(contacts|companies)\/(\d+)$/))) return { data: (x[1] === 'contacts' ? contatos : empresas).find(c => c.id === +x[2]) };
     if (p === '/v1/requisites' || p === '/v1/addresses') return { data: [] };
     throw [404, 'ROUTE_NOT_FOUND', p];

@@ -9,6 +9,7 @@ Ordem de Serviço da Quality Diesel. Cada OS é um card do SPA **1078** em `orig
 4. No app, em **Configurações**, defina o perfil de cada pessoa. Quem não tem perfil só lê.
 
 ## Como funciona
+- **Cliente e CRM** (`lib/crm.js`): busca por nome, telefone, CPF/CNPJ ou e-mail; empresa traz CNPJ, endereço (campos personalizados da Empresa, achados pelo rótulo) e contatos. Ao salvar sem vínculo, a OS usa o cadastro que bate com documento ou telefone + nome; sem correspondência, cadastra.
 - **Número da OS**: sequência própria do app (o ID do card no Bitrix pula números). O início é ajustável em Configurações.
 - **Campos** em `lib/campos.js` (`UF_CRM_<tipo>_OSQ_*`). As listas (itens, serviços, peças, vendas) ficam em campos `[app] …` em JSON, com uma cópia legível no card. Editar só a cópia legível no Bitrix não muda a OS.
 - **Etapas** têm código fixo (`OSQ_PRONTO` etc.): podem ser renomeadas ou reordenadas no Bitrix sem quebrar as regras.

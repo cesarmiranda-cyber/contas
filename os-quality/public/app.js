@@ -197,16 +197,50 @@ function status(sel) {
   sel.disabled = true; gravar().then(ok => { if (ok) { return trocarStatus(E.os.id, st).then(r => { if (r) E.os = r; E.sujo = false; editor(); }); } volta(); sel.disabled = false; }).catch(e => { avisar(e.message, true); editor(); });
 }
 
+const DO_CRM = ['telefone', 'telefone2', 'email', 'cpfCnpj', 'endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep', 'contatoResp'];
+async function usarCliente(x) {
+  const ed = E, o = E.os, c = o.campos;
+  try {
+    const d = await api('GET', `/api/clientes/${x.tipo}/${x.id}`); if (E !== ed) return;
+    // Trocar de cliente limpa os dados do anterior; ligar uma OS solta preserva o que já foi digitado.
+    const troca = o.companyId || o.contactId;
+    o.companyId = d.companyId; o.contactId = d.contactId; c.clienteNome = d.nome;
+    for (const k of DO_CRM) c[k] = d[k] || (troca ? '' : c[k] || '');
+    E.crm = d; E.semCrm = false; E.achou = null; E.sujo = true; editor();
+  } catch (e) { avisar(e.message, true); }
+}
 function sCliente(dis) {
-  const o = E.os, c = o.campos, lig = o.companyId || o.contactId;
-  const usar = async x => { try { const d = await api('GET', `/api/clientes/${x.tipo}/${x.id}`); o.companyId = x.tipo === 'company' ? x.id : 0; o.contactId = x.tipo === 'contact' ? x.id : 0; c.clienteNome = d.nome; for (const k of ['telefone', 'telefone2', 'email', 'cpfCnpj', 'endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep', 'contatoResp']) c[k] = d[k] || ''; E.anteriores = d.anteriores; E.sujo = true; editor(); } catch (e) { avisar(e.message, true); } };
-  const campoNome = sugerir('Nome / Razão social', 'w8', 'Digite o nome ou telefone para buscar no CRM', async q => (await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`)).map(x => ({ ...x, sub: [x.tipo === 'company' ? 'Empresa' : 'Contato', x.telefone].filter(Boolean).join(' · ') })), usar, { valor: c.clienteNome || '', dis, digitar: v => { c.clienteNome = v; sujar(); }, rodape: (q, f) => h('button', { type: 'button', onclick: () => { f(); cadastrar(q, usar); } }, `Cadastrar “${q}” no CRM`) });
-  campoNome.querySelector('input').dataset.campo = 'clienteNome';
-  return secao('cliente', 'Cliente', h('span', { class: `tag ${lig ? 'o' : 'a'}` }, lig ? 'Vinculado ao CRM' : 'Sem vínculo com o CRM'),
-    E.anteriores?.length > 0 && h('p', { class: 'nota i' }, `Cliente com ${E.anteriores.length === 5 ? '5 ou mais' : E.anteriores.length} OS anterior(es): `, E.anteriores.map((a, i) => [i ? ', ' : '', h('button', { type: 'button', onclick: () => sair(() => abrir(a.id)) }, `OS ${a.numero} (${dBR(a.entrada)})`)])),
-    h('div', { class: 'g' }, campoNome, fx(c, 'cpfCnpj', 'CPF/CNPJ', '', { dis, w: 'm12' }), fx(c, 'telefone', 'Telefone / WhatsApp', 'tel', { dis }), fx(c, 'telefone2', 'Telefone alternativo', 'tel', { dis }), fx(c, 'email', 'E-mail', 'email', { dis, w: 'm12' }),
+  const o = E.os, c = o.campos, lig = o.companyId || o.contactId, d = E.crm;
+  const buscar = async q => (await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`)).map(x => ({ ...x, sub: [x.tipo === 'company' ? 'Empresa' : 'Contato', x.telefone, x.email].filter(Boolean).join(' · ') }));
+  const pe = (q, f) => h('button', { type: 'button', onclick: () => { f(); cadastrar(q, usarCliente); } }, `Cadastrar “${q}” no CRM`);
+  const link = (t, id, n) => h('a', { target: '_blank', rel: 'noopener', href: `https://${S.portal}/crm/${t}/details/${id}/` }, n);
+  // Dados do vínculo de uma OS já gravada chegam depois, sem travar a tela.
+  if (lig && !d && !E.crmPedido) { const ed = E; E.crmPedido = true; api('GET', `/api/clientes/${o.companyId ? 'company' : 'contact'}/${o.companyId || o.contactId}`).then(r => { if (E !== ed) return; r.anteriores = r.anteriores.filter(a => a.id !== o.id); ed.crm = r; ed.pintarCrm(); }).catch(() => {}); }
+  const pintarCrm = () => {
+    const d = E.crm, cont = d?.contatos || [];
+    cx.replaceChildren(...[
+      !dis && !lig && sugerir('Buscar no CRM', 'w12', 'Nome, telefone, CPF/CNPJ ou e-mail', buscar, usarCliente, { rodape: pe }),
+      lig && h('div', { class: 'crm' },
+        h('div', null, o.companyId ? h('p', null, 'Empresa: ', link('company', o.companyId, d?.empresaNome || c.clienteNome)) : null, o.contactId ? h('p', null, 'Contato: ', link('contact', o.contactId, cont.find(x => x.id === o.contactId)?.nome || d?.contatoNome || (o.companyId ? 'abrir' : c.clienteNome))) : null),
+        cont.length > 1 && !dis && h('label', { class: 'f' }, h('span', null, 'Quem trouxe / autoriza'), h('select', { value: o.contactId || '', onchange: e => { const x = cont.find(y => y.id === +e.target.value); o.contactId = x?.id || 0; if (x) { c.contatoResp = x.nome; if (x.telefone) c.telefone = x.telefone; if (x.email) c.email = x.email; } E.sujo = true; editor(); } }, h('option', { value: '' }, 'Selecione'), cont.map(x => h('option', { value: x.id }, x.nome)))),
+        !dis && h('div', { class: 'tags' }, h('button', { class: 'b', type: 'button', onclick: () => usarCliente(o.companyId ? { tipo: 'company', id: o.companyId } : { tipo: 'contact', id: o.contactId }) }, 'Atualizar do CRM'), h('button', { class: 'b', type: 'button', onclick: () => { o.companyId = 0; o.contactId = 0; E.crm = null; E.semCrm = false; for (const k of ['clienteNome', ...DO_CRM]) c[k] = ''; E.sujo = true; editor(); document.querySelector('#s-cliente .sug input')?.focus(); } }, 'Trocar cliente'))),
+      E.achou?.length > 0 && !lig && h('p', { class: 'nota i' }, 'Já existe no CRM: ', E.achou.slice(0, 4).map((x, i) => [i ? ', ' : '', h('button', { type: 'button', onclick: () => usarCliente(x) }, x.nome)]), '. Clique para usar.'),
+      d?.anteriores?.length > 0 && h('p', { class: 'nota i' }, `${d.anteriores.length === 5 ? '5 ou mais' : d.anteriores.length} OS anterior(es) deste cliente: `, d.anteriores.map((a, i) => [i ? ', ' : '', h('button', { type: 'button', onclick: () => sair(() => abrir(a.id)) }, `OS ${a.numero} (${dBR(a.entrada)})`)]))].filter(Boolean));
+  };
+  const cx = h('div', { id: 'b-crm' }); E.pintarCrm = pintarCrm; pintarCrm();
+  // Digitou telefone, documento ou e-mail completo: procura sozinho no CRM.
+  const procurar = async (v, el) => {
+    const ed = E, n = v.replace(/\D/g, ''); if (dis || o.companyId || o.contactId || !(n.length >= 10 || /\S+@\S+\.\S+/.test(v))) return;
+    const r = await buscar(v).catch(() => []); if (E !== ed || o.companyId || o.contactId || el.value !== v) return;
+    if (r.length === 1 && !c.clienteNome?.trim()) { avisar(`${r[0].nome} encontrado no CRM.`); return usarCliente(r[0]); }
+    E.achou = r; pintarCrm();
+  };
+  const auto = (...a) => { const f = fx(...a); f.querySelector('input').addEventListener('change', e => procurar(e.target.value, e.target)); return f; };
+  return secao('cliente', 'Cliente', h('span', { class: `tag ${lig ? 'o' : 'a'}` }, lig ? 'Vinculado ao CRM' : 'Sem vínculo com o CRM'), cx,
+    h('div', { class: 'g' }, fx(c, 'clienteNome', 'Nome / Razão social', '', { dis, w: 'w8' }), auto(c, 'cpfCnpj', 'CPF/CNPJ', '', { dis, w: 'm12' }), auto(c, 'telefone', 'Telefone / WhatsApp', 'tel', { dis }), fx(c, 'telefone2', 'Telefone alternativo', 'tel', { dis }), auto(c, 'email', 'E-mail', 'email', { dis, w: 'm12' }),
       fx(c, 'endRua', 'Rua', '', { dis, w: 'w6 m12' }), fx(c, 'endNumero', 'Número', '', { dis, w: 'w2' }), fx(c, 'endBairro', 'Bairro', '', { dis }), fx(c, 'endCidade', 'Cidade', '', { dis, w: 'w6' }), fx(c, 'endUf', 'UF', '', { dis, w: 'w2' }), fx(c, 'endCep', 'CEP', '', { dis }),
-      fx(c, 'contatoResp', 'Quem autoriza o serviço', '', { dis, w: 'w6' }), fx(c, 'origem', 'Origem do cliente', 'sel', { dis, op: S.listas.origem, w: 'w6' }), fx(c, 'obsCliente', 'Observações do cliente', 'area', { dis, w: 'w12', ph: 'Frota, condições especiais, histórico' })));
+      fx(c, 'contatoResp', 'Quem autoriza o serviço', '', { dis, w: 'w6' }), fx(c, 'origem', 'Origem do cliente', 'sel', { dis, op: S.listas.origem, w: 'w6' }), fx(c, 'obsCliente', 'Observações do cliente', 'area', { dis, w: 'w12', ph: 'Frota, condições especiais, histórico' }),
+      !dis && !lig && h('label', { class: 'chk f w12', style: 'display:flex' }, h('input', { type: 'checkbox', checked: !E.semCrm, onchange: e => { E.semCrm = !e.target.checked; sujar(); } }), 'Ao salvar, vincular ao CRM e cadastrar o cliente se ele não existir')));
 }
 function cadastrar(q, usar) {
   const d = { tipo: 'contact', nome: q, telefone: /^[\d\s()+-]+$/.test(q) ? q : '', email: '' }; if (d.telefone) d.nome = '';
@@ -278,9 +312,10 @@ async function enviar(k, inp) {
 
 async function gravar() {
   const o = E.os, ed = E, falta = conferir(); if (falta) { avisar(falta, true); return false; }
-  const b = { versao: o.versao, chave: ed.chave, campos: o.campos, itens: o.itens, servicos: o.servicos, pecas: o.pecas, vendas: o.vendas, assignedById: o.assignedById || 0, contactId: o.contactId, companyId: o.companyId };
+  const b = { versao: o.versao, chave: ed.chave, campos: o.campos, itens: o.itens, servicos: o.servicos, pecas: o.pecas, vendas: o.vendas, assignedById: o.assignedById || 0, contactId: o.contactId, companyId: o.companyId, semCrm: !!E.semCrm };
   const r = o.id ? await api('PUT', `/api/os/${o.id}`, b) : await api('POST', '/api/os', b);
-  dados = null; if (E === ed) { ed.os = r; ed.sujo = false; } return true;
+  if (r.aviso) avisar(r.aviso, /^OS salva/.test(r.aviso));
+  dados = null; if (E === ed) { if (r.contactId !== o.contactId || r.companyId !== o.companyId) { ed.crm = null; ed.crmPedido = false; } ed.achou = null; ed.os = r; ed.sujo = false; } return true;
 }
 // Aponta o primeiro campo faltando, na tela, antes de enviar.
 function conferir() {

@@ -2,6 +2,7 @@
 const { CAMPOS, POR_KEY } = require('./campos');
 const { lerSpa, limpo } = require('./setup');
 const R = require('./regras');
+const { createCrm } = require('./crm');
 const { erro, norm, txt } = R;
 
 // O Brasil não tem horário de verão desde 2019: o fuso da operação é fixo.
@@ -180,6 +181,7 @@ function createOs({ vibe, spa, config }) {
       const inicial = m.etapas.find(e => !e.fechada); if (!inicial) throw erro(503, 'O funil não tem etapa inicial.');
       os.stageId = ja?.stageId || inicial.id;
       const hist = entrarNaEtapa(m, os, os.stageId, u, agoraBR());
+      const aviso = ja ? '' : await ligarCrm(os, b, u);
       if (ja) os.campos.numero = Number(ja[m.nome.numero]);
       const id = ja ? Number(ja.id) : await comNumero(m, os, async () => Number((await vibe.post(`/v1/items/${spa}`, { ...gravar(m, R.calcular(os), hist), xmlId, categoryId: m.catId, stageId: os.stageId })).data.id));
       os.id = id;
@@ -188,7 +190,7 @@ function createOs({ vibe, spa, config }) {
       await vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, os, hist));
       sujar();
       if (!ja) await comentar(id, `OS ${os.campos.numero} aberta por ${u.nome}.`);
-      return obter(id);
+      return { ...await obter(id), aviso };
     });
   }
 
@@ -204,11 +206,12 @@ function createOs({ vibe, spa, config }) {
       if (os.campos.orcAprovado && !atual.campos.orcAprovado) { if (!os.campos.orcData) os.campos.orcData = agoraBR(); if (!os.campos.orcPor) throw erro(400, 'Informe quem aprovou o orçamento.'); }
       R.calcular(os);
       if (R.seriesDe(os).join() !== R.seriesDe(atual).join()) await marcarRetorno(os);
+      const aviso = await ligarCrm(os, b, u);
       const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, R.calcular(os), atual.historico, atual));
       await (os.campos.numero ? grava() : comNumero(m, os, grava));
       sujar();
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) await comentar(id, os.campos.orcAprovado ? `Orçamento aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
-      return obter(id);
+      return { ...await obter(id), aviso };
     });
   }
 
@@ -283,55 +286,9 @@ function createOs({ vibe, spa, config }) {
   }
 
   // ----- cadastros -----
-  const nomePessoa = c => [c.name, c.lastName].filter(Boolean).join(' ') || `Contato ${c.id}`;
-  const primeiro = v => (Array.isArray(v) ? v : v ? [v] : []).map(x => String(x?.value ?? x?.VALUE ?? x)).filter(Boolean);
-  async function buscarClientes(q) {
-    q = txt(q, 80); if (q.length < 2) return [];
-    const dig = q.replace(/\D/g, ''), porFone = dig.length >= 8 && !/[a-z]/i.test(q);
-    const vazio = () => ({ data: [] });
-    let cs, es;
-    if (porFone) {
-      const f = dig.length <= 11 ? `+55${dig}` : `+${dig}`, d = (await vibe.post('/v1/duplicates/find', { type: 'phone', values: [f, dig] })).data || {};
-      const ids = k => [...new Set((d[k] || d[k.toUpperCase()] || d[k + 's'] || []).map(x => Number(x?.id ?? x)))].slice(0, 10);
-      [cs, es] = await Promise.all([ids('contact').length ? vibe.post('/v1/contacts/search', { filter: { id: ids('contact') }, limit: 10 }) : vazio(), (ids('company').length || (d.companies || []).length) ? vibe.post('/v1/companies/search', { filter: { id: ids('company').length ? ids('company') : d.companies }, limit: 10 }) : vazio()]);
-    } else {
-      const [a, ...resto] = q.split(/\s+/);
-      const [n, s, e] = await Promise.all([
-        vibe.post('/v1/contacts/search', { filter: { name: { $contains: a }, ...(resto.length ? { lastName: { $contains: resto.join(' ') } } : {}) }, limit: 10 }),
-        vibe.post('/v1/contacts/search', { filter: { [resto.length ? 'name' : 'lastName']: { $contains: q } }, limit: 10 }),
-        vibe.post('/v1/companies/search', { filter: { title: { $contains: q } }, limit: 10 })]);
-      cs = { data: [...new Map([...n.data, ...s.data].map(x => [x.id, x])).values()] }; es = e;
-    }
-    return [...es.data.map(e => ({ tipo: 'company', id: Number(e.id), nome: e.title, telefone: primeiro(e.phone)[0] || '', email: primeiro(e.email)[0] || '' })),
-      ...cs.data.map(c => ({ tipo: 'contact', id: Number(c.id), nome: nomePessoa(c), telefone: primeiro(c.phone)[0] || '', email: primeiro(c.email)[0] || '' }))].slice(0, 15);
-  }
-  // Dados que já estão no CRM para não redigitar. Requisitos/endereço podem não existir: faltar não impede a OS.
-  async function detalheCliente(tipo, id) {
-    if (!['contact', 'company'].includes(tipo) || !/^\d{1,12}$/.test(id)) throw erro(400, 'Cliente inválido.');
-    const et = tipo === 'contact' ? 3 : 4, d = (await vibe.get(`/v1/${tipo === 'contact' ? 'contacts' : 'companies'}/${id}`)).data;
-    const r = { tipo, id: +id, nome: tipo === 'contact' ? nomePessoa(d) : d.title, telefone: primeiro(d.phone)[0] || '', telefone2: primeiro(d.phone)[1] || '', email: primeiro(d.email)[0] || '', cpfCnpj: '' };
-    try {
-      const rq = (await vibe.get(`/v1/requisites?filter[entityTypeId]=${et}&filter[entityId]=${id}&limit=1`)).data?.[0];
-      if (rq) {
-        r.cpfCnpj = rq.rqCnpj || rq.rqCpf || rq.rqInn || '';
-        const a = (await vibe.get(`/v1/addresses?filter[entityTypeId]=8&filter[entityId]=${rq.id}&limit=1`)).data?.[0];
-        if (a) Object.assign(r, { endRua: a.address1 || '', endBairro: a.address2 || a.region || '', endCidade: a.city || '', endUf: a.province || '', endCep: a.postalCode || '' });
-      }
-    } catch (e) { console.error(`requisitos ${tipo} ${id}: ${e.message}`); }
-    const ant = (await listar()).lista.filter(o => (tipo === 'contact' ? o.contactId : o.companyId) === +id);
-    r.anteriores = ant.slice(0, 5).map(o => ({ id: o.id, numero: o.campos.numero || o.id, entrada: o.campos.entrada, itens: o.campos.itensTxt }));
-    const ult = ant[0]?.campos;
-    if (ult) for (const k of ['cpfCnpj', 'endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep', 'contatoResp', 'telefone2', 'email', 'telefone']) if (!r[k] && ult[k]) r[k] = ult[k];
-    return r;
-  }
-  async function novoCliente(b) {
-    const nome = txt(b.nome, 200), fone = txt(b.telefone, 40), email = txt(b.email, 120);
-    if (nome.length < 2) throw erro(400, 'Informe o nome do cliente.');
-    const extra = { ...(fone ? { phone: fone } : {}), ...(email ? { email } : {}), opened: true };
-    if (b.tipo === 'company') return { tipo: 'company', id: Number((await vibe.post('/v1/companies', { title: nome, ...extra })).data.id) };
-    const [n, ...s] = nome.split(/\s+/);
-    return { tipo: 'contact', id: Number((await vibe.post('/v1/contacts', { name: n.slice(0, 50), lastName: s.join(' ').slice(0, 50), ...extra })).data.id) };
-  }
+  const crm = createCrm({ vibe, listar });
+  // Problema no CRM nunca impede de abrir ou salvar a OS: vira aviso.
+  const ligarCrm = (os, b, u) => (os.contactId || os.companyId || b.semCrm === true || !R.pode(u.papel, 'cliente') ? '' : crm.vincular(os).catch(e => { console.error(`vínculo CRM: ${e.message}`); return `OS salva, mas o vínculo com o CRM falhou: ${e.message}`; }));
   async function usuarios() {
     if (usuariosCache && Date.now() - usuariosCache.em < 300000) return usuariosCache.v;
     const v = (await vibe.get('/v1/users?filter[active]=true&limit=500')).data.map(x => ({ id: Number(x.id), nome: [x.name, x.lastName].filter(Boolean).join(' ') || x.email || `Usuário ${x.id}` })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -389,6 +346,6 @@ function createOs({ vibe, spa, config }) {
     }
     return { tecnicos: [...tec].map(([id, t]) => ({ id, ...t, horas: R.cent(t.horas) })), vendas: [...ven].map(([nome, t]) => ({ nome, ...t })), tempo: m.etapas.filter(e => tempo.has(e.id)).map(e => ({ nome: etNome.get(e.id), n: tempo.get(e.id).n, horas: R.cent(tempo.get(e.id).h / tempo.get(e.id).n) })), cortada: r.cortada };
   }
-  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes, detalheCliente, novoCliente, usuarios, produtos, ronda, relatorios, agoraBR };
+  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes: crm.buscar, detalheCliente: crm.detalhe, novoCliente: crm.criar, usuarios, produtos, ronda, relatorios, agoraBR };
 }
 module.exports = { createOs, paraJson };

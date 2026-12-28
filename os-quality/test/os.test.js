@@ -151,3 +151,33 @@ test('produto é achado por parte do nome', async t => {
   const { api } = await mundo(t), r = await api(9, 'GET', '/api/produtos?q=reparo');
   assert.equal(r.j.length, 1); assert.equal(r.j[0].preco, 145.9);
 });
+
+test('CRM: busca por telefone parcial, CNPJ e e-mail; a própria empresa não aparece', async t => {
+  const { api } = await mundo(t), b = async q => (await api(9, 'GET', `/api/clientes?q=${encodeURIComponent(q)}`)).j.map(x => x.tipo + x.id);
+  assert.deepEqual(await b('(62) 98888-7777'), ['contact13']); assert.deepEqual(await b('88887777'), ['contact13']);
+  assert.deepEqual(await b('12345678000190'), ['company21']); assert.deepEqual(await b('frota@exemplo.com'), ['company21']);
+  assert.deepEqual(await b('João Exemplo'), ['contact11']); assert.deepEqual(await b('quality'), []);
+});
+test('CRM: empresa traz CNPJ, endereço e contato; contato traz a empresa', async t => {
+  const { api } = await mundo(t), e = (await api(9, 'GET', '/api/clientes/company/21')).j;
+  assert.deepEqual([e.cpfCnpj, e.endCep, e.endRua, e.endNumero, e.endCidade, e.endUf], ['12.345.678/0001-90', '01310-100', 'Av. Modelo', '500', 'Goiânia', 'GO']);
+  assert.deepEqual([e.companyId, e.contactId, e.contatoResp], [21, 13, 'CARLOS FROTA']);
+  const c = (await api(9, 'GET', '/api/clientes/contact/13')).j;
+  assert.deepEqual([c.nome, c.companyId, c.empresaNome, c.cpfCnpj], ['CARLOS FROTA', 21, 'Transportadora Exemplo Ltda', '12.345.678/0001-90']);
+});
+test('CRM: salvar vincula ao cadastro existente, cadastra o novo uma vez só e nunca chuta', async t => {
+  const { api, vibe } = await mundo(t), abre = c => api(9, 'POST', '/api/os', { ...nova({ campos: c }), contactId: 0 });
+  assert.equal((await abre({ clienteNome: 'joao exemplo', telefone: '62 99999-0001' })).j.contactId, 11);
+  assert.equal((await abre({ clienteNome: 'Transp', cpfCnpj: '12345678000190', telefone: '' })).j.companyId, 21);
+  const outro = (await abre({ clienteNome: 'Pedro Silva', telefone: '62999990001' })).j; assert.equal(outro.contactId, 0); assert.match(outro.aviso, /João Exemplo/);
+  const [a, b] = await Promise.all([1, 2].map(() => abre({ clienteNome: 'Ana Nova', telefone: '(62) 97777-1234' })));
+  assert.ok(a.j.contactId >= 100); assert.equal(a.j.contactId, b.j.contactId);
+  const emp = (await abre({ clienteNome: 'Nova Frota Ltda', cpfCnpj: '98.765.432/0001-10', telefone: '6233445566', endCep: '01310-100', endUf: 'SP', endCidade: 'São Paulo' })).j;
+  const d = (await vibe.get(`/v1/companies/${emp.companyId}`)).data; assert.deepEqual([d.ufCrm_101, d.ufCrm_102, String(d.ufCrm_107), d.phone], ['98.765.432/0001-10', 1310100, '1', '+556233445566']);
+  const sem = (await api(9, 'POST', '/api/os', { ...nova({ campos: { clienteNome: 'Fulano', telefone: '62911112222' } }), contactId: 0, semCrm: true })).j; assert.equal(sem.contactId, 0); assert.equal(sem.aviso, '');
+});
+test('CRM fora do ar não impede abrir a OS', async t => {
+  const { api, mock } = await mundo(t); mock.falha = (m, p) => p.startsWith('/v1/contacts');
+  const r = await api(9, 'POST', '/api/os', { ...nova({ campos: { telefone: '62911113333' } }), contactId: 0 });
+  assert.equal(r.s, 200); assert.equal(r.j.contactId, 0); assert.match(r.j.aviso, /falhou/);
+});
