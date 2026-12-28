@@ -9,7 +9,7 @@ async function mundo(t, { preparar = true, publico, ia } = {}) {
   const dir = fs.mkdtempSync(path.join(os_.tmpdir(), 'osq-')), app = createApp({ vibe, spa: 1078, dataDir: dir, ...(publico ? { publico } : {}), ...(ia ? { ia } : {}) });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const b = `http://127.0.0.1:${app.server.address().port}`;
-  Object.assign(app.config.dados.perfis, { 7: 'tecnico', 9: 'atendimento', 10: 'administrativo' });
+  Object.assign(app.config.dados.perfis, { 7: 'tecnico', 9: 'atendimento', 10: 'administrativo', 30: 'leitura' });
   const api = async (u, met, p, corpo, h = {}) => {
     const r = await fetch(b + p, { method: met, headers: { ...(u ? { 'X-Vibe-User-Id': String(u), 'X-Vibe-User-Name-Encoded': `U${u}`, 'X-Vibe-User-Role': u === 1 ? 'ADMIN' : 'MEMBER' } : {}), 'Content-Type': 'application/json', ...h }, body: corpo ? JSON.stringify(corpo) : undefined });
     return { s: r.status, j: await r.json().catch(() => null), h: r.headers };
@@ -75,7 +75,7 @@ test('permissões: técnico não mexe em cabeçalho, valores nem peças; laudo �
   assert.equal(n.itens.length, 5); assert.equal(n.itens[0].serie, 'BA-001'); assert.equal(n.itens[0].resultado, 'Aprovado'); assert.equal(n.itens[4].resultado, '');
   assert.equal(n.campos.totalMao, 300); assert.equal(n.pecas.length, 0);
   assert.equal((await api(7, 'POST', '/api/os', nova())).s, 403); assert.equal((await api(7, 'PUT', `/api/os/${o.id}`, { servicos: [] })).s, 403);
-  assert.equal((await api(55, 'PUT', `/api/os/${o.id}`, {})).s, 403); assert.equal((await api(55, 'GET', '/api/os')).s, 200);
+  assert.equal((await api(55, 'PUT', `/api/os/${o.id}`, {})).s, 403); assert.equal((await api(55, 'GET', '/api/os')).s, 403); assert.equal((await api(30, 'PUT', `/api/os/${o.id}`, {})).s, 403); assert.equal((await api(30, 'GET', '/api/os')).s, 200);
   assert.equal((await api(9, 'PUT', '/api/config', { perfis: { 9: 'admin' } })).s, 403); assert.equal((await api(9, 'POST', '/api/setup', { aplicar: true })).s, 403);
   assert.equal((await api(null, 'GET', '/api/os')).s, 401); assert.equal((await api('share:1', 'GET', '/api/os')).s, 401);
   assert.equal((await api(1, 'PUT', '/api/config', {}, { 'Sec-Fetch-Site': 'cross-site' })).s, 403);
@@ -89,7 +89,7 @@ test('edição simultânea é recusada em vez de sobrescrever', async t => {
 
 test('status: pronto grava data e tarefa, entrega calcula garantia, cancelar exige admin e motivo', async t => {
   const { api, mock, et } = await mundo(t), o = (await api(9, 'POST', '/api/os', nova())).j;
-  const p = await api(7, 'POST', `/api/os/${o.id}/status`, { stageId: et('Pronto — cliente avisado') }); assert.equal(p.s, 200, JSON.stringify(p.j)); assert.ok(p.j.campos.pronto); assert.equal(p.j.historico.at(-1).por, 'U7');
+  const p = await api(7, 'POST', `/api/os/${o.id}/status`, { stageId: et('Pronto para retirada') }); assert.equal(p.s, 200, JSON.stringify(p.j)); assert.ok(p.j.campos.pronto); assert.equal(p.j.historico.at(-1).por, 'U7');
   assert.equal(mock.db.tarefas.length, 1); assert.equal(mock.db.tarefas[0].responsibleId, 9); assert.deepEqual(mock.db.tarefas[0].ufCrmTask, ['T436_1']);
   const e = (await api(9, 'POST', `/api/os/${o.id}/status`, { stageId: et('Entregue / Encerrado') })).j; assert.equal(e.campos.garantiaAte, R.somaDias(e.campos.saida.slice(0, 10), 90));
   const c = et('Cancelada'); assert.equal((await api(9, 'POST', `/api/os/${o.id}/status`, { stageId: c, motivo: 'duplicada' })).s, 403); assert.equal((await api(1, 'POST', `/api/os/${o.id}/status`, { stageId: c })).s, 400);
@@ -296,7 +296,7 @@ test('auditoria: reabertura, garantia por item, aprovação, pendências, privac
   const { api, mock, et } = await mundo(t), cod = async (id, n, x = {}) => (await api(1, 'POST', `/api/os/${id}/status`, { stageId: et(n), ...x })).j;
   const its = nova().itens; its[0] = { ...its[0], garantiaDias: 10 }; const o = (await api(1, 'POST', '/api/os', nova({ itens: its }))).j, s0 = o.itens[0].serie, s1 = o.itens[1].serie;
   let r = await cod(o.id, 'Entregue / Encerrado', { conferir: true }); assert.ok(r.pendencias.some(p => /resultado/.test(p)) && r.pendencias.some(p => /laudo/.test(p))); assert.equal((await api(1, 'GET', `/api/os/${o.id}`)).j.stageId, o.stageId);
-  await cod(o.id, 'Pronto — cliente avisado'); r = await cod(o.id, 'Entregue / Encerrado'); assert.ok(r.campos.saida && r.campos.pronto);
+  await cod(o.id, 'Pronto para retirada'); r = await cod(o.id, 'Entregue / Encerrado'); assert.ok(r.campos.saida && r.campos.pronto);
   const g = async s => (await api(1, 'GET', `/api/serie?s=${s}`)).j[0].garantiaAte; assert.equal(await g(s1), r.campos.garantiaAte); assert.ok(await g(s0) < r.campos.garantiaAte);
   r = await cod(o.id, 'Em produção'); assert.deepEqual([r.campos.saida, r.campos.pronto, r.campos.garantiaAte], ['', '', '']);
   const put = async c => { const a = (await api(1, 'GET', `/api/os/${o.id}`)).j; return api(1, 'PUT', `/api/os/${o.id}`, { versao: a.versao, semCrm: true, ...c }); };
@@ -321,4 +321,14 @@ test('desempenho: lista atualizada sem reler, sem dado velho nem duplicado, nume
   const velha = app.os.listar({ fresco: true }); await api(1, 'POST', `/api/os/${id}/status`, { stageId: et('Fase final') }); await velha;
   assert.equal((await app.os.listar()).lista.find(o => o.id === id).stageId, et('Fase final'));
   const a = await api(1, 'GET', '/app.js'), tag = a.h.get('etag'); assert.ok(tag && a.h.get('content-encoding') === 'gzip');
+});
+
+test('sem perfil não vê nada; não autorizada fica no quadro até a retirada', async t => {
+  const { api, app, et } = await mundo(t), o = (await api(1, 'POST', '/api/os', nova({ campos: { previsao: '2026-01-05', tecnico: 7 } }))).j;
+  for (const p of ['/api/inicio', '/api/os', `/api/os/${o.id}`, '/api/serie?s=BI-001', '/api/produtos?q=bico', `/api/os/${o.id}/arquivo/fotosEntrada/1`]) assert.equal((await api(31, 'GET', p)).s, 403, p);
+  assert.equal((await api(30, 'GET', '/api/os')).s, 200); assert.equal((await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico', 31: 'leitura' } })).s, 200);
+  assert.equal((await api(31, 'GET', '/api/os')).s, 200); assert.equal((await api(30, 'GET', '/api/os')).s, 403);
+  const r = (await api(1, 'POST', `/api/os/${o.id}/status`, { stageId: et('Aguardando devolução') })).j; assert.equal(r.stageId, et('Aguardando devolução'));
+  const f = await app.as.resumo(true); assert.deepEqual([f.abertas, f.devolucao.length, f.atrasadas.length, f.hoje.length], [1, 1, 0, 0]);
+  await api(1, 'POST', `/api/os/${o.id}/status`, { stageId: et('Não autorizado / devolvido sem reparo') }); assert.equal((await app.as.resumo(true)).abertas, 0);
 });

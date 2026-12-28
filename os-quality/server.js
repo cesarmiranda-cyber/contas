@@ -32,7 +32,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     const id = String(req.headers['x-vibe-user-id'] || ''); if (!/^\d{1,12}$/.test(id)) return null;
     let nome = ''; try { nome = decodeURIComponent(String(req.headers['x-vibe-user-name-encoded'] || '')); } catch { /* sem nome */ }
     const portalAdmin = String(req.headers['x-vibe-user-role'] || '').toUpperCase() === 'ADMIN';
-    return { id: +id, nome: R.txt(nome, 120) || `Usuário ${id}`, papel: portalAdmin ? 'admin' : PAPEIS[config.dados.perfis[id]] ? config.dados.perfis[id] : 'leitura' };
+    return { id: +id, nome: R.txt(nome, 120) || `Usuário ${id}`, papel: portalAdmin ? 'admin' : PAPEIS[config.dados.perfis[id]] ? config.dados.perfis[id] : 'sem' };
   }
   const exige = (u, a) => { if (!pode(u.papel, a)) throw erro(403, 'Seu perfil não permite esta ação.'); };
   const idDe = v => { if (!/^\d{1,12}$/.test(String(v))) throw erro(400, 'OS inválida.'); return String(v); };
@@ -84,7 +84,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
-      if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'leitura') n[id] = p; d.perfis = n; }
+      if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'sem') n[id] = p; d.perfis = n; }
       if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
       for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia', 'avisaResposta', 'resumoAtivo']) if (typeof b[k] === 'boolean') d[k] = b[k];
       for (const k of ['tecnicos', 'resumoPara']) if (Array.isArray(b[k])) d[k] = [...new Set(b[k].map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 100);
@@ -134,6 +134,8 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
         const z = aceitaGzip(req); res.writeHead(200, z ? { ...cab, 'Content-Encoding': 'gzip' } : cab); return res.end(z ? d.z : d.b);
       }
       const u = quem(req); if (!u) throw erro(401, 'Abra o app pelo Bitrix24 para se identificar.');
+      // Quem não tem perfil não vê nada: as OS têm telefone e valores de clientes.
+      if (u.papel === 'sem') throw erro(403, 'Você ainda não tem acesso às ordens de serviço. Peça a um administrador para definir seu perfil em Configurações.');
       if (req.method !== 'GET' && !mesmaOrigem(req)) throw erro(403, 'Origem não permitida.');
       const arq = req.method === 'GET' && url.pathname.match(/^\/api\/os\/(\d+)\/arquivo\/(\w+)\/(\d+)$/), zarq = req.method === 'GET' && url.pathname.match(/^\/api\/conversas\/(\d+)\/arquivo\/(\d+)$/);
       if (arq || zarq) {

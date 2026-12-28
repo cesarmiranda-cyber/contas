@@ -25,6 +25,7 @@ const PAPEIS = {
   administrativo: { nome: 'Administrativo', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa'] },
   admin: { nome: 'Administrador', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'laudo', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa', 'desconto', 'cancelar', 'config'] },
   leitura: { nome: 'Somente leitura', pode: [] },
+  sem: { nome: 'Sem acesso', pode: [] },
 };
 const pode = (papel, acao) => !!PAPEIS[papel]?.pode.includes(acao);
 

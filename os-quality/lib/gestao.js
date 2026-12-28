@@ -7,12 +7,12 @@ const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
 
 function situacao(o, etapas, agora, diasParada) {
   const e = etapas.find(x => x.id === o.stageId) || { fechada: false, papel: '', nome: '?' }, desde = o.campos.statusDesde || o.movida, dias = desde ? Math.floor((Date.parse(`${agora}Z`) - Date.parse(`${desde}Z`)) / D) : 0;
-  const atraso = !e.fechada && !o.campos.pronto && o.campos.previsao && o.campos.previsao < dia(agora) ? Math.round((Date.parse(dia(agora)) - Date.parse(o.campos.previsao)) / D) : 0;
-  return { etapa: e, dias, atraso, parada: !e.fechada && dias >= diasParada, pronta: e.papel === 'pronto', aberta: !e.fechada };
+  const devolve = e.papel === 'devolucao', atraso = !e.fechada && !devolve && !o.campos.pronto && o.campos.previsao && o.campos.previsao < dia(agora) ? Math.round((Date.parse(dia(agora)) - Date.parse(o.campos.previsao)) / D) : 0;
+  return { etapa: e, dias, atraso, parada: !e.fechada && dias >= diasParada, pronta: e.papel === 'pronto', devolve, aberta: !e.fechada };
 }
 function carga(lista, etapas, tecnicos, agora) {
   const m = new Map(tecnicos.map(t => [t, { id: t, os: 0, itens: 0, atrasadas: 0 }]));
-  for (const o of lista) { const t = m.get(o.campos.tecnico), s = situacao(o, etapas, agora, 99); if (!t || !s.aberta || s.pronta) continue; t.os++; t.itens += Number(o.campos.qtdItens) || 1; if (s.atraso) t.atrasadas++; }
+  for (const o of lista) { const t = m.get(o.campos.tecnico), s = situacao(o, etapas, agora, 99); if (!t || !s.aberta || s.pronta || s.devolve) continue; t.os++; t.itens += Number(o.campos.qtdItens) || 1; if (s.atraso) t.atrasadas++; }
   return [...m.values()].sort((a, b) => a.itens - b.itens || a.atrasadas - b.atrasadas || a.os - b.os || a.id - b.id);
 }
 function sugerir({ lista, etapas, tecnicos, agora, itens, prioridade, garantia, nome }) {
@@ -28,7 +28,7 @@ function fatos({ lista, etapas, agora, diasParada, nome }) {
   const mostra = ({ o, s }) => ({ id: o.id, numero: o.campos.numero || o.id, cliente: o.campos.clienteNome, veiculo: o.campos.veiculo, tecnico: o.campos.tecnico ? nome(o.campos.tecnico) : '', status: s.etapa.nome, dias: s.dias, atraso: s.atraso, prioridade: o.campos.prioridade, total: o.campos.total });
   const g = f => l.filter(f).map(mostra);
   const peso = x => x.atraso * 3 + x.dias + ({ Urgente: 12, Alta: 5 }[x.prioridade] || 0);
-  return { abertas: l.length, valor: cent(l.reduce((t, x) => t + (x.o.campos.total || 0), 0)), atrasadas: g(x => x.s.atraso > 0), paradas: g(x => x.s.parada && !x.s.pronta), prontas: g(x => x.s.pronta), autorizacao: g(x => /:OSQ_AUTORIZACAO$/.test(x.s.etapa.id)), semTecnico: g(x => !x.o.campos.tecnico && !x.s.pronta), hoje: g(x => x.o.campos.previsao === dia(agora) && !x.o.campos.pronto),
+  return { abertas: l.length, valor: cent(l.reduce((t, x) => t + (x.o.campos.total || 0), 0)), atrasadas: g(x => x.s.atraso > 0), paradas: g(x => x.s.parada && !x.s.pronta), prontas: g(x => x.s.pronta), autorizacao: g(x => /:OSQ_AUTORIZACAO$/.test(x.s.etapa.id)), devolucao: g(x => x.s.devolve), semTecnico: g(x => !x.o.campos.tecnico && !x.s.pronta && !x.s.devolve), hoje: g(x => x.o.campos.previsao === dia(agora) && !x.o.campos.pronto && !x.s.devolve),
     fila: l.filter(x => x.s.atraso || x.s.parada || x.o.campos.prioridade === 'Urgente' || x.o.campos.previsao === dia(agora)).map(mostra).sort((a, b) => peso(b) - peso(a)).slice(0, 12) };
 }
 

@@ -67,7 +67,7 @@ function createAssistente({ vibe, spa, os, zap, ia, config }) {
   const avisar = (userId, message) => vibe.post('/v1/notifications', { userId, message });
   function textoResumo(r, link) {
     const n = (l, t) => (l.length ? `${l.length} ${t}` : ''), pr = r.prioridades.length ? r.prioridades : r.fila.slice(0, 5);
-    return [`[b]OS Quality · resumo do dia[/b]`, `${r.abertas} em aberto${[n(r.atrasadas, 'atrasada(s)'), n(r.paradas, 'parada(s)'), n(r.hoje, 'para entregar hoje'), n(r.autorizacao, 'esperando autorização'), n(r.prontas, 'pronta(s) sem retirar'), n(r.semTecnico, 'sem técnico')].filter(Boolean).map(x => `, ${x}`).join('')}.`, pr.length && '[b]Fazer primeiro[/b]', ...pr.map((p, i) => `${i + 1}. [URL=${link(p.id)}]OS ${p.numero}[/URL] ${txt(p.cliente, 40)}: ${p.acao || `${p.status} há ${p.dias} dia(s)${p.atraso ? `, atrasada ${p.atraso} dia(s)` : ''}`}`)].filter(Boolean).join('\n');
+    return [`[b]OS Quality · resumo do dia[/b]`, `${r.abertas} em aberto${[n(r.atrasadas, 'atrasada(s)'), n(r.paradas, 'parada(s)'), n(r.hoje, 'para entregar hoje'), n(r.autorizacao, 'esperando autorização'), n(r.prontas, 'pronta(s) sem retirar'), n(r.devolucao, 'para devolver'), n(r.semTecnico, 'sem técnico')].filter(Boolean).map(x => `, ${x}`).join('')}.`, pr.length && '[b]Fazer primeiro[/b]', ...pr.map((p, i) => `${i + 1}. [URL=${link(p.id)}]OS ${p.numero}[/URL] ${txt(p.cliente, 40)}: ${p.acao || `${p.status} há ${p.dias} dia(s)${p.atraso ? `, atrasada ${p.atraso} dia(s)` : ''}`}`)].filter(Boolean).join('\n');
   }
   async function enviarResumo() {
     const agora = os.agoraBR(), hoje = agora.slice(0, 10), util = new Date(`${hoje}T12:00Z`).getUTCDay() % 6 !== 0;

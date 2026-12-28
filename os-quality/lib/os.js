@@ -65,7 +65,7 @@ function createOs({ vibe, spa, config }) {
     }
     const etapas = s.etapas.map(e => {
       const code = String(e.statusId).split(':').pop(), sem = e.semantics || null;
-      const papel = sem === 'S' ? 'entregue' : code === 'OSQ_CANCELADA' || /^cancelad/i.test(e.name) ? 'cancelada' : code === 'OSQ_PRONTO' || (!sem && /^pronto/i.test(e.name)) ? 'pronto' : sem === 'F' ? 'devolvida' : '';
+      const papel = sem === 'S' ? 'entregue' : code === 'OSQ_CANCELADA' || /^cancelad/i.test(e.name) ? 'cancelada' : code === 'OSQ_PRONTO' || (!sem && /^pronto/i.test(e.name)) ? 'pronto' : sem === 'F' ? 'devolvida' : code === 'OSQ_DEVOLUCAO' ? 'devolucao' : '';   // devolucao: não autorizada, mas a peça ainda está na oficina
       return { id: /^DT/.test(e.statusId) ? e.statusId : `DT${spa}_${s.cat.id}:${e.statusId}`, nome: e.name, cor: /^#?[0-9a-f]{6}$/i.test(e.color || '') ? '#' + e.color.replace('#', '') : '#8A8FB5', fechada: !!sem, papel };
     });
     const portal = eu ? eu.data.portal : meta.portal;
