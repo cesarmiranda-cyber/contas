@@ -2,12 +2,13 @@
 // Clientes no CRM do Bitrix: busca, dados completos (empresa + contatos) e vínculo automático da OS.
 const { erro, norm, txt } = require('./regras');
 const { limpo } = require('./setup');
+const { doc: docDe } = require('./publico');
 
 const semAcento = s => limpo(String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
 const dig = s => String(s || '').replace(/\D/g, '');
 // DDD + 8 últimos dígitos: ignora +55 e o nono dígito, que variam de cadastro para cadastro.
 const fone = s => { let d = dig(s); if (d.length >= 12 && d.startsWith('55')) d = d.slice(2); return d.length >= 10 && d.length <= 11 ? d.slice(0, 2) + d.slice(-8) : ''; };
-const mascara = d => (d.length === 14 ? d.replace(/(\d\d)(\d{3})(\d{3})(\d{4})(\d\d)/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/(\d{3})(\d{3})(\d{3})(\d\d)/, '$1.$2.$3-$4') : d);
+const mascara = d => (d.length === 14 ? d.replace(/(..)(...)(...)(....)(..)/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/(\d{3})(\d{3})(\d{3})(\d\d)/, '$1.$2.$3-$4') : d);
 const e164 = s => { const d = dig(s); return /^\s*\+/.test(s) ? `+${d}` : d.length === 10 || d.length === 11 ? `+55${d}` : txt(s, 40); };
 // Campos personalizados que o portal já tem na Empresa, achados pelo nome (vários rótulos aceitos).
 const ROTULOS = { cpfCnpj: ['cnpj', 'cnpjcpf', 'cpfcnpj'], endCep: ['cep'], endRua: ['endereco', 'rua', 'logradouro'], endNumero: ['numero'], endBairro: ['bairro'], endCidade: ['cidade'], endUf: ['estado', 'uf'] };
@@ -39,7 +40,7 @@ function createCrm({ vibe, listar }) {
   async function porDocumento(d) {
     const m = await camposEmpresa(), l = [];
     if (m.cpfCnpj) l.push(await empresas({ [m.cpfCnpj.nome]: { $in: [d, mascara(d)] } }));
-    const o = (await listar()).lista.find(x => dig(x.campos.cpfCnpj) === d && (x.companyId || x.contactId));
+    const o = (await listar()).lista.find(x => docDe(x.campos.cpfCnpj) === d && (x.companyId || x.contactId));
     if (o) l.push(await (o.companyId ? empresas({ id: o.companyId }) : contatos({ id: o.contactId })));
     return unicos(l);
   }
@@ -52,6 +53,7 @@ function createCrm({ vibe, listar }) {
       const l = await Promise.all([d.length === 11 || d.length === 14 ? porDocumento(d) : [], d.length <= 13 ? porTelefone(d) : []]);
       return unicos(l).slice(0, 15);
     }
+    if (/\d/.test(q) && docDe(q).length === 14) { const l = await porDocumento(docDe(q)); if (l.length) return l; }
     if (q.includes('@')) { const f = { email: { $contains: q } }; return unicos(await Promise.all([empresas(f), contatos(f)])).slice(0, 15); }
     const [a, ...resto] = q.split(/\s+/);
     const l = await Promise.all([empresas({ title: { $contains: q } }), contatos({ name: { $contains: q } }), resto.length ? contatos({ name: { $contains: a }, lastName: { $contains: resto.join(' ') } }) : contatos({ lastName: { $contains: q } })]);
@@ -115,7 +117,7 @@ function createCrm({ vibe, listar }) {
   let fila = Promise.resolve();
   function vincular(os) { const p = fila.then(() => vincular1(os)); fila = p.catch(() => {}); return p; }
   async function vincular1(os) {
-    const c = os.campos, d = dig(c.cpfCnpj), doc = d.length === 11 || d.length === 14 ? d : '', f = fone(c.telefone);
+    const c = os.campos, doc = docDe(c.cpfCnpj), f = fone(c.telefone);
     if (!doc && !f) return 'OS salva sem vínculo com o CRM: informe telefone ou CPF/CNPJ para vincular ou cadastrar o cliente.';
     let l = doc ? await porDocumento(doc) : [];
     if (!l.length && f) {
@@ -125,7 +127,7 @@ function createCrm({ vibe, listar }) {
       if (!l.length && mesmos.length) return `OS salva sem vínculo com o CRM: este telefone já é de ${mesmos.slice(0, 3).map(x => `"${x.nome}"`).join(', ')}. Busque e escolha o cadastro certo no campo do cliente.`;
     }
     if (l.length > 1) return `OS salva sem vínculo com o CRM: há ${l.length} cadastros parecidos. Busque e escolha o certo no campo do cliente.`;
-    const novo = !l.length, x = l[0] || await criar({ ...c, nome: c.clienteNome, tipo: d.length === 14 ? 'company' : 'contact' });
+    const novo = !l.length, x = l[0] || await criar({ ...c, nome: c.clienteNome, tipo: doc.length === 14 ? 'company' : 'contact' });
     if (x.tipo === 'company') os.companyId = x.id; else { os.contactId = x.id; if (x.empresaId) os.companyId = x.empresaId; }
     return novo ? 'Cliente cadastrado no CRM e vinculado à OS.' : `OS vinculada a "${x.nome}" no CRM.`;
   }

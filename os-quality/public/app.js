@@ -26,7 +26,7 @@ const novoId = () => { const a = crypto.getRandomValues(new Uint8Array(16)); ret
 
 let S = null, tela = 'quadro', dados = null, F = { tecnico: '', resp: '', prioridade: '', etapa: '', extra: '', de: '', ate: '' }, busca = '', E = null, seq = 0, arrastando = false;
 
-function avisar(msg, erro) { const d = h('div', { class: erro ? 'e' : '' }, msg); $('#avisos').append(d); setTimeout(() => d.remove(), erro ? 9000 : 4000); }
+function avisar(msg, erro) { const d = h('div', { class: erro ? 'e' : '' }, msg), cx = $('#avisos'); cx.querySelectorAll('.e').forEach(x => x.remove()); while (cx.children.length > 1) cx.firstChild.remove(); cx.append(d); setTimeout(() => d.remove(), erro ? 9000 : 4000); }
 async function api(met, url, corpo) {
   let r; try { r = await fetch(url, { method: met, headers: corpo ? { 'Content-Type': 'application/json' } : {}, body: corpo ? JSON.stringify(corpo) : undefined }); } catch { throw new Error('Sem conexão com o servidor. O que você digitou continua na tela.'); }
   const j = await r.json().catch(() => null);
@@ -85,15 +85,17 @@ function selos(o) {
   if (c.retorno) r.push(h('span', { class: 'tag i' }, 'Retorno')); return r;
 }
 function pintar() {
-  const l = filtradas(), sel = (k, t, op) => h('select', { 'aria-label': t, value: F[k] || '', onchange: e => { F[k] = e.target.value; pintar(); } }, h('option', { value: '' }, t), op.map(([v, n]) => h('option', { value: v }, n)));
+  const l = filtradas(), ex = F.extra; F.extra = ''; const todas = filtradas(); F.extra = ex;
+  const sel = (k, t, op) => h('select', { 'aria-label': t, value: F[k] || '', onchange: e => { F[k] = e.target.value; pintar(); } }, h('option', { value: '' }, t), op.map(([v, n]) => h('option', { value: v }, n)));
   const us = f => S.usuarios.filter(u => dados.lista.some(o => f(o) === u.id)).map(u => [u.id, u.nome]);
-  const abertas = l.filter(o => !etapa(o.stageId).fechada), corte = F.extra || F.de || F.ate || busca;
-  const barra = h('div', { class: 'barra' }, h('h1', null, busca ? `Resultado para “${busca}”` : tela === 'quadro' ? 'Quadro de OS' : 'Lista de OS'),
-    sel('tecnico', 'Todos os técnicos', us(o => o.campos.tecnico)), sel('resp', 'Todos os responsáveis', us(o => o.assignedById)), sel('prioridade', 'Toda prioridade', S.listas.prioridade.map(x => [x, x])), tela === 'lista' && sel('etapa', 'Todos os status', S.etapas.map(e => [e.id, e.nome])),
-    sel('extra', 'Todas as situações', [['abertas', 'Em aberto'], ['paradas', `Paradas há ${S.diasParada}+ dias`], ['atrasadas', 'Atrasadas'], ['prontas', 'Prontas não retiradas'], ['garantia', 'Garantia vigente'], ['vencendo', 'Garantia vence em 30 dias'], ['retorno', 'Retornos']]),
+  const abertas = todas.filter(o => !etapa(o.stageId).fechada), corte = F.extra || F.de || F.ate || busca;
+  const barra = h('div', { class: 'barra' }, h('h1', null, busca ? `Resultado para “${busca}”` : tela === 'quadro' ? saudacao() : 'Lista de OS'),
+    sel('tecnico', 'Todos os técnicos', us(o => o.campos.tecnico)), tela === 'lista' && sel('resp', 'Todos os responsáveis', us(o => o.assignedById)), sel('prioridade', 'Toda prioridade', S.listas.prioridade.map(x => [x, x])), tela === 'lista' && sel('etapa', 'Todos os status', S.etapas.map(e => [e.id, e.nome])),
+    tela === 'lista' && sel('extra', 'Todas as situações', [['abertas', 'Em aberto'], ['paradas', `Paradas há ${S.diasParada}+ dias`], ['atrasadas', 'Atrasadas'], ['prontas', 'Prontas não retiradas'], ['garantia', 'Garantia vigente'], ['vencendo', 'Garantia vence em 30 dias'], ['retorno', 'Retornos']]),
     tela === 'lista' && [sel('base', 'Período de entrada', [['pronto', 'Período de pronto'], ['saida', 'Período de saída']]), h('input', { type: 'date', 'aria-label': 'De', value: F.de, onchange: e => { F.de = e.target.value; pintar(); } }), h('input', { type: 'date', 'aria-label': 'Até', value: F.ate, onchange: e => { F.ate = e.target.value; pintar(); } })]);
-  const n = (v, t) => h('div', null, h('b', { class: 'num' }, v), h('span', null, t));
-  const res = h('div', { class: 'resumo' }, n(abertas.length, 'em aberto'), n(brl(abertas.reduce((t, o) => t + o.campos.total, 0)), 'somam as abertas'), n(abertas.filter(atrasada).length, 'atrasadas'), n(abertas.filter(parada).length, 'paradas'), n(abertas.filter(o => etapa(o.stageId).papel === 'pronto').length, 'prontas para retirar'));
+  // Cada número é também um filtro: clicar mostra só aquelas OS; clicar de novo volta tudo.
+  const n = (k, q, t, sub, cl) => h('button', { type: 'button', class: q ? cl : 'zero', 'aria-pressed': String(F.extra === k), onclick: () => { F.extra = F.extra === k ? '' : k; pintar(); } }, h('b', { class: 'num' }, q), h('span', null, t), sub && h('small', { class: 'num' }, sub));
+  const res = h('div', { class: 'atalhos' }, n('abertas', abertas.length, 'em aberto', brl(abertas.reduce((t, o) => t + o.campos.total, 0)), ''), n('atrasadas', abertas.filter(atrasada).length, 'atrasadas', 'passaram da previsão', 'e'), n('paradas', abertas.filter(parada).length, 'paradas', `há ${S.diasParada} dias ou mais`, 'a'), n('prontas', abertas.filter(o => etapa(o.stageId).papel === 'pronto').length, 'prontas', 'esperando o cliente', 'o'));
   let corpo;
   if (!dados.lista.length) corpo = h('div', { class: 'vazio' }, h('p', null, busca ? 'Nenhuma OS encontrada com esse termo.' : 'Nenhuma OS ainda. A primeira aparece aqui assim que for aberta.'), !busca && pode('criar') && h('button', { class: 'b p', type: 'button', onclick: () => abrirNova() }, 'Abrir a primeira OS'));
   else if (tela === 'quadro') corpo = quadro(l, corte); else corpo = lista(l);
@@ -113,11 +115,16 @@ function quadro(l, corte) {
     return col;
   }));
 }
+const saudacao = () => { const H = +agora().slice(11, 13), n = String(S.eu.nome || '').trim().split(' ')[0]; return `${H < 12 ? 'Bom dia' : H < 18 ? 'Boa tarde' : 'Boa noite'}${n ? `, ${n[0].toUpperCase()}${n.slice(1).toLowerCase()}` : ''}`; };
+const PLURAL = { 'Bico injetor': 'bicos injetores', 'Bomba injetora': 'bombas injetoras', 'Bomba de alta': 'bombas de alta', Outro: 'outros itens' };
+// "1 bomba de alta, 4 bicos injetores" diz mais, no cartão, que uma fila de números de série.
+function contagem(t) { const m = new Map(); for (const l of String(t || '').split('\n').filter(Boolean)) { const k = l.replace(/^\d+\. /, '').split(' · ')[0]; m.set(k, (m.get(k) || 0) + 1); } return [...m].map(([k, n]) => `${n} ${n > 1 ? PLURAL[k] || k : k === 'Outro' ? 'outro item' : k.toLowerCase()}`).join(', '); }
+const iniciais = n => n.split(/\s+/).filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase();
 const primeira = t => String(t || '').split('\n').map(x => x.replace(/^\d+\. /, '')).filter(Boolean).join(', ');
 function cartao(o) {
   const c = o.campos, s = selos(o);
   return h('button', { class: 'card', type: 'button', draggable: pode('status') ? 'true' : null, ondragstart: ev => { arrastando = true; ev.dataTransfer.setData('text/plain', String(o.id)); }, ondragend: () => { arrastando = false; }, onclick: () => abrir(o.id) },
-    h('div', { class: 'l' }, h('span', { class: 'n num' }, `OS ${c.numero || o.id}`), c.previsao && h('span', { class: 'n num' }, `para ${dBR(c.previsao).slice(0, 5)}`)), h('strong', null, c.clienteNome || 'Sem cliente'), (c.veiculo || c.itensTxt) && h('small', null, [c.veiculo, primeira(c.itensTxt)].filter(Boolean).join(' — ')), s.length > 0 && h('div', { class: 'tags' }, s), h('div', { class: 'l n' }, h('span', null, nomeU(c.tecnico) || 'Sem técnico'), c.total > 0 && h('span', { class: 'num' }, brl(c.total))));
+    h('div', { class: 'l' }, h('span', { class: 'n num' }, `OS ${c.numero || o.id}`), c.previsao && h('span', { class: 'n num' }, `para ${dBR(c.previsao).slice(0, 5)}`)), h('strong', null, c.clienteNome || 'Sem cliente'), c.veiculo && h('span', { class: 'vei' }, c.veiculo), c.itensTxt && h('small', null, contagem(c.itensTxt)), s.length > 0 && h('div', { class: 'tags' }, s), h('div', { class: 'l n' }, c.tecnico ? h('span', { class: 'quem' }, h('i', { 'aria-hidden': 'true' }, iniciais(nomeU(c.tecnico))), nomeU(c.tecnico)) : h('span', null, 'Sem técnico'), c.total > 0 && h('span', { class: 'num' }, brl(c.total))));
 }
 function lista(l) {
   if (!l.length) return h('p', { class: 'vazio' }, 'Nenhuma OS com esses filtros.');
@@ -134,7 +141,7 @@ async function mover(o, st) { arrastando = false; const antes = o.stageId; o.sta
 
 /* ---------- editor ---------- */
 const vazia = () => ({ id: 0, stageId: S.etapas.find(e => !e.fechada)?.id, contactId: 0, companyId: 0, assignedById: S.eu.id, arquivos: {}, historico: [], itens: [], servicos: [], pecas: [], vendas: [], campos: { prioridade: 'Normal', entrada: agora(), garantiaDias: 90, statusPgto: 'Pendente', formaPgto: '', origem: '' } });
-function abrirNova() { E = { os: vazia(), sujo: false, chave: novoId(), aberta: {}, series: {} }; E.os.itens.push(linhaNova('itens')); editor(); scrollTo(0, 0); $('#tela').focus(); }
+function abrirNova() { E = { guiado: localStorage.getItem('osq-completa') !== '1', passo: 0, det: {}, os: vazia(), sujo: false, chave: novoId(), aberta: {}, series: {} }; E.os.itens.push(linhaNova('itens')); editor(); scrollTo(0, 0); $('#tela').focus(); }
 async function abrir(id) { const n = ++seq; try { const os = await api('GET', `/api/os/${id}`); if (n !== seq) return; E = { os, sujo: false, aberta: {}, series: {} }; history.replaceState(null, '', '#os-' + id); editor(); scrollTo(0, 0); $('#tela').focus(); os.itens.forEach(i => i.serie && verSerie(i.serie)); } catch (e) { avisar(e.message, true); } }
 const linhaNova = k => ({ id: novoId().slice(0, 10), ...{ itens: { tipo: '', serie: '' }, servicos: { qtd: 1, valor: 0, tecnico: E?.os.campos.tecnico || 0 }, pecas: { qtd: 1, valor: 0, desconto: 0, tecnico: E?.os.campos.tecnico || 0 }, vendas: { qtd: 1, valor: 0, desconto: 0, condicao: 'Novo' } }[k] });
 const sujar = () => { if (!E.sujo) { E.sujo = true; } totais(); };
@@ -142,6 +149,8 @@ function somar() { const o = E.os, s = (a, f) => cent(a.reduce((t, l) => t + f(l
 function totais() {
   const t = somar(), c = E.os.campos, l = (n, v, cl) => h('div', { class: cl }, h('span', null, n), h('b', { class: 'num' }, brl(v)));
   $('#totais')?.replaceChildren(l('Mão de obra', t.mao), l('Peças', t.pecas), l('Vendas', t.vendas), Number(c.outros) > 0 ? l('Deslocamento / outros', c.outros) : '', Number(c.desconto) > 0 ? l('Desconto', -c.desconto) : '', l('Total da OS', t.total, 't'), Number(c.sinal) > 0 ? l(c.statusPgto === 'Pago' ? 'Adiantamento' : 'Falta receber', c.statusPgto === 'Pago' ? c.sinal : t.falta) : '');
+  if ($('#res-end')) $('#res-end').textContent = resumoEnd(c);
+  $('#res-nova')?.replaceChildren(...resumoNova());
   if ($('#totmob')) $('#totmob').textContent = brl(t.total);
   document.querySelectorAll('[data-salvar]').forEach(b => { b.disabled = !!E.os.id && !E.sujo; });
 }
@@ -165,6 +174,47 @@ function sugerir(rot, w, ph, buscar, escolher, { valor = '', dis, digitar, rodap
   const cx = h('div', { class: `f sug ${w}`, onfocusout: e => { if (!cx.contains(e.relatedTarget)) setTimeout(() => { if (!cx.contains(document.activeElement)) ul.hidden = true; }, 150); } }, h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, rot), inp), ul); return cx;
 }
 
+// Campos menos usados ficam recolhidos; o estado aberto/fechado sobrevive aos redesenhos.
+function det(k, tit, sub, ...f) { const g = E.det ||= {}; const d = h('details', { class: 'det w12', open: !!g[k], ontoggle: () => { g[k] = d.open; } }, h('summary', null, tit, sub), h('div', { class: 'g' }, f)); return d; }
+const resumoEnd = c => [[c.endRua, c.endNumero].filter(Boolean).join(', '), c.endBairro, [c.endCidade, c.endUf].filter(Boolean).join('/')].filter(Boolean).join(' · ');
+
+/* fases e próximo passo: traduzem os 16 status em um caminho simples */
+const APELIDO = { OSQ_RECEBIDO: 'NEW', OSQ_AVALIACAO: 'PREPARATION', OSQ_COTACAO: 'CLIENT', OSQ_ENTREGUE: 'SUCCESS', OSQ_NAO_AUT: 'FAIL' };
+const cod = id => { const c = String(id).split(':').pop(); return APELIDO[c] || c; };
+const FASES = [['Recebida', ['NEW']], ['Avaliação', ['PREPARATION', 'CLIENT']], ['Autorização', ['OSQ_AUTORIZACAO', 'OSQ_AUTORIZADO']], ['Serviço', ['OSQ_PEDIR_PECAS', 'OSQ_PECAS', 'OSQ_PRODUCAO', 'OSQ_FINAL', 'OSQ_EMBALAGEM', 'OSQ_LAUDOS', 'OSQ_GARANTIA']], ['Pronta', ['OSQ_PRONTO']], ['Entregue', ['SUCCESS']]];
+const PROXIMO = { NEW: [['PREPARATION', 'Enviar para avaliação do técnico']], PREPARATION: [['OSQ_AUTORIZACAO', 'Pedir autorização ao cliente'], ['CLIENT', 'Cotar peças antes']], CLIENT: [['OSQ_AUTORIZACAO', 'Pedir autorização ao cliente']], OSQ_AUTORIZACAO: [['OSQ_AUTORIZADO', 'Cliente autorizou'], ['FAIL', 'Cliente não autorizou']], OSQ_AUTORIZADO: [['OSQ_PRODUCAO', 'Iniciar o serviço'], ['OSQ_PEDIR_PECAS', 'Precisa pedir peças']], OSQ_PEDIR_PECAS: [['OSQ_PECAS', 'Peças pedidas']], OSQ_PECAS: [['OSQ_PRODUCAO', 'Peças chegaram: iniciar']], OSQ_PRODUCAO: [['OSQ_FINAL', 'Passar para a fase final']], OSQ_FINAL: [['OSQ_EMBALAGEM', 'Enviar para embalagem'], ['OSQ_LAUDOS', 'Falta o laudo']], OSQ_EMBALAGEM: [['OSQ_PRONTO', 'Pronta, cliente avisado'], ['OSQ_LAUDOS', 'Falta o laudo']], OSQ_LAUDOS: [['OSQ_PRONTO', 'Pronta, cliente avisado']], OSQ_GARANTIA: [['OSQ_PRODUCAO', 'Iniciar o serviço']], OSQ_PRONTO: [['SUCCESS', 'Cliente retirou']] };
+function fases(o) { const i = FASES.findIndex(f => f[1].includes(cod(o.stageId))); return i < 0 ? null : h('ol', { class: 'fases', 'aria-label': 'Andamento da OS' }, FASES.map(([n], k) => h('li', { class: k < i ? 'feita' : k === i ? 'atual' : '', 'aria-current': k === i ? 'step' : null }, h('i', null), n))); }
+function proximo(o) {
+  const l = (PROXIMO[cod(o.stageId)] || []).map(([c, t]) => [S.etapas.find(e => cod(e.id) === c), t]).filter(x => x[0]); if (!l.length || !pode('status')) return null;
+  return h('div', { class: 'prox' }, h('span', null, 'Próximo passo'), l.map(([e, t], i) => h('button', { class: `b${i ? '' : ' p'}`, type: 'button', onclick: ev => { const b = ev.currentTarget; status({ value: e.id, set disabled(v) { b.disabled = v; } }); } }, t)));
+}
+
+/* Nova OS em três passos */
+const PASSOS = [['Cliente', 'Quem é o cliente?', 'Busque pelo nome, telefone ou CNPJ. Se for novo, preencha aqui e ele entra no CRM.'], ['Veículo e defeito', 'O que está acontecendo?', 'Escreva o defeito do jeito que o cliente contou.'], ['Itens', 'O que ele deixou?', 'Registre cada peça que entrou, com o número de série.']];
+const PASSO_DE = { cliente: 0, os: 1, itens: 2, vendas: 2 };
+function irPasso(n, foco = true) {
+  E.passo = n; document.querySelectorAll('[data-passo]').forEach(d => { d.hidden = +d.dataset.passo !== n; });
+  document.querySelectorAll('.passos button').forEach((b, i) => { b.setAttribute('aria-current', i === n ? 'step' : 'false'); b.classList.toggle('feito', i < n); });
+  $('#p-tit').textContent = PASSOS[n][1]; $('#p-sub').textContent = PASSOS[n][2];
+  $('#p-volta').hidden = !n; $('#p-vai').hidden = n === 2; $('#p-abre').hidden = n !== 2; totais();
+  if (foco) { scrollTo(0, 0); document.querySelector(`[data-passo="${n}"] input:not([type=checkbox]), [data-passo="${n}"] .tipos button`)?.focus({ preventScroll: true }); }
+}
+function resumoNova() {
+  const o = E.os, c = o.campos, l = (t, v, n) => h('button', { type: 'button', onclick: () => irPasso(n) }, h('span', null, t), h('b', { class: v ? '' : 'falta' }, v || 'Falta preencher')), it = o.itens.filter(i => i.tipo);
+  return [l('Cliente', c.clienteNome, 0), l('Veículo', c.veiculo, 1), l('Defeito', c.defeito, 1), l('Itens', contagem(it.map(i => i.tipo).join('\n')) || (o.vendas.length ? 'Só venda' : ''), 2)];
+}
+function guiada(no) {
+  const p = (n, ...f) => h('div', { 'data-passo': n, hidden: n !== E.passo }, f);
+  const completa = () => { localStorage.setItem('osq-completa', '1'); E.guiado = false; editor(); };
+  $('#tela').replaceChildren(h('div', { class: 'guia' },
+    h('div', { class: 'barra' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir('quadro')) }, 'Cancelar'), h('h1', null, 'Nova OS'), h('button', { class: 'b x n', type: 'button', onclick: completa }, 'Ver a ficha completa')),
+    h('ol', { class: 'passos' }, PASSOS.map(([t], i) => h('li', null, h('button', { type: 'button', onclick: () => { if (i > 0 && !E.os.campos.clienteNome?.trim()) { irPasso(0, false); return avisar(conferir(), true); } irPasso(i); } }, h('i', { class: 'num' }, i + 1), t)))),
+    h('div', { class: 'gcorpo' }, h('div', null, h('h2', { id: 'p-tit' }), h('p', { id: 'p-sub' }), p(0, sCliente(no('cliente'))), p(1, sDados(no('cabecalho'))), p(2, h('div', { id: 'b-itens' }), h('div', { id: 'b-vendas' })), h('div', { hidden: true }, h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' })),
+      h('div', { class: 'pes' }, h('button', { class: 'b gr', id: 'p-volta', type: 'button', onclick: () => irPasso(E.passo - 1) }, 'Voltar'), h('button', { class: 'b p gr', id: 'p-vai', type: 'button', onclick: () => { if (E.passo === 0 && !E.os.campos.clienteNome?.trim()) return avisar(conferir(), true); irPasso(E.passo + 1); } }, 'Continuar'), h('button', { class: 'b p gr', id: 'p-abre', type: 'button', 'data-salvar': 1, 'data-t': 'Abrindo…', onclick: ev => salvar(ev.currentTarget) }, 'Abrir OS'))),
+      h('aside', { class: 'sec rnova' }, h('h3', null, 'Resumo'), h('div', { id: 'res-nova' })))));
+  ['itens', 'servicos', 'pecas', 'vendas'].forEach(bloco); irPasso(E.passo, false);
+}
+
 function secao(id, t, ...f) { return h('section', { class: 'sec', id: 's-' + id }, h('header', null, h('h2', null, t), f[0]), f.slice(1)); }
 function editor() {
   const o = E.os, c = o.campos, et = etapa(o.stageId), nova = !o.id, trav = et.papel === 'cancelada', no = a => trav || !pode(a);
@@ -172,14 +222,16 @@ function editor() {
   const wa = String(c.telefone || '').replace(/\D/g, ''), waN = wa.length >= 12 ? wa : wa.length >= 10 ? '55' + wa : '';
   const statusOp = S.etapas.filter(e => e.papel !== 'cancelada' || pode('cancelar') || e.id === o.stageId);
   topo();
+  if (nova && E.guiado) return guiada(no);
   $('#tela').replaceChildren(...[
-    h('div', { class: 'barra' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir(tela === 'quadro' ? 'quadro' : 'lista')) }, 'Voltar'), h('h1', null, nova ? 'Nova OS' : `OS ${c.numero || o.id}`, !nova && c.clienteNome ? ` · ${c.clienteNome}` : ''), !nova && selos(o)),
+    h('div', { class: 'barra' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir(tela === 'quadro' ? 'quadro' : 'lista')) }, 'Voltar'), h('h1', null, nova ? 'Nova OS' : `OS ${c.numero || o.id}`, !nova && c.clienteNome ? ` · ${c.clienteNome}` : ''), nova ? h('button', { class: 'b x n', type: 'button', onclick: () => { localStorage.removeItem('osq-completa'); E.guiado = true; editor(); } }, 'Preencher em 3 passos') : selos(o)),
+    !nova && fases(o),
     trav && h('p', { class: 'nota e' }, `OS cancelada. Motivo: ${c.motivoCancel || 'não informado'}`), !nova && S.eu.papel === 'leitura' && h('p', { class: 'nota i' }, 'Você está em modo de leitura. Peça ao administrador para definir seu perfil em Configurações.'),
     h('div', { class: 'ed' },
       h('nav', { class: 'nav', 'aria-label': 'Seções da OS' }, secs.map(([i, t, n], k) => h('a', { href: '#s-' + i, class: k ? '' : 'on', onclick: ev => { ev.preventDefault(); $('#s-' + i).scrollIntoView(); } }, t, h('span', { class: 'num', 'data-n': i }, n > 0 ? n : '')))),
       h('div', null, sCliente(no('cliente')), sDados(no('cabecalho')), h('div', { id: 'b-itens' }), h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sLaudo(no('laudo')), !nova && h('div', { id: 'b-fotos' }), sValores(no), !nova && sHist()),
       h('aside', { class: 'lado' },
-        h('div', { class: 'sec' }, nova ? h('span', { class: 'st', cor: et.cor }, h('i'), `Entra em “${et.nome}”`) : h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Status'), h('select', { value: o.stageId, disabled: !pode('status') || trav && S.eu.papel !== 'admin', onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome)))), !nova && h('small', { style: 'color:var(--sub)' }, `Desde ${dhBR(c.statusDesde || o.movida)}`), h('div', { class: 'tot', id: 'totais' }), (nova || S.eu.papel !== 'leitura') && !trav && h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar')),
+        h('div', { class: 'sec' }, !nova && !trav && proximo(o), nova ? h('span', { class: 'st', cor: et.cor }, h('i'), `Entra em “${et.nome}”`) : h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Status atual (ou escolha outro)'), h('select', { value: o.stageId, disabled: !pode('status') || trav && S.eu.papel !== 'admin', onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome)))), !nova && h('small', { style: 'color:var(--sub)' }, `Desde ${dhBR(c.statusDesde || o.movida)}`), h('div', { class: 'tot', id: 'totais' }), (nova || S.eu.papel !== 'leitura') && !trav && h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar')),
         !nova && h('div', { class: 'sec' }, pode('tarefa') && !trav && h('button', { class: 'b', type: 'button', onclick: () => tarefa() }, 'Criar tarefa para o técnico'),
           h('div', { class: 'duo' }, h('button', { class: 'b', type: 'button', onclick: () => imprimir('recibo') }, 'Recebimento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('orcamento') }, 'Orçamento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('laudo') }, 'Laudo'), waN ? h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://wa.me/${waN}?text=${encodeURIComponent(msgWa(o, et))}` }, 'WhatsApp') : h('button', { class: 'b', disabled: true, title: 'Informe o telefone do cliente' }, 'WhatsApp')),
           h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://${S.portal}/crm/type/${S.spa}/details/${o.id}/` }, 'Abrir no Bitrix'))),
@@ -197,6 +249,7 @@ function status(sel) {
   sel.disabled = true; gravar().then(ok => { if (ok) { return trocarStatus(E.os.id, st).then(r => { if (r) E.os = r; E.sujo = false; editor(); }); } volta(); sel.disabled = false; }).catch(e => { avisar(e.message, true); editor(); });
 }
 
+const docDe = s => { const d = String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); return /^(\d{11}|[0-9A-Z]{12}\d{2})$/.test(d) ? d : ''; };
 const DO_CRM = ['telefone', 'telefone2', 'email', 'cpfCnpj', 'endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep', 'contatoResp'];
 async function usarCliente(x) {
   const ed = E, o = E.os, c = o.campos;
@@ -230,16 +283,35 @@ function sCliente(dis) {
   const cx = h('div', { id: 'b-crm' }); E.pintarCrm = pintarCrm; pintarCrm();
   // Digitou telefone, documento ou e-mail completo: procura sozinho no CRM.
   const procurar = async (v, el) => {
-    const ed = E, n = v.replace(/\D/g, ''); if (dis || o.companyId || o.contactId || !(n.length >= 10 || /\S+@\S+\.\S+/.test(v))) return;
+    const ed = E, n = v.replace(/\D/g, ''); if (dis || o.companyId || o.contactId || !(n.length >= 10 || docDe(v) || /\S+@\S+\.\S+/.test(v))) return;
     const r = await buscar(v).catch(() => []); if (E !== ed || o.companyId || o.contactId || el.value !== v) return;
     if (r.length === 1 && !c.clienteNome?.trim()) { avisar(`${r[0].nome} encontrado no CRM.`); return usarCliente(r[0]); }
     E.achou = r; pintarCrm();
   };
+  // Receita e Correios só completam o que está vazio, ou o que eles mesmos preencheram antes.
+  const completar = (d, chaves) => { const ja = E.publico ||= {}; let n = 0; for (const k of chaves) if (d[k] && (!String(c[k] || '').trim() || c[k] === ja[k])) { if (c[k] !== d[k]) n++; c[k] = ja[k] = d[k]; const el = document.querySelector(`#s-cliente [data-campo="${k}"]`); if (el) el.value = d[k]; } if (n) sujar(); return n; };
+  const END = ['endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep'];
+  const receita = async v => {
+    const ed = E, d = docDe(v); if (dis || d.length !== 14 || (c.clienteNome?.trim() && c.endRua?.trim())) return;
+    try {
+      const r = await api('GET', `/api/cnpj?n=${d}`); if (E !== ed || docDe(c.cpfCnpj) !== d) return;
+      // Endereço já digitado não se mistura com o da Receita.
+      const livre = END.every(k => !String(c[k] || '').trim() || c[k] === E.publico?.[k]);
+      if (completar(r, ['clienteNome', ...(livre ? END : [])])) avisar('Dados do CNPJ preenchidos.');
+      if (r.situacao && r.situacao !== 'ATIVA') avisar(`Atenção: situação do CNPJ na Receita é ${r.situacao}.`, true);
+    } catch (e) { avisar(e.message, true); }
+  };
+  const correio = async v => {
+    const ed = E, d = v.replace(/\D/g, ''); if (dis || d.length !== 8) return;
+    try { const r = await api('GET', `/api/cep?n=${d}`); if (E === ed && String(c.endCep).replace(/\D/g, '') === d) completar(r, ['endRua', 'endBairro', 'endCidade', 'endUf']); } catch (e) { avisar(e.message, true); }
+  };
+  const com = (f, fn) => { f.querySelector('input').addEventListener('change', e => fn(e.target.value, e.target)); return f; };
   const auto = (...a) => { const f = fx(...a); f.querySelector('input').addEventListener('change', e => procurar(e.target.value, e.target)); return f; };
-  return secao('cliente', 'Cliente', h('span', { class: `tag ${lig ? 'o' : 'a'}` }, lig ? 'Vinculado ao CRM' : 'Sem vínculo com o CRM'), cx,
-    h('div', { class: 'g' }, fx(c, 'clienteNome', 'Nome / Razão social', '', { dis, w: 'w8' }), auto(c, 'cpfCnpj', 'CPF/CNPJ', '', { dis, w: 'm12' }), auto(c, 'telefone', 'Telefone / WhatsApp', 'tel', { dis }), fx(c, 'telefone2', 'Telefone alternativo', 'tel', { dis }), auto(c, 'email', 'E-mail', 'email', { dis, w: 'm12' }),
-      fx(c, 'endRua', 'Rua', '', { dis, w: 'w6 m12' }), fx(c, 'endNumero', 'Número', '', { dis, w: 'w2' }), fx(c, 'endBairro', 'Bairro', '', { dis }), fx(c, 'endCidade', 'Cidade', '', { dis, w: 'w6' }), fx(c, 'endUf', 'UF', '', { dis, w: 'w2' }), fx(c, 'endCep', 'CEP', '', { dis }),
-      fx(c, 'contatoResp', 'Quem autoriza o serviço', '', { dis, w: 'w6' }), fx(c, 'origem', 'Origem do cliente', 'sel', { dis, op: S.listas.origem, w: 'w6' }), fx(c, 'obsCliente', 'Observações do cliente', 'area', { dis, w: 'w12', ph: 'Frota, condições especiais, histórico' }),
+  return secao('cliente', 'Cliente', h('span', { class: `tag ${lig ? 'o' : 'a'}` }, lig ? 'Vinculado ao CRM' : 'Ainda não ligado ao CRM'), cx,
+    h('div', { class: 'g' }, fx(c, 'clienteNome', 'Nome / Razão social', '', { dis, w: 'w8' }), com(fx(c, 'cpfCnpj', 'CPF/CNPJ', '', { dis, w: 'm12', ph: 'CNPJ preenche o resto' }), async (v, el) => { await procurar(v, el); receita(v); }), auto(c, 'telefone', 'Telefone / WhatsApp', 'tel', { dis, w: 'w6 m12' }), auto(c, 'email', 'E-mail', 'email', { dis, w: 'w6 m12' }),
+      fx(c, 'contatoResp', 'Quem autoriza o serviço', '', { dis, w: 'w12' }),
+      det('end', 'Endereço e mais dados', h('small', { id: 'res-end' }, resumoEnd(c)), com(fx(c, 'endCep', 'CEP', '', { dis, ph: 'Preenche o endereço', w: 'w3' }), correio), fx(c, 'endRua', 'Rua', '', { dis, w: 'w7 m12' }), fx(c, 'endNumero', 'Número', '', { dis, w: 'w2' }), fx(c, 'endBairro', 'Bairro', '', { dis }), fx(c, 'endCidade', 'Cidade', '', { dis }), fx(c, 'endUf', 'UF', '', { dis }),
+      fx(c, 'telefone2', 'Telefone alternativo', 'tel', { dis, w: 'w6' }), fx(c, 'origem', 'Origem do cliente', 'sel', { dis, op: S.listas.origem, w: 'w6' }), fx(c, 'obsCliente', 'Observações do cliente', 'area', { dis, w: 'w12', ph: 'Frota, condições especiais, histórico' })),
       !dis && !lig && h('label', { class: 'chk f w12', style: 'display:flex' }, h('input', { type: 'checkbox', checked: !E.semCrm, onchange: e => { E.semCrm = !e.target.checked; sujar(); } }), 'Ao salvar, vincular ao CRM e cadastrar o cliente se ele não existir')));
 }
 function cadastrar(q, usar) {
@@ -250,8 +322,9 @@ function cadastrar(q, usar) {
 function sDados(dis) {
   const o = E.os, c = o.campos;
   return secao('os', 'Dados da OS', null, h('div', { class: 'g' }, fx(c, 'veiculo', 'Veículo / aplicação', '', { dis, w: 'w8', ph: 'Ex.: Hilux 2.8 2019' }), fx(c, 'prioridade', 'Prioridade', 'sel', { dis, op: S.listas.prioridade, w: 'm12' }), fx(c, 'defeito', 'Defeito / reclamação, nas palavras do cliente', 'area', { dis, w: 'w12' }),
-    fx(c, 'tecnico', 'Técnico responsável', 'sel', { dis, op: US(), w: 'w6' }), fx(o, 'assignedById', 'Responsável pelo atendimento', 'sel', { dis, op: US(), w: 'w6' }), fx(c, 'entrada', 'Entrada', 'datetime-local', { dis, w: 'm12' }), fx(c, 'previsao', 'Previsão de entrega', 'date', { dis }), fx(c, 'garantiaDias', 'Garantia (dias)', 'num', { dis, dica: c.garantiaAte ? `Vale até ${dBR(c.garantiaAte)}` : 'Conta a partir da entrega' }),
-    o.id ? [fx(c, 'pronto', 'Pronto em', 'datetime-local', { dis, w: 'w6' }), fx(c, 'saida', 'Entregue em', 'datetime-local', { dis, w: 'w6' })] : null, fx(c, 'acessorios', 'Acessórios entregues', '', { dis, w: 'w12', ph: 'Caixa, chicote…' }), fx(c, 'obsGerais', 'Observações gerais', 'area', { dis, w: 'w6 m12' }), fx(c, 'obsInternas', 'Observações internas (o cliente não vê)', 'area', { dis, w: 'w6 m12' })));
+    fx(c, 'tecnico', 'Técnico responsável', 'sel', { dis, op: US(), w: 'w6 m12' }), fx(c, 'previsao', 'Previsão de entrega', 'date', { dis, w: 'w6 m12' }),
+    det('dados', 'Mais detalhes', h('small', null, 'entrada, garantia, acessórios, observações'), fx(o, 'assignedById', 'Responsável pelo atendimento', 'sel', { dis, op: US(), w: 'w5 m12' }), fx(c, 'entrada', 'Entrada', 'datetime-local', { dis, w: 'm12' }), fx(c, 'garantiaDias', 'Garantia (dias)', 'num', { dis, dica: c.garantiaAte ? `Vale até ${dBR(c.garantiaAte)}` : 'Conta a partir da entrega', w: 'w3' }),
+    o.id ? [fx(c, 'pronto', 'Pronto em', 'datetime-local', { dis, w: 'w6' }), fx(c, 'saida', 'Entregue em', 'datetime-local', { dis, w: 'w6' })] : null, fx(c, 'acessorios', 'Acessórios entregues', '', { dis, w: 'w12', ph: 'Caixa, chicote…' }), fx(c, 'obsGerais', 'Observações gerais', 'area', { dis, w: 'w6 m12' }), fx(c, 'obsInternas', 'Observações internas (o cliente não vê)', 'area', { dis, w: 'w6 m12' }))));
 }
 
 const SERIAL = ['Bico injetor', 'Bomba injetora', 'Bomba de alta'];
@@ -273,10 +346,10 @@ function bloco(k) {
   const nn = document.querySelector(`[data-n=${k}]`); if (nn) { nn.textContent = o[k].length || ''; espiar(); }
 }
 const CAMPOSL = {
-  itens: (l, dis, fixo) => [fx(l, 'tipo', 'Tipo do item', 'sel', { dis: fixo, op: S.listas.tipoItem, w: 'w3', ao: () => bloco('itens') }), fx(l, 'marca', 'Marca', '', { dis: fixo, w: 'w3', ph: 'Bosch, Delphi, Denso…' }), fx(l, 'modelo', 'Modelo / código', '', { dis: fixo, w: 'w3', ph: '0445 110 682' }), fx(l, 'ano', 'Ano de fabricação', '', { dis: fixo, w: 'w3' }),
+  itens: (l, dis, fixo) => !l.tipo && !fixo ? [h('div', { class: 'tipos w12', 'data-campo': 'tipo', tabindex: -1 }, h('p', null, 'Que peça é essa?'), S.listas.tipoItem.map(t => h('button', { type: 'button', onclick: () => { l.tipo = t; E.aberta[l.id] = true; sujar(); bloco('itens'); document.querySelector(`#l-${CSS.escape(l.id)} [data-campo=${SERIAL.includes(t) ? 'serie' : 'descricao'}]`)?.focus(); } }, t)))] : [fx(l, 'tipo', 'Tipo do item', 'sel', { dis: fixo, op: S.listas.tipoItem, w: 'w3', ao: () => bloco('itens') }), fx(l, 'marca', 'Marca', '', { dis: fixo, w: 'w3', ph: 'Bosch, Delphi, Denso…' }), fx(l, 'modelo', 'Modelo / código', '', { dis: fixo, w: 'w3', ph: '0445 110 682' }), fx(l, 'servico', 'Serviço solicitado', 'sel', { dis, op: S.listas.servicoItem, w: 'w3' }),
     h('div', { class: 'f w6 m12' }, l.semSerie ? fx(l, 'semSerieMotivo', 'Por que está sem série visível?', '', { dis: fixo, w: 'w12', ph: 'Ex.: gravação apagada' }) : fx(l, 'serie', `Número de série${SERIAL.includes(l.tipo) ? ' (obrigatório)' : ''}`, '', { dis: fixo, w: 'w12', ao: v => { clearTimeout(E.ts); E.ts = setTimeout(() => verSerie(v), 500); } }), !fixo && fx(l, 'semSerie', 'Sem série visível', 'chk', { w: 'w12', ao: () => { l.serie = ''; bloco('itens'); } })), fx(l, 'descricao', 'Descrição', '', { dis: fixo, w: 'w6 m12', ph: 'Bico injetor common rail' }),
-    h('div', { class: 'w12', 'data-serie': l.id }), fx(l, 'servico', 'Serviço solicitado', 'sel', { dis, op: S.listas.servicoItem }), fx(l, 'resultado', 'Resultado do teste', 'sel', { dis, op: S.listas.resultado }), fx(l, 'destino', 'Destino do item', 'sel', { dis, op: S.listas.destino }),
-    fx(l, 'estado', 'Estado na entrada', 'area', { dis, w: 'w6 m12', ph: 'Avaria visível, lacre…' }), fx(l, 'laudo', 'Observação / laudo do item', 'area', { dis, w: 'w6 m12' }), fx(l, 'garantiaDias', 'Garantia do item (dias)', 'num', { dis: fixo, dica: 'Só se for diferente da geral' })],
+    h('div', { class: 'w12', 'data-serie': l.id }), det('i' + l.id, 'Teste, destino e mais detalhes', '', fx(l, 'resultado', 'Resultado do teste', 'sel', { dis, op: S.listas.resultado }), fx(l, 'destino', 'Destino do item', 'sel', { dis, op: S.listas.destino }),
+    fx(l, 'estado', 'Estado na entrada', 'area', { dis, w: 'w6 m12', ph: 'Avaria visível, lacre…' }), fx(l, 'laudo', 'Observação / laudo do item', 'area', { dis, w: 'w6 m12' }), fx(l, 'ano', 'Ano de fabricação', '', { dis: fixo, w: 'w6' }), fx(l, 'garantiaDias', 'Garantia do item (dias)', 'num', { dis: fixo, w: 'w6', dica: 'Só se for diferente da geral' }))],
   servicos: (l, dis) => [fx(l, 'descricao', 'Descrição do serviço', '', { dis, w: 'w8' }), fx(l, 'tipo', 'Tipo', 'sel', { dis, op: S.listas.servicoItem }), fx(l, 'itemId', 'Item vinculado', 'sel', { dis, w: 'w6', vz: 'OS toda', op: E.os.itens.map((x, i) => [x.id, `Item ${i + 1}: ${[x.tipo, x.serie].filter(Boolean).join(' ')}`]) }), fx(l, 'tecnico', 'Técnico que executou', 'sel', { dis, op: US(), w: 'w6' }), fx(l, 'inicio', 'Início', 'datetime-local', { dis }), fx(l, 'fim', 'Fim', 'datetime-local', { dis }), fx(l, 'qtd', 'Quantidade', 'num', { dis, w: 'w2' }), fx(l, 'valor', 'Valor unitário', 'din', { dis: dis || !pode('servicosValor'), w: 'w2' })],
   pecas: (l, dis) => [prod(l, 'pecas', 'Peça', dis), fx(l, 'codigo', 'Código', '', { dis, w: 'm12' }), fx(l, 'qtd', 'Quantidade', 'num', { dis, w: 'w3' }), fx(l, 'valor', 'Valor unitário', 'din', { dis, w: 'w3' }), fx(l, 'desconto', 'Desconto (R$)', 'din', { dis: dis || !pode('desconto'), w: 'w3' }), fx(l, 'tecnico', 'Técnico que aplicou', 'sel', { dis, op: US(), w: 'w3' }), !l.produtoId && fx(l, 'avulsaMotivo', 'Justificativa da peça fora do cadastro', '', { dis, w: 'w12' })],
   vendas: (l, dis) => [prod(l, 'vendas', 'Produto vendido', dis), fx(l, 'condicao', 'Condição', 'sel', { dis, op: S.listas.condicao, w: 'm12' }), fx(l, 'serie', 'Nº de série do produto vendido', '', { dis }), fx(l, 'qtd', 'Quantidade', 'num', { dis, w: 'w2' }), fx(l, 'valor', 'Valor unitário', 'din', { dis, w: 'w3' }), fx(l, 'desconto', 'Desconto (R$)', 'din', { dis: dis || !pode('desconto'), w: 'w3' }), fx(l, 'garantiaDias', 'Garantia da venda (dias)', 'num', { dis }), fx(l, 'casco', 'Casco do cliente retido', 'chk', { dis, ao: () => bloco('vendas') }), l.casco && fx(l, 'cascoSerie', 'Série do casco', '', { dis })],
@@ -319,7 +392,7 @@ async function gravar() {
 }
 // Aponta o primeiro campo faltando, na tela, antes de enviar.
 function conferir() {
-  const o = E.os, marca = (k, l, campo, msg) => { if (l) { E.aberta[l.id] = true; bloco(k); } const el = document.querySelector(`${l ? '#l-' + l.id : '#s-' + k} [data-campo="${campo}"]`); el?.classList.add('ruim'); el?.focus(); el?.scrollIntoView({ block: 'center' }); return msg; };
+  const o = E.os, marca = (k, l, campo, msg) => { if (E.guiado && !o.id && k in PASSO_DE && PASSO_DE[k] !== E.passo) irPasso(PASSO_DE[k], false); if (l) { E.aberta[l.id] = true; bloco(k); } const el = document.querySelector(`${l ? '#l-' + l.id : '#s-' + k} [data-campo="${campo}"]`); el?.classList.add('ruim'); el?.focus(); el?.scrollIntoView({ block: 'center' }); return msg; };
   if (!o.campos.clienteNome?.trim()) return marca('cliente', null, 'clienteNome', 'Informe o cliente.');
   if (pode('itens')) for (const [i, l] of o.itens.entries()) { if (!l.tipo) return marca('itens', l, 'tipo', `Item ${i + 1}: escolha o tipo.`); if (SERIAL.includes(l.tipo) && !l.semSerie && !norm(l.serie)) return marca('itens', l, 'serie', `Item ${i + 1}: informe o número de série ou marque "Sem série visível".`); if (SERIAL.includes(l.tipo) && l.semSerie && (l.semSerieMotivo || '').trim().length < 3) return marca('itens', l, 'semSerieMotivo', `Item ${i + 1}: diga por que está sem série visível.`); }
   for (const [k, n] of [['servicos', 'Serviço'], ['pecas', 'Peça'], ['vendas', 'Venda']]) if (pode(k)) for (const [i, l] of o[k].entries()) { if (!l.descricao?.trim()) return marca(k, l, 'descricao', `${n} ${i + 1}: falta a descrição.`); for (const c of ['qtd', 'valor', 'desconto']) if (typeof l[c] === 'string' && l[c]) return marca(k, l, c, `${n} ${i + 1}: "${l[c]}" não é um número.`); if (k === 'pecas' && !l.produtoId && (l.avulsaMotivo || '').trim().length < 3) return marca(k, l, 'avulsaMotivo', `Peça ${i + 1}: justifique a peça fora do cadastro.`); }
@@ -376,9 +449,9 @@ async function configurar() {
   const plano = h('div'), sel = u => h('select', { 'aria-label': `Perfil de ${u.nome}`, value: c.perfis[u.id] || 'leitura', style: 'height:36px;border-radius:7px;border:1px solid #c8d3d9;background:#fff;padding:0 8px', onchange: e => { c.perfis[u.id] = e.target.value; } }, c.papeis.map(p => h('option', { value: p.id }, p.nome)));
   const mostra = (r, fez) => { const erros = r.plano.filter(p => p.ok === false); plano.replaceChildren(h('p', { class: `nota ${erros.length ? 'e' : 'i'}` }, !r.plano.length ? 'O SPA está completo: todos os campos e etapas existem.' : fez ? `${r.plano.length - erros.length} de ${r.plano.length} passos concluídos.` : `${r.plano.length} passos para preparar “${r.nome}”. Nada existente é apagado.`), r.sobras.length ? h('p', { class: 'nota' }, `Etapas que já existiam e continuam no funil: ${r.sobras.join(', ')}. Remova pelo Bitrix se não forem usadas.`) : '', h('ul', { style: 'max-height:260px;overflow:auto;padding-left:18px;margin:0' }, (erros.length ? erros : r.plano).map(p => h('li', null, p.txt, p.erro ? ` — ${p.erro}` : '')))); };
   const rodar = (b, aplicar) => ocupado(b, async () => { const r = await api('POST', '/api/setup', { aplicar }); mostra(r, aplicar); if (aplicar) S = await api('GET', '/api/inicio'); });
-  $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Configurações'), h('button', { class: 'b p', type: 'button', 'data-t': 'Salvando…', onclick: ev => ocupado(ev.currentTarget, async () => { await api('PUT', '/api/config', { perfis: c.perfis, diasParada: Number(c.diasParada), alertaParada: c.alertaParada, tarefaPronto: c.tarefaPronto, ...(+c.proximaOs !== proxima ? { proximaOs: Number(c.proximaOs) } : {}) }); proxima = +c.proximaOs; S = await api('GET', '/api/inicio'); avisar('Configurações salvas.'); }) }, 'Salvar')),
+  $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Configurações'), h('button', { class: 'b p', type: 'button', 'data-t': 'Salvando…', onclick: ev => ocupado(ev.currentTarget, async () => { await api('PUT', '/api/config', { perfis: c.perfis, diasParada: Number(c.diasParada), alertaParada: c.alertaParada, tarefaPronto: c.tarefaPronto, tarefaTecnico: c.tarefaTecnico, autoAutorizar: c.autoAutorizar, ...(+c.proximaOs !== proxima ? { proximaOs: Number(c.proximaOs) } : {}) }); proxima = +c.proximaOs; S = await api('GET', '/api/inicio'); avisar('Configurações salvas.'); }) }, 'Salvar')),
     h('div', { class: 'rel' }, h('section', { class: 'sec' }, h('h2', null, 'Perfis da equipe'), h('p', { style: 'color:var(--sub);margin-bottom:8px' }, 'Administradores do Bitrix já entram como administradores aqui.'), h('table', null, h('tbody', null, S.usuarios.map(u => h('tr', null, h('td', null, u.nome), h('td', { class: 'd' }, sel(u))))))),
-      h('div', null, h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Avisos automáticos'), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.alertaParada, onchange: e => { c.alertaParada = e.target.checked; } }), 'Avisar o responsável quando a OS ficar parada'), h('label', { class: 'f', style: 'max-width:210px' }, h('span', null, 'Dias sem mudar de status'), h('input', { type: 'number', min: 1, max: 90, value: c.diasParada, oninput: e => { c.diasParada = e.target.value; } })), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.tarefaPronto, onchange: e => { c.tarefaPronto = e.target.checked; } }), 'Criar tarefa “avisar cliente” quando a OS ficar pronta')),
+      h('div', null, h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Automações'), [['tarefaTecnico', 'Criar tarefa para o técnico quando ele for definido na OS'], ['autoAutorizar', 'Orçamento aprovado: mover a OS para “Autorizado”']].map(([k, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c[k], 'data-auto': k, onchange: e => { c[k] = e.target.checked; } }), t)), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.alertaParada, onchange: e => { c.alertaParada = e.target.checked; } }), 'Avisar o responsável quando a OS ficar parada'), h('label', { class: 'f', style: 'max-width:210px' }, h('span', null, 'Dias sem mudar de status'), h('input', { type: 'number', min: 1, max: 90, value: c.diasParada, oninput: e => { c.diasParada = e.target.value; } })), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.tarefaPronto, onchange: e => { c.tarefaPronto = e.target.checked; } }), 'Criar tarefa “avisar cliente” quando a OS ficar pronta')),
         h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Numeração'), h('label', { class: 'f', style: 'max-width:210px' }, h('span', null, 'Número da próxima OS'), h('input', { type: 'number', min: proxima, value: c.proximaOs, oninput: e => { c.proximaOs = e.target.value; } })), h('p', { style: 'color:var(--sub)' }, 'Aumente para continuar a sequência do sistema antigo. Não dá para voltar.')),
         h('section', { class: 'sec' }, h('h2', null, 'Status e campos no Bitrix'), h('p', { style: 'color:var(--sub);margin-bottom:12px' }, 'Para criar, renomear ou reordenar status, use as configurações do funil no Bitrix. O app acompanha.'), h('div', { class: 'tags', style: 'margin-bottom:12px' }, h('button', { class: 'b', type: 'button', onclick: ev => rodar(ev.currentTarget, false) }, 'Conferir SPA'), h('button', { class: 'b', type: 'button', 'data-t': 'Preparando…', onclick: ev => rodar(ev.currentTarget, true) }, 'Preparar SPA')), plano))));
 }

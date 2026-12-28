@@ -3,10 +3,10 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const { createMock } = require('../testkit/mock'), base = require('../testkit/base');
 const { createVibe } = require('../lib/vibe'), { setup } = require('../lib/setup'), { createApp } = require('../server'), { CAMPOS, ETAPAS } = require('../lib/campos'), R = require('../lib/regras');
 
-async function mundo(t, { preparar = true } = {}) {
+async function mundo(t, { preparar = true, publico } = {}) {
   const mock = createMock(base()), url = await mock.abrir(), vibe = createVibe({ base: url, key: 'teste' });
   if (preparar) { const r = await setup(vibe, 1078, { aplicar: true }); assert.equal(r.pendente, 0, JSON.stringify(r.plano.filter(p => !p.ok))); }
-  const dir = fs.mkdtempSync(path.join(os_.tmpdir(), 'osq-')), app = createApp({ vibe, spa: 1078, dataDir: dir });
+  const dir = fs.mkdtempSync(path.join(os_.tmpdir(), 'osq-')), app = createApp({ vibe, spa: 1078, dataDir: dir, ...(publico ? { publico } : {}) });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const b = `http://127.0.0.1:${app.server.address().port}`;
   Object.assign(app.config.dados.perfis, { 7: 'tecnico', 9: 'atendimento', 10: 'administrativo' });
@@ -180,4 +180,29 @@ test('CRM fora do ar não impede abrir a OS', async t => {
   const { api, mock } = await mundo(t); mock.falha = (m, p) => p.startsWith('/v1/contacts');
   const r = await api(9, 'POST', '/api/os', { ...nova({ campos: { telefone: '62911113333' } }), contactId: 0 });
   assert.equal(r.s, 200); assert.equal(r.j.contactId, 0); assert.match(r.j.aviso, /falhou/);
+});
+
+const { createPublico, cnpjValido } = require('../lib/publico');
+test('CNPJ e CEP: valida antes de consultar, normaliza e trata falha', async t => {
+  assert.ok(cnpjValido('00000000000191')); assert.ok(cnpjValido('12ABC34501DE35')); assert.ok(!cnpjValido('00000000000192')); assert.ok(!cnpjValido('11111111111111'));
+  const urls = [], resp = {}; const publico = createPublico({ buscar: async u => { urls.push(u); if (resp.cai) throw new Error('x'); return u.includes('viacep') ? { ok: true, status: 200, json: async () => (u.includes('99999999') ? { erro: 'true' } : { logradouro: 'Avenida Paulista', bairro: 'Bela Vista', localidade: 'São Paulo', uf: 'SP' }) } : { ok: true, status: 200, json: async () => ({ razao_social: 'BANCO X SA', descricao_situacao_cadastral: 'BAIXADA', descricao_tipo_de_logradouro: 'RUA', logradouro: 'SAO JOAO DA BARRA', numero: '10', bairro: 'ASA NORTE', municipio: 'BRASILIA', uf: 'DF', cep: '70040912' }) }; } });
+  const { api } = await mundo(t, { publico });
+  assert.equal((await api(9, 'GET', '/api/cnpj?n=00.000.000/0001-92')).s, 400); assert.equal(urls.length, 0);
+  const c = (await api(9, 'GET', '/api/cnpj?n=00.000.000/0001-91')).j; assert.deepEqual([c.clienteNome, c.endRua, c.endCep, c.situacao], ['BANCO X SA', 'Rua Sao Joao da Barra', '70040-912', 'BAIXADA']);
+  assert.equal((await api(9, 'GET', '/api/cep?n=01310-100')).j.endCidade, 'São Paulo'); assert.equal((await api(9, 'GET', '/api/cep?n=99999999')).s, 404);
+  assert.equal((await api(55, 'GET', '/api/cep?n=01310100')).s, 403);
+  resp.cai = true; assert.equal((await api(9, 'GET', '/api/cep?n=20040002')).s, 502);
+});
+test('automações: desligadas não fazem nada; ligadas criam uma tarefa por técnico e autorizam sem voltar status', async t => {
+  const { api, mock, et } = await mundo(t), tar = () => mock.db.tarefas.filter(x => /^osq-tec/.test(x.xmlId || ''));
+  await api(9, 'POST', '/api/os', nova()); assert.equal(tar().length, 0);
+  assert.equal((await api(1, 'PUT', '/api/config', { tarefaTecnico: true, autoAutorizar: true })).s, 200);
+  let o = (await api(9, 'POST', '/api/os', nova())).j; assert.equal(tar().length, 1); assert.equal(tar()[0].responsibleId, 7); assert.match(o.aviso, /Matheus/);
+  o = (await api(1, 'PUT', `/api/os/${o.id}`, { versao: o.versao, campos: { obsGerais: 'x' } })).j; assert.equal(tar().length, 1);
+  o = (await api(1, 'PUT', `/api/os/${o.id}`, { versao: o.versao, campos: { tecnico: 8 } })).j; assert.equal(tar().length, 2);
+  o = (await api(1, 'PUT', `/api/os/${o.id}`, { versao: o.versao, campos: { tecnico: 7 } })).j; assert.equal(tar().length, 2);
+  o = (await api(1, 'PUT', `/api/os/${o.id}`, { versao: o.versao, campos: { orcAprovado: true, orcPor: 'Cliente' } })).j; assert.equal(o.stageId, et('Autorizado')); assert.match(o.aviso, /Autorizado/);
+  let p = (await api(9, 'POST', '/api/os', nova())).j; p = (await api(1, 'POST', `/api/os/${p.id}/status`, { stageId: et('Em produção') })).j;
+  p = (await api(1, 'PUT', `/api/os/${p.id}`, { versao: p.versao, campos: { orcAprovado: true, orcPor: 'Cliente' } })).j; assert.equal(p.stageId, et('Em produção'));
+  mock.falha = (m, x) => m === 'POST' && x === '/v1/tasks'; const f = await api(9, 'POST', '/api/os', nova()); assert.equal(f.s, 200); assert.match(f.j.aviso, /^OS salva/);
 });

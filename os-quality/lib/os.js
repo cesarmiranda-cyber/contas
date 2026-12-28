@@ -163,7 +163,10 @@ function createOs({ vibe, spa, config }) {
     const r = await fn(); config.dados.ultimaOs = n; config.gravar(); return r;
   });
 
-  async function criar(b, u) {
+  const criar = async (b, u) => automacoes(await abrirOs(b, u), null, u);
+  async function salvar(id, b, u) { const { antes, os } = await gravarOs(id, b, u); return automacoes(os, antes, u); }
+
+  async function abrirOs(b, u) {
     const m = await exigirMeta();
     const chave = String(b.chave || ''); if (!/^[a-z0-9-]{16,40}$/i.test(chave)) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
     return trava(`nova:${chave}`, async () => {
@@ -194,7 +197,7 @@ function createOs({ vibe, spa, config }) {
     });
   }
 
-  async function salvar(id, b, u) {
+  async function gravarOs(id, b, u) {
     const m = await exigirMeta();
     return trava(String(id), async () => {
       const atual = ler(m, await bruto(id), true);
@@ -211,7 +214,7 @@ function createOs({ vibe, spa, config }) {
       await (os.campos.numero ? grava() : comNumero(m, os, grava));
       sujar();
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) await comentar(id, os.campos.orcAprovado ? `Orçamento aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
-      return { ...await obter(id), aviso };
+      return { antes: atual, os: { ...await obter(id), aviso } };
     });
   }
 
@@ -245,12 +248,35 @@ function createOs({ vibe, spa, config }) {
     if ((await vibe.get(`/v1/tasks?filter[xmlId]=${x}&limit=1`)).data?.length) return;
     await vibe.post('/v1/tasks', { title: `Avisar cliente: OS ${os.campos.numero || os.id} pronta (${txt(os.campos.clienteNome, 80)})`, responsibleId: os.assignedById, description: `Telefone: ${os.campos.telefone || 'não informado'}\n${link(m, os.id)}`, xmlId: x, ufCrmTask: vinculo(os.id) });
   }
+  const corpoTarefa = (m, os, antes, u) => [antes, `OS ${os.campos.numero || os.id} · ${os.campos.clienteNome}`, os.campos.veiculo && `Veículo: ${os.campos.veiculo}`, os.campos.itensTxt, os.campos.defeito && `Defeito: ${os.campos.defeito}`, link(m, os.id), `Criada por ${u.nome}`].filter(Boolean).join('\n\n');
+  // Automação: cada técnico recebe no máximo uma tarefa por OS, mesmo que a OS seja salva várias vezes.
+  async function tarefaTecnico(id, u) {
+    const m = await exigirMeta(), os = await obter(id), t = os.campos.tecnico, x = `osq-tec-${id}-${t}`;
+    if (!t || etapa(m, os.stageId)?.fechada || (await vibe.get(`/v1/tasks?filter[xmlId]=${x}&limit=1`)).data?.length) return '';
+    const quem = (await usuarios()).find(y => y.id === t); if (!quem) throw erro(400, 'o técnico não é um usuário ativo do Bitrix');
+    await vibe.post('/v1/tasks', { title: txt(`OS ${os.campos.numero}: ${os.campos.veiculo || os.campos.clienteNome}`, 200), responsibleId: t, description: corpoTarefa(m, os, '', u), ...(os.campos.previsao ? { deadline: isoBR(`${os.campos.previsao}T17:00`) } : {}), priority: ['Alta', 'Urgente'].includes(os.campos.prioridade) ? 2 : 1, xmlId: x, ufCrmTask: vinculo(id) });
+    await comentar(id, `Tarefa criada automaticamente para ${quem.nome}.`);
+    return `Tarefa criada para ${quem.nome}.`;
+  }
+  // Roda depois de gravar: falha aqui vira aviso, nunca perde a OS.
+  async function automacoes(os, antes, u) {
+    const avisos = [os.aviso]; let r = os;
+    const tenta = async (rot, fn) => { try { avisos.push(await fn()); } catch (e) { console.error(`automação OS ${os.id}: ${e.message}`); avisos.push(`OS salva, mas ${rot}: ${e.message}`); } };
+    if (config.dados.autoAutorizar && os.campos.orcAprovado && !antes?.campos.orcAprovado) await tenta('o status não mudou para Autorizado', async () => {
+      const m = await exigirMeta(), i = m.etapas.findIndex(e => /:OSQ_AUTORIZADO$/.test(e.id)), k = m.etapas.findIndex(e => e.id === os.stageId);
+      if (i < 0 || k < 0 || k >= i) return '';   // nunca volta uma OS que já passou dessa fase
+      r = await mudarStatus(os.id, { stageId: m.etapas[i].id }, { ...u, nome: `${u.nome} (automático)` }); return `Orçamento aprovado: OS movida para "${m.etapas[i].nome}".`;
+    });
+    if (config.dados.tarefaTecnico && os.campos.tecnico && os.campos.tecnico !== antes?.campos.tecnico) await tenta('a tarefa do técnico não foi criada', () => tarefaTecnico(os.id, u));
+    // "OS salva" no começo sinaliza problema para a tela.
+    return { ...r, aviso: avisos.filter(Boolean).sort((a, b) => /^OS salva/.test(b) - /^OS salva/.test(a)).join(' ') };
+  }
   async function criarTarefa(id, b, u) {
     const m = await exigirMeta(), os = await obter(id), resp = Number(b.responsavel);
     if (!(await usuarios()).some(x => x.id === resp)) throw erro(400, 'Escolha quem vai executar.');
     const titulo = txt(b.titulo, 200); if (titulo.length < 3) throw erro(400, 'Dê um título para a tarefa.');
     const prazo = b.prazo ? R.campo(POR_KEY.entrada, b.prazo) : '';
-    const corpo = [txt(b.descricao, 4000), `OS ${os.campos.numero || os.id} · ${os.campos.clienteNome}`, os.campos.veiculo && `Veículo: ${os.campos.veiculo}`, os.campos.itensTxt, os.campos.defeito && `Defeito: ${os.campos.defeito}`, link(m, os.id), `Criada por ${u.nome}`].filter(Boolean).join('\n\n');
+    const corpo = corpoTarefa(m, os, txt(b.descricao, 4000), u);
     const t = (await vibe.post('/v1/tasks', { title: titulo, responsibleId: resp, description: corpo, ...(prazo ? { deadline: isoBR(prazo) } : {}), priority: ['Alta', 'Urgente'].includes(os.campos.prioridade) ? 2 : 1, ufCrmTask: vinculo(id) })).data;
     const tid = Number(t.id ?? t.task?.id);
     await comentar(id, `Tarefa "${titulo}" criada por ${u.nome}.`);
