@@ -100,9 +100,9 @@ test('API do cronograma: cliente ← empresa do Bitrix24, consultora ← usuári
   await assert.rejects(call('POST', `/visitas/${visita.id}/oportunidade`, { titulo: 'x' }), /mínimo/);
   const op = await call('POST', `/visitas/${visita.id}/oportunidade`, { titulo: 'Rótulos fora do contrato', detalhes: 'Pediram 3 rótulos' }); assert.ok(op.dealId);
   const dop = bitrix.deals.find(x => x.ID === op.dealId); assert.equal(dop.CATEGORY_ID, 0); assert.equal(dop.COMPANY_ID, '1'); assert.match(dop.TITLE, /Rótulos fora do contrato/); assert.match(dop.COMMENTS, /Pediram 3 rótulos/);
-  const rem = await call('POST', `/visitas/${visita.id}/remarcar`, { data: '2026-10-20' }); assert.equal(rem.status, 'agendada'); assert.equal(rem.data, '2026-10-20'); assert.equal(api.dados().visitas.find(x => x.id === visita.id).status, 'remarcada');
-  await assert.rejects(call('POST', `/visitas/${rem.id}/remarcar`, { data: '2026-10-20' }), /diferente/);
-  assert.equal((await call('POST', '/visitas/lote', { ids: [rem.id], status: 'realizada' })).atualizadas, 1); assert.equal((await call('POST', '/visitas/lote', { ids: [rem.id], status: 'realizada' })).atualizadas, 0);
+  const rem = await call('POST', `/visitas/${visita.id}/remarcar`, { data: '2026-10-22' }); assert.equal(rem.status, 'agendada'); assert.equal(rem.data, '2026-10-22'); assert.equal(api.dados().visitas.find(x => x.id === visita.id).status, 'remarcada');
+  await assert.rejects(call('POST', `/visitas/${rem.id}/remarcar`, { data: '2026-10-22' }), /diferente/);
+  assert.equal((await call('POST', '/visitas/lote', { ids: [rem.id], status: 'realizada', motivo: 'Visita cumprida' })).atualizadas, 1); assert.equal((await call('POST', '/visitas/lote', { ids: [rem.id], status: 'realizada', motivo: 'Visita cumprida' })).atualizadas, 0);
   await assert.rejects(call('POST', '/visitas/lote', { ids: [rem.id], status: 'xx' }), /inválida/);
   const g = await call('POST', '/semana/gerar', { data: '2026-10-26', semanas: 1 }); assert.ok(g.criadas >= 1);
   const outra = { perfil: 'operacional', bitrixId: '8' };   // Iris
@@ -155,7 +155,7 @@ test('conferência: o X acompanha as visitas realizadas (marca, desmarca, cria a
   const v1 = await call('POST', '/visitas', { data: '2026-10-20', min: 120, consultora: 'c1', clienteId: 'k1' }); assert.deepEqual(api.dados().conferencia[0].semanas, [false, false, false, false, false]);   // agendada não marca
   await call('PUT', `/visitas/${v1.id}`, { status: 'realizada' }); assert.deepEqual(api.dados().conferencia[0].semanas, [false, false, false, true, false]);
   await call('PUT', `/visitas/${v1.id}`, { status: 'agendada' }); assert.deepEqual(api.dados().conferencia[0].semanas, [false, false, false, false, false]);   // voltou: desmarca
-  const v2 = await call('POST', '/visitas', { data: '2026-11-04', min: 60, consultora: 'c1', clienteId: 'k1' }); await call('POST', '/visitas/lote', { ids: [v2.id], status: 'realizada' });
+  const v2 = await call('POST', '/visitas', { data: '2026-11-04', min: 60, consultora: 'c1', clienteId: 'k1' }); await call('POST', '/visitas/lote', { ids: [v2.id], status: 'realizada', motivo: 'Visita cumprida' });
   const nov = api.dados().conferencia.find(x => x.mes === '2026-11'); assert.ok(nov); assert.equal(nov.semanas[0], true); assert.equal(nov.freqTipo, 'semanal');   // cria a linha do mês
   await call('DELETE', `/visitas/${v2.id}`); assert.equal(api.dados().conferencia.find(x => x.mes === '2026-11').semanas[0], false);
 });

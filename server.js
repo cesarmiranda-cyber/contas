@@ -52,7 +52,7 @@ const finApi = createFinApi({ fin, empresas, svc, bitrix, asaas, store, dataDir:
 const { createBitrixLogin } = require('./lib/bitrixLogin');
 const bxLogin = createBitrixLogin({ bitrix, secrets, auth, log: (t, m) => store.log(t, m) });
 const bx = createBxEmpresas({ bitrix }), funil = createBxFunil({ bitrix }), cnpjApi = require('./lib/cnpj').createCnpj();
-const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json'), ia });
+const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json'), ia, gestores: () => (demApi.dados().config.gestorIds || []) });
 const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, excluir: id => bkApi.empresaIds().has(String(id)) });
 const bkApiRef = {};
 const demApi = createDemandasApi({ bitrix, bx, funil, fin, ia, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
@@ -320,6 +320,9 @@ server.listen(PORT, () => {
   setTimeout(sincBitrix, 60000); setInterval(sincBitrix, 3600 * 1000);
   const avisarBk = () => bitrix.enabled && bkApi.avisar().then(r => r.enviados.length && console.log('avisos BK', r.enviados.length)).catch(e => console.error('avisos BK', e.message));
   setTimeout(avisarBk, 45000); setInterval(avisarBk, 3600 * 1000);
+  // Cronograma: agenda do dia (7h), visitas sem registro (17h30) e resumo da semana; cada aviso sai uma vez só.
+  const avisarCron = () => cronApi.avisar().then(r => { if (r.enviados.length || r.erros.length) console.log('avisos do cronograma', r.enviados.length, r.erros.slice(0, 3).join('; ')); }).catch(e => console.error('avisos do cronograma', e.message));
+  setTimeout(avisarCron, 90000); setInterval(avisarCron, 5 * 60 * 1000);
   const recorr = () => { try { const n = finApi.gerarRecorrenciasAgora(); if (n) console.log('recorrências geradas', n); } catch (e) { console.error('recorrências', e.message); } };
   setTimeout(recorr, 12000); setInterval(recorr, 3600 * 1000);
   const folha = () => { try { finApi.folhaAuto(); } catch (e) { console.error('folha', e.message); } };
