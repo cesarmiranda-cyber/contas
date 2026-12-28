@@ -73,3 +73,16 @@ test('fichas no app: formulário preenche a ficha, erro grave trava, liberar com
   assert.match(g.nome, /preparo - Bolo 50 pct\.docx/); assert.equal(g.calculo.porPorcao, 0.5); n = await call('GET', PD); assert.equal(n.etapa, 'f4'); assert.ok(n.documentos.find(d => d.nome === 'Ficha técnica elaborada').auto); assert.equal((await call('GET', `${PD}/preparo`)).dados.itens[0].nome, 'Farinha');
   assert.equal(IAP.montaMensagem([{ id: 'x', texto: 'Enviar.' }], null, 'A').assunto, 'Pendências do suplemento A');
 });
+
+test('processo das fichas: não conclui sem ficha e aprovação, versão nova invalida a aprovação e voltar etapa é respeitado', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fi-')), bitrix = { enabled: false, base: '', call: async () => ({ result: [] }) };
+  const api = createDemandasApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), bk: { unidades: () => [] }, store: { log() {} }, dir }), call = async (m, p, b) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, { nome: 'Ana' })).json; };
+  const novo = async () => `/fichas/negocios/${(await call('POST', '/fichas/negocios', { titulo: 'Arroz' })).id}`, ficha = (D, o) => call('POST', `${D}/ficha-comercial`, { dados: { produto: 'Arroz', ingredientes: 'arroz', gluten: 'nao', ...o } }), mover = (D, etapa) => call('POST', `${D}/mover`, { etapa }), et = async D => (await call('GET', D)).etapa, salva = D => call('PUT', `${D}/campos`, { tipoFicha: 'Ficha técnica comercial' });
+  let D = await novo(); await assert.rejects(call('POST', `${D}/cliente-aprovou`), /Ainda não há ficha/); await assert.rejects(mover(D, 'f5'), /Gere a ficha/); await assert.rejects(mover(D, 'f6'), /Gere a ficha/);
+  await ficha(D); assert.equal(await et(D), 'f4'); await assert.rejects(mover(D, 'f6'), /Cliente aprovou/);
+  await call('POST', `${D}/aprovacao`, { decisao: 'reprovado', nota: 'peso errado' }); await assert.rejects(mover(D, 'f5'), /peso errado/); await assert.rejects(call('POST', `${D}/cliente-aprovou`), /reprovou/); await new Promise(r => setTimeout(r, 5)); await ficha(D, { codigo: '1' }); await mover(D, 'f5');
+  await ficha(D, { codigo: '1' }); assert.equal(await et(D), 'f5', 'gerar igual não muda nada'); await ficha(D, { codigo: '2' }); assert.equal(await et(D), 'f4', 'versão nova volta para a revisão');
+  await call('POST', `${D}/cliente-aprovou`); assert.equal(await et(D), 'f6'); await assert.rejects(ficha(D, { codigo: '3' }), /concluído ou cancelado/); await mover(D, 'f4'); await salva(D); assert.equal(await et(D), 'f4', 'reaberto fica reaberto');
+  await mover(D, 'f3'); await salva(D); assert.equal(await et(D), 'f3'); await ficha(D, { codigo: '4' }); assert.equal(await et(D), 'f4');
+  await call('POST', `${D}/link`, { nome: 'Aprovação do cliente (e-mail)', url: 'https://x.com/a' }); assert.equal(await et(D), 'f6', 'e-mail de aprovação anexado conclui');
+});
