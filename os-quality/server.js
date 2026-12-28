@@ -1,5 +1,5 @@
 'use strict';
-const http = require('http'), fs = require('fs'), path = require('path');
+const zlib = require('zlib'), crypto = require('crypto'), http = require('http'), fs = require('fs'), path = require('path');
 const { createVibe } = require('./lib/vibe');
 const { createOs } = require('./lib/os');
 const { setup } = require('./lib/setup');
@@ -39,8 +39,9 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
   const comIa = (u, acao) => { exige(u, acao); if (!ia.ligada || !config.dados.ia) throw erro(503, 'A IA está desligada neste app.'); ia.freio(u.id); };
   const rotas = [
     ['GET', /^\/api\/inicio$/, async (_, u) => {
-      const m = await os.meta(), p = PAPEIS[u.papel];
-      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios: await os.usuarios(), portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, precos: config.dados.precos.length, agora: os.agoraBR() };
+      const [m, usuarios] = await Promise.all([os.meta(), os.usuarios()]), p = PAPEIS[u.papel];
+      if (pode(u.papel, 'cliente')) zap.aquecer();   // a tela Conversas abre pronta
+      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios, portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, precos: config.dados.precos.length, agora: os.agoraBR() };
     }],
     ['GET', /^\/api\/os$/, async ({ q }) => os.listar({ q: q.get('q') || '', fresco: q.get('fresco') === '1' })],
     ['POST', /^\/api\/os$/, async ({ b }, u) => { exige(u, 'criar'); return os.criar(b, u); }],
@@ -71,8 +72,8 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['PUT', /^\/api\/precos$/, async ({ b }, u) => { exige(u, 'config'); config.dados.precos = limparPrecos(b.precos); config.gravar(); return { ok: true, total: config.dados.precos.length }; }],
     ['GET', /^\/api\/canais$/, async (_, u) => { exige(u, 'config'); return { lista: await zap.canais(), atual: (await zap.linha().catch(() => null))?.id || 0 }; }],
     // Conversas têm dados de clientes: só quem atende.
-    ['GET', /^\/api\/conversas$/, async (_, u) => { exige(u, 'cliente'); return { canal: (await zap.linha()).nome, lista: await zap.listar() }; }],
-    ['GET', /^\/api\/conversas\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); return { conversa: await zap.conversa(p[0]), mensagens: await zap.mensagens(p[0]), os: await as.osDaConversa(p[0]) }; }],
+    ['GET', /^\/api\/conversas$/, async (_, u) => { exige(u, 'cliente'); return { canal: (await zap.linha()).nome, ...await zap.listar() }; }],
+    ['GET', /^\/api\/conversas\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); const [conversa, mensagens, daqui] = await Promise.all([zap.conversa(p[0]), zap.mensagens(p[0]), as.osDaConversa(p[0])]); return { conversa, mensagens, os: daqui }; }],
     ['POST', /^\/api\/conversas\/(\d+)$/, async ({ p, b }, u) => { exige(u, 'cliente'); const r = await zap.enviar(p[0], b.texto, b.chave, u); if (b.os) await os.comentar(idDe(b.os), `WhatsApp enviado por ${u.nome}: ${R.txt(b.texto, 500)}`); return r; }],
     ['POST', /^\/api\/conversas\/(\d+)\/rascunho$/, async ({ p }, u) => { comIa(u, 'criar'); exige(u, 'cliente'); return as.rascunho(p[0]); }],
     ['GET', /^\/api\/os\/(\d+)\/conversa$/, async ({ p }, u) => { exige(u, 'cliente'); return as.daOs(p[0], ia.ligada && config.dados.ia); }],
@@ -98,7 +99,19 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     }],
     ['POST', /^\/api\/setup$/, async ({ b }, u) => { exige(u, 'config'); const r = await setup(vibe, spa, { aplicar: b.aplicar === true }); await os.meta(true); return r; }],
   ];
-  const envia = (res, code, o) => { res.writeHead(code, { ...SEC, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+  const aceitaGzip = req => /\bgzip\b/.test(req?.headers['accept-encoding'] || '');
+  const envia = (res, code, o) => {
+    const t = Buffer.from(JSON.stringify(o)), h = { ...SEC, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+    if (t.length < 1400 || !aceitaGzip(res.req)) { res.writeHead(code, h); return res.end(t); }
+    zlib.gzip(t, { level: 4 }, (e, z) => { res.writeHead(code, e ? h : { ...h, 'Content-Encoding': 'gzip' }); res.end(e ? t : z); });
+  };
+  // Arquivos da tela ficam em memória, já comprimidos; o navegador só baixa de novo quando o conteúdo muda.
+  const telas = new Map();
+  async function tela(f) {
+    if (telas.has(f) && !dev) return telas.get(f);
+    const b = await fs.promises.readFile(path.join(__dirname, 'public', f)).catch(() => null); if (!b) return null;
+    const v = { b, z: await new Promise((ok, no) => zlib.gzip(b, { level: 9 }, (e, z) => (e ? no(e) : ok(z)))), tag: `"${crypto.createHash('sha256').update(b).digest('base64url').slice(0, 20)}"` }; telas.set(f, v); return v;
+  }
   const corpo = req => new Promise((ok, no) => {
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return no(erro(415, 'Content-Type deve ser application/json.'));
     const ch = []; let n = 0, morto = false;
@@ -115,9 +128,10 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       if (!url.pathname.startsWith('/api/')) {
         const f = url.pathname === '/' ? '/index.html' : url.pathname, ext = path.extname(f);
         if (!/^\/[\w-]+\.(html|js|mjs|css|svg)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
-        const dados = await fs.promises.readFile(path.join(__dirname, 'public', f)).catch(() => null);
-        if (!dados) return envia(res, 404, { erro: 'Não encontrado.' });
-        res.writeHead(200, { ...SEC, 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache' }); return res.end(dados);
+        const d = await tela(f); if (!d) return envia(res, 404, { erro: 'Não encontrado.' });
+        const cab = { ...SEC, 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache', ETag: d.tag, Vary: 'Accept-Encoding' };
+        if ((req.headers['if-none-match'] || '').includes(d.tag.slice(1, -1))) { res.writeHead(304, cab); return res.end(); }
+        const z = aceitaGzip(req); res.writeHead(200, z ? { ...cab, 'Content-Encoding': 'gzip' } : cab); return res.end(z ? d.z : d.b);
       }
       const u = quem(req); if (!u) throw erro(401, 'Abra o app pelo Bitrix24 para se identificar.');
       if (req.method !== 'GET' && !mesmaOrigem(req)) throw erro(403, 'Origem não permitida.');
@@ -154,6 +168,6 @@ if (require.main === module) {
   let rodando = false;
   const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); const x = await app.as.ronda(); if (r.acertadas || r.avisos || x.resumos || x.respostas) console.log('ronda', { ...r, ...x }); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };
   // Aquece etapas, campos e usuários para o primeiro acesso não esperar.
-  if (vibe.pronto) Promise.all([app.os.meta(), app.os.usuarios()]).catch(e => console.error('partida:', e.message));
+  if (vibe.pronto) Promise.all([app.os.meta().then(() => app.os.listar()), app.os.usuarios()]).catch(e => console.error('partida:', e.message));
   setTimeout(ronda, 20000).unref(); setInterval(ronda, 15 * 60000).unref();
 }

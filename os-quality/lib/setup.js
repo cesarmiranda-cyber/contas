@@ -4,9 +4,8 @@ const { CAMPOS, LISTAS, ETAPAS } = require('./campos');
 const limpo = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 
 async function lerSpa(vibe, spa) {
-  const tipo = (await vibe.get(`/v1/smart-processes/${spa}`)).data;
+  const [tipo, cats] = await Promise.all([vibe.get(`/v1/smart-processes/${spa}`).then(r => r.data), vibe.get(`/v1/categories/${spa}`).then(r => r.data || [])]);
   const t = tipo.type || tipo;
-  const cats = (await vibe.get(`/v1/categories/${spa}`)).data || [];
   const lista = Array.isArray(cats) ? cats : cats.categories || [];
   const cat = lista.find(c => c.isDefault === true || c.isDefault === 'Y') || lista[0] || { id: 0 };
   const entityId = `DYNAMIC_${spa}_STAGE_${cat.id}`;

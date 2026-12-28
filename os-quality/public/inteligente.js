@@ -30,7 +30,7 @@ function textoOrcamento(o) {
 }
 async function aguardar(o) {
   if (!['NEW', 'PREPARATION', 'CLIENT'].includes(cod(o.stageId)) || !pode('status')) return; const st = S.etapas.find(e => cod(e.id) === 'OSQ_AUTORIZACAO'); if (!st) return;
-  const r = await trocarStatus(o.id, st.id); if (r && E?.os.id === o.id) { E.os = r; E.sujo = false; dados = null; editor(); }
+  const r = await trocarStatus(o.id, st.id); if (r && E?.os.id === o.id) { E.os = r; E.sujo = false; naLista(r); editor(); }
 }
 async function abrirZap(waN) {
   const o = E.os; if (!pode('cliente')) return iaMensagem(waN);
@@ -47,7 +47,7 @@ async function respostaCliente() {
   const autorizar = ev => ocupado(ev.currentTarget, async () => {
     const c = o.campos; c.orcAprovado = true; c.orcPor ||= c.contatoResp || c.clienteNome; c.orcData = agora(); c.obsInternas = [c.obsInternas, `Autorizado pelo WhatsApp em ${dhBR(p.em)}: "${p.trecho}"`].filter(Boolean).join('\n');
     try { if (!await gravar()) throw new Error('A autorização não foi salva.'); } catch (e) { if (E?.os === o) { c.orcAprovado = false; } throw e; }
-    const st = S.etapas.find(e => cod(e.id) === 'OSQ_AUTORIZADO'); if (st && cod(E.os.stageId) === 'OSQ_AUTORIZACAO') { const n = await trocarStatus(E.os.id, st.id); if (n) E.os = n; } E.sujo = false; dados = null; editor();
+    const st = S.etapas.find(e => cod(e.id) === 'OSQ_AUTORIZADO'); if (st && cod(E.os.stageId) === 'OSQ_AUTORIZACAO') { const n = await trocarStatus(E.os.id, st.id); if (n) { E.os = n; naLista(n); } } E.sujo = false; editor();
   });
   cx.replaceChildren(h('div', { class: `resp ${sim ? 'o' : nao ? 'e' : 'a'}` }, h('div', null, h('b', null, sim ? 'O cliente parece ter autorizado' : nao ? 'O cliente parece não ter autorizado' : 'O cliente respondeu e espera retorno'), h('p', null, `“${p.trecho}”`)), h('div', { class: 'tags' }, sim && pode('orcamento') && h('button', { class: 'b p', type: 'button', 'data-t': 'Registrando…', onclick: autorizar }, 'Registrar autorização'), h('button', { class: 'b', type: 'button', onclick: () => modal(`WhatsApp · ${nomeConv(r.conversa)}`, painel(r.conversa.chatId, { os: o })) }, 'Ver conversa'))));
 }
@@ -56,7 +56,7 @@ async function respostaCliente() {
 async function conversas(manter) {
   if (!manter) { C = { id: 0, filtro: '' }; $('#tela').replaceChildren(h('p', { class: 'vazio' }, 'Carregando as conversas do WhatsApp…')); }
   const meu = C; let d; try { d = await api('GET', '/api/conversas'); } catch (e) { if (tela === 'conversas' && !E && !manter) $('#tela').replaceChildren(h('div', { class: 'vazio' }, h('p', null, e.message), h('button', { class: 'b', type: 'button', onclick: () => conversas() }, 'Tentar de novo'))); return; }
-  if (tela !== 'conversas' || E || C !== meu) return; C.lista = d.lista;
+  if (tela !== 'conversas' || E || C !== meu) return; C.lista = d.lista; if (d.velha) setTimeout(() => { if (C === meu && tela === 'conversas' && !E) conversas(true); }, 3000);
   if (!manter) {
     const lista = h('div', { id: 'cv-lista' }), f = h('input', { type: 'search', placeholder: 'Nome ou telefone', 'aria-label': 'Filtrar conversas', oninput: () => { C.filtro = f.value; pintarConversas(); } });
     $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Conversas'), h('span', { class: 'tag o' }, d.canal)), h('div', { class: 'conv', id: 'cv' }, h('div', { class: 'cv-esq' }, f, lista), h('div', { id: 'cv-dir', class: 'sec' }, h('p', { class: 'vazio' }, 'Escolha uma conversa para ler, responder ou abrir a OS.'))));

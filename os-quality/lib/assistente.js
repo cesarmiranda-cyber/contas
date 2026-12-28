@@ -52,11 +52,11 @@ function createAssistente({ vibe, spa, os, zap, ia, config }) {
     return G.sugerir({ ...x, lista: x.lista.filter(o => o.id !== Number(b.id)), tecnicos: t, itens: Number(b.itens) || 1, prioridade: txt(b.prioridade, 20), garantia });
   }
 
+  // Os números saem sempre da lista atual; só a ordem sugerida pela IA fica guardada por 20 minutos.
   async function resumo(fresco) {
-    if (resumoCache && !fresco && Date.now() - resumoCache.em < 20 * 60000) return resumoCache.v;
-    const f = G.fatos(await base()); let prioridades = [];
-    if (ia.ligada && cfg.ia) prioridades = await ia.prioridades(f).catch(e => { console.error(`resumo: ${e.message}`); return []; });
-    const v = { ...f, prioridades, em: os.agoraBR() }; resumoCache = { em: Date.now(), v }; return v;
+    const f = G.fatos(await base());
+    if (!resumoCache || fresco || Date.now() - resumoCache.em > 20 * 60000) resumoCache = { em: Date.now(), v: ia.ligada && cfg.ia ? await ia.prioridades(f).catch(e => { console.error(`resumo: ${e.message}`); return []; }) : [] };
+    return { ...f, prioridades: resumoCache.v.flatMap(p => { const x = f.fila.find(y => y.id === p.id && y.status === p.status); return x ? [{ ...x, acao: p.acao }] : []; }), em: os.agoraBR() };
   }
   async function perguntar(texto) {
     const x = await base(), quem = [...new Set([...(cfg.tecnicos || []), ...x.lista.map(o => o.campos.tecnico)].filter(Boolean))].map(x.nome);

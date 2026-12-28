@@ -31,7 +31,7 @@ function createZap({ vibe, config }) {
   }
   // Nome vem do CRM: negócio → contato.
   async function identificar(l) {
-    const falta = l.filter(s => s.ent && !nomes.has(`${s.tipo}${s.ent}`)), porId = async (rota, ids) => { const m = new Map(); for (let i = 0; i < ids.length; i += 50) for (const x of (await vibe.post(`/v1/${rota}/search`, { filter: { id: { $in: ids.slice(i, i + 50) } }, limit: 50 })).data || []) m.set(Number(x.id), x); return m; };
+    const falta = l.filter(s => s.ent && !nomes.has(`${s.tipo}${s.ent}`)), porId = async (rota, ids) => { const m = new Map(); const p = []; for (let i = 0; i < ids.length; i += 50) p.push(vibe.post(`/v1/${rota}/search`, { filter: { id: { $in: ids.slice(i, i + 50) } }, limit: 50 })); for (const r of await Promise.all(p)) for (const x of r.data || []) m.set(Number(x.id), x); return m; };
     if (falta.length) {
       const neg = await porId('deals', [...new Set(falta.filter(s => s.tipo === 'deal').map(s => s.ent))]);
       const ctId = s => (s.tipo === 'contact' ? s.ent : s.tipo === 'deal' ? Number(neg.get(s.ent)?.contactId) || 0 : 0);
@@ -54,7 +54,15 @@ function createZap({ vibe, config }) {
     }).filter(m => m.texto || m.arquivos.length);
     if (msgs.size > 100) msgs.clear(); msgs.set(s.chatId, { em: Date.now(), n: s.n, v }); return v;
   }
+  // A lista pronta sai na hora e é renovada por trás; `velha` pede à tela para buscar de novo em seguida.
+  let pronta = null, montando = null;
   async function listar() {
+    const c = await linha(), monta = () => montando ||= montar().then(v => { pronta = { em: Date.now(), canal: c.id, v }; return v; }).finally(() => { montando = null; });
+    if (pronta?.canal === c.id && Date.now() - pronta.em < 10 * 60000) { const velha = Date.now() - pronta.em > 10000; if (velha) monta().catch(e => console.error(`conversas: ${e.message}`)); return { lista: pronta.v, velha: Date.now() - pronta.em > 45000 }; }
+    return { lista: await monta(), velha: false };
+  }
+  const aquecer = () => { if (!pronta || Date.now() - pronta.em > 5 * 60000) listar().catch(() => {}); };
+  async function montar() {
     const l = [...(await sessoes()).values()].slice(0, 80), r = await identificar(l), ab = r.filter(s => s.aberta).slice(0, 15);
     // Última mensagem só das conversas abertas, e só relê quando o contador do Bitrix muda, para não estourar o limite do Bitrix.
     for (let i = 0; i < ab.length; i += 8) await Promise.all(ab.slice(i, i + 8).map(async s => { const u = (await mensagens(s.chatId, false, 180000).catch(() => [])).at(-1); if (u) Object.assign(s, { em: u.em, ultima: u.texto.slice(0, 90) || { audio: 'Áudio', imagem: 'Foto', pdf: 'PDF' }[u.arquivos[0]?.tipo] || 'Arquivo', espera: u.de === 'cliente' }); }));
@@ -80,11 +88,11 @@ function createZap({ vibe, config }) {
       const s = await conversa(chatId); if (!s.ent || !['lead', 'deal', 'company', 'contact'].includes(s.tipo)) throw erro(409, 'Esta conversa não está ligada ao CRM. Responda pelo Bitrix.');
       try { await vibe.post('/v1/openlines/crm/messages', { crmEntityType: s.tipo, crmEntityId: s.ent, userId: u.id, chatId: s.chatId, message: texto }); }
       catch (e) { msgs.delete(s.chatId); if (e.http === 403) throw erro(403, 'O Bitrix não deixou você enviar por este canal. Peça para entrar na fila do canal.'); if (!e.http || e.http >= 500) throw erro(502, 'O Bitrix não confirmou o envio. Veja na conversa se a mensagem chegou antes de repetir.'); throw e; }
-      msgs.delete(s.chatId); return { ok: true };
+      msgs.delete(s.chatId); if (pronta) for (const x of pronta.v) if (x.chatId === s.chatId) Object.assign(x, { espera: false, ultima: texto.slice(0, 90), em: deIso(new Date()) }); return { ok: true };
     })();
     enviadas.set(chave, p); if (enviadas.size > 500) enviadas.delete(enviadas.keys().next().value);
     p.catch(e => { if (e.status < 500) enviadas.delete(chave); }); return p;
   }
-  return { linha, canais, listar, conversa, mensagens, daOs, arquivo, enviar };
+  return { linha, canais, listar, aquecer, conversa, mensagens, daOs, arquivo, enviar };
 }
 module.exports = { createZap, semBB };

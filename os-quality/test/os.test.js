@@ -309,3 +309,16 @@ test('auditoria: reabertura, garantia por item, aprovação, pendências, privac
   const z = mock.db.zap; for (let i = 0; i < 230; i++) z.sessoes.push({ ...z.sessoes[0], id: -i, chatId: 5000 + i, userCode: `m|21|55629888${String(10000 + i)}|1` });
   assert.equal((await api(9, 'GET', '/api/conversas/5229')).s, 200); assert.equal((await api(9, 'GET', '/api/conversas/9999')).s, 404);
 });
+
+test('desempenho: lista atualizada sem reler, sem dado velho nem duplicado, numeração única e tela com cache', async t => {
+  const { api, app, mock, et } = await mundo(t); await api(1, 'GET', '/api/os'); await api(7, 'GET', '/api/resumo').catch(() => {});
+  const l = await Promise.all([1, 2, 3, 4].map(() => api(1, 'POST', '/api/os', nova()))); assert.deepEqual(l.map(x => x.j.campos.numero).sort(), [1, 2, 3, 4]);
+  const id = l[0].j.id, r = (await api(1, 'POST', `/api/os/${id}/status`, { stageId: et('Em produção') })).j; assert.equal(r.versao, (await api(1, 'GET', `/api/os/${id}`)).j.versao);
+  const v = (await api(1, 'GET', '/api/os')).j.lista; assert.equal(v.length, 4); assert.equal(v.find(o => o.id === id).stageId, et('Em produção')); assert.equal(v[0].itens, undefined); assert.equal(v[0].campos.laudo, undefined);
+  const f = (await app.os.listar({ fresco: true })).lista; assert.deepEqual(v.map(o => [o.id, o.versao, o.stageId]).sort(), f.map(o => [o.id, o.versao, o.stageId]).sort());
+  assert.equal((await api(1, 'GET', '/api/os?q=joao')).j.lista.length, 4);
+  // Leitura que começou antes de uma gravação não pode sobrescrever o resultado dela.
+  const velha = app.os.listar({ fresco: true }); await api(1, 'POST', `/api/os/${id}/status`, { stageId: et('Fase final') }); await velha;
+  assert.equal((await app.os.listar()).lista.find(o => o.id === id).stageId, et('Fase final'));
+  const a = await api(1, 'GET', '/app.js'), tag = a.h.get('etag'); assert.ok(tag && a.h.get('content-encoding') === 'gzip');
+});

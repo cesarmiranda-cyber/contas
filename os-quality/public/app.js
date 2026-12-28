@@ -24,7 +24,7 @@ const dias = s => s ? Math.floor((Date.parse(agora() + 'Z') - Date.parse(s.slice
 const norm = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const novoId = () => { const a = crypto.getRandomValues(new Uint8Array(16)); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); };
 
-let S = null, tela = 'quadro', dados = null, F = { tecnico: '', resp: '', prioridade: '', etapa: '', extra: '', de: '', ate: '' }, busca = '', E = null, seq = 0, arrastando = false;
+let adiantada = null, S = null, tela = 'quadro', dados = null, F = { tecnico: '', resp: '', prioridade: '', etapa: '', extra: '', de: '', ate: '' }, busca = '', E = null, seq = 0, arrastando = false;
 
 function avisar(msg, erro) { const d = h('div', { class: erro ? 'e' : '' }, msg), cx = $('#avisos'); cx.querySelectorAll('.e').forEach(x => x.remove()); while (cx.children.length > 1) cx.firstChild.remove(); cx.append(d); setTimeout(() => d.remove(), erro ? 9000 : 4000); }
 async function api(met, url, corpo = met === 'GET' ? undefined : {}) {
@@ -60,10 +60,13 @@ function topo() {
 function ir(t) { if (busca && t !== 'lista') { busca = ''; dados = null; } tela = t; E = null; history.replaceState(null, '', '#' + t); topo(); if (t === 'relatorios') relatorios(); else if (t === 'config') configurar(); else if (t === 'conversas') conversas(); else if (t === 'assistente') assistente(); else carregar(); }
 
 /* ---------- quadro e lista ---------- */
+// Troca a OS gravada na lista em memória: voltar ao quadro mostra na hora, e a conferência com o Bitrix vem em seguida.
+function naLista(r) { if (!dados || !r?.id) return; const i = dados.lista.findIndex(o => o.id === r.id); if (i >= 0) dados.lista[i] = r; else if (!busca) dados.lista.unshift(r); }
 async function carregar(manterFoco) {
   const n = ++seq; if (!manterFoco) topo();
-  if (!dados) $('#tela').replaceChildren(h('p', { class: 'vazio' }, 'Carregando as OS…'));
-  try { const d = await api('GET', `/api/os?q=${encodeURIComponent(busca)}`); if (n !== seq || E || !['quadro', 'lista'].includes(tela)) return; dados = d; pintar(); }
+  if (!dados) $('#tela').replaceChildren(h('p', { class: 'vazio' }, 'Carregando as OS…')); else if (!manterFoco) pintar();
+  const pre = adiantada; adiantada = null; const antes = dados && JSON.stringify(dados);
+  try { const d = !busca && pre && await pre.catch(() => null) || await api('GET', `/api/os?q=${encodeURIComponent(busca)}`); if (n !== seq || E || !['quadro', 'lista'].includes(tela)) return; dados = d; if (JSON.stringify(d) !== antes) pintar(); }
   catch (e) { if (n === seq && !E) $('#tela').replaceChildren(h('div', { class: 'vazio' }, h('p', null, e.message), h('button', { class: 'b', type: 'button', onclick: () => carregar() }, 'Tentar de novo'))); }
 }
 const parada = o => { const e = etapa(o.stageId), d = dias(o.campos.statusDesde || o.movida); return !e.fechada && d >= S.diasParada ? d : 0; };
@@ -313,10 +316,10 @@ let obs; function espiar() { obs?.disconnect(); obs = new IntersectionObserver(e
 const msgWa = (o, e) => `Olá! Aqui é da Quality Diesel. Sobre a OS ${o.campos.numero || o.id}${o.campos.veiculo ? ` (${o.campos.veiculo})` : ''}: ${e.papel === 'pronto' ? 'seu serviço está pronto para retirada.' : /autoriza/i.test(e.nome) && !/n[ãa]o/i.test(e.nome) && somar().total > 0 ? `o orçamento ficou em ${brl(somar().total)}. Podemos seguir com o serviço?` : `o status atual é "${e.nome}".`}`;
 function status(sel) {
   const st = sel.value, volta = () => { sel.value = E.os.stageId; };
-  const vai = async () => { sel.disabled = true; try { const r = await trocarStatus(E.os.id, st); if (!r) return volta(); E.os = r; E.sujo = false; dados = null; editor(); } catch (e) { volta(); avisar(e.message, true); } finally { sel.disabled = false; } };
+  const vai = async () => { sel.disabled = true; try { const r = await trocarStatus(E.os.id, st); if (!r) return volta(); E.os = r; E.sujo = false; naLista(r); editor(); } catch (e) { volta(); avisar(e.message, true); } finally { sel.disabled = false; } };
   if (!E.sujo) return vai();
   // Salva antes de mudar o status, para não perder o que foi digitado.
-  sel.disabled = true; gravar().then(ok => { if (ok) { return trocarStatus(E.os.id, st).then(r => { if (r) E.os = r; E.sujo = false; editor(); }); } volta(); sel.disabled = false; }).catch(e => { avisar(e.message, true); editor(); });
+  sel.disabled = true; gravar().then(ok => { if (ok) { return trocarStatus(E.os.id, st).then(r => { if (r) { E.os = r; naLista(r); } E.sujo = false; editor(); }); } volta(); sel.disabled = false; }).catch(e => { avisar(e.message, true); editor(); });
 }
 
 const docDe = s => { const d = String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); return /^(\d{11}|[0-9A-Z]{12}\d{2})$/.test(d) ? d : ''; };
@@ -458,7 +461,7 @@ async function gravar() {
   const b = { versao: o.versao, chave: ed.chave, campos: o.campos, itens: o.itens, servicos: o.servicos, pecas: o.pecas, vendas: o.vendas, assignedById: o.assignedById || 0, contactId: o.contactId, companyId: o.companyId, semCrm: !!E.semCrm };
   const r = o.id ? await api('PUT', `/api/os/${o.id}`, b) : await api('POST', '/api/os', b);
   if (r.aviso) avisar(r.aviso, /^OS salva/.test(r.aviso));
-  dados = null; if (E === ed) { if (r.contactId !== o.contactId || r.companyId !== o.companyId) { ed.crm = null; ed.crmPedido = false; } ed.achou = null; ed.os = r; ed.sujo = false; } return true;
+  naLista(r); if (E === ed) { if (r.contactId !== o.contactId || r.companyId !== o.companyId) { ed.crm = null; ed.crmPedido = false; } ed.achou = null; ed.os = r; ed.sujo = false; } return true;
 }
 // Aponta o primeiro campo faltando, na tela, antes de enviar.
 function conferir() {
@@ -529,8 +532,10 @@ async function configurar() {
 }
 
 (async () => {
+  // As duas primeiras leituras saem juntas.
+  if (!/^#(os-|conv|assi|conf|rela)/.test(location.hash)) { adiantada = api('GET', '/api/os?q='); adiantada.catch(() => {}); }
   try { S = await api('GET', '/api/inicio'); } catch (e) { return $('#tela').replaceChildren(h('div', { class: 'vazio' }, h('p', null, e.message), h('button', { class: 'b', type: 'button', onclick: () => location.reload() }, 'Tentar de novo'))); }
-  const m = location.hash.slice(1); if (S.faltam && pode('config')) return ir('config');
+  const m = location.hash.slice(1); if (S.faltam) adiantada = null; if (S.faltam && pode('config')) return ir('config');
   if (/^os-\d+$/.test(m)) { topo(); return abrir(m.slice(3)); }
   ir(['lista', 'relatorios', 'config', 'conversas', 'assistente'].includes(m) && (m === 'lista' || pode({ conversas: 'cliente', assistente: 'status' }[m] || m)) ? m : 'quadro');
   setInterval(() => { if (!E && !arrastando && !document.hidden && ['quadro', 'lista'].includes(tela) && !$('#camada').childElementCount && !document.activeElement?.closest?.('.barra')) carregar(true); }, 60000);
