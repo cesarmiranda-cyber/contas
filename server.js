@@ -52,7 +52,7 @@ const finApi = createFinApi({ fin, empresas, svc, bitrix, asaas, store, dataDir:
 const { createBitrixLogin } = require('./lib/bitrixLogin');
 const bxLogin = createBitrixLogin({ bitrix, secrets, auth, log: (t, m) => store.log(t, m) });
 const bx = createBxEmpresas({ bitrix }), funil = createBxFunil({ bitrix }), cnpjApi = require('./lib/cnpj').createCnpj();
-const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json') });
+const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json'), ia });
 const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, excluir: id => bkApi.empresaIds().has(String(id)) });
 const bkApiRef = {};
 const demApi = createDemandasApi({ bitrix, bx, funil, fin, ia, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
@@ -163,7 +163,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/entrada/email') {   // automação (ex.: Google Apps Script) envia o e-mail já lido; autenticada por token, sem senha de e-mail no sistema
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'Envie JSON.' });
       if (process.env.VIBE_GATEWAY_TRUST === '1' && req.headers['x-vibe-caller-kind'] !== 'external-api') return send(res, 403, { error: 'Use o endereço da API externa do aplicativo (Vibe+).' });
-      return send(res, 200, await demApi.entradaEmail(await readBody(req, 300000), String(req.headers['x-entrada-token'] || '')));
+      return send(res, 200, await demApi.entradaEmail(await readBody(req, demApi.tokenEntradaOk(String(req.headers['x-entrada-token'] || '')) ? 25e6 : 300000), String(req.headers['x-entrada-token'] || '')));
     }
     if (req.method === 'POST' && u.pathname === '/entrada/formulario') {   // formulário do site (ou Google Forms via Apps Script) envia as respostas; autenticado por token
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'Envie JSON.' });
@@ -260,7 +260,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, r.json);
     }
     if (u.pathname.startsWith('/api/cron/')) {
-      const r = await cronApi.handle(req.method, u.pathname, u, () => readBody(req, 1e6), req.user);
+      const r = await cronApi.handle(req.method, u.pathname, u, () => readBody(req, /^\/api\/cron\/visitas\/[\w-]+\/(ia\/relatorio|registrar)$/.test(u.pathname) ? 25e6 : 1e6), req.user);
       return r ? send(res, 200, r.json) : send(res, 404, { error: 'não encontrado' });
     }
     const key = `${req.method} ${u.pathname}`;

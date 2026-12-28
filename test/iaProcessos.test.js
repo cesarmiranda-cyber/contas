@@ -1,0 +1,100 @@
+'use strict';
+// Rotulagem, relatório de visita e triagem de solicitações com IA (respostas da IA simuladas)
+const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path');
+const { createDemandasApi } = require('../lib/demandasApi'), { createCronApi } = require('../lib/cronApi'), { createBxEmpresas } = require('../lib/bxEmpresas'), { createBxFunil } = require('../lib/bxFunil'), { lerZip } = require('../lib/zip');
+const R = require('../lib/iaRotulagem'), V = require('../lib/iaVisitas'), S = require('../lib/iaSolic'), F = require('../lib/feriados'), hj = require('../lib/rules').todayBR(), dia = n => F.somaDias(hj, n);
+const JPG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=';
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const docx = g => { const z = new Map(lerZip(Buffer.from(g.dados, 'base64')).map(f => [f.nome, f.dados])); return { z, x: Buffer.from(z.get('word/document.xml')).toString('utf8') }; };
+function base(resp) {
+  const deals = [], bitrix = { enabled: true, base: 'https://p.bitrix24.com.br/rest/1/x', call: async (m, p) => {
+    if (m === 'crm.company.fields') return { result: { UF_C: { formLabel: 'CNPJ' } } };
+    if (m === 'crm.company.list') return { result: [{ ID: '5', TITLE: 'Padaria Sol Nascente', UF_C: '11.222.333/0001-81' }, { ID: '6', TITLE: 'Mercado Lua', EMAIL: [{ VALUE: 'compras@lua.com' }] }] };
+    if (m === 'user.get') return { result: [{ ID: '10', NAME: 'Ana', LAST_NAME: 'Y' }] };
+    if (m === 'crm.status.list') return { result: p.filter.ENTITY_ID === 'DEAL_STAGE_17' ? [{ STATUS_ID: 'C17:N', NAME: 'Solicitação recebida', SEMANTICS: '' }] : [] };
+    if (m === 'crm.deal.list') return { result: deals.filter(x => String(x.CATEGORY_ID) === String(p.filter.CATEGORY_ID)) };
+    if (m === 'crm.deal.get') return { result: deals.find(x => x.ID === String(p.id)) };
+    if (m === 'crm.deal.add') { const id = String(900 + deals.length); deals.push({ ID: id, ...p.fields }); return { result: id }; }
+    if (m === 'crm.deal.update') { Object.assign(deals.find(x => x.ID === String(p.id)) || {}, p.fields); return { result: true }; } return { result: [] }; } };
+  const pedidos = [], ia = { pronto: () => !!resp, json: async p => { pedidos.push(p); const r = resp[p.nome]; if (r instanceof Error) throw r; return { dados: typeof r === 'function' ? r(p) : r }; } };
+  return { deals, bitrix, pedidos, ia, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ip-')) };
+}
+function dem(resp) {
+  const b = base(resp), api = createDemandasApi({ bitrix: b.bitrix, bx: createBxEmpresas({ bitrix: b.bitrix }), funil: createBxFunil({ bitrix: b.bitrix }), bk: { unidades: () => [] }, ia: b.ia, store: { log() {} }, dir: b.dir });
+  return { ...b, api, call: async (m, p, x, user = { id: 'u1', nome: 'Ana', perfil: 'admin' }) => { const u = new URL('http://x/api/dem' + p); return (await api.handle(m, u.pathname, u, async () => x || {}, user)).json; } };
+}
+const itens = (o = {}) => Array.from({ length: 31 }, (_, i) => ({ n: i + 1, trecho: '', nota: 'certo', status: 'ok', ...(o[i + 1] || {}) }));
+
+test('rotulagem: o que a IA não consegue comprovar não sai como “ok”', () => {
+  const st = (x, n) => x.find(i => i.n === n).status, d = (o, textoLido = 'ALÉRGICOS: CONTÉM TRIGO. CONTÉM GLÚTEN') => ({ textoLido, itens: itens(o) });
+  let x = R.itensRotulo(d(), { ingredientes: 'farinha de trigo 100 g, leite em pó 10 g', frontal: 'Obrigatória: açúcar' });
+  for (const n of [3, 8, 9, 17, 18, 20, 22, 23, 31]) assert.equal(st(x, n), 'atencao', `item ${n}`); assert.match(x[7].nota, /leite/i); for (const n of [1, 2, 10, 25]) assert.equal(st(x, n), 'ok', `item ${n}`);
+  x = R.itensRotulo(d({ 8: { status: 'erro', nota: 'falta leite' } }, 'ALTO EM açúcar adicionado'), { frontal: 'Obrigatória: açúcar', temCalculo: true, textoExato: 'x' }); assert.equal(st(x, 8), 'erro'); assert.equal(st(x, 10), 'atencao'); for (const n of [17, 22, 31]) assert.equal(st(x, n), 'ok');
+  const en = { 17: { status: 'erro', nota: 'deveria ser 414 kcal' } }; assert.equal(st(R.itensRotulo(d(en), {}), 17), 'atencao', 'conta da IA não vira erro'); assert.equal(st(R.itensRotulo(d(en), { temCalculo: true }), 17), 'erro');
+  assert.match(R.montaRel({ itens: [{ n: 4, problema: 'p', correcao: 'Trocar para 414 kcal.', novo: '' }] }, [{ n: 4, t: 'x', nota: 'n', status: 'erro' }], 'peso 200', '420 kcal')[0].conferir, /414/);
+  x = R.itensRotulo({ itens: [{ n: 1, status: 'ótimo', nota: '' }] }); assert.equal(x.length, 31); assert.ok(x.every(i => i.status === 'atencao')); assert.equal(R.itensRotulo(null).length, 31);
+});
+test('rotulagem: conferir a arte, relatório revisado, Word e comparação com a arte corrigida', async () => {
+  let volta = 1; const resp = { conferencia_rotulo: () => (volta === 1 ? { textoLido: 'Granola. Peso líquido 200 g. ALERGICOS CONTEM AVEIA', itens: itens({ 4: { status: 'erro', nota: 'lista sem ordem' }, 8: { status: 'erro', nota: 'falta castanha' }, 10: { status: 'atencao', nota: 'sem glúten' } }), resumo: 'r' } : { textoLido: 'Granola. Peso líquido 250 g. ALÉRGICOS: CONTÉM AVEIA E CASTANHA', itens: itens({ 8: { status: 'erro', nota: 'ainda falta castanha-de-caju' }, 12: { status: 'erro', nota: 'validade sumiu' } }), resumo: '' }),
+    relatorio: { itens: [{ n: 4, problema: 'A lista está fora de ordem.', correcao: 'Refazer a lista.', novo: 'Ingredientes: aveia 47%, mel.' }, { n: 8, problema: 'Falta alergênico.', correcao: 'Incluir castanha.', novo: '' }] },
+    versoes: { mudancas: [{ antes: 'Peso líquido 200 g', depois: 'Peso líquido 250 g', n: 0 }, { antes: 'CONTEM AVEIA', depois: 'CONTÉM AVEIA E CASTANHA', n: 8 }, { antes: 'não existe', depois: 'inventado', n: 0 }], resumo: '' }, mensagem: { texto: 'Olá!\n1. Refazer a lista.' } };
+  const { call, pedidos } = dem(resp), D = `/rotulagem/negocios/${(await call('POST', '/rotulagem/negocios', { titulo: 'Granola' })).id}`;
+  await assert.rejects(call('POST', `${D}/ia/relatorio`), /Confira a arte/); await assert.rejects(call('POST', `${D}/ia/versoes`), /arte corrigida/); await assert.rejects(call('POST', `${D}/ia/rotulo`, { imagens: [] }));
+  let n = await call('POST', `${D}/ia/rotulo`, { imagens: [PNG], arquivo: 'arte.pdf' }); assert.equal(n.rotulagemIa.lidos, 1); assert.equal(n.aprovadoresValidos || 0, 0, 'IA não aprova'); assert.equal(n.rotulagemIa.comparavel, false);
+  n = await call('POST', `${D}/ia/relatorio`); let rel = n.rotulagemIa.relatorio; const i = k => rel.itens.find(z => z.n === k); assert.equal(i(4).incluir, true); assert.equal(i(10).incluir, false, 'atenção começa desmarcada'); assert.match(i(4).conferir, /47/); assert.match(i(4).base, /RDC 727/); assert.match(i(10).conferir, /não respondeu/);
+  let g = docx(await call('POST', `${D}/relatorio/doc`, {})); assert.match(g.x, /RASCUNHO/); assert.match(g.x, /CONFERIR/);
+  await call('PUT', `${D}/relatorio`, { itens: [{ n: 8, incluir: true, problema: 'Falta alergênico.', correcao: '', novo: '' }] }); await assert.rejects(call('POST', `${D}/relatorio/doc`, { revisado: true }), /Complete/);
+  n = await call('PUT', `${D}/relatorio`, { itens: [{ n: 4, incluir: true, problema: 'Fora de ordem.', correcao: 'Refazer a lista.', novo: 'Ingredientes: aveia, mel.' }, { n: 8, incluir: true, problema: 'Falta alergênico.', correcao: 'Incluir castanha.' }], extra: { problema: 'Logo cortado', correcao: 'Ajustar' } }); rel = n.rotulagemIa.relatorio; assert.equal(i(4).conferir, ''); assert.equal(rel.itens.at(-1).n, 101);
+  g = docx(await call('POST', `${D}/relatorio/doc`, { revisado: true })); assert.doesNotMatch(g.x, /RASCUNHO|CONFERIR|rascunho/); assert.match(g.x, /Logo cortado/);
+  let p = (await call('GET', `${D}/pendencias`)).itens; assert.ok(p.some(z => z.id === 'rot:4' && z.marcado)); assert.ok(p.some(z => /^dado:/.test(z.id) && !z.marcado));
+  volta = 2; n = await call('POST', `${D}/ia/rotulo`, { imagens: [PNG] }); assert.equal(n.rotulagemIa.relAntigo, true); assert.equal(n.rotulagemIa.comparavel, true); n = await call('POST', `${D}/ia/versoes`); const v = n.rotulagemIa.versoes;
+  assert.deepEqual(v.resolvidos.map(z => z.n), [4]); assert.deepEqual(v.faltam.map(z => z.n), [8]); assert.deepEqual(v.novos.map(z => z.n), [12]); assert.deepEqual(v.conferir.map(z => z.n), [101], 'item da equipe não é dado como resolvido'); assert.ok(v.mudancas.some(m => /250/.test(m.depois) && m.n === 0)); assert.ok(v.mudancas.some(m => m.n === 8)); assert.ok(!v.mudancas.some(m => /inventado/.test(m.depois)));
+  p = (await call('GET', `${D}/pendencias`)).itens; assert.ok(!p.some(z => z.id === 'rot:4')); assert.ok(p.some(z => z.id === 'rot:novo12')); assert.ok(pedidos.length >= 4);
+  n = await call('GET', D); assert.equal(n.etapa, 'r1', 'a leitura não aprova nem conclui a etapa');
+  const s = dem(null), E = `/rotulagem/negocios/${(await s.call('POST', '/rotulagem/negocios', { titulo: 'Granola' })).id}`; await assert.rejects(s.call('POST', `${E}/ia/rotulo`, { imagens: [PNG] }), /IA/);
+});
+
+function cron(resp) {
+  const b = base(resp), seed = path.join(b.dir, 'seed.json'); fs.writeFileSync(seed, JSON.stringify({ consultoras: ['Mônica', 'Iris'], clientes: [{ nome: 'Domus', empresaBitrixId: '' }, { nome: 'Outro', empresaBitrixId: '' }], visitas: [] }));
+  const api = createCronApi({ bitrix: b.bitrix, bx: createBxEmpresas({ bitrix: b.bitrix }), funil: createBxFunil({ bitrix: b.bitrix }), store: { log() {} }, dir: b.dir, seedFile: seed, ia: resp ? b.ia : undefined });
+  const call = async (m, p, x, user = { id: 'u', nome: 'Ana', perfil: 'admin' }) => { const u = new URL('http://x/api/cron' + p); return (await api.handle(m, u.pathname, u, async () => x || {}, user)).json; };
+  const [m, i] = api.dados().consultoras, [c, o] = api.dados().clientes; return { ...b, api, call, m, i, c, o, visita: (d, cl = c, k = m) => call('POST', '/visitas', { data: d, min: 60, consultora: k.id, clienteId: cl.id }) };
+}
+test('visita: a IA só sugere; prazo e número sem base são avisados', () => {
+  const x = V.monta({ resumo: 'Temperatura de 15 graus', naoConformidades: [{ local: 'câmara', descricao: 'Câmara a 9 graus', acao: 'Ajustar', responsavel: '', prazo: '2026-13-40', foto: 7 }, { local: '', descricao: 'Na foto: lixeira sem tampa', acao: 'Trocar', prazo: '2026-12-30', foto: 1 }], anteriores: [{ n: 1, situacao: 'resolvida', motivo: 'trocada' }] }, { notas: 'câmara a 9 graus', abertas: [{ id: 'a', descricao: 'x', acao: '' }, { id: 'b', descricao: 'y', acao: '' }], fotos: 1, data: '2026-12-28' });
+  assert.equal(x.nc[0].prazo, ''); assert.equal(x.nc[0].foto, 0); assert.equal(x.nc[1].foto, 1); assert.deepEqual(x.anteriores.map(a => a.situacao), ['resolvida', 'aberta']); assert.ok(x.conferir.some(z => /Resumo.*15/.test(z))); assert.ok(x.conferir.some(z => /confirme o prazo/.test(z))); assert.ok(x.conferir.some(z => /só na foto/.test(z))); assert.ok(!x.conferir.some(z => /conformidade 1/.test(z)));
+});
+test('visita: relatório, Word com foto, e a pendência volta na visita seguinte até ser resolvida', async () => {
+  const { api, call, visita, m, i, o, dir } = cron({ visita: { resumo: 'Visita feita.', conformes: ['Equipe com touca'], naoConformidades: [{ local: 'Cozinha', descricao: 'Lixeira sem tampa', acao: 'Trocar', responsavel: 'Gerente', prazo: '', foto: 1 }], orientacoes: [], anteriores: [] } });
+  const v1 = await visita(hj), v2 = await visita(dia(7)), vo = await visita(dia(7), o), P = `/visitas/${v1.id}`;
+  await assert.rejects(call('POST', `${P}/ia/relatorio`, { notas: '' }), /anotações/); const s = await call('POST', `${P}/ia/relatorio`, { notas: 'lixeira da cozinha sem tampa', fotos: [JPG] }); assert.equal(s.nc.length, 1); assert.equal(api.dados().visitas.find(z => z.id === v1.id).relatorio, undefined, 'sugestão não grava');
+  await assert.rejects(call('POST', `${P}/relatorio/doc`), /não tem relatório/); await assert.rejects(call('POST', `${P}/registrar`, { resultado: 'realizada', resumo: 'Visita feita na cozinha', relatorio: { nc: [{ descricao: 'x', prazo: 'amanhã' }] } }), /Prazo inválido/); await assert.rejects(call('POST', `${P}/registrar`, { resultado: 'realizada', resumo: 'Visita feita na cozinha', relatorio: { nc: [], fotos: [PNG] } }), /JPG/); assert.equal(api.dados().visitas.find(z => z.id === v1.id).status, 'agendada');
+  let v = await call('POST', `${P}/registrar`, { resultado: 'realizada', resumo: 'Visita feita na cozinha', relatorio: { conformes: 'Equipe com touca\n\n', orientacoes: '', nc: [...s.nc, { descricao: 'Piso quebrado', acao: 'Consertar', prazo: dia(5) }], fotos: [JPG] } });
+  assert.equal(v.status, 'realizada'); assert.equal(v.relatorio.nc.length, 2); assert.match(v.registro.pendencias, /Lixeira sem tampa → Trocar/); const [a, b] = v.relatorio.nc, foto = path.join(dir, 'visitas', v1.id, 'foto1.jpeg'); assert.ok(fs.existsSync(foto));
+  const g = docx(await call('POST', `${P}/relatorio/doc`)); assert.match(g.x, /r:embed="rIdF1"/); assert.ok(g.z.get('word/media/foto1.jpeg')); assert.doesNotMatch(g.x, /RASCUNHO/); assert.match(Buffer.from(g.z.get('word/_rels/document.xml.rels')).toString(), /rIdF1/);
+  assert.equal((await call('GET', `/visitas/${v2.id}/pendencias`)).abertas.length, 2); assert.equal((await call('GET', `/visitas/${vo.id}/pendencias`)).abertas.length, 0, 'outro cliente não vê');
+  await call('POST', `/visitas/${v2.id}/registrar`, { resultado: 'realizada', resumo: 'Segunda visita feita', relatorio: { nc: [], resolvidas: [a.id] } }); const v3 = await visita(dia(14)); assert.deepEqual((await call('GET', `/visitas/${v3.id}/pendencias`)).abertas.map(z => z.id), [b.id]); assert.match(docx(await call('POST', `/visitas/${v2.id}/relatorio/doc`)).x, /Resolvida/);
+  await call('POST', `/visitas/${v2.id}/registrar`, { resultado: 'realizada', resumo: 'Segunda visita corrigida', relatorio: { nc: [], resolvidas: [] } }); assert.equal((await call('GET', `/visitas/${v3.id}/pendencias`)).abertas.length, 2, 'desmarcar reabre');
+  v = await call('POST', `${P}/registrar`, { resultado: 'realizada', resumo: 'Visita feita na cozinha', relatorio: { nc: [{ ...a }, b] } }); assert.deepEqual(v.relatorio.nc.map(z => z.id), [a.id, b.id]); assert.equal(v.relatorio.fotos.length, 1, 'editar sem escolher fotos mantém as antigas');
+  const iris = { id: 'z', nome: 'Iris', perfil: 'operacional', bitrixId: '88' }; api.dados().consultoras.find(z => z.id === i.id).bitrixId = '88'; api.dados().consultoras.find(z => z.id === m.id).bitrixId = '77'; for (const [me, r] of [['GET', 'pendencias'], ['POST', 'ia/relatorio'], ['POST', 'relatorio/doc']]) await assert.rejects(call(me, `${P}/${r}`, { notas: 'x'.repeat(20) }, iris), /própria consultoria/, r);
+  await call('DELETE', P); assert.ok(!fs.existsSync(foto)); const sem = cron(null), w = await sem.visita(hj); await assert.rejects(sem.call('POST', `/visitas/${w.id}/ia/relatorio`, { notas: 'x'.repeat(20) }), /ativada/); assert.equal((await sem.call('POST', `/visitas/${w.id}/registrar`, { resultado: 'realizada', resumo: 'Sem relatório nenhum' })).relatorio, undefined);
+});
+
+const TRI = { servico: 'multas', motivo: 'auto recebido', titulo: 'Defesa Padaria Sol', resumo: 'Recebeu auto.', pedidos: ['Fazer a defesa'], empresa: 'Padaria Sol Nascente', cnpj: '11.222.333/0001-81', contato: 'João', telefone: '', bkn: '99999', urgencia: 'alta', motivoUrgencia: 'prazo curto', dataCitada: dia(10), trechoData: 'até', faltam: ['Procuração'] };
+test('solicitações: triagem confere o que a IA devolve com o e-mail', () => {
+  const emp = [{ id: '5', nome: 'Padaria Sol Nascente', cnpj: '11222333000181' }, { id: '6', nome: 'Mercado Lua', cnpj: '', email: 'compras@lua.com' }], m = (o, texto, de = '') => S.monta({ ...TRI, ...o }, { titulo: 'Auto', texto, de, empresas: emp, hoje: '2026-12-28' });
+  let x = m({ dataCitada: '2027-01-10' }, 'Olá, sou João. CNPJ 11.222.333/0001-81. Defesa até 10/01'); assert.equal(x.achada.id, '5'); assert.equal(x.prazo, '2027-01-10'); assert.equal(x.bkn, '', 'BKN que não está no texto não entra'); assert.equal(x.contato, 'João'); assert.deepEqual(x.conferir, []);
+  x = m({ dataCitada: '2027-01-23', cnpj: '', empresa: '' }, 'sem data', 'Compras <compras@lua.com>'); assert.equal(x.prazo, ''); assert.equal(x.achada.id, '6'); x = m({ dataCitada: '2026-12-01', cnpj: '', empresa: 'Nada', resumo: 'Multa de 5000' }, 'até 01/12'); assert.equal(x.prazo, ''); assert.equal(x.achada, null); assert.equal(x.conferir.length, 3); assert.equal(S.monta(null, { titulo: 'a', texto: '', de: '', empresas: [], hoje: hj }).servico, 'outro');
+});
+test('solicitações: e-mail com anexos é lido em segundo plano e uma pessoa cria o cartão do serviço', async () => {
+  const { api, call, deals, pedidos } = dem({ triagem: TRI }), { token } = await call('POST', '/solicitacoes/entrada/token'); assert.equal(api.tokenEntradaOk(token), true); assert.equal(api.tokenEntradaOk('x'), false);
+  const pdf = Buffer.from('%PDF-1.4\n%x\n').toString('base64'), e = await api.entradaEmail({ assunto: 'Auto de infração', texto: 'CNPJ 11.222.333/0001-81', de: 'a@b.com', messageId: '1', anexos: [{ nome: 'auto.pdf', dados: pdf }, { nome: 'virus.exe', dados: 'TVqQ' }, null, { nome: 'foto.png', dados: PNG.split(',')[1] }] }, token); assert.equal(e.anexos, 2); await api.ultimaTriagem();
+  const D = `/solicitacoes/negocios/${e.id}`; let n = await call('GET', D); assert.equal(n.triagem.dados.servico, 'multas'); assert.equal(n.triagem.dados.achada.id, '5'); assert.equal(n.links.length, 2); assert.ok(n.notas.some(z => /virus\.exe/.test(z.t))); assert.equal(pedidos[0].imagens.length, 1); assert.equal((await call('GET', '/solicitacoes/quadro')).negocios[0].triagem.urgencia, 'alta'); assert.equal((await call('GET', '/multas/quadro')).negocios.length, 0, 'nada é criado sem uma pessoa');
+  assert.equal((await call('GET', `${D}/arquivo/${n.links[1].aid}`)).mime, 'image/png'); await assert.rejects(call('POST', `${D}/encaminhar`, { servico: 'financeiro', titulo: 'x' }), /cartão próprio/); await assert.rejects(call('POST', `${D}/encaminhar`, { servico: 'multas', titulo: 'Defesa' }, { id: 'c', nome: 'C', perfil: 'operacional', areas: ['solicitacoes', 'rotulagem'] }), /acesso/); await assert.rejects(call('POST', `${D}/encaminhar`, { servico: 'multas', titulo: '' })); assert.equal((await call('GET', D)).encaminhado || null, null, 'falha não trava');
+  const dois = await Promise.allSettled([1, 2].map(() => call('POST', `${D}/encaminhar`, { servico: 'multas', titulo: 'Defesa Padaria', empresaId: '5', prioridade: 'alta' }))); assert.equal(dois.filter(z => z.status === 'fulfilled').length, 1, 'dois cliques criam um só'); n = await call('GET', D); assert.equal(deals.find(z => z.ID === e.id).STAGE_ID || 'C17:N', 'C17:N');
+  const novo = await call('GET', `/multas/negocios/${n.encaminhado.id}`); assert.equal(novo.prioridade, 'alta'); assert.equal(novo.links.length, 2); assert.equal((await call('GET', `/multas/negocios/${novo.id}/arquivo/${novo.links[0].aid}`)).dados, pdf); await assert.rejects(call('POST', `${D}/encaminhar`, { servico: 'multas', titulo: 'x' }), /já virou/);
+});
+test('solicitações: IA fora do ar não perde o e-mail, e a leitura automática tem teto', async () => {
+  const { api, call } = dem({ triagem: new Error('sem resposta') }), { token } = await call('POST', '/solicitacoes/entrada/token'), e = await api.entradaEmail({ assunto: 'Pedido', texto: 'x' }, token); await api.ultimaTriagem(); assert.ok((await api.entradaEmail({ assunto: 'Oi', texto: 'x' }, token)).id, 'assunto curto não é recusado'); await api.ultimaTriagem(); const n = await call('GET', `/solicitacoes/negocios/${e.id}`); assert.ok(n.notas.some(z => /não foi feita/.test(z.t)));
+  const b = dem({ triagem: TRI }), t = (await b.call('POST', '/solicitacoes/entrada/token')).token; for (let i = 0; i < 25; i++) { await b.api.entradaEmail({ assunto: 'p' + i, texto: 'x' }, t); await b.api.ultimaTriagem(); } assert.equal(b.pedidos.length, 20);
+});
