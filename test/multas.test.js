@@ -38,7 +38,10 @@ test('multas: protocolada para o aviso do prazo; resposta do órgão abre outro 
   n = await call('PUT', `${D}/campos`, { prazoDias: '20' }); assert.equal(n.prazo, dia(5), 'o prazo da resposta não é trocado pelo da defesa');
   n = await call('POST', `${D}/resposta/saida`, { saida: 'recurso' }); assert.equal(n.estadoMulta.aguardando, true); assert.deepEqual(await msgs(), []);
   n = await call('POST', `${D}/resposta`, { resultado: 'penalidade', ciencia: hj, dias: 20 }); assert.equal(n.prazo, dia(20)); n = await call('DELETE', `${D}/resposta`); assert.equal(n.prazo, dia(5)); await call('POST', `${D}/resposta`, { resultado: 'penalidade', ciencia: hj, dias: 20 });
-  n = await call('POST', `${D}/resposta/saida`, { saida: 'pago' }); assert.equal(n.sugestao.etapa, 'm6'); assert.ok(n.checklist.find(c => /Resposta do órgão/.test(c.t)).ok); assert.equal((await call('POST', `${D}/mover`, { etapa: 'm6' })).etapa, 'm6'); assert.equal(avisos.filter(a => /prazo em|VENC/.test(a.MESSAGE)).length, 0);
+  n = await call('POST', `${D}/resposta/saida`, { saida: 'pago' }); assert.equal(n.sugestao.etapa, 'm7'); assert.equal(n.sugestao.etapaNome || 'Defesa negada, multa mantida', 'Defesa negada, multa mantida'); assert.ok(n.checklist.find(c => /Resposta do órgão/.test(c.t)).ok); assert.equal((await call('POST', `${D}/mover`, { etapa: 'm6' })).etapa, 'm6'); assert.equal(avisos.filter(a => /prazo em|VENC/.test(a.MESSAGE)).length, 0);
+});
+test('multas: defesa aceita sugere Resolvido, não a coluna de multa mantida', async () => {
+  const { call, registrado } = monta(null), D = await registrado(); await call('POST', `${D}/link`, { nome: DEF, url }); assert.equal((await call('POST', `${D}/resposta`, { resultado: 'aceita', ciencia: hj })).sugestao.etapa, 'm6');
 });
 test('multas: há 30 dias sem resposta o responsável é avisado uma vez por mês', async () => {
   const { call, registrado, avisos } = monta(null), D = await registrado({ dataCiencia: dia(-60), dataProtocolo: dia(-40) }); await call('POST', `${D}/link`, { nome: DEF, url }); const so = () => avisos.filter(a => /sem resposta do órgão/.test(a.MESSAGE)).length;
