@@ -156,13 +156,13 @@ function totais() {
 }
 /* campo ligado a obj[k] */
 function fx(obj, k, rot, tipo, { w = '', op, dis, ph, dica, ao, vz = 'Selecione' } = {}) {
-  let el; const v = obj[k] ?? '', muda = x => { obj[k] = x; el.classList.remove('ruim'); sujar(); ao?.(x, el); };
+  let el; const v = obj[k] ?? '', muda = x => { obj[k] = x; el.classList.remove('ruim', 'pela-ia'); E?.ia?.get(obj)?.delete(k); sujar(); ao?.(x, el); };
   if (tipo === 'chk') return h('label', { class: `chk f ${w}`, style: 'display:flex' }, el = h('input', { type: 'checkbox', checked: !!v, disabled: dis, onchange: e => muda(e.target.checked) }), rot);
   if (tipo === 'sel') { const o = op.map(x => Array.isArray(x) ? x : [x, x]); if (v !== '' && v !== 0 && !o.some(x => String(x[0]) === String(v))) o.push([v, typeof v === 'number' ? nomeU(v) : v]); el = h('select', { value: v === 0 ? '' : v, disabled: dis, onchange: e => muda(typeof o.find(x => String(x[0]) === e.target.value)?.[0] === 'number' ? +e.target.value : e.target.value) }, h('option', { value: '' }, vz), o.map(([a, b]) => h('option', { value: a }, b))); }
   else if (tipo === 'area') el = h('textarea', { value: v, disabled: dis, placeholder: ph, oninput: e => muda(e.target.value) });
   else { const din = tipo === 'din', nu = din || tipo === 'num'; el = h('input', { type: nu ? 'text' : tipo || 'text', inputmode: nu ? 'decimal' : null, value: din ? (Number(v) ? Number(v).toFixed(2).replace('.', ',') : '') : nu ? String(v).replace('.', ',') : v, disabled: dis, placeholder: ph || (din ? '0,00' : null), class: nu ? 'num' : null,
     oninput: e => muda(nu ? lerNum(e.target.value) : e.target.value), onblur: din ? e => { if (Number.isFinite(obj[k]) && e.target.value) e.target.value = Number(obj[k]).toFixed(2).replace('.', ','); } : null }); }
-  el.dataset.campo = k;
+  el.dataset.campo = k; if (E?.ia?.get(obj)?.has(k)) { el.classList.add('pela-ia'); el.title = 'Preenchido pela IA. Confira.'; }
   return h('label', { class: `f ${w}` }, h('span', null, rot), el, dica && h('small', null, dica));
 }
 function lerNum(s) { s = String(s).replace(/[R$\s]/g, ''); if (!s) return ''; if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return /^\d+(\.\d*)?$/.test(s) ? Number(s) : s; }
@@ -209,10 +209,75 @@ function guiada(no) {
   $('#tela').replaceChildren(h('div', { class: 'guia' },
     h('div', { class: 'barra' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir('quadro')) }, 'Cancelar'), h('h1', null, 'Nova OS'), h('button', { class: 'b x n', type: 'button', onclick: completa }, 'Ver a ficha completa')),
     h('ol', { class: 'passos' }, PASSOS.map(([t], i) => h('li', null, h('button', { type: 'button', onclick: () => { if (i > 0 && !E.os.campos.clienteNome?.trim()) { irPasso(0, false); return avisar(conferir(), true); } irPasso(i); } }, h('i', { class: 'num' }, i + 1), t)))),
-    h('div', { class: 'gcorpo' }, h('div', null, h('h2', { id: 'p-tit' }), h('p', { id: 'p-sub' }), p(0, sCliente(no('cliente'))), p(1, sDados(no('cabecalho'))), p(2, h('div', { id: 'b-itens' }), h('div', { id: 'b-vendas' })), h('div', { hidden: true }, h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' })),
+    h('div', { class: 'gcorpo' }, h('div', null, h('h2', { id: 'p-tit' }), h('p', { id: 'p-sub' }), p(0, iaPedido(), sCliente(no('cliente'))), p(1, sDados(no('cabecalho'))), p(2, h('div', { id: 'b-itens' }), h('div', { id: 'b-vendas' })), h('div', { hidden: true }, h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' })),
       h('div', { class: 'pes' }, h('button', { class: 'b gr', id: 'p-volta', type: 'button', onclick: () => irPasso(E.passo - 1) }, 'Voltar'), h('button', { class: 'b p gr', id: 'p-vai', type: 'button', onclick: () => { if (E.passo === 0 && !E.os.campos.clienteNome?.trim()) return avisar(conferir(), true); irPasso(E.passo + 1); } }, 'Continuar'), h('button', { class: 'b p gr', id: 'p-abre', type: 'button', 'data-salvar': 1, 'data-t': 'Abrindo…', onclick: ev => salvar(ev.currentTarget) }, 'Abrir OS'))),
       h('aside', { class: 'sec rnova' }, h('h3', null, 'Resumo'), h('div', { id: 'res-nova' })))));
   ['itens', 'servicos', 'pecas', 'vendas'].forEach(bloco); irPasso(E.passo, false);
+}
+
+/* ---------- IA: sempre rascunho; a pessoa confere e salva ---------- */
+const veioDaIa = (obj, k) => { const m = E.ia ||= new Map(); if (!m.has(obj)) m.set(obj, new Set()); m.get(obj).add(k); };
+const emBase64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(new Error('Não foi possível ler o arquivo.')); r.readAsDataURL(b); });
+// Ditado: grava no navegador; se o Bitrix não liberar o microfone, abre o gravador do aparelho.
+function ditar(area) {
+  let rec = null, tempo; const arq = h('input', { type: 'file', accept: 'audio/*', capture: true, hidden: true, onchange: () => { if (arq.files[0]) manda(arq.files[0]); arq.value = ''; } });
+  const rot = t => { b.textContent = t; b.setAttribute('aria-pressed', String(!!rec)); b.classList.toggle('grava', !!rec); };
+  const manda = async bl => { b.disabled = true; rot('Transcrevendo…'); try { if (bl.size > 10e6) throw new Error('Áudio longo demais. Grave até 5 minutos.'); const r = await api('POST', '/api/ia/transcrever', { tipo: (bl.type || '').split(';')[0], base64: await emBase64(bl) }); if (!r.texto) throw new Error('Não consegui ouvir nada. Grave de novo, mais perto.'); area.value = [area.value.trim(), r.texto].filter(Boolean).join('\n'); area.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { avisar(e.message, true); } finally { b.disabled = false; rot('Falar'); } };
+  const b = h('button', { class: 'b', type: 'button', onclick: async () => {
+    if (rec) return rec.stop();
+    let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return arq.click(); }
+    const ps = []; rec = new MediaRecorder(st, { audioBitsPerSecond: 32000 }); rec.ondataavailable = e => ps.push(e.data);
+    rec.onstop = () => { clearTimeout(tempo); st.getTracks().forEach(t => t.stop()); const tp = rec.mimeType; rec = null; if (b.isConnected) manda(new Blob(ps, { type: tp })); };
+    rec.start(); tempo = setTimeout(() => rec?.stop(), 3e5); rot('Parar e transcrever');
+  } }, 'Falar');
+  return [b, arq];
+}
+function iaPedido() {
+  if (!S.ia || !pode('criar')) return null;
+  const area = h('textarea', { id: 'ia-txt', value: E.iaTexto || '', 'aria-label': 'Conte o que o cliente disse', oninput: () => { E.iaTexto = area.value; }, placeholder: 'Ex.: Carlos da Dois Irmãos, 62 99999-0000, Hilux 2.8 2019 falhando na subida. Deixou 4 bicos Bosch, séries…' });
+  const b = h('button', { class: 'b p', type: 'button', 'data-t': 'Lendo…', onclick: () => ocupado(b, async () => {
+    const ed = E, r = await api('POST', '/api/ia/pedido', { texto: area.value }); if (E !== ed) return;
+    const o = E.os, c = o.campos; let n = 0;
+    // Só completa o que está vazio: nada digitado é trocado.
+    const lig = o.companyId || o.contactId;
+    for (const [k, v] of Object.entries(r.campos)) { if (!v || lig && (k === 'clienteNome' || DO_CRM.includes(k))) continue; if (!String(c[k] || '').trim() || k === 'prioridade' && c[k] === 'Normal' && v !== 'Normal') { c[k] = v; veioDaIa(c, k); n++; } }
+    if (r.itens.length) { o.itens = o.itens.filter(i => i.tipo || i.serie || i.marca || i.modelo); const tem = new Set(o.itens.map(i => norm(i.serie)).filter(Boolean)); for (const i of r.itens) { if (i.serie && tem.has(norm(i.serie))) continue; const l = { ...linhaNova('itens'), ...i }; for (const k of Object.keys(i)) if (i[k]) veioDaIa(l, k); o.itens.push(l); n++; } if (!o.itens.length) o.itens.push(linhaNova('itens')); }
+    if (!n) return avisar('Não achei nada novo nesse texto para preencher.', true);
+    E.sujo = true; editor(); avisar('Pronto. Confira os campos em amarelo antes de abrir a OS.');
+    if (!o.companyId && !o.contactId) for (const k of ['cpfCnpj', 'telefone', 'email', 'clienteNome']) if (c[k]) { E.procurar?.(c[k], document.querySelector(`#s-cliente [data-campo=${k}]`), true); break; }
+  }) }, 'Preencher com IA');
+  return h('section', { class: 'sec ia', id: 's-ia' }, h('h2', null, 'Conte e a IA preenche'), h('p', null, 'Fale, digite ou cole a conversa do WhatsApp.'), area, h('div', { class: 'tags' }, b, ditar(area)));
+}
+function iaEtiqueta(l, fixo) {
+  if (!S.ia || fixo) return null;
+  const inp = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: async () => {
+    const f = inp.files[0], ed = E; if (!f) return; inp.disabled = true; rot.textContent = 'Lendo a foto…';
+    try {
+      const [b] = await reduzir(f), r = await api('POST', '/api/ia/etiqueta', { tipo: b.type, base64: await emBase64(b) }); if (E !== ed) return;
+      const difere = []; let n = 0;
+      for (const k of ['tipo', 'marca', 'modelo', 'serie']) if (r[k]) { if (!l[k]) { if (k === 'serie') l.semSerie = false; l[k] = r[k]; veioDaIa(l, k); n++; } else if (norm(l[k]) !== norm(r[k])) difere.push(`${{ tipo: 'tipo', marca: 'marca', modelo: 'modelo', serie: 'série' }[k]} ${r[k]}`); }
+      if (n) { E.aberta[l.id] = true; sujar(); if (l.serie) verSerie(l.serie); }
+      if (!r.legivel && !n) avisar('Não consegui ler esta foto. Tente mais perto e com luz de lado, ou digite.', true);
+      else if (difere.length) avisar(`A foto mostra ${difere.join(', ')}, diferente do que está digitado. Mantive o digitado.`, true);
+      else avisar(r.duvida ? `Confira com a peça: ${r.duvida}` : l.serie ? 'Leitura pronta. Confira a série com a peça.' : 'Li a peça, mas não achei o número de série.', !!r.duvida);
+    } catch (e) { avisar(e.message, true); } finally { if (E === ed) bloco('itens'); }
+  } });
+  const rot = h('span', null, 'Ler etiqueta pela foto'); return h('div', { class: 'w12' }, h('label', { class: 'b lerfoto' }, rot, inp));
+}
+const notaConferir = l => l.length > 0 && h('p', { class: 'nota' }, `Confira: ${l.join(', ')} não ${l.length > 1 ? 'aparecem' : 'aparece'} nos dados da OS.`);
+async function iaLaudo(b) {
+  await ocupado(b, async () => {
+    if (E.sujo && !await gravar()) return; const ed = E, c = E.os.campos, r = await api('POST', '/api/ia/laudo', { id: E.os.id }); if (E !== ed) return;
+    const a = h('textarea', { value: r.laudo, rows: 11 }), rec = h('textarea', { value: r.recomendacao, rows: 3 });
+    modal('Laudo sugerido pela IA', [h('p', { class: 'nota i' }, 'Feito só com as anotações do técnico. Leia e corrija antes de usar.'), notaConferir(r.conferir), h('label', null, 'Laudo', a), h('label', null, 'Recomendação ao cliente', rec), c.laudo?.trim() && h('details', null, h('summary', null, 'Ver as anotações originais'), h('p', { style: 'white-space:pre-wrap;margin-top:8px' }, c.laudo))],
+      f => h('button', { class: 'b p', type: 'button', onclick: () => { c.laudo = a.value; if (rec.value.trim()) c.recomendacao = rec.value; for (const k of ['laudo', 'recomendacao']) { const el = document.querySelector(`#s-laudo [data-campo=${k}]`); if (el) el.value = c[k] || ''; } sujar(); f(); avisar('Laudo no lugar. Falta salvar a OS.'); } }, 'Usar este laudo'));
+  });
+  if (E) totais();
+}
+function iaMensagem(waN) {
+  const o = E.os, ped = h('textarea', { rows: 2, placeholder: 'Opcional. Ex.: avisar que a peça atrasou para quinta' }), msg = h('textarea', { rows: 7, value: msgWa(o, etapa(o.stageId)) }), nota = h('div');
+  const link = h('a', { class: 'b p', target: '_blank', rel: 'noopener' }, 'Abrir no WhatsApp'), arruma = () => { link.href = `https://wa.me/${waN}?text=${encodeURIComponent(msg.value)}`; }; msg.addEventListener('input', arruma); arruma();
+  modal('Mensagem para o cliente', [h('label', null, 'O que você quer dizer?', ped), h('div', { class: 'tags', style: 'margin-bottom:12px' }, h('button', { class: 'b', type: 'button', 'data-t': 'Escrevendo…', onclick: ev => ocupado(ev.currentTarget, async () => { const r = await api('POST', '/api/ia/mensagem', { id: o.id, pedido: ped.value }); msg.value = r.mensagem; nota.replaceChildren(notaConferir(r.conferir) || ''); arruma(); }) }, 'Escrever com IA'), ditar(ped)), nota, h('label', null, 'Mensagem', msg)], () => link);
 }
 
 function secao(id, t, ...f) { return h('section', { class: 'sec', id: 's-' + id }, h('header', null, h('h2', null, t), f[0]), f.slice(1)); }
@@ -229,11 +294,11 @@ function editor() {
     trav && h('p', { class: 'nota e' }, `OS cancelada. Motivo: ${c.motivoCancel || 'não informado'}`), !nova && S.eu.papel === 'leitura' && h('p', { class: 'nota i' }, 'Você está em modo de leitura. Peça ao administrador para definir seu perfil em Configurações.'),
     h('div', { class: 'ed' },
       h('nav', { class: 'nav', 'aria-label': 'Seções da OS' }, secs.map(([i, t, n], k) => h('a', { href: '#s-' + i, class: k ? '' : 'on', onclick: ev => { ev.preventDefault(); $('#s-' + i).scrollIntoView(); } }, t, h('span', { class: 'num', 'data-n': i }, n > 0 ? n : '')))),
-      h('div', null, sCliente(no('cliente')), sDados(no('cabecalho')), h('div', { id: 'b-itens' }), h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sLaudo(no('laudo')), !nova && h('div', { id: 'b-fotos' }), sValores(no), !nova && sHist()),
+      h('div', null, nova && iaPedido(), sCliente(no('cliente')), sDados(no('cabecalho')), h('div', { id: 'b-itens' }), h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sLaudo(no('laudo')), !nova && h('div', { id: 'b-fotos' }), sValores(no), !nova && sHist()),
       h('aside', { class: 'lado' },
         h('div', { class: 'sec' }, !nova && !trav && proximo(o), nova ? h('span', { class: 'st', cor: et.cor }, h('i'), `Entra em “${et.nome}”`) : h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Status atual (ou escolha outro)'), h('select', { value: o.stageId, disabled: !pode('status') || trav && S.eu.papel !== 'admin', onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome)))), !nova && h('small', { style: 'color:var(--sub)' }, `Desde ${dhBR(c.statusDesde || o.movida)}`), h('div', { class: 'tot', id: 'totais' }), (nova || S.eu.papel !== 'leitura') && !trav && h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar')),
         !nova && h('div', { class: 'sec' }, pode('tarefa') && !trav && h('button', { class: 'b', type: 'button', onclick: () => tarefa() }, 'Criar tarefa para o técnico'),
-          h('div', { class: 'duo' }, h('button', { class: 'b', type: 'button', onclick: () => imprimir('recibo') }, 'Recebimento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('orcamento') }, 'Orçamento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('laudo') }, 'Laudo'), waN ? h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://wa.me/${waN}?text=${encodeURIComponent(msgWa(o, et))}` }, 'WhatsApp') : h('button', { class: 'b', disabled: true, title: 'Informe o telefone do cliente' }, 'WhatsApp')),
+          h('div', { class: 'duo' }, h('button', { class: 'b', type: 'button', onclick: () => imprimir('recibo') }, 'Recebimento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('orcamento') }, 'Orçamento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('laudo') }, 'Laudo'), waN ? S.ia && pode('status') ? h('button', { class: 'b', type: 'button', onclick: async () => { if (E.sujo && !await gravar().catch(e => { avisar(e.message, true); })) return; iaMensagem(waN); } }, 'WhatsApp') : h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://wa.me/${waN}?text=${encodeURIComponent(msgWa(o, et))}` }, 'WhatsApp') : h('button', { class: 'b', disabled: true, title: 'Informe o telefone do cliente' }, 'WhatsApp')),
           h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://${S.portal}/crm/type/${S.spa}/details/${o.id}/` }, 'Abrir no Bitrix'))),
       ),
     h('div', { class: 'salvar' }, h('b', { class: 'num', id: 'totmob' }), (nova || S.eu.papel !== 'leitura') && !trav && h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar'))].filter(Boolean));
@@ -282,8 +347,8 @@ function sCliente(dis) {
   };
   const cx = h('div', { id: 'b-crm' }); E.pintarCrm = pintarCrm; pintarCrm();
   // Digitou telefone, documento ou e-mail completo: procura sozinho no CRM.
-  const procurar = async (v, el) => {
-    const ed = E, n = v.replace(/\D/g, ''); if (dis || o.companyId || o.contactId || !(n.length >= 10 || docDe(v) || /\S+@\S+\.\S+/.test(v))) return;
+  const procurar = E.procurar = async (v, el, livre) => {
+    const ed = E, n = v.replace(/\D/g, ''); if (dis || o.companyId || o.contactId || !(livre || n.length >= 10 || docDe(v) || /\S+@\S+\.\S+/.test(v))) return;
     const r = await buscar(v).catch(() => []); if (E !== ed || o.companyId || o.contactId || el.value !== v) return;
     if (r.length === 1 && !c.clienteNome?.trim()) { avisar(`${r[0].nome} encontrado no CRM.`); return usarCliente(r[0]); }
     E.achou = r; pintarCrm();
@@ -346,7 +411,7 @@ function bloco(k) {
   const nn = document.querySelector(`[data-n=${k}]`); if (nn) { nn.textContent = o[k].length || ''; espiar(); }
 }
 const CAMPOSL = {
-  itens: (l, dis, fixo) => !l.tipo && !fixo ? [h('div', { class: 'tipos w12', 'data-campo': 'tipo', tabindex: -1 }, h('p', null, 'Que peça é essa?'), S.listas.tipoItem.map(t => h('button', { type: 'button', onclick: () => { l.tipo = t; E.aberta[l.id] = true; sujar(); bloco('itens'); document.querySelector(`#l-${CSS.escape(l.id)} [data-campo=${SERIAL.includes(t) ? 'serie' : 'descricao'}]`)?.focus(); } }, t)))] : [fx(l, 'tipo', 'Tipo do item', 'sel', { dis: fixo, op: S.listas.tipoItem, w: 'w3', ao: () => bloco('itens') }), fx(l, 'marca', 'Marca', '', { dis: fixo, w: 'w3', ph: 'Bosch, Delphi, Denso…' }), fx(l, 'modelo', 'Modelo / código', '', { dis: fixo, w: 'w3', ph: '0445 110 682' }), fx(l, 'servico', 'Serviço solicitado', 'sel', { dis, op: S.listas.servicoItem, w: 'w3' }),
+  itens: (l, dis, fixo) => !l.tipo && !fixo ? [h('div', { class: 'tipos w12', 'data-campo': 'tipo', tabindex: -1 }, h('p', null, 'Que peça é essa?'), S.listas.tipoItem.map(t => h('button', { type: 'button', onclick: () => { l.tipo = t; E.aberta[l.id] = true; sujar(); bloco('itens'); document.querySelector(`#l-${CSS.escape(l.id)} [data-campo=${SERIAL.includes(t) ? 'serie' : 'descricao'}]`)?.focus(); } }, t))), iaEtiqueta(l, fixo)] : [iaEtiqueta(l, fixo), fx(l, 'tipo', 'Tipo do item', 'sel', { dis: fixo, op: S.listas.tipoItem, w: 'w3', ao: () => bloco('itens') }), fx(l, 'marca', 'Marca', '', { dis: fixo, w: 'w3', ph: 'Bosch, Delphi, Denso…' }), fx(l, 'modelo', 'Modelo / código', '', { dis: fixo, w: 'w3', ph: '0445 110 682' }), fx(l, 'servico', 'Serviço solicitado', 'sel', { dis, op: S.listas.servicoItem, w: 'w3' }),
     h('div', { class: 'f w6 m12' }, l.semSerie ? fx(l, 'semSerieMotivo', 'Por que está sem série visível?', '', { dis: fixo, w: 'w12', ph: 'Ex.: gravação apagada' }) : fx(l, 'serie', `Número de série${SERIAL.includes(l.tipo) ? ' (obrigatório)' : ''}`, '', { dis: fixo, w: 'w12', ao: v => { clearTimeout(E.ts); E.ts = setTimeout(() => verSerie(v), 500); } }), !fixo && fx(l, 'semSerie', 'Sem série visível', 'chk', { w: 'w12', ao: () => { l.serie = ''; bloco('itens'); } })), fx(l, 'descricao', 'Descrição', '', { dis: fixo, w: 'w6 m12', ph: 'Bico injetor common rail' }),
     h('div', { class: 'w12', 'data-serie': l.id }), det('i' + l.id, 'Teste, destino e mais detalhes', '', fx(l, 'resultado', 'Resultado do teste', 'sel', { dis, op: S.listas.resultado }), fx(l, 'destino', 'Destino do item', 'sel', { dis, op: S.listas.destino }),
     fx(l, 'estado', 'Estado na entrada', 'area', { dis, w: 'w6 m12', ph: 'Avaria visível, lacre…' }), fx(l, 'laudo', 'Observação / laudo do item', 'area', { dis, w: 'w6 m12' }), fx(l, 'ano', 'Ano de fabricação', '', { dis: fixo, w: 'w6' }), fx(l, 'garantiaDias', 'Garantia do item (dias)', 'num', { dis: fixo, w: 'w6', dica: 'Só se for diferente da geral' }))],
@@ -360,7 +425,7 @@ function pintarSerie(l) {
   const cx = document.querySelector(`[data-serie="${l.id}"]`); if (!cx) return; const s = norm(l.serie), r = E.series[s], dup = s && E.os.itens.filter(x => norm(x.serie) === s).length > 1, hoje = agora().slice(0, 10);
   cx.replaceChildren(dup ? h('p', { class: 'nota e', style: 'margin:0' }, 'Esta série está repetida em outro item desta mesma OS.') : '', r?.length ? h('p', { class: 'nota', style: 'margin:0' }, 'Esta série já passou pela casa: ', r.slice(0, 5).map((a, i) => [i ? '; ' : '', h('button', { type: 'button', onclick: () => sair(() => abrir(a.id)) }, `OS ${a.numero}`), ` de ${a.cliente}, ${dBR(a.entrada)}${a.vendida ? ', vendida por nós' : ''}${a.garantiaAte ? a.garantiaAte >= hoje ? `, em garantia até ${dBR(a.garantiaAte)}` : ', garantia vencida' : ''}`])) : '');
 }
-function sLaudo(dis) { const c = E.os.campos; return secao('laudo', 'Laudo técnico', null, h('div', { class: 'g' }, fx(c, 'laudo', 'Laudo', 'area', { dis, w: 'w12' }), fx(c, 'valoresMedidos', 'Valores medidos / códigos de calibração', 'area', { dis, w: 'w6 m12' }), fx(c, 'recomendacao', 'Recomendação ao cliente', 'area', { dis, w: 'w6 m12', ph: 'Trocar, reparar, monitorar…' }))); }
+function sLaudo(dis) { const c = E.os.campos; return secao('laudo', 'Laudo técnico', S.ia && E.os.id && !dis && h('button', { class: 'b s', type: 'button', 'data-t': 'Escrevendo…', onclick: ev => iaLaudo(ev.currentTarget) }, 'Organizar com IA'), h('div', { class: 'g' }, fx(c, 'laudo', 'Laudo', 'area', { dis, w: 'w12' }), fx(c, 'valoresMedidos', 'Valores medidos / códigos de calibração', 'area', { dis, w: 'w6 m12' }), fx(c, 'recomendacao', 'Recomendação ao cliente', 'area', { dis, w: 'w6 m12', ph: 'Trocar, reparar, monitorar…' }))); }
 function sValores(no) {
   const c = E.os.campos, pg = no('pagamento'), orc = no('orcamento');
   return secao('valores', 'Orçamento e pagamento', null, h('div', { class: 'g' }, fx(c, 'orcAprovado', 'Orçamento aprovado', 'chk', { dis: orc, ao: v => { if (v && !c.orcData) c.orcData = agora(); editor(); $('#s-valores').scrollIntoView(); } }), c.orcAprovado && [fx(c, 'orcPor', 'Quem aprovou', '', { dis: orc }), fx(c, 'orcData', 'Aprovado em', 'datetime-local', { dis: orc })]),
@@ -449,9 +514,10 @@ async function configurar() {
   const plano = h('div'), sel = u => h('select', { 'aria-label': `Perfil de ${u.nome}`, value: c.perfis[u.id] || 'leitura', style: 'height:36px;border-radius:7px;border:1px solid #c8d3d9;background:#fff;padding:0 8px', onchange: e => { c.perfis[u.id] = e.target.value; } }, c.papeis.map(p => h('option', { value: p.id }, p.nome)));
   const mostra = (r, fez) => { const erros = r.plano.filter(p => p.ok === false); plano.replaceChildren(h('p', { class: `nota ${erros.length ? 'e' : 'i'}` }, !r.plano.length ? 'O SPA está completo: todos os campos e etapas existem.' : fez ? `${r.plano.length - erros.length} de ${r.plano.length} passos concluídos.` : `${r.plano.length} passos para preparar “${r.nome}”. Nada existente é apagado.`), r.sobras.length ? h('p', { class: 'nota' }, `Etapas que já existiam e continuam no funil: ${r.sobras.join(', ')}. Remova pelo Bitrix se não forem usadas.`) : '', h('ul', { style: 'max-height:260px;overflow:auto;padding-left:18px;margin:0' }, (erros.length ? erros : r.plano).map(p => h('li', null, p.txt, p.erro ? ` — ${p.erro}` : '')))); };
   const rodar = (b, aplicar) => ocupado(b, async () => { const r = await api('POST', '/api/setup', { aplicar }); mostra(r, aplicar); if (aplicar) S = await api('GET', '/api/inicio'); });
-  $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Configurações'), h('button', { class: 'b p', type: 'button', 'data-t': 'Salvando…', onclick: ev => ocupado(ev.currentTarget, async () => { await api('PUT', '/api/config', { perfis: c.perfis, diasParada: Number(c.diasParada), alertaParada: c.alertaParada, tarefaPronto: c.tarefaPronto, tarefaTecnico: c.tarefaTecnico, autoAutorizar: c.autoAutorizar, ...(+c.proximaOs !== proxima ? { proximaOs: Number(c.proximaOs) } : {}) }); proxima = +c.proximaOs; S = await api('GET', '/api/inicio'); avisar('Configurações salvas.'); }) }, 'Salvar')),
+  $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Configurações'), h('button', { class: 'b p', type: 'button', 'data-t': 'Salvando…', onclick: ev => ocupado(ev.currentTarget, async () => { await api('PUT', '/api/config', { perfis: c.perfis, diasParada: Number(c.diasParada), alertaParada: c.alertaParada, tarefaPronto: c.tarefaPronto, tarefaTecnico: c.tarefaTecnico, autoAutorizar: c.autoAutorizar, ia: c.ia, ...(+c.proximaOs !== proxima ? { proximaOs: Number(c.proximaOs) } : {}) }); proxima = +c.proximaOs; S = await api('GET', '/api/inicio'); avisar('Configurações salvas.'); }) }, 'Salvar')),
     h('div', { class: 'rel' }, h('section', { class: 'sec' }, h('h2', null, 'Perfis da equipe'), h('p', { style: 'color:var(--sub);margin-bottom:8px' }, 'Administradores do Bitrix já entram como administradores aqui.'), h('table', null, h('tbody', null, S.usuarios.map(u => h('tr', null, h('td', null, u.nome), h('td', { class: 'd' }, sel(u))))))),
       h('div', null, h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Automações'), [['tarefaTecnico', 'Criar tarefa para o técnico quando ele for definido na OS'], ['autoAutorizar', 'Orçamento aprovado: mover a OS para “Autorizado”']].map(([k, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c[k], 'data-auto': k, onchange: e => { c[k] = e.target.checked; } }), t)), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.alertaParada, onchange: e => { c.alertaParada = e.target.checked; } }), 'Avisar o responsável quando a OS ficar parada'), h('label', { class: 'f', style: 'max-width:210px' }, h('span', null, 'Dias sem mudar de status'), h('input', { type: 'number', min: 1, max: 90, value: c.diasParada, oninput: e => { c.diasParada = e.target.value; } })), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.tarefaPronto, onchange: e => { c.tarefaPronto = e.target.checked; } }), 'Criar tarefa “avisar cliente” quando a OS ficar pronta')),
+        h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Inteligência artificial'), !c.iaPronta ? h('p', { class: 'nota' }, 'A chave de IA não está no servidor.') : [h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.ia, 'data-auto': 'ia', onchange: e => { c.ia = e.target.checked; } }), 'Usar a IA do Bitrix no app'), h('p', { style: 'color:var(--sub)' }, c.iaUso === null ? 'Não foi possível consultar a cota agora.' : `${c.iaUso}% da cota mensal da empresa já usada.`)]),
         h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Numeração'), h('label', { class: 'f', style: 'max-width:210px' }, h('span', null, 'Número da próxima OS'), h('input', { type: 'number', min: proxima, value: c.proximaOs, oninput: e => { c.proximaOs = e.target.value; } })), h('p', { style: 'color:var(--sub)' }, 'Aumente para continuar a sequência do sistema antigo. Não dá para voltar.')),
         h('section', { class: 'sec' }, h('h2', null, 'Status e campos no Bitrix'), h('p', { style: 'color:var(--sub);margin-bottom:12px' }, 'Para criar, renomear ou reordenar status, use as configurações do funil no Bitrix. O app acompanha.'), h('div', { class: 'tags', style: 'margin-bottom:12px' }, h('button', { class: 'b', type: 'button', onclick: ev => rodar(ev.currentTarget, false) }, 'Conferir SPA'), h('button', { class: 'b', type: 'button', 'data-t': 'Preparando…', onclick: ev => rodar(ev.currentTarget, true) }, 'Preparar SPA')), plano))));
 }

@@ -7,8 +7,9 @@ const { LISTAS } = require('./lib/campos');
 const R = require('./lib/regras');
 const { erro, PAPEIS, pode } = R;
 const { createPublico } = require('./lib/publico');
+const { createIa } = require('./lib/ia');
 
-const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, avisadas: {}, ultimaOs: 0 };
+const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, avisadas: {}, ultimaOs: 0 };
 function criarConfig(dir) {
   const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
   if (fs.existsSync(arq)) dados = { ...dados, ...JSON.parse(fs.readFileSync(arq, 'utf8')) };   // arquivo corrompido derruba a partida: melhor que perder os perfis em silêncio
@@ -20,7 +21,7 @@ const SEC = {
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
-function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico() }) {
+function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), ia = createIa() }) {
   const config = criarConfig(dataDir), os = createOs({ vibe, spa, config });
   // Identidade injetada pelo gateway da Vibecode; o navegador não consegue forjar estes cabeçalhos.
   function quem(req) {
@@ -31,10 +32,12 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico() }
     return { id: +id, nome: R.txt(nome, 120) || `Usuário ${id}`, papel: portalAdmin ? 'admin' : PAPEIS[config.dados.perfis[id]] ? config.dados.perfis[id] : 'leitura' };
   }
   const exige = (u, a) => { if (!pode(u.papel, a)) throw erro(403, 'Seu perfil não permite esta ação.'); };
+  const idDe = v => { if (!/^\d{1,12}$/.test(String(v))) throw erro(400, 'OS inválida.'); return String(v); };
+  const comIa = (u, acao) => { exige(u, acao); if (!ia.ligada || !config.dados.ia) throw erro(503, 'A IA está desligada neste app.'); ia.freio(u.id); };
   const rotas = [
     ['GET', /^\/api\/inicio$/, async (_, u) => {
       const m = await os.meta(), p = PAPEIS[u.papel];
-      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios: await os.usuarios(), portal: m.portal, spa, diasParada: config.dados.diasParada, agora: os.agoraBR() };
+      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios: await os.usuarios(), portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, agora: os.agoraBR() };
     }],
     ['GET', /^\/api\/os$/, async ({ q }) => os.listar({ q: q.get('q') || '', fresco: q.get('fresco') === '1' })],
     ['POST', /^\/api\/os$/, async ({ b }, u) => { exige(u, 'criar'); return os.criar(b, u); }],
@@ -49,15 +52,20 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico() }
     ['POST', /^\/api\/clientes$/, async ({ b }, u) => { exige(u, 'cliente'); return os.novoCliente(b); }],
     ['GET', /^\/api\/cnpj$/, async ({ q }, u) => { exige(u, 'cliente'); return publico.cnpj(q.get('n') || ''); }],
     ['GET', /^\/api\/cep$/, async ({ q }, u) => { exige(u, 'cliente'); return publico.cep(q.get('n') || ''); }],
+    ['POST', /^\/api\/ia\/pedido$/, async ({ b }, u) => { comIa(u, 'criar'); return ia.lerPedido(b.texto, os.agoraBR().slice(0, 10)); }],
+    ['POST', /^\/api\/ia\/etiqueta$/, async ({ b }, u) => { comIa(u, 'itens'); return ia.lerEtiqueta(b.base64, b.tipo); }],
+    ['POST', /^\/api\/ia\/laudo$/, async ({ b }, u) => { comIa(u, 'laudo'); return ia.laudo(await os.obter(idDe(b.id))); }],
+    ['POST', /^\/api\/ia\/mensagem$/, async ({ b }, u) => { comIa(u, 'status'); const o = await os.obter(idDe(b.id)), m = await os.meta(); return ia.mensagem(o, m.etapas.find(e => e.id === o.stageId)?.nome || '', b.pedido); }],
+    ['POST', /^\/api\/ia\/transcrever$/, async ({ b }, u) => { comIa(u, 'status'); return ia.transcrever(b.base64, b.tipo); }],
     ['GET', /^\/api\/produtos$/, async ({ q }) => os.produtos(q.get('q') || '')],
     ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
-    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, ...c } = config.dados; return { ...c, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, ...c } = config.dados; return { ...c, iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
       if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'leitura') n[id] = p; d.perfis = n; }
       if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
-      for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar']) if (typeof b[k] === 'boolean') d[k] = b[k];
+      for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia']) if (typeof b[k] === 'boolean') d[k] = b[k];
       if (b.proximaOs !== undefined) {
         const n = Number(b.proximaOs), min = await os.maiorNumero() + 1;
         if (!Number.isInteger(n) || n < min || n > 9999999) throw erro(400, `O número da próxima OS precisa ser ${min} ou maior.`);
@@ -80,7 +88,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico() }
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x');
-      if (url.pathname === '/health') return envia(res, 200, { ok: true, chave: vibe.pronto });
+      if (url.pathname === '/health') return envia(res, 200, { ok: true, chave: vibe.pronto, ia: ia.ligada });
       if (!url.pathname.startsWith('/api/')) {
         const f = url.pathname === '/' ? '/index.html' : url.pathname, ext = path.extname(f);
         if (!/^\/[\w-]+\.(html|js|css|svg)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
@@ -115,7 +123,9 @@ module.exports = { createApp };
 
 if (require.main === module) {
   const vibe = createVibe({ base: process.env.VIBE_URL, key: process.env.VIBE_API_KEY });
-  const app = createApp({ vibe, spa: Number(process.env.SPA_ID) || 1078, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
+  // Segunda chave, só com escopo de IA. A chave principal nunca é usada para IA, nem esta para o CRM.
+  const ia = createIa({ base: process.env.VIBE_URL, key: process.env.VIBE_IA_KEY });
+  const app = createApp({ vibe, ia, spa: Number(process.env.SPA_ID) || 1078, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
   app.server.listen(+process.env.PORT || 3000, '0.0.0.0', () => console.log('OS Quality no ar'));
   let rodando = false;
   const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); if (r.acertadas || r.avisos) console.log('ronda', r); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };

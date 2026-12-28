@@ -1,10 +1,10 @@
 'use strict';
 // Ambiente de desenvolvimento: API imitada em memória com dados fictícios. Não fala com o Bitrix.
 const os = require('os'), fs = require('fs'), path = require('path');
-const { createMock } = require('./mock'), base = require('./base'), { createVibe } = require('../lib/vibe'), { setup } = require('../lib/setup'), { createApp } = require('../server');
+const { createMock } = require('./mock'), base = require('./base'), { createVibe } = require('../lib/vibe'), { setup } = require('../lib/setup'), { createApp } = require('../server'), { createIa } = require('../lib/ia');
 (async () => {
   const mock = createMock(base()), vibe = createVibe({ base: await mock.abrir(), key: 'dev' }); if (!process.env.VAZIO) await setup(vibe, 1078, { aplicar: true });
-  const u = { id: 1, nome: 'Edmilson', papel: 'admin' }, app = createApp({ vibe, spa: 1078, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'osq-dev-')), dev: u });
+  const u = { id: 1, nome: 'Edmilson', papel: 'admin' }, app = createApp({ vibe, ia: createIa({ key: process.env.VIBE_IA_KEY }), spa: 1078, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'osq-dev-')), dev: u });
   if (!process.env.VAZIO) {
     const et = (await app.os.meta()).etapas, vs = ['Hilux 2.8 2019', 'Amarok 2.0 2014', 'S10 2.8 2017', 'Ranger 3.2 2016', 'Sprinter 415 2015', 'L200 Triton 2018', 'Master 2.3 2020'], cs = ['João Exemplo', 'Transportadora Exemplo Ltda', 'Maria Modelo', 'Oficina Fictícia', 'Fazenda Amostra'];
     for (let i = 0; i < 14; i++) {

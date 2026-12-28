@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"; umask 077
 if [ -z "${VIBE_API_KEY:-}" ] && [ -f .env ]; then VIBE_API_KEY=$(sed -n 's/^VIBE_API_KEY=//p' .env | tail -1); fi
+# Chave só de IA (VIBE_IA_KEY), guardada à parte em .ia/.env.
+if [ -z "${VIBE_IA_KEY:-}" ] && [ -f .ia/.env ]; then VIBE_IA_KEY=$(sed -n 's/^VIBE_API_KEY=//p' .ia/.env | tail -1); fi
+export VIBE_IA_KEY="${VIBE_IA_KEY:-}"
 : "${VIBE_API_KEY:?Falta a chave VIBE_API_KEY}"; export VIBE_API_KEY
 export SERVER_ID="${SERVER_ID:-63a6721f-af1f-4dbb-80c9-812b128f408a}" PORTAL="${PORTAL:-originallocacoes.bitrix24.com.br}" API=https://vibecode.bitrix24.com
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; export T
@@ -16,7 +19,7 @@ import base64, json, os
 e = os.environ
 print(json.dumps({"source": {"content": base64.b64encode(open(e["T"] + "/app.tgz", "rb").read()).decode()},
   "runtime": e.get("RUNTIME", "node24"), "start": "cd /opt/app && node server.js", "port": 3000, "healthPath": "/health",
-  "env": {"VIBE_API_KEY": e["VIBE_API_KEY"], "SPA_ID": e.get("SPA_ID", "1078"), "DATA_DIR": "/opt/data/os-quality"}, "dataDirs": ["/opt/data/os-quality"],
+  "env": {"VIBE_API_KEY": e["VIBE_API_KEY"], "SPA_ID": e.get("SPA_ID", "1078"), "DATA_DIR": "/opt/data/os-quality", **({"VIBE_IA_KEY": e["VIBE_IA_KEY"]} if e["VIBE_IA_KEY"] else {})}, "dataDirs": ["/opt/data/os-quality"],
   "displayName": "Ordem de Serviço Quality", "description": "Abertura e acompanhamento das ordens de serviço da Quality Diesel, gravadas no SPA Ordem Serviço Quality.",
   "changelog": e.get("CHANGELOG", "Primeira versão"), **({"baseVersionId": e["BASE_VERSION"]} if e.get("BASE_VERSION") else {})}))
 PY

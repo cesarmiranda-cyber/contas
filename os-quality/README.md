@@ -12,6 +12,7 @@ Ordem de Serviço da Quality Diesel. Cada OS é um card do SPA **1078** em `orig
 - **Cliente e CRM** (`lib/crm.js`): busca por nome, telefone, CPF/CNPJ ou e-mail; empresa traz CNPJ, endereço (campos personalizados da Empresa, achados pelo rótulo) e contatos. Ao salvar sem vínculo, a OS usa o cadastro que bate com documento ou telefone + nome; sem correspondência, cadastra.
 - **CNPJ e CEP** (`lib/publico.js`): BrasilAPI e ViaCEP, consultados pelo servidor; completam só campos vazios.
 - **Automações** (Configurações, desligadas por padrão): tarefa para o técnico quando definido na OS; orçamento aprovado move para "Autorizado".
+- **IA** (`lib/ia.js`): usa só a segunda chave (`.ia/.env`, publicada como `VIBE_IA_KEY`, escopo `vibe:ai`). Preenche a OS por texto ou voz, lê etiqueta por foto, organiza o laudo e escreve a mensagem do cliente. Nada é salvo nem enviado sem uma pessoa confirmar. Desliga em Configurações.
 - **Número da OS**: sequência própria do app (o ID do card no Bitrix pula números). O início é ajustável em Configurações.
 - **Campos** em `lib/campos.js` (`UF_CRM_<tipo>_OSQ_*`). As listas (itens, serviços, peças, vendas) ficam em campos `[app] …` em JSON, com uma cópia legível no card. Editar só a cópia legível no Bitrix não muda a OS.
 - **Etapas** têm código fixo (`OSQ_PRONTO` etc.): podem ser renomeadas ou reordenadas no Bitrix sem quebrar as regras.

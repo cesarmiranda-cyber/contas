@@ -3,10 +3,10 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const { createMock } = require('../testkit/mock'), base = require('../testkit/base');
 const { createVibe } = require('../lib/vibe'), { setup } = require('../lib/setup'), { createApp } = require('../server'), { CAMPOS, ETAPAS } = require('../lib/campos'), R = require('../lib/regras');
 
-async function mundo(t, { preparar = true, publico } = {}) {
+async function mundo(t, { preparar = true, publico, ia } = {}) {
   const mock = createMock(base()), url = await mock.abrir(), vibe = createVibe({ base: url, key: 'teste' });
   if (preparar) { const r = await setup(vibe, 1078, { aplicar: true }); assert.equal(r.pendente, 0, JSON.stringify(r.plano.filter(p => !p.ok))); }
-  const dir = fs.mkdtempSync(path.join(os_.tmpdir(), 'osq-')), app = createApp({ vibe, spa: 1078, dataDir: dir, ...(publico ? { publico } : {}) });
+  const dir = fs.mkdtempSync(path.join(os_.tmpdir(), 'osq-')), app = createApp({ vibe, spa: 1078, dataDir: dir, ...(publico ? { publico } : {}), ...(ia ? { ia } : {}) });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const b = `http://127.0.0.1:${app.server.address().port}`;
   Object.assign(app.config.dados.perfis, { 7: 'tecnico', 9: 'atendimento', 10: 'administrativo' });
@@ -205,4 +205,28 @@ test('automações: desligadas não fazem nada; ligadas criam uma tarefa por té
   let p = (await api(9, 'POST', '/api/os', nova())).j; p = (await api(1, 'POST', `/api/os/${p.id}/status`, { stageId: et('Em produção') })).j;
   p = (await api(1, 'PUT', `/api/os/${p.id}`, { versao: p.versao, campos: { orcAprovado: true, orcPor: 'Cliente' } })).j; assert.equal(p.stageId, et('Em produção'));
   mock.falha = (m, x) => m === 'POST' && x === '/v1/tasks'; const f = await api(9, 'POST', '/api/os', nova()); assert.equal(f.s, 200); assert.match(f.j.aviso, /^OS salva/);
+});
+
+test('IA: chave própria, permissões, nada inventado e sem dados pessoais no laudo', async t => {
+  const { createIa } = require('../lib/ia'); let resp = {}, st = 200; const idas = [];
+  const ia = createIa({ base: 'http://ia', key: 'so-ia', buscar: async (u, o) => { idas.push([u, o]); return { ok: st === 200, status: st, json: async () => st === 200 ? { choices: [{ message: { content: JSON.stringify(resp) } }], text: 'olá' } : { error: { code: 'x' } } }; } });
+  const { api, app } = await mundo(t, { ia });
+  const cria = await api(9, 'POST', '/api/os', { chave: 'teste-ia-0001-aaaa', semCrm: true, campos: { clienteNome: 'Fulano Secreto', telefone: '62999990000', cpfCnpj: '529.982.247-25', veiculo: 'Hilux' }, itens: [{ tipo: 'Bico injetor', serie: 'AB1', laudo: 'retorno 85' }] });
+  const id = (cria.j || cria.corpo || cria.body || cria).id; assert.ok(id);
+  const st_ = r => r.status ?? r.s, cp = r => r.j || r.corpo || r.body || r;
+  resp = { cliente: 'Ana', telefone: '11 91234-5678', documento: '', email: 'ana@inventado.com', quemAutoriza: '', veiculo: 'S10', defeito: 'falha', acessorios: '', observacoes: '', prioridade: 'Absurda', previsao: '2020-01-01', itens: [{ tipo: 'Bico injetor', quantidade: 3, marca: 'Bosch', modelo: '0445 999', series: ['ZX9', 'INVENTADA'], descricao: '' }, { tipo: 'Foguete', quantidade: 1, series: [] }] };
+  const p = cp(await api(9, 'POST', '/api/ia/pedido', { texto: 'Ana deixou 3 bicos Bosch da S10, série ZX-9, falhando' }));
+  assert.deepEqual([p.campos.clienteNome, p.campos.telefone, p.campos.email, p.campos.prioridade, p.campos.previsao], ['Ana', '', '', '', '']);
+  assert.deepEqual(p.itens.map(i => [i.serie, i.modelo]), [['ZX9', ''], ['', ''], ['', '']]);
+  assert.ok(idas.every(([, o]) => o.headers['X-Api-Key'] === 'so-ia'));
+  resp = { laudo: 'Retorno de 85 e pressão de 1600.', recomendacao: '' };
+  const l = cp(await api(1, 'POST', '/api/ia/laudo', { id })); assert.deepEqual(l.conferir, ['1600']);
+  assert.ok(!/Secreto|99999|529/.test(idas.at(-1)[1].body));
+  const n = idas.length;
+  assert.equal(st_(await api(30, 'POST', '/api/ia/pedido', { texto: 'qualquer texto longo' })), 403);
+  assert.equal(st_(await api(9, 'POST', '/api/ia/laudo', { id })), 403);
+  app.config.dados.ia = false; assert.equal(st_(await api(9, 'POST', '/api/ia/pedido', { texto: 'qualquer texto longo' })), 503); app.config.dados.ia = true;
+  assert.equal(idas.length, n);
+  st = 402; assert.equal(st_(await api(9, 'POST', '/api/ia/pedido', { texto: 'qualquer texto longo' })), 503);
+  for (let i = 0; i < 60; i++) try { ia.freio(77); } catch { assert.fail(); } assert.throws(() => ia.freio(77), /muitas vezes/);
 });
