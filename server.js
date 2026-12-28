@@ -48,15 +48,15 @@ const { createBancoInter } = require('./lib/bancoInter');
 const { createAutentique } = require('./lib/autentique');
 const { createIntegracoesApi } = require('./lib/integracoesApi');
 const inter = createBancoInter({ secrets }), autentique = createAutentique({ secrets }), ia = require('./lib/iaVibe').createIaVibe({ secrets }), integ = createIntegracoesApi({ secrets, inter, autentique, ia, store });
-const finApi = createFinApi({ fin, empresas, svc, bitrix, asaas, store, dataDir: DATA_DIR, inter });
+const finApi = createFinApi({ fin, empresas, svc, bitrix, asaas, store, dataDir: DATA_DIR, inter, ia });
 const { createBitrixLogin } = require('./lib/bitrixLogin');
 const bxLogin = createBitrixLogin({ bitrix, secrets, auth, log: (t, m) => store.log(t, m) });
 const bx = createBxEmpresas({ bitrix }), funil = createBxFunil({ bitrix }), cnpjApi = require('./lib/cnpj').createCnpj();
 const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json'), ia, gestores: () => (demApi.dados().config.gestorIds || []) });
-const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, excluir: id => bkApi.empresaIds().has(String(id)) });
+const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, ia, visitasDe: () => cronApi.sinais(), atrasosDe: () => finApi.atrasosPorEmpresa(), excluir: id => bkApi.empresaIds().has(String(id)) });
 const bkApiRef = {};
 const demApi = createDemandasApi({ bitrix, bx, funil, fin, ia, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
-const bkApi = createBkApi({ fin, empresas, bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'bk-unidades.json') });
+const bkApi = createBkApi({ fin, empresas, bitrix, bx, funil, cnpjApi, store, ia, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'bk-unidades.json') });
 bkApiRef.v = bkApi;
 const settings = createSettingsApi({ secrets, asaas: asaasBase, bitrix, store, svc });
 settings.apply(); // credenciais do painel (se houver) ou das variáveis de ambiente
@@ -232,7 +232,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (u.pathname.startsWith('/api/fin/')) {
-      const r = await finApi.handle(req.method, u.pathname, u, () => readBody(req, u.pathname === '/api/fin/anexos' ? 12e6 : u.pathname === '/api/fin/conciliacao/importar' ? 3e6 : 1e6));
+      const r = await finApi.handle(req.method, u.pathname, u, () => readBody(req, u.pathname === '/api/fin/anexos' ? 12e6 : u.pathname === '/api/fin/conciliacao/importar' ? 3e6 : u.pathname === '/api/fin/ia/documento' ? 25e6 : 1e6));
       if (!r) return send(res, 404, { error: 'não encontrado' });
       if (r.json && r.json.__file) {   // anexo: sempre como download, tipo fixo pela extensão (nunca executa no navegador)
         res.writeHead(200, { 'Content-Type': r.json.__file.mime, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.json.__file.nome)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Cache-Control': 'private, no-store' });
@@ -245,16 +245,16 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, r.json);
     }
     if (u.pathname.startsWith('/api/bk/')) {
-      const r = await bkApi.handle(req.method, u.pathname, u, () => readBody(req, u.pathname === '/api/bk/importar' ? 3e6 : /^\/api\/bk\/kanban\/(\d+\/documentos\/anexar|modelos)$/.test(u.pathname) ? 14e6 : 1e6), req.user);
+      const r = await bkApi.handle(req.method, u.pathname, u, () => readBody(req, u.pathname === '/api/bk/importar' ? 3e6 : /^\/api\/bk\/kanban\/(\d+\/documentos\/anexar|modelos)$/.test(u.pathname) ? 14e6 : u.pathname === '/api/bk/ia/documento' ? 25e6 : 1e6), req.user);
       return r ? send(res, 200, r.json) : send(res, 404, { error: 'não encontrado' });
     }
     if (u.pathname.startsWith('/api/settings/integracoes')) return send(res, 200, await integ.handle(req.method, u.pathname, () => readBody(req, 100000)));
     if (u.pathname.startsWith('/api/dem/')) {
-      const r = await demApi.handle(req.method, u.pathname, u, () => readBody(req, /\/ficha-comercial$/.test(u.pathname) ? 30e6 : /\/(laudos|laudos\/ia|ia\/rotulo|ia\/formula|ia\/ler-pedido|ia\/ler-doc|arquivo)$/.test(u.pathname) ? 25e6 : 1e6), req.user);
+      const r = await demApi.handle(req.method, u.pathname, u, () => readBody(req, /\/ficha-comercial$/.test(u.pathname) ? 30e6 : /\/(laudos|laudos\/ia|ia\/rotulo|ia\/formula|ia\/ler-pedido|ia\/ler-doc|arquivo|ia\/manual|ia\/manual-ler|ia\/manual\/conferir)$/.test(u.pathname) ? 25e6 : 1e6), req.user);
       return r ? send(res, 200, r.json) : send(res, 404, { error: 'não encontrado' });
     }
     if (u.pathname.startsWith('/api/car/')) {
-      const r = await carApi.handle(req.method, u.pathname, u, () => readBody(req, /\/assinaturas$/.test(u.pathname) ? 16e6 : 1e6), req.user);
+      const r = await carApi.handle(req.method, u.pathname, u, () => readBody(req, /\/assinaturas$/.test(u.pathname) ? 16e6 : /\/ia\/contrato$/.test(u.pathname) ? 25e6 : 1e6), req.user);
       if (!r) return send(res, 404, { error: 'não encontrado' });
       if (r.json && r.json.__csv !== undefined) { res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${r.json.nome}"` }); return res.end('\ufeff' + r.json.__csv); }
       return send(res, 200, r.json);
