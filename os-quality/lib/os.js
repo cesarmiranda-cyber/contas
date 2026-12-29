@@ -203,6 +203,8 @@ function createOs({ vibe, spa, config }) {
   });
 
   const criar = async (b, u) => automacoes(await abrirOs(b, u), null, u);
+  // Card do funil de vendas: as peças ainda não chegaram, então a OS nasce sem itens. Só o servidor chama.
+  const abrirDoFunil = b => { const u = { id: b.assignedById || 0, nome: 'automação do funil Quality', papel: 'admin' }; return abrirOs(b, u, true); };
   async function salvar(id, b, u) { const { antes, os } = await gravarOs(id, b, u); return automacoes(os, antes, u); }
 
   const reais = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -213,7 +215,7 @@ function createOs({ vibe, spa, config }) {
     if (c.previsao && c.entrada && (c.previsao !== a.previsao || c.entrada !== a.entrada) && c.previsao < c.entrada.slice(0, 10)) throw erro(400, 'A previsão de entrega é anterior à entrada da OS.');
   }
   const pagoDemais = (c, a = {}) => (c.sinal > c.total && (c.sinal !== a.sinal || c.total !== a.total) ? `OS salva, mas o valor já pago (${reais(c.sinal)}) é maior que o total (${reais(c.total)}). Confira.` : '');
-  async function abrirOs(b, u) {
+  async function abrirOs(b, u, semItens = false) {
     const m = await exigirMeta();
     const chave = String(b.chave || ''); if (!/^[a-z0-9-]{16,40}$/i.test(chave)) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
     return trava(`nova:${chave}`, async () => {
@@ -222,7 +224,7 @@ function createOs({ vibe, spa, config }) {
       // Quem abre a OS preenche tudo que o papel permite.
       const os = { ...vazia, ...R.mesclar(vazia, b, R.perfilDe(u)) };
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
-      if (!os.itens.length && !os.vendas.length) throw erro(400, 'Inclua pelo menos um item de entrada ou uma venda.');
+      if (!semItens && !os.itens.length && !os.vendas.length) throw erro(400, 'Inclua pelo menos um item de entrada ou uma venda.');
       if (!os.campos.entrada) os.campos.entrada = agoraBR();
       datas(os.campos); prazos(os.campos);
       R.calcular(os);
@@ -450,6 +452,6 @@ function createOs({ vibe, spa, config }) {
     }
     return { tecnicos: [...tec].map(([id, t]) => ({ id, ...t, horas: R.cent(t.horas) })), vendas: [...ven].map(([nome, t]) => ({ nome, ...t })), tempo: m.etapas.filter(e => tempo.has(e.id)).map(e => ({ nome: etNome.get(e.id), n: tempo.get(e.id).n, horas: R.cent(tempo.get(e.id).h / tempo.get(e.id).n) })), cortada: r.cortada };
   }
-  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes: crm.buscar, detalheCliente: crm.detalhe, novoCliente: crm.criar, usuarios, produtos, comentar: anotar, emDia, ronda, relatorios, agoraBR };
+  return { meta: carregarMeta, maiorNumero: async () => maiorNumero(await exigirMeta()), obter, listar, porSerie, criar, abrirDoFunil, salvar, mudarStatus, criarTarefa, anexar, baixar, buscarClientes: crm.buscar, detalheCliente: crm.detalhe, novoCliente: crm.criar, usuarios, produtos, comentar: anotar, emDia, ronda, relatorios, agoraBR };
 }
 module.exports = { createOs, paraJson };

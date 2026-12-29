@@ -10,10 +10,11 @@ const { createPublico } = require('./lib/publico');
 const { createIa } = require('./lib/ia');
 const { createZap } = require('./lib/zap');
 const { createEnvio } = require('./lib/envio');
+const { createFunil } = require('./lib/funil');
 const { createAssistente } = require('./lib/assistente');
 const { limparPrecos, lerPrecos } = require('./lib/gestao');
 
-const PADRAO = { perfis: {}, papeis: {}, acessos: [], visitas: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, faltaTarefa: {}, ultimaOs: 0 };
+const PADRAO = { perfis: {}, papeis: {}, acessos: [], visitas: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, faltaTarefa: {}, ultimaOs: 0, funilAbre: true, funilDesde: '', funilFeitos: {} };
 function criarConfig(dir) {
   const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
   const le = f => { const v = JSON.parse(fs.readFileSync(f, 'utf8')); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('conteúdo inválido'); return v; };
@@ -33,7 +34,7 @@ const SEC = {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), ia = createIa() }) {
-  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), envio = createEnvio({ os, zap }), as = createAssistente({ vibe, spa, os, zap, ia, config });
+  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), envio = createEnvio({ os, zap }), funil = createFunil({ vibe, os, config, spa }), as = createAssistente({ vibe, spa, os, zap, ia, config });
   // Identidade injetada pelo gateway da Vibecode; o navegador não consegue forjar estes cabeçalhos.
   // Perfis de fábrica + ajustes e perfis criados pela empresa. Os fixos vêm por último: nada os sobrescreve.
   const papeis = () => ({ ...PAPEIS, ...config.dados.papeis, admin: PAPEIS.admin, sem: PAPEIS.sem });
@@ -130,7 +131,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['POST', /^\/api\/os\/(\d+)\/guardar$/, async ({ p, b }, u) => { exige(u, 'cliente'); if (!['fotosEntrada', 'autorizacaoArq'].includes(b.campo)) throw erro(400, 'Campo inválido.'); const f = await zap.arquivo(idDe(b.chatId), idDe(b.arquivo)); return os.anexar(p[0], b.campo, { nome: f.nome, base64: f.buf.toString('base64') }, u); }],
     ['GET', /^\/api\/produtos$/, async ({ q }, u) => { const l = await os.produtos(q.get('q') || ''); return R.semValor(u.perfil) ? l.map(({ preco, ...x }) => x) : l; }],
     ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
-    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, faltaTarefa, ultimaOs, precos, respostas, resumoDia, acessos, ...c } = config.dados; return { ...c, acessos: ultimosAcessos(), iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: listaPapeis(), acoes: R.ACOES }; }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, faltaTarefa, ultimaOs, precos, respostas, resumoDia, acessos, funilDesde, funilFeitos, ...c } = config.dados; return { ...c, acessos: ultimosAcessos(), iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: listaPapeis(), acoes: R.ACOES }; }],
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
@@ -138,7 +139,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       // Só o que esta pessoa mudou: uma aba aberta há tempo não devolve acesso que outro administrador já tirou.
       if (b.mudaPerfis && typeof b.mudaPerfis === 'object') { const n = { ...d.perfis }; for (const [id, p] of Object.entries(b.mudaPerfis)) { if (!/^\d{1,12}$/.test(id)) continue; if (!Object.hasOwn(papeis(), p)) throw erro(409, 'Um dos perfis escolhidos foi excluído. Recarregue a página.'); if (p === 'sem') delete n[id]; else n[id] = p; } const a = d.perfis; d.perfis = n; await anotarAcessos(a, n, u); }
       if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
-      for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia', 'avisaResposta', 'resumoAtivo']) if (typeof b[k] === 'boolean') d[k] = b[k];
+      for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia', 'avisaResposta', 'resumoAtivo', 'funilAbre']) if (typeof b[k] === 'boolean') d[k] = b[k];
       for (const k of ['tecnicos', 'resumoPara']) if (Array.isArray(b[k])) d[k] = [...new Set(b[k].map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 100);
       if (b.canal !== undefined) { const n = Number(b.canal) || 0; if (n && !(await zap.canais()).some(c => c.id === n)) throw erro(400, 'Este canal não existe mais no Bitrix.'); d.canal = n; }
       if (b.resumoHora !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.resumoHora)) throw erro(400, 'Hora do resumo inválida.'); d.resumoHora = b.resumoHora; }
@@ -214,7 +215,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       if (!res.headersSent) envia(res, e.status || 500, { erro: e.status ? e.message : 'Erro interno. Tente de novo.' }); else res.end();
     }
   });
-  return { server, os, config, zap, as };
+  return { server, os, config, zap, as, funil };
 }
 module.exports = { createApp };
 
@@ -233,5 +234,8 @@ if (require.main === module) {
     if (saindo) return; saindo = true; setTimeout(() => process.exit(0), 12000).unref();
     app.server.close(() => app.os.emDia().finally(() => process.exit(0))); app.server.closeIdleConnections();
   });
+  // O Bitrix não avisa o app quando um card muda de etapa: ele olha o funil a cada minuto e logo ao ligar.
+  const olhaFunil = () => { if (vibe.pronto) app.funil.olhar().then(n => { if (n) console.log(`funil: ${n} OS aberta(s)`); }, e => console.error('funil:', e.message)); };
+  setTimeout(olhaFunil, 4000).unref(); setInterval(olhaFunil, 60000).unref();
   setTimeout(ronda, 20000).unref(); setInterval(ronda, 15 * 60000).unref();
 }

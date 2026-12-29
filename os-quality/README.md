@@ -20,6 +20,7 @@ Ordem de Serviço da Quality Diesel. Cada OS é um card do SPA **1078** em `orig
 - **Ronda** a cada 15 min: registra no histórico o que foi movido pelo kanban do Bitrix e avisa OS parada.
 - **Autoria**: as gravações usam a chave do app; quem fez fica no histórico da OS e na linha do tempo do card.
 
+- **Funil Quality → OS:** a cada minuto o app olha o funil 9 e abre uma OS para cada card novo em "Abertura de OS" (`lib/funil.js`). O Bitrix só avisa na hora apps com chave OAuth; com o servidor dormindo, a OS sai quando ele acorda.
 ## Ainda não faz
 - Estoque por unidade: a série do produto vendido é digitada, não puxada do cadastro.
 - Envio automático por WhatsApp/e-mail: há botão com mensagem pronta e tarefa de aviso.

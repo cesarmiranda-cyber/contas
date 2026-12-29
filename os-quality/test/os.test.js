@@ -476,3 +476,23 @@ test('Documento em PDF: anexo só na conversa do cliente da OS, uma vez, com per
   mock.barraEntrada = true; const e = await api(9, 'POST', `/api/os/${o.id}/enviar`, { ...b, chave: 'chave-do-documento-0006' }); assert.equal(e.s, 409); assert.match(e.j.erro, /não foi enviado/); mock.barraEntrada = false;
   const outra = (await api(9, 'POST', '/api/os', { ...nova(), campos: { ...nova().campos, telefone: '+5562911110000' } })).j; assert.equal((await api(9, 'POST', `/api/os/${outra.id}/enviar`, { ...b, chave: 'chave-do-documento-0007' })).s, 404); assert.equal(z.arquivos.filter(a => a.extension === 'pdf').length, 2);
 });
+
+test('Funil Quality: card em "Abertura de OS" vira uma OS só, com o cliente, sem duplicar nem sobrescrever', async t => {
+  const { app, mock, api } = await mundo(t), n = mock.db.zap.negocios, os = () => [...mock.db.itens.values()], F = { categoryId: 9, stageId: 'C9:UC_74BM0A', assignedById: 9 };
+  n.push({ id: 501, contactId: 11, title: 'x', sourceId: 'UC_4ABDQC', ufCrmQiPreqVeiculo: 'Hilux 2.8 2019', ufCrmQiPreqResumo: 'Bico falhando', ...F }, { id: 502, contactId: 11, title: 'y', ...F, stageId: 'C9:EXECUTING' }, { id: 503, contactId: 11, title: 'z', ...F, categoryId: 5 });
+  const [a, b] = await Promise.all([app.funil.olhar(), app.funil.olhar()]); assert.equal(a, 1); assert.equal(b, 1); assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 1);
+  const o = (await api(1, 'GET', `/api/os/${os()[0].id}`)).j, c = o.campos; assert.equal(o.contactId, 11); assert.equal(o.assignedById, 9); assert.equal(c.numero, 1); assert.match(c.clienteNome, /João/); assert.ok(c.telefone); assert.equal(c.veiculo, 'Hilux 2.8 2019'); assert.equal(c.origem, 'WhatsApp'); assert.match(c.obsInternas, /negócio 501/); assert.match(c.obsInternas, /Bico falhando/);
+  assert.equal(o.itens.length, 0); assert.equal(o.stageId, mock.db.etapas[0].statusId); await new Promise(r => setTimeout(r, 100));
+  assert.equal(mock.db.coment.filter(x => x.entityType === 'deal' && x.entityId === 501 && /OS 1 aberta/.test(x.comment)).length, 1); assert.equal(mock.db.notif.filter(x => x.userId === 9).length, 1);
+  // Registro do app perdido: reconhece a OS pelo Bitrix e não mexe no que a oficina já escreveu.
+  const s = await api(1, 'PUT', `/api/os/${o.id}`, { ...o, campos: { ...c, defeito: 'Anotado na bancada' } }); assert.equal(s.s, 200, JSON.stringify(s.j));
+  app.config.dados.funilFeitos = {}; assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 1); assert.equal((await api(1, 'GET', `/api/os/${o.id}`)).j.campos.defeito, 'Anotado na bancada');
+  // Cliente com OS aberta à mão há pouco: não abre a segunda, avisa no card.
+  const mao = (await api(9, 'POST', '/api/os', nova())).j; n.push({ id: 504, contactId: 11, title: 'w', ...F }); assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 2); assert.equal(app.config.dados.funilFeitos[504], mao.id);
+  // Passou pela etapa enquanto o app dormia; card antigo e card sem contato.
+  n.push({ id: 505, contactId: 0, title: 'Cliente sem cadastro', ...F, stageId: 'C9:UC_JM1H8A', previousStageId: F.stageId, movedTime: new Date(Date.now() + 1000).toISOString() }, { id: 506, contactId: 0, title: 'antigo', ...F, stageId: 'C9:UC_JM1H8A', previousStageId: F.stageId, movedTime: '2026-01-01T00:00:00Z' });
+  assert.equal(await app.funil.olhar(), 1); assert.equal(os().length, 3);
+  app.config.dados.funilAbre = false; n.push({ id: 507, contactId: 0, title: 'desligado', ...F }); assert.equal(await app.funil.olhar(), 0); app.config.dados.funilAbre = true;
+  // Queda depois de gravar: a próxima volta encontra a OS em vez de repetir.
+  mock.falhaDepois = (m, p) => m === 'POST' && p === '/v1/items/1078'; assert.equal(await app.funil.olhar(), 0); mock.falhaDepois = null; assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 4);
+});
