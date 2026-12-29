@@ -70,7 +70,7 @@ async function carregar(manterFoco) {
   const n = ++seq; if (!manterFoco) topo();
   if (!dados) $('#tela').replaceChildren(h('p', { class: 'vazio' }, 'Carregando as OS…')); else if (!manterFoco) pintar();
   const pre = adiantada; adiantada = null; const antes = dados && JSON.stringify(dados);
-  try { const d = !busca && pre && await pre.catch(() => null) || await api('GET', `/api/os?q=${encodeURIComponent(busca)}`); if (n !== seq || E || !['quadro', 'lista'].includes(tela)) return; dados = d; if (JSON.stringify(d) !== antes) pintar(); }
+  try { const d = !busca && pre && await pre.catch(() => null) || await api('GET', `/api/os?q=${encodeURIComponent(busca)}`); if (n !== seq || E || !['quadro', 'lista'].includes(tela) || arrastando) return; dados = d; if (JSON.stringify(d) !== antes) pintar(); }
   catch (e) { if (n === seq && !E) $('#tela').replaceChildren(h('div', { class: 'vazio' }, h('p', null, e.message), h('button', { class: 'b', type: 'button', onclick: () => carregar() }, 'Tentar de novo'))); }
 }
 const parada = o => { const e = etapa(o.stageId), d = dias(o.campos.statusDesde || o.movida); return !e.fechada && d >= S.diasParada ? d : 0; };
@@ -85,10 +85,10 @@ function filtradas() {
     return !(F.de && !(base && base.slice(0, 10) >= F.de) || F.ate && !(base && base.slice(0, 10) <= F.ate));
   });
 }
-function selos(o) {
+function selos(o, semAtraso) {
   const c = o.campos, p = parada(o), r = [];
   if (c.prioridade === 'Urgente' || c.prioridade === 'Alta') r.push(h('span', { class: `tag ${c.prioridade === 'Urgente' ? 'e' : 'a'}` }, c.prioridade));
-  if (atrasada(o)) r.push(h('span', { class: 'tag e' }, 'Atrasada')); if (p) r.push(h('span', { class: 'tag a' }, `Parada há ${p} ${p === 1 ? 'dia' : 'dias'}`));
+  if (atrasada(o) && !semAtraso) r.push(h('span', { class: 'tag e' }, 'Atrasada')); if (p) r.push(h('span', { class: 'tag a' }, `Parada há ${p} ${p === 1 ? 'dia' : 'dias'}`));
   if (c.retorno) r.push(h('span', { class: 'tag i' }, 'Retorno')); return r;
 }
 function pintar() {
@@ -96,29 +96,42 @@ function pintar() {
   const sel = (k, t, op) => h('select', { 'aria-label': t, value: F[k] || '', onchange: e => { F[k] = e.target.value; pintar(); } }, h('option', { value: '' }, t), op.map(([v, n]) => h('option', { value: v }, n)));
   const us = f => S.usuarios.filter(u => dados.lista.some(o => f(o) === u.id)).map(u => [u.id, u.nome]);
   const abertas = todas.filter(o => !etapa(o.stageId).fechada), corte = F.extra || F.de || F.ate || busca;
-  const barra = h('div', { class: 'barra' }, h('h1', null, busca ? `Resultado para “${busca}”` : tela === 'quadro' ? saudacao() : 'Lista de OS'),
-    sel('tecnico', 'Todos os técnicos', us(o => o.campos.tecnico)), tela === 'lista' && sel('resp', 'Todos os responsáveis', us(o => o.assignedById)), sel('prioridade', 'Toda prioridade', S.listas.prioridade.map(x => [x, x])), tela === 'lista' && sel('etapa', 'Todos os status', S.etapas.map(e => [e.id, e.nome])),
-    tela === 'lista' && sel('extra', 'Todas as situações', [['abertas', 'Em aberto'], ['paradas', `Paradas há ${S.diasParada}+ dias`], ['atrasadas', 'Atrasadas'], ['prontas', 'Prontas não retiradas'], ['garantia', 'Garantia vigente'], ['vencendo', 'Garantia vence em 30 dias'], ['retorno', 'Retornos']]),
-    tela === 'lista' && [sel('base', 'Período de entrada', [['pronto', 'Período de pronto'], ['saida', 'Período de saída']]), h('input', { type: 'date', 'aria-label': 'De', value: F.de, onchange: e => { F.de = e.target.value; pintar(); } }), h('input', { type: 'date', 'aria-label': 'Até', value: F.ate, onchange: e => { F.ate = e.target.value; pintar(); } })]);
+  const naLst = tela === 'lista', ativos = Object.values(F).some(Boolean), filtros = [
+    sel('tecnico', 'Todos os técnicos', us(o => o.campos.tecnico)), naLst && sel('resp', 'Todos os responsáveis', us(o => o.assignedById)), sel('prioridade', 'Toda prioridade', S.listas.prioridade.map(x => [x, x])), naLst && sel('etapa', 'Todos os status', S.etapas.map(e => [e.id, e.nome])),
+    naLst && sel('extra', 'Todas as situações', [['abertas', 'Em aberto'], ['paradas', `Paradas há ${S.diasParada}+ dias`], ['atrasadas', 'Atrasadas'], ['prontas', 'Prontas não retiradas'], ['garantia', 'Garantia vigente'], ['vencendo', 'Garantia vence em 30 dias'], ['retorno', 'Retornos']]),
+    naLst && h('div', { class: 'periodo' }, sel('base', 'Período de entrada', [['pronto', 'Período de pronto'], ['saida', 'Período de saída']]), h('input', { type: 'date', 'aria-label': 'De', value: F.de, onchange: e => { F.de = e.target.value; pintar(); } }), h('span', null, 'até'), h('input', { type: 'date', 'aria-label': 'Até', value: F.ate, onchange: e => { F.ate = e.target.value; pintar(); } })),
+    ativos && h('button', { class: 'b n', type: 'button', onclick: () => { for (const k in F) F[k] = ''; pintar(); } }, 'Limpar filtros')];
   // Cada número é também um filtro: clicar mostra só aquelas OS; clicar de novo volta tudo.
   const n = (k, q, t, sub, cl) => h('button', { type: 'button', class: q ? cl : 'zero', 'aria-pressed': String(F.extra === k), onclick: () => { F.extra = F.extra === k ? '' : k; pintar(); } }, h('b', { class: 'num' }, q), h('span', null, t), sub && h('small', { class: 'num' }, sub));
   const res = h('div', { class: 'atalhos' }, n('abertas', abertas.length, 'em aberto', brl(abertas.reduce((t, o) => t + o.campos.total, 0)), ''), n('atrasadas', abertas.filter(atrasada).length, 'atrasadas', 'passaram da previsão', 'e'), n('paradas', abertas.filter(parada).length, 'paradas', `há ${S.diasParada} dias ou mais`, 'a'), n('prontas', abertas.filter(o => etapa(o.stageId).papel === 'pronto').length, 'prontas', 'esperando o cliente', 'o'));
   let corpo;
   if (!dados.lista.length) corpo = h('div', { class: 'vazio' }, h('p', null, busca ? 'Nenhuma OS encontrada com esse termo.' : 'Nenhuma OS ainda. A primeira aparece aqui assim que for aberta.'), !busca && pode('criar') && h('button', { class: 'b p', type: 'button', onclick: () => abrirNova() }, 'Abrir a primeira OS'));
   else if (tela === 'quadro') corpo = quadro(l, corte); else corpo = lista(l);
-  const rol = $('.quadro')?.scrollLeft || 0;
-  $('#tela').replaceChildren(barra, res, tela === 'quadro' && !busca ? faixaResumo() : '', dados.cortada ? h('p', { class: 'nota' }, 'Mostrando as 2.000 OS mais recentes. Use a busca para achar as mais antigas.') : '', dados.ruins?.length ? h('p', { class: 'nota e' }, `Não foi possível ler: OS ${dados.ruins.join(', ')}.`) : '', corpo);
+  const rol = $('.quadro')?.scrollLeft || 0, qd = tela === 'quadro' && dados.lista.length > 0;
+  const sub = busca ? `${l.length} ${l.length === 1 ? 'OS encontrada' : 'OS encontradas'}` : naLst ? `${l.length} OS · ${brl(l.reduce((t, o) => t + o.campos.total, 0))}` : new Date(Date.parse(agora() + 'Z')).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  $('#tela').replaceChildren(h('header', { class: 'capa painelc' }, h('div', { class: 'cid' }, h('div', null, h('h1', null, busca ? `Resultado para “${busca}”` : naLst ? 'Lista de OS' : saudacao()), h('p', null, sub)), !naLst && h('div', { class: 'filtros' }, filtros)), res),
+    qd ? pulos(l, corte) : naLst ? h('div', { class: 'faixa-g so' }, estreita.matches ? h('details', { class: 'fil', open: filAberto, ontoggle: ev => { filAberto = ev.currentTarget.open; } }, h('summary', null, 'Filtros', h('span', { class: 'num' }, Object.entries(F).filter(([k, v]) => v && k !== 'base').length || '')), h('div', { class: 'filtros' }, filtros)) : h('div', { class: 'filtros' }, filtros)) : h('div', { class: 'respiro' }),
+    qd && !busca ? faixaResumo() : '', dados.cortada ? h('p', { class: 'nota' }, 'Mostrando as 2.000 OS mais recentes. Use a busca para achar as mais antigas.') : '', dados.ruins?.length ? h('p', { class: 'nota e' }, `Não foi possível ler: OS ${dados.ruins.join(', ')}.`) : '', corpo);
   if ($('.quadro')) $('.quadro').scrollLeft = rol;
+}
+// Encerradas antigas ficam na Lista; o quadro mostra os últimos 30 dias.
+const noQuadro = (o, e, corte) => corte || !e.fechada || dias(o.campos.statusDesde || o.movida) <= 30;
+// Atalho para a fase: são 17 etapas, e rolar o quadro de lado procurando a certa cansa.
+function pulos(l, corte) {
+  const vai = e => { const q = $('.quadro'), c = q.querySelector(`[data-et="${CSS.escape(e.id)}"]`); q.scrollTo({ left: c.offsetLeft - q.offsetLeft, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); };
+  return h('nav', { class: 'faixa-g so pulos', 'aria-label': 'Ir para a fase' }, h('div', { class: 'guias' }, [...FASES, ['Não realizadas', ['FAIL', 'OSQ_CANCELADA']]].map(([n, cs]) => {
+    const es = S.etapas.filter(e => cs.includes(cod(e.id))), q = l.filter(o => es.some(e => e.id === o.stageId && noQuadro(o, e, corte))), e = es.find(x => q.some(o => o.stageId === x.id));
+    return h('button', { type: 'button', disabled: !e, onclick: () => vai(e) }, n, h('span', { class: 'num' }, q.length));
+  })));
 }
 function quadro(l, corte) {
   const lim = 40;
   return h('div', { class: 'quadro' }, S.etapas.map(e => {
-    // Encerradas antigas ficam na Lista; o quadro mostra os últimos 30 dias.
-    const os = l.filter(o => o.stageId === e.id && (corte || !e.fechada || dias(o.campos.statusDesde || o.movida) <= 30));
-    const col = h('section', { class: `col${os.length ? '' : ' vaz'}`, cor: e.cor, 'aria-label': e.nome,
+    const os = l.filter(o => o.stageId === e.id && noQuadro(o, e, corte)), soma = os.reduce((t, o) => t + o.campos.total, 0);
+    const col = h('section', { class: `col${os.length ? '' : ' vaz'}`, cor: e.cor, 'aria-label': e.nome, 'data-et': e.id, title: os.length ? null : e.nome,
       ondragover: ev => { if (pode('status')) { ev.preventDefault(); col.classList.add('sobre'); } }, ondragleave: ev => { if (!col.contains(ev.relatedTarget)) col.classList.remove('sobre'); },
       ondrop: ev => { ev.preventDefault(); col.classList.remove('sobre'); const o = dados.lista.find(x => x.id === +ev.dataTransfer.getData('text/plain')); if (o && o.stageId !== e.id) mover(o, e.id); } },
-    h('header', null, e.nome, h('span', { class: 'num' }, os.length)), h('div', null, os.slice(0, lim).map(o => cartao(o)), os.length > lim && h('button', { class: 'b s', type: 'button', onclick: () => { F.etapa = e.id; ir('lista'); } }, `Ver mais ${os.length - lim} na lista`)));
+    h('header', null, h('b', null, e.nome), h('span', { class: 'num' }, os.length), soma > 0 && h('small', { class: 'num' }, brl(soma))), h('div', null, os.slice(0, lim).map(o => cartao(o)), os.length > lim && h('button', { class: 'b s', type: 'button', onclick: () => { F.etapa = e.id; ir('lista'); } }, `Ver mais ${os.length - lim} na lista`)));
     return col;
   }));
 }
@@ -128,15 +141,23 @@ const PLURAL = { 'Bico injetor': 'bicos injetores', 'Bomba injetora': 'bombas in
 function contagem(t) { const m = new Map(); for (const l of String(t || '').split('\n').filter(Boolean)) { const k = l.replace(/^\d+\. /, '').split(' · ')[0]; m.set(k, (m.get(k) || 0) + 1); } return [...m].map(([k, n]) => `${n} ${n > 1 ? PLURAL[k] || k : k === 'Outro' ? 'outro item' : k.toLowerCase()}`).join(', '); }
 const iniciais = n => n.split(/\s+/).filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase();
 function cartao(o) {
-  const c = o.campos, s = selos(o);
+  const c = o.campos, s = selos(o, true), at = atrasada(o), prev = dBR(c.previsao).slice(0, 5);
   return h('button', { class: 'card', type: 'button', draggable: pode('status') ? 'true' : null, ondragstart: ev => { arrastando = true; ev.dataTransfer.setData('text/plain', String(o.id)); }, ondragend: () => { arrastando = false; }, onclick: () => abrir(o.id) },
-    h('div', { class: 'l' }, h('span', { class: 'n num' }, `OS ${c.numero || o.id}`), c.previsao && h('span', { class: 'n num' }, `para ${dBR(c.previsao).slice(0, 5)}`)), h('strong', null, c.clienteNome || 'Sem cliente'), c.veiculo && h('span', { class: 'vei' }, c.veiculo), c.itensTxt && h('small', null, contagem(c.itensTxt)), s.length > 0 && h('div', { class: 'tags' }, s), h('div', { class: 'l n' }, c.tecnico ? h('span', { class: 'quem' }, h('i', { 'aria-hidden': 'true' }, iniciais(nomeU(c.tecnico))), nomeU(c.tecnico)) : h('span', null, 'Sem técnico'), c.total > 0 && h('span', { class: 'num' }, brl(c.total))));
+    h('div', { class: 'l' }, h('span', { class: 'n num os-n' }, `OS ${c.numero || o.id}`), c.previsao && h('span', { class: `n num${at ? ' mal' : ''}` }, at ? `venceu ${prev}` : `para ${prev}`)), h('strong', null, c.clienteNome || 'Sem cliente'), c.veiculo && h('span', { class: 'vei' }, c.veiculo), c.itensTxt && h('small', null, contagem(c.itensTxt)), s.length > 0 && h('div', { class: 'tags' }, s), h('div', { class: 'l n pe' }, c.tecnico ? h('span', { class: 'quem' }, h('i', { 'aria-hidden': 'true' }, iniciais(nomeU(c.tecnico))), nomeU(c.tecnico)) : h('span', null, 'Sem técnico'), c.total > 0 && h('b', { class: 'num' }, brl(c.total))));
 }
+// Clicar no título da coluna ordena; clicar de novo inverte.
+let ORD = null, filAberto = false;
+const estreita = matchMedia('(max-width:820px)'); estreita.addEventListener('change', () => { if (!E && dados && tela === 'lista') pintar(); });
+const COLS = [['OS', o => o.campos.numero || o.id], ['Cliente', o => o.campos.clienteNome], ['Itens', null], ['Status', o => S.etapas.findIndex(e => e.id === o.stageId)], ['Técnico', o => nomeU(o.campos.tecnico)], ['Entrada', o => o.campos.entrada], ['Previsão', o => o.campos.previsao], ['Total', o => o.campos.total]];
 function lista(l) {
   if (!l.length) return h('p', { class: 'vazio' }, 'Nenhuma OS com esses filtros.');
-  return h('div', { class: 'tab' }, h('table', null, h('thead', null, h('tr', null, ['OS', 'Entrada', 'Cliente', 'Itens', 'Séries', 'Status', 'Técnico', 'Previsão'].map(t => h('th', null, t)), h('th', { class: 'd' }, 'Total'))),
-    h('tbody', null, l.slice(0, 500).map(o => { const c = o.campos, e = etapa(o.stageId); return h('tr', { class: 'c', tabindex: 0, onclick: () => abrir(o.id), onkeydown: ev => { if (ev.key === 'Enter') abrir(o.id); } }, h('td', { class: 'num' }, c.numero || o.id), h('td', { class: 'num' }, dBR(c.entrada)), h('td', null, h('strong', null, c.clienteNome), h('div', { class: 'tags' }, selos(o))), h('td', null, c.veiculo && h('div', null, c.veiculo), `${c.qtdItens || 0} ${c.qtdItens === 1 ? 'item' : 'itens'}`), h('td', null, [...String(c.series).split('\n'), ...String(c.seriesVendidas).split('\n')].filter(Boolean).slice(0, 5).join(', ')), h('td', null, h('span', { class: 'st', cor: e.cor }, h('i'), e.nome)), h('td', null, nomeU(c.tecnico)), h('td', { class: 'num' }, dBR(c.previsao)), h('td', { class: 'd num' }, brl(c.total))); }))),
-  l.length > 500 && h('p', { class: 'vazio' }, `Mostrando 500 de ${l.length}. Use os filtros para reduzir.`));
+  if (ORD) { const f = COLS[ORD.c][1]; l = [...l].sort((a, b) => { const x = f(a), y = f(b), vx = x === '' || x == null, vy = y === '' || y == null; return vx || vy ? vx - vy : ORD.d * (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR')); }); }
+  const resto = l.length > 500 && h('p', { class: 'vazio' }, `Mostrando 500 de ${l.length}. Use os filtros para reduzir.`);
+  if (estreita.matches) return h('div', { class: 'fichas' }, l.slice(0, 500).map(o => { const e = etapa(o.stageId), k = cartao(o); k.draggable = false; k.children[0].after(h('span', { class: 'tag et', cor: e.cor }, h('i'), e.nome)); return k; }), resto);
+  return h('div', { class: 'tab' }, h('table', { class: 'lst' }, h('thead', null, h('tr', null, COLS.map(([t, f], c) => { const on = ORD?.c === c; return h('th', { class: t === 'Total' ? 'd' : '', 'aria-sort': on ? ORD.d > 0 ? 'ascending' : 'descending' : null }, f ? h('button', { type: 'button', onclick: () => { ORD = { c, d: on ? -ORD.d : 1 }; pintar(); } }, t, h('i', { 'aria-hidden': 'true' }, on ? ORD.d > 0 ? '↑' : '↓' : '')) : t); }))),
+    h('tbody', null, l.slice(0, 500).map(o => { const c = o.campos, e = etapa(o.stageId), at = atrasada(o), se = [...String(c.series).split('\n'), ...String(c.seriesVendidas).split('\n')].filter(Boolean), sl = selos(o);
+      return h('tr', { class: 'c', tabindex: 0, onclick: () => abrir(o.id), onkeydown: ev => { if (ev.key === 'Enter') abrir(o.id); } }, h('td', { class: 'num os-n' }, c.numero || o.id), h('td', null, h('strong', null, c.clienteNome), c.veiculo && h('small', null, c.veiculo), sl.length > 0 && h('div', { class: 'tags' }, sl)), h('td', null, contagem(c.itensTxt) || (c.seriesVendidas ? 'Só venda' : ''), se.length > 0 && h('small', { title: se.join(', ') }, `${se.slice(0, 3).join(', ')}${se.length > 3 ? ` e mais ${se.length - 3}` : ''}`)), h('td', null, h('span', { class: 'tag et', cor: e.cor }, h('i'), e.nome)),
+        h('td', null, c.tecnico ? h('span', { class: 'quem' }, h('i', { 'aria-hidden': 'true' }, iniciais(nomeU(c.tecnico))), nomeU(c.tecnico)) : h('span', { class: 'n' }, 'Sem técnico')), h('td', { class: 'num' }, dBR(c.entrada)), h('td', { class: `num${at ? ' mal' : ''}` }, dBR(c.previsao)), h('td', { class: 'd num' }, h('b', null, brl(c.total)))); }))), resto);
 }
 async function trocarStatus(id, stageId) {
   const e = etapa(stageId), envia = async (motivo, conferir) => { const r = await api('POST', `/api/os/${id}/status`, { stageId, motivo, conferir }); if (r.pendencias) return r; avisar(`OS ${r.campos.numero}: ${e.nome}`); if (r.aviso) avisar(r.aviso, true); return r; };
