@@ -12,7 +12,7 @@ const { createZap } = require('./lib/zap');
 const { createAssistente } = require('./lib/assistente');
 const { limparPrecos, lerPrecos } = require('./lib/gestao');
 
-const PADRAO = { perfis: {}, papeis: {}, acessos: [], visitas: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, ultimaOs: 0 };
+const PADRAO = { perfis: {}, papeis: {}, acessos: [], visitas: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, faltaTarefa: {}, ultimaOs: 0 };
 function criarConfig(dir) {
   const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
   const le = f => { const v = JSON.parse(fs.readFileSync(f, 'utf8')); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('conteúdo inválido'); return v; };
@@ -128,7 +128,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['POST', /^\/api\/os\/(\d+)\/guardar$/, async ({ p, b }, u) => { exige(u, 'cliente'); if (!['fotosEntrada', 'autorizacaoArq'].includes(b.campo)) throw erro(400, 'Campo inválido.'); const f = await zap.arquivo(idDe(b.chatId), idDe(b.arquivo)); return os.anexar(p[0], b.campo, { nome: f.nome, base64: f.buf.toString('base64') }, u); }],
     ['GET', /^\/api\/produtos$/, async ({ q }, u) => { const l = await os.produtos(q.get('q') || ''); return R.semValor(u.perfil) ? l.map(({ preco, ...x }) => x) : l; }],
     ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
-    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, precos, respostas, resumoDia, acessos, ...c } = config.dados; return { ...c, acessos: ultimosAcessos(), iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: listaPapeis(), acoes: R.ACOES }; }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, faltaTarefa, ultimaOs, precos, respostas, resumoDia, acessos, ...c } = config.dados; return { ...c, acessos: ultimosAcessos(), iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: listaPapeis(), acoes: R.ACOES }; }],
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
@@ -224,5 +224,10 @@ if (require.main === module) {
   const ronda = async () => { if (rodando || !vibe.pronto) return; rodando = true; try { const r = await app.os.ronda(); const x = await app.as.ronda(); if (r.acertadas || r.avisos || x.resumos || x.respostas) console.log('ronda', { ...r, ...x }); } catch (e) { console.error('ronda:', e.message); } finally { rodando = false; } };
   // Aquece etapas, campos e usuários para o primeiro acesso não esperar.
   if (vibe.pronto) Promise.all([app.os.meta().then(() => app.os.listar()), app.os.usuarios()]).catch(e => console.error('partida:', e.message));
+  // Atualização ou desligamento: termina o que está gravando antes de sair.
+  let saindo = false; for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => {
+    if (saindo) return; saindo = true; setTimeout(() => process.exit(0), 12000).unref();
+    app.server.close(() => app.os.emDia().finally(() => process.exit(0))); app.server.closeIdleConnections();
+  });
   setTimeout(ronda, 20000).unref(); setInterval(ronda, 15 * 60000).unref();
 }

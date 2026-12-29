@@ -3,9 +3,10 @@
 function createVibe({ base = 'https://vibecode.bitrix24.com', key = '' } = {}) {
   base = base.replace(/\/+$/, '');
   const espera = ms => new Promise(r => setTimeout(r, ms));
+  const repetivelMsg = (method, path) => method === 'GET' || /\/search$/.test(path);
   async function raw(method, path, body, { timeout = 30000 } = {}) {
     if (!key) throw Object.assign(new Error('Chave da Vibecode (VIBE_API_KEY) não configurada no servidor.'), { status: 503 });
-    const repetivel = method === 'GET' || /\/search$/.test(path);
+    const repetivel = repetivelMsg(method, path);
     for (let i = 0; ; i++) {
       let r;
       try {
@@ -33,7 +34,7 @@ function createVibe({ base = 'https://vibecode.bitrix24.com', key = '' } = {}) {
     const j = await r.json().catch(() => null);
     if (!r.ok || !j || j.success === false) {
       const er = j?.error || {};
-      throw Object.assign(new Error(`Bitrix24: ${er.userMessage || er.message || 'resposta inválida'}${er.code ? ` (${er.code})` : ''}`), { status: r.status === 404 ? 404 : r.status === 409 ? 409 : 502, code: er.code, http: r.status });
+      throw Object.assign(new Error(`Bitrix24: ${er.userMessage || er.message || (repetivelMsg(method, path) ? 'fora do ar no momento. Tente de novo em alguns minutos.' : 'não confirmou a gravação. Confira se ela entrou antes de repetir.')}${er.code ? ` (${er.code})` : ''}`), { status: r.status === 404 ? 404 : r.status === 409 ? 409 : 502, code: er.code, http: r.status });
     }
     return j;
   }

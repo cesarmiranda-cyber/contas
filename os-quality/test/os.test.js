@@ -442,3 +442,13 @@ test('OS entregue fica travada: só o pagamento muda, e só quem pode reabre', a
   assert.equal((await api(9, 'PUT', U, { campos: { entrada: '2026-11-30T08:00', previsao: '', saida: '2026-12-01T10:00' } })).s, 200); const z = (await move(9, 'Entregue / Encerrado')).j; assert.equal(z.campos.saida, '2026-12-01T10:00'); assert.equal(z.campos.garantiaAte, '2027-03-01');
   await api(1, 'POST', '/api/papeis', { nome: 'Gerente', pode: ['reabrir'] }); await api(1, 'PUT', '/api/config', { mudaPerfis: { 9: Object.keys(app.config.dados.papeis)[0] } }); assert.equal((await move(9, 'Em produção')).s, 200);
 });
+
+test('Bitrix instável: repetir o que já entrou não vira conflito e a tarefa que faltou é criada depois', async t => {
+  const { api, app, mock, vibe, et } = await mundo(t), o = (await api(9, 'POST', '/api/os', nova())).j, U = `/api/os/${o.id}`;
+  const c = { ...o, campos: { ...o.campos, veiculo: 'S10 2.8' } }; assert.equal((await api(9, 'PUT', U, c)).s, 200);
+  const r = await api(9, 'PUT', U, c); assert.equal(r.s, 200, 'mesma gravação repetida com a versão antiga'); assert.equal(r.j.campos.veiculo, 'S10 2.8');
+  const x = await api(9, 'PUT', U, { ...c, campos: { ...c.campos, defeito: 'outro' } }); assert.equal(x.s, 409); assert.equal((await api(9, 'PUT', U, { ...o })).s, 409, 'quem ia desfazer a mudança do outro é avisado');
+  const post = vibe.post; vibe.post = (p, ...a) => (p === '/v1/tasks' ? Promise.reject(new Error('fora do ar.')) : post(p, ...a));
+  assert.match((await api(9, 'POST', `${U}/status`, { stageId: et('Pronto para retirada') })).j.aviso, /tenta de novo/); await app.os.ronda(); assert.equal(mock.db.tarefas.length, 0); assert.ok(app.config.dados.faltaTarefa[o.id]);
+  vibe.post = post; await app.os.ronda(); assert.equal(mock.db.tarefas.length, 1); await app.os.ronda(); assert.equal(mock.db.tarefas.length, 1); assert.deepEqual(app.config.dados.faltaTarefa, {});
+});

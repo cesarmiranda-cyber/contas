@@ -249,6 +249,8 @@ function createOs({ vibe, spa, config }) {
     const m = await exigirMeta();
     return trava(String(id), async () => {
       const atual = ler(m, await bruto(id), true);
+      // A gravação anterior entrou, mas a resposta se perdeu no caminho: repetir o mesmo conteúdo não é conflito.
+      if (b.versao && b.versao !== atual.versao && R.igual(atual, b, R.perfilDe(u))) return { antes: atual, os: { ...guardar(atual), aviso: '' } };
       if (b.versao && b.versao !== atual.versao) throw erro(409, 'Outra pessoa alterou esta OS enquanto você editava. Recarregue para ver a versão atual.');
       const e = etapa(m, atual.stageId);
       if (e?.papel === 'cancelada') throw erro(409, 'Esta OS está cancelada e não pode ser alterada.');
@@ -305,7 +307,7 @@ function createOs({ vibe, spa, config }) {
       const r = await conferida(m, { id, ...(await (os.campos.numero ? grava() : comNumero(m, os, grava))).data });
       anotar(id, `Status: ${antes?.nome || os.stageId} → ${e.nome}, por ${u.nome}.${saiu ? ` Entrega anterior: ${br(saiu)}${garantia ? `, garantia até ${br(garantia)}` : ''}.` : ''}${motivo ? ` Motivo: ${txt(motivo, 500)}` : ''}`);
       let aviso = '';
-      if (e.papel === 'pronto') aviso = await tarefaPronto(os).then(() => '', err => `Status alterado, mas a tarefa de aviso ao cliente não foi criada: ${err.message}`);
+      if (e.papel === 'pronto') aviso = await tarefaPronto(os).then(() => '', err => { config.dados.faltaTarefa[id] = 1; config.anotar(); return `Status alterado, mas a tarefa de aviso ao cliente ainda não foi criada: ${err.message} O app tenta de novo sozinho.`; });
       return { ...r, aviso };
     });
   }
@@ -418,6 +420,7 @@ function createOs({ vibe, spa, config }) {
           });
           continue;
         }
+        if (config.dados.faltaTarefa[o.id]) { if (etapa(m, o.stageId)?.papel === 'pronto') await tarefaPronto(o); delete config.dados.faltaTarefa[o.id]; config.anotar(); }
         const e = etapa(m, o.stageId), desde = o.campos.statusDesde || o.movida, dias = (agora - Date.parse(`${desde}:00-03:00`)) / 864e5;
         if (!config.dados.alertaParada || !e || e.fechada || !(dias >= config.dados.diasParada) || !o.assignedById) continue;
         const chave = `${o.id}|${desde}`; if (config.dados.avisadas[o.id] === chave) continue;
