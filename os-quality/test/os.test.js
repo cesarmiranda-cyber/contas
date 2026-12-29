@@ -464,3 +464,15 @@ test('WhatsApp: usa o vínculo real da conversa e avisa quando o negócio foi ap
   const a = await caso({ crmEntityType: 'contact', crmEntityId: 11, preso: ['deal', 77], apagado: true }); assert.deepEqual(a.slice(0, 4), [true, 409, 0, true]); assert.match(a[4], /negócio ligado a ela foi apagado/); assert.doesNotMatch(a[4], /CRM entity/);
   const b = await caso({ crmEntityType: 'deal', crmEntityId: 77, apagado: true, preso: ['deal', 78] }); assert.deepEqual(b.slice(1, 4), [409, 0, true]);
 });
+
+test('Documento em PDF: anexo só na conversa do cliente da OS, uma vez, com permissão e sem link', async t => {
+  const { api, mock } = await mundo(t), z = mock.db.zap, n0 = await api(9, 'POST', '/api/os', nova({ pecas: [{ descricao: 'Kit reparo', produtoId: 32, qtd: 2, valor: 100 }] })), o = n0.j; assert.equal(n0.s, 200, JSON.stringify(n0.j)); const b = { tipo: 'recibo', texto: 'Segue a nota', chave: 'chave-do-documento-0001' };
+  const [r1, r2] = await Promise.all([api(9, 'POST', `/api/os/${o.id}/enviar`, b), api(9, 'POST', `/api/os/${o.id}/enviar`, b)]); assert.equal(r1.s, 200, JSON.stringify(r1.j)); assert.equal(r2.s, 200);
+  const arq = z.arquivos.filter(a => a.extension === 'pdf'); assert.equal(arq.length, 1); assert.equal(arq[0].chatId, 901); assert.equal(arq[0].name, `OS-${o.campos.numero}-Recebimento.pdf`); assert.equal(arq[0].buf.subarray(0, 5).toString(), '%PDF-');
+  assert.equal(z.msgs.at(-1).text, 'Segue a nota'); await new Promise(r => setTimeout(r, 150)); assert.equal(mock.db.coment.filter(c => /em PDF enviado pelo WhatsApp/.test(c.comment)).length, 1); assert.ok(!mock.db.log.some(l => /public-link/.test(l)));
+  assert.equal((await api(7, 'POST', `/api/os/${o.id}/enviar`, { ...b, chave: 'chave-do-documento-0002' })).s, 403); assert.equal((await api(7, 'GET', `/api/os/${o.id}/pdf/orcamento`)).s, 403); assert.equal((await api(9, 'GET', `/api/os/${o.id}/pdf/orcamento`)).s, 200);
+  assert.equal((await api(9, 'POST', `/api/os/${o.id}/enviar`, { ...b, tipo: 'laudo', chave: 'chave-do-documento-0003' })).s, 400); assert.equal((await api(9, 'POST', `/api/os/${o.id}/enviar`, { ...b, tipo: 'constructor', chave: 'chave-do-documento-0004' })).s, 400);
+  mock.falhaDepois = (m, p) => /\/files$/.test(p); const c = { ...b, chave: 'chave-do-documento-0005' }; assert.equal((await api(9, 'POST', `/api/os/${o.id}/enviar`, c)).s, 502); assert.equal((await api(9, 'POST', `/api/os/${o.id}/enviar`, c)).s, 502); assert.equal(z.arquivos.filter(a => a.extension === 'pdf').length, 2); mock.falhaDepois = null;
+  mock.barraEntrada = true; const e = await api(9, 'POST', `/api/os/${o.id}/enviar`, { ...b, chave: 'chave-do-documento-0006' }); assert.equal(e.s, 409); assert.match(e.j.erro, /não foi enviado/); mock.barraEntrada = false;
+  const outra = (await api(9, 'POST', '/api/os', { ...nova(), campos: { ...nova().campos, telefone: '+5562911110000' } })).j; assert.equal((await api(9, 'POST', `/api/os/${outra.id}/enviar`, { ...b, chave: 'chave-do-documento-0007' })).s, 404); assert.equal(z.arquivos.filter(a => a.extension === 'pdf').length, 2);
+});

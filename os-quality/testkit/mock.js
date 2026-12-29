@@ -59,6 +59,8 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     // `preso` = vínculo da conversa (pode diferir do da sessão); `apagado` = esse negócio não existe mais.
     const preso = z => z.preso || [z.crmEntityType, z.crmEntityId];
     if ((x = p.match(/^\/v1\/chats\/chat(\d+)$/))) { const z = zap.sessoes.find(s => s.chatId === +x[1]); return { data: { id: z.chatId, entityData1: `Y|${String(preso(z)[0]).toUpperCase()}|${preso(z)[1]}|N|N` } }; }
+    if (p === '/v1/openlines/sessions/join') { if (mock.barraEntrada) throw [403, 'BITRIX_ACCESS_DENIED', 'x']; zap.dentro.add(b.chatId); return { data: { chatId: b.chatId, joined: true } }; }
+    if ((x = p.match(/^\/v1\/chats\/(\d+)\/files$/))) { const i = +x[1]; if (!zap.dentro.has(i)) throw [403, 'BITRIX_ACCESS_DENIED', 'x']; const id = ++fseq, buf = Buffer.from(b.content, 'base64'); zap.arquivos.push({ id, chatId: i, name: b.filename, type: 'file', extension: 'pdf', size: buf.length, buf }); zap.diz(i, 1, b.message || '', id); return { data: { messageId: zap.msgs.at(-1).id, chatId: i, file: { id } } }; }
     if (p === '/v1/openlines/crm/chats') return { data: zap.sessoes.filter(z => { const t = q.get('crmEntityType'), i = +q.get('crmEntityId'); return (preso(z)[0] === t && preso(z)[1] === i && !z.apagado) || (z.crmEntityType === t && z.crmEntityId === i); }).map(z => ({ chatId: z.chatId })) };
     if (p === '/v1/openlines/crm/messages') { const s = zap.sessoes.find(z => z.chatId === b.chatId); if (!s || (s.apagado && b.crmEntityType === 'deal')) throw [404, 'ENTITY_NOT_FOUND', 'CRM chat not found']; if (preso(s)[0] !== b.crmEntityType || preso(s)[1] !== b.crmEntityId) throw [422, 'BITRIX_ERROR', 'Chat does not belong to the CRM entity being checked']; zap.diz(b.chatId, b.userId, b.message); return { data: { chatId: b.chatId, messageId: zap.msgs.at(-1).id } }; }
     if (p === '/v1/users') return { data: usuarios };
@@ -75,7 +77,7 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/requisites' || p === '/v1/addresses') return { data: [] };
     throw [404, 'ROUTE_NOT_FOUND', p];
   }
-  const zap = db.zap = { negocios: [{ id: 71, contactId: 11 }, { id: 72, contactId: 0 }], arquivos: [], msgs: [],
+  const zap = db.zap = { negocios: [{ id: 71, contactId: 11 }, { id: 72, contactId: 0 }], arquivos: [], msgs: [], dentro: new Set(),
     sessoes: [{ id: 3, configId: 21, chatId: 901, userCode: 'mandazap|21|5562999990001|500', status: 'answered', dateCreate: new Date().toISOString(), crmEntityType: 'deal', crmEntityId: 71, messageCount: 0 }, { id: 2, configId: 21, chatId: 902, userCode: 'mandazap|21|5562977776666|500', status: 'closed', dateCreate: '2026-12-01T10:00:00Z', crmEntityType: 'deal', crmEntityId: 72, messageCount: 0 }, { id: 1, configId: 3, chatId: 903, userCode: 'x|3|5562911112222|500', status: 'answered', dateCreate: new Date().toISOString(), crmEntityType: 'deal', crmEntityId: 72, messageCount: 0 }],
     diz(chatId, authorId, text, fileId) { zap.msgs.push({ id: 1000 + zap.msgs.length, chatId, authorId, date: new Date().toISOString(), text, params: fileId ? { fileId: [fileId] } : {} }); zap.sessoes.find(s => s.chatId === chatId).messageCount++; } };
   const server = http.createServer((req, res) => {

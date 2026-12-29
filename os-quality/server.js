@@ -9,6 +9,7 @@ const { erro, PAPEIS, pode } = R;
 const { createPublico } = require('./lib/publico');
 const { createIa } = require('./lib/ia');
 const { createZap } = require('./lib/zap');
+const { createEnvio } = require('./lib/envio');
 const { createAssistente } = require('./lib/assistente');
 const { limparPrecos, lerPrecos } = require('./lib/gestao');
 
@@ -32,7 +33,7 @@ const SEC = {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), ia = createIa() }) {
-  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), as = createAssistente({ vibe, spa, os, zap, ia, config });
+  const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), envio = createEnvio({ os, zap }), as = createAssistente({ vibe, spa, os, zap, ia, config });
   // Identidade injetada pelo gateway da Vibecode; o navegador não consegue forjar estes cabeçalhos.
   // Perfis de fábrica + ajustes e perfis criados pela empresa. Os fixos vêm por último: nada os sobrescreve.
   const papeis = () => ({ ...PAPEIS, ...config.dados.papeis, admin: PAPEIS.admin, sem: PAPEIS.sem });
@@ -124,6 +125,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['GET', /^\/api\/conversas\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); const [conversa, mensagens, daqui] = await Promise.all([zap.conversa(p[0]), zap.mensagens(p[0]), as.osDaConversa(p[0])]); return { conversa: { ...conversa, travada: await zap.travada(conversa) }, mensagens, os: daqui }; }],
     ['POST', /^\/api\/conversas\/(\d+)$/, async ({ p, b }, u) => { exige(u, 'cliente'); const alvo = b.os ? idDe(b.os) : '', r = await zap.enviar(p[0], b.texto, b.chave, u); if (alvo) await os.comentar(alvo, `WhatsApp enviado por ${u.nome}: ${R.txt(b.texto, 500)}`); return r; }],
     ['POST', /^\/api\/conversas\/(\d+)\/rascunho$/, async ({ p }, u) => { comIa(u, 'criar'); exige(u, 'cliente'); return as.rascunho(p[0]); }],
+    ['POST', /^\/api\/os\/(\d+)\/enviar$/, async ({ p, b }, u) => { exige(u, 'cliente'); return envio.enviar(p[0], b, u); }],
     ['GET', /^\/api\/os\/(\d+)\/conversa$/, async ({ p }, u) => { exige(u, 'cliente'); return as.daOs(p[0], ia.ligada && config.dados.ia); }],
     ['POST', /^\/api\/os\/(\d+)\/guardar$/, async ({ p, b }, u) => { exige(u, 'cliente'); if (!['fotosEntrada', 'autorizacaoArq'].includes(b.campo)) throw erro(400, 'Campo inválido.'); const f = await zap.arquivo(idDe(b.chatId), idDe(b.arquivo)); return os.anexar(p[0], b.campo, { nome: f.nome, base64: f.buf.toString('base64') }, u); }],
     ['GET', /^\/api\/produtos$/, async ({ q }, u) => { const l = await os.produtos(q.get('q') || ''); return R.semValor(u.perfil) ? l.map(({ preco, ...x }) => x) : l; }],
@@ -199,6 +201,8 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
         const tipo = hx.startsWith('\xff\xd8\xff') ? 'image/jpeg' : hx.startsWith('\x89PNG') ? 'image/png' : hx.startsWith('GIF8') ? 'image/gif' : hx.startsWith('RIFF') && hx.slice(8) === 'WEBP' ? 'image/webp' : hx.startsWith('%PDF') ? 'application/pdf' : hx.startsWith('ID3') || /^\xff[\xe2-\xfb]/.test(hx) ? 'audio/mpeg' : hx.startsWith('OggS') ? 'audio/ogg' : hx.startsWith('RIFF') && hx.slice(8) === 'WAVE' ? 'audio/wav' : hx.slice(4, 8) === 'ftyp' ? 'audio/mp4' : 'application/octet-stream';
         res.writeHead(200, { ...SEC, 'Content-Type': tipo, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': tipo === 'application/octet-stream' ? 'attachment' : 'inline' }); return res.end(buf);
       }
+      const doc = req.method === 'GET' && url.pathname.match(/^\/api\/os\/(\d+)\/pdf\/(\w+)$/);
+      if (doc) { const d = await envio.gerar(doc[1], doc[2], u); res.writeHead(200, { ...SEC, 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${d.nome}"` }); return res.end(d.buf); }
       for (const [met, re, fn] of rotas) {
         const mt = met === req.method && url.pathname.match(re); if (!mt) continue;
         const b = req.method === 'GET' ? null : await corpo(req);

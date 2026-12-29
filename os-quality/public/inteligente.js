@@ -25,7 +25,21 @@ function painel(chatId, { os, depois } = {}) {
   const poe = (t, fim) => { txt.value = t; txt.rows = Math.min(12, t.split('\n').length + 2); chave = novoId(); b.aoEnviar = fim || null; txt.focus(); };
   const ia = S.ia && os && h('button', { class: 'b', type: 'button', 'data-t': 'Escrevendo…', onclick: ev => ocupado(ev.currentTarget, async () => { const r = await api('POST', '/api/ia/mensagem', { id: os.id, pedido: txt.value }); poe(r.mensagem); nota.replaceChildren(notaConferir(r.conferir) || ''); }) }, 'Escrever com IA');
   const orc = os && somar().total > 0 && pode('orcamento') && h('button', { class: 'b', type: 'button', onclick: () => poe(textoOrcamento(os), () => aguardar(os)) }, 'Colocar orçamento');
-  return h('div', { class: 'painel' }, rol, presa, nota, txt, h('div', { class: 'tags envia' }, ia, orc, S.ia && ditar(txt), b, fora));
+  const pdf = os && !semContato() && h('button', { class: 'b', type: 'button', onclick: () => { const f = modal('Qual documento vai em PDF?', h('div', { class: 'qualpdf' }, DOCS.filter(([t]) => t !== 'orcamento' || !semValor()).map(([t, n]) => h('button', { class: 'b', type: 'button', onclick: () => { f(); enviarPdf(t, busca); } }, ic('doc'), n)))); } }, 'Anexar PDF');
+  return h('div', { class: 'painel' }, rol, presa, nota, txt, h('div', { class: 'tags envia' }, ia, orc, pdf, S.ia && ditar(txt), b, fora));
+}
+const DOCS = [['recibo', 'Recebimento'], ['orcamento', 'Orçamento'], ['laudo', 'Laudo']];
+// O PDF vai como arquivo na conversa do cliente da OS. Antes de sair, mostra para quem vai.
+async function enviarPdf(tipo, depois) {
+  const o = E.os, c = o.campos, oque = { recibo: 'a nota de recebimento', orcamento: 'o orçamento', laudo: 'o laudo técnico' }[tipo];
+  if (E.sujo) return avisar('Salve a OS antes de enviar.', true);
+  if (tipo === 'orcamento' && !(somar().total > 0)) return avisar('O orçamento ainda está sem valor.', true);
+  let r; try { r = await api('GET', `/api/os/${o.id}/conversa`); } catch (e) { return avisar(e.message, true); } if (E?.os !== o) return;
+  const s = r.conversa, nome = String(c.contatoResp || s?.nome || '').trim().split(' ')[0].replace(/^[^\p{L}].*/u, ''), chave = novoId(), t = h('textarea', { rows: 3, value: `Olá${nome ? `, ${nome[0].toUpperCase()}${nome.slice(1).toLowerCase()}` : ''}! Segue ${oque} da OS ${c.numero || o.id}${c.veiculo ? ` (${c.veiculo})` : ''}.${tipo === 'orcamento' ? ' Podemos seguir com o serviço?' : ''}` });
+  const baixar = h('a', { class: s ? 'b' : 'b p', href: `/api/os/${o.id}/pdf/${tipo}`, download: '' }, 'Baixar PDF');
+  if (!s) return modal('Enviar no WhatsApp', h('p', null, 'Este cliente ainda não tem conversa no WhatsApp da Quality, e o Bitrix não deixa começar uma por aqui. Baixe o PDF e mande pelo seu WhatsApp.'), () => baixar);
+  modal(`Enviar ${DOCS.find(d => d[0] === tipo)[1].toLowerCase()} em PDF`, [h('p', { class: 'nota i' }, 'Vai como anexo para ', h('b', null, nomeConv(s)), `, ${foneBR(s.telefone)}.`), h('label', null, 'Mensagem junto com o PDF', t)],
+    f => [baixar, h('button', { class: 'b p', type: 'button', 'data-t': 'Enviando…', onclick: ev => ocupado(ev.currentTarget, async () => { await api('POST', `/api/os/${o.id}/enviar`, { tipo, texto: t.value.trim(), chave }); f(); avisar('PDF anexado na conversa.'); await depois?.(); if (tipo === 'orcamento' && E?.os.id === o.id) await aguardar(o); }) }, 'Enviar PDF')]);
 }
 // Texto do orçamento sai dos valores da OS, não da IA.
 function textoOrcamento(o) {

@@ -110,6 +110,24 @@ function createZap({ vibe, config }) {
     enviadas.set(chave, p); if (enviadas.size > 500) enviadas.delete(enviadas.keys().next().value);
     p.catch(e => { if (e.status < 500) enviadas.delete(chave); }); return p;
   }
-  return { linha, canais, listar, aquecer, conversa, mensagens, daOs, arquivo, enviar, travada };
+  // Anexo: entra na conversa como participante (o atendente continua o mesmo) e publica o arquivo nela.
+  // Publicar não é repetido sozinho: sem confirmação, o arquivo pode ter ido.
+  async function anexar(chatId, nome, buf, texto, chave) {
+    if (!/^[a-z0-9-]{16,40}$/i.test(chave || '')) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
+    if (enviadas.has(chave)) { await enviadas.get(chave); return { ok: true, novo: false }; }
+    const p = (async () => {
+      const s = await conversa(chatId);
+      try { await vibe.post('/v1/openlines/sessions/join', { chatId: s.chatId }); }
+      catch (e) { console.error(`entrar na conversa ${s.chatId}: ${e.code || e.http || e.message}`); throw erro(409, 'O Bitrix não deixou o app entrar nesta conversa. O PDF não foi enviado. Baixe e mande pelo seu WhatsApp.'); }
+      try { await vibe.post(`/v1/chats/${s.chatId}/files?format=v2`, { filename: nome, content: buf.toString('base64'), ...(texto ? { message: texto } : {}) }, { timeout: 60000 }); }
+      catch (e) { console.error(`anexo na conversa ${s.chatId}: ${e.code || e.http || e.message}`); if (e.http && e.http < 500) throw erro(409, 'O Bitrix recusou o arquivo. O PDF não foi enviado. Baixe e mande pelo seu WhatsApp.'); throw erro(502, 'O Bitrix não confirmou o envio. Veja na conversa se o PDF chegou antes de repetir.'); }
+      finally { msgs.delete(s.chatId); }
+      if (pronta) for (const x of pronta.v) if (x.chatId === s.chatId) Object.assign(x, { espera: false, ultima: (texto || nome).slice(0, 90), em: deIso(new Date()) });
+      return { ok: true, novo: true };
+    })();
+    enviadas.set(chave, p); if (enviadas.size > 500) enviadas.delete(enviadas.keys().next().value);
+    p.catch(e => { if (e.status < 500) enviadas.delete(chave); }); return p;
+  }
+  return { anexar, linha, canais, listar, aquecer, conversa, mensagens, daOs, arquivo, enviar, travada };
 }
 module.exports = { createZap, semBB };
