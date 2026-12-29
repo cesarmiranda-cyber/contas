@@ -26,6 +26,7 @@ const CORPO_PADRAO = 262144, CORPO_TETO = 32 * 1024 * 1024;
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; "
   + "object-src 'none'; base-uri 'none'; form-action 'self'; " + 'frame-ancestors https://dexsata.bitrix24.com.br https://vibecode.bitrix24.com';
 const SEGURANCA = Object.freeze({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP });
+const Acessos = require('./dominio/acessos');
 const INICIO = { diretor: '#executiva', coord_tecnico: '#publicacoes', coord_adm: '#anuencias', financeiro: '#faturas', advogado: '#prazos', comercial: '#followup' };
 const ACOES = ['ver', 'editar', 'total'];
 const RESERVADOS = ['eu', 'selos', 'demo'];                   // /api/eu, /api/selos e /api/demo/… são do núcleo
@@ -48,6 +49,7 @@ const T = {
   bloqueado: 'Seu acesso ao CRM DEXSATA está bloqueado. Fale com a diretoria.',
   semPerfil: 'Seu usuário ainda não tem perfil no CRM DEXSATA. Peça à diretoria para liberar seu acesso.',
   semAcesso: 'Seu perfil não tem acesso a esta função.',
+  soConsulta: 'O seu acesso a esta tela é só de consulta. Para mudar algo, fale com a diretoria.',
   soGestao: 'Somente a diretoria tem acesso a esta função.',
   naoExiste: 'Endereço não encontrado.',
   semExemplo: 'Dados de exemplo indisponíveis.',
@@ -300,7 +302,7 @@ function criarApp(opcoes = {}) {
     if (DEV && !Object.keys(h).some((k) => k.startsWith('x-vibe-'))) { id = '1'; nome = 'Desenvolvimento'; admin = true; }
     if (!id) throw new Erro(401, T.semIdentidade);
     if (!ID_USUARIO.test(id)) throw new Erro(403, T.visitante);        // net_…, share:…, vibe:… = visitante sem usuário no Bitrix24
-    const c = db.get('SELECT nome, perfil, ativo FROM colaboradores WHERE bitrix_id = ?', id);
+    const c = db.get('SELECT nome, perfil, ativo, perfil_acesso, ajustes FROM colaboradores WHERE bitrix_id = ?', id);
     if (c && !c.ativo) throw new Erro(403, T.bloqueado);
     // Linha que diz que a pessoa é de fora do escritório (perfil de parceira): não entra, nem com o papel de administrador do Bitrix24.
     if (c && Object.hasOwn(R.PERFIS, c.perfil) && !R.INTERNOS.includes(c.perfil)) throw new Erro(403, T.semPerfil);
@@ -309,29 +311,41 @@ function criarApp(opcoes = {}) {
     // Vale sempre, não só enquanto a diretoria não cadastra os perfis (ARQUITETURA.md, seção 2).
     if (!perfil && admin) perfil = 'diretor';
     if (!perfil) throw new Erro(403, T.semPerfil);
-    return Object.freeze({ id, nome: umaLinha(nome, 120) || umaLinha(c && c.nome, 120) || `Usuário ${id}`, admin, perfil });
+    return Object.freeze({ id, nome: umaLinha(nome, 120) || umaLinha(c && c.nome, 120) || `Usuário ${id}`, admin, perfil, acesso: c && c.perfil === perfil ? Acessos.daPessoa(db, c) : Acessos.resolver(Acessos.perfil(db, perfil)) });
   }
   const ehGestao = (real) => real.perfil === 'diretor' || real.admin;
 
   // Ver como outro perfil, modo de exemplo e persona: só para quem é diretor de verdade. Para os demais os cabeçalhos
   // não existem (não é erro e nada muda). Valor que não vale (perfil ou persona desconhecidos) também é ignorado.
+  // u.acesso (o acesso em vigor) é coisa do núcleo: não aparece quando o ctx.u é listado ou copiado.
+  const comAcesso = (u, acesso) => Object.freeze(Object.defineProperty(u, 'acesso', { value: acesso }));
   async function sessaoDe(req, real) {
     const h = req.headers, diretor = real.perfil === 'diretor';
     const u = { id: real.id, nome: real.nome, admin: real.admin, perfil: real.perfil, perfilReal: real.perfil, demo: false, como: false, persona: '' };
-    let inst = null;
+    let inst = null, acesso = real.acesso;
     if (diretor && h['x-dx-demo'] === '1') {
       inst = await pegarExemplo();
       u.demo = true;
       const p = inst.personas.get(String(h['x-dx-persona'] || ''));
-      if (p) Object.assign(u, { id: p.id, nome: p.nome, admin: false, perfil: p.perfil, persona: p.id });
+      if (p) { Object.assign(u, { id: p.id, nome: p.nome, admin: false, perfil: p.perfil, persona: p.id }); acesso = Acessos.resolver(Acessos.perfil(inst.db, p.perfil)); }
     }
     const como = String(h['x-dx-como'] || '');
-    if (diretor && !u.persona && como !== real.perfil && R.INTERNOS.includes(como)) { u.perfil = como; u.como = true; }
-    return { u: Object.freeze(u), inst };
+    if (diretor && !u.persona && como !== real.perfil) {
+      const p = como ? Acessos.perfil(inst ? inst.db : db, como) : null;                // um dos perfis do escritório ou um criado pela diretoria
+      if (p) { Object.assign(u, { perfil: p.base, como: true }); acesso = Acessos.resolver(p); }
+    }
+    return { u: comAcesso(u, acesso), inst };
   }
 
   // gestao olha sempre quem a pessoa é de verdade (quem está "vendo como advogado" tem de conseguir sair desse modo);
   // as outras formas obedecem o perfil em uso.
+  // Quem a pessoa é na tela de uma rota (dominio/acessos.js): a tela personalizada troca o perfil que vale ali; tela fechada
+  // devolve null. Fora das telas personalizadas é a própria pessoa, sem cópia.
+  function naTela(u, tela) {
+    const t = tela && u.acesso && u.acesso.telas[tela];
+    if (!t) return u;
+    return t.como ? comAcesso({ ...u, perfil: t.como, soVer: t.soVer }, u.acesso) : null;
+  }
   function permite(regra, u, real) {
     if (regra.gestao) return ehGestao(real);
     if (regra.livre) return !!u.perfil;
@@ -342,7 +356,7 @@ function criarApp(opcoes = {}) {
   // sinal: o AbortSignal do GET (vigiar), que dispara quando quem pediu foi embora (motivo: Erro 499) ou o prazo passou (Erro 503);
   // null no POST e nas rotinas, que não desistem.
   function criarCtx({ u, real, bx: cliente, db: banco, q, corpo, ip, sinal = null }) {
-    const visao = u.persona ? { persona: u.persona, nome: u.nome, perfil: u.perfil } : u.como ? { perfil: u.perfil } : null;
+    const visao = u.persona ? { persona: u.persona, nome: u.nome, perfil: u.perfil } : u.como ? { perfil: u.acesso ? u.acesso.id : u.perfil } : null;
     const conhecido = (m) => { if (typeof m !== 'string' || !Object.hasOwn(R.MODULOS, m)) throw new Error(`ctx: módulo de permissão desconhecido (${mostra(m)}).`); };
     const nivel = (m) => { conhecido(m); return R.nivel(u.perfil, m); };
     return {
@@ -475,28 +489,40 @@ function criarApp(opcoes = {}) {
   }, 300000);
 
   // ---------- rotas do próprio núcleo ----------
+  // As telas personalizadas, para a casca: { rota: { perfil, niveis, soVer } }, ou { rota: null } na tela fechada. No resto vale o perfil.
+  const telasDe = (u) => Object.fromEntries(Object.entries(u.acesso.telas).map(([tela, t]) => [tela, t.como ? {
+    perfil: t.como, soVer: t.soVer, niveis: Object.fromEntries(Object.keys(R.MODULOS).map((m) => [m, R.nivel(t.como, m) && (t.soVer ? 'ver' : R.nivel(t.como, m))])),
+  } : null]));
+  function inicioDe(u) {
+    const inicial = INICIO[u.perfil];
+    if (Acessos.abre(u.acesso, inicial.slice(1))) return inicial;
+    const outra = Acessos.TELAS.find((t) => Acessos.abre(u.acesso, t.id));
+    return outra ? `#${outra.id}` : '#ajuda';
+  }
   function rotasDoNucleo() {
     const app = registrador('');
     app.get('/api/eu', { livre: true }, async (ctx) => {
       const { real, inst } = bastidores.get(ctx), u = ctx.u;
       const [bitrix, vazio] = u.demo ? [true, false] : await Promise.all([sondaBitrix(), sondaVazio()]);
       return {
-        versao: VERSAO, id: u.id, nome: u.nome, admin: u.admin, perfil: u.perfil, perfilNome: R.PERFIS[u.perfil], perfilReal: u.perfilReal,
+        versao: VERSAO, id: u.id, nome: u.nome, admin: u.admin, perfil: u.perfil, perfilNome: u.acesso.nome, perfilReal: u.perfilReal, perfilAcesso: u.acesso.id,
+        telas: telasDe(u),
         niveis: Object.fromEntries(Object.keys(R.MODULOS).map((m) => [m, R.nivel(u.perfil, m)])),
         gestao: ehGestao(real), podeDemo: real.perfil === 'diretor' && demoLigado,
         demo: u.demo, como: u.como, persona: u.persona,
         personas: inst ? [...inst.personas.values()].map((p) => ({ id: p.id, nome: p.nome, perfil: p.perfil, perfilNome: R.PERFIS[p.perfil] })) : [],
-        perfis: R.INTERNOS.map((p) => ({ id: p, nome: R.PERFIS[p] })),
-        inicio: INICIO[u.perfil], vazio,
+        perfis: Acessos.perfis(ctx.db).map((p) => ({ id: p.id, nome: p.nome })),
+        inicio: inicioDe(u), vazio,
         conexoes: { bitrix, whatsapp: false, asaas: false, diarios: false, agenda: false, ia: false },
       };
     });
     app.get('/api/selos', { livre: true }, async (ctx) => {
       const { real, sinal } = bastidores.get(ctx);
       const contagens = () => Promise.all(selos.map(async (s) => {
-        if (!permite(s.regra, ctx.u, real)) return [s.nome, 0];
+        const u = naTela(ctx.u, s.nome);
+        if (!u || !permite(s.regra, u, real)) return [s.nome, 0];
         try {
-          const n = await s.fn(ctx);
+          const n = await s.fn(u === ctx.u ? ctx : criarCtx({ u, real, bx: ctx.bx, db: ctx.db, q: ctx.q, corpo: ctx.corpo, ip: ctx.ip, sinal: ctx.sinal }));
           s.fora = false;
           return [s.nome, typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 0];
         } catch (e) {
@@ -672,11 +698,13 @@ function criarApp(opcoes = {}) {
   async function api(req, res, metodo, caminho, consulta) {
     const real = identificar(req);
     acordar(res);
-    const { u, inst } = await sessaoDe(req, real);
+    const { u: pessoa, inst } = await sessaoDe(req, real), u = naTela(pessoa, Acessos.telaDaRota(caminho));
     let trabalho = null, terminou = false, vigia = null;
     try {
       const rota = rotas.get(`${metodo} ${caminho}`);
       if (!rota) throw new Erro(404, T.naoExiste);
+      if (!u) throw new Erro(403, T.semAcesso);
+      if (u.soVer && metodo === 'POST') throw new Erro(403, T.soConsulta);
       if (!permite(rota.regra, u, real)) throw new Erro(403, rota.regra.gestao ? T.soGestao : T.semAcesso);
       let corpo = {};
       if (metodo === 'POST') {

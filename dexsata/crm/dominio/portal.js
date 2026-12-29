@@ -3,6 +3,7 @@
 // segredo combinado. É o que deixa a diretoria liberar o acesso de uma parceira, gerar convite, bloquear e suspender sem
 // usar o Bitrix24 para o login da parceira (o Portal tem login próprio: e-mail e senha).
 //
+const Acessos = require('../../lib/acessos-portal');
 //   const P = require('./portal');                  // no domínio: D.portal
 //   const cli = D.portal.cliente(ctx);              // o do Portal de verdade, ou o de mentira no modo de exemplo
 //   await cli.chamar('/interno/usuarios', {}, { idempotente: true })
@@ -150,10 +151,29 @@ function criarFalso(agora) {
   function criarUsuario(empresaId, nome, email, extra = {}) {
     nome = nomeCompleto(nome); email = emailDe(email);
     if ([...usuarios.values()].some((u) => u.empresaId === empresaId && u.email === email)) throw new Erro(409, JA_EXISTE);
-    const u = { id: ++seq, empresaId, nome, email, papel: 'admin', ativo: true, criadoEm: agora(), comSenha: false, ultimoAcesso: '', doisPassos: false, pedidoSenhaEm: '', ...extra };
+    const u = { id: ++seq, empresaId, nome, email, papel: 'admin', ativo: true, perfil: 'completo', areas: '', criadoEm: agora(), comSenha: false, ultimoAcesso: '', doisPassos: false, pedidoSenhaEm: '', ...extra };
     usuarios.set(u.id, u);
     return u;
   }
+  // ---- perfis de acesso (as mesmas regras de portal/server.js) ----
+  const criados = [];
+  let seqPerfil = 0;
+  const perfis = () => [...Acessos.PRONTOS, ...criados.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))];
+  const acharPerfil = (id) => perfis().find((p) => p.id === String(id)) || null;
+  function acessoDe(u) {
+    if (u.papel === 'admin') return { perfil: 'admin', perfilNome: 'Administrador', areas: Acessos.TUDO };
+    if (u.perfil === Acessos.PROPRIO) return { perfil: Acessos.PROPRIO, perfilNome: Acessos.NOME_PROPRIO, areas: Acessos.lerAreas(u.areas) };
+    const p = acharPerfil(u.perfil);
+    return p ? { perfil: p.id, perfilNome: p.nome, areas: p.areas } : { perfil: '', perfilNome: 'Sem perfil', areas: Acessos.NADA };
+  }
+  const areasDe = (v) => Acessos.conferirAreas(v, (st, m) => new Erro(st, m));
+  function acessoPedido(c) {
+    if (c.perfil === 'admin') return { papel: 'admin', perfil: 'completo', areas: '' };
+    if (c.perfil === Acessos.PROPRIO) return { papel: 'usuario', perfil: c.perfil, areas: JSON.stringify(areasDe(c.areas)) };
+    if (!acharPerfil(c.perfil)) throw new Erro(400, 'Escolha o perfil de acesso.');
+    return { papel: 'usuario', perfil: String(c.perfil), areas: '' };
+  }
+  const administradores = (empresaId, menos) => [...usuarios.values()].filter((u) => u.empresaId === empresaId && u.papel === 'admin' && u.ativo && u.id !== menos).length;
   const usuario = (id) => { const u = usuarios.get(Number(id)); if (!u) throw new Erro(404, 'Usuário não encontrado no Portal.'); return u; };
   const pendente = (u) => { const c = convites.get(u.id); return c && c.expira > agora() ? c : null; };
   const SUSPENSA = 'O acesso desta empresa ao Portal está suspenso.';
@@ -231,7 +251,8 @@ function criarFalso(agora) {
       return {
         parceiras: [...parceiras.values()].filter((p) => !id || p.empresaId === id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((p) => ({ ...p })),
         usuarios: [...usuarios.values()].filter((u) => !id || u.empresaId === id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id)
-          .map((u) => { const p = pendente(u); return { ...u, convitePendente: !!p, conviteValidoAte: p ? p.expira : '' }; }),
+          .map((u) => { const p = pendente(u); return { ...u, ...acessoDe(u), convitePendente: !!p, conviteValidoAte: p ? p.expira : '' }; }),
+        perfis: perfis(),
       };
     },
     '/interno/parceira': async (c, ctx) => {
@@ -241,7 +262,9 @@ function criarFalso(agora) {
       const e = await ctx.bx.empresa(empresaId);
       if (!e) throw new Erro(400, 'Esta empresa não existe no Bitrix24.');
       if (e.tipo !== require('../../bitrix/ids.json').tipoEmpresaParceira) throw new Erro(400, 'Esta empresa não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro e tente de novo.');
-      const u = criarUsuario(empresaId, c.nome, c.email);
+      const acesso = acessoPedido({ perfil: c.perfil || 'admin', areas: c.areas });
+      if (acesso.papel !== 'admin' && !administradores(empresaId, 0)) throw new Erro(409, 'Esta empresa ainda não tem administrador ativo no Portal: o primeiro acesso tem de ser de administrador.');
+      const u = criarUsuario(empresaId, c.nome, c.email, acesso);
       if (!ja) parceiras.set(empresaId, { empresaId, nome: e.nome, situacao: 'ativa', criadaEm: agora(), exigeDoisPassos: false });
       const convite = novoConvite(u.id);
       return { id: u.id, convite, validoAte: convites.get(u.id).expira };
@@ -282,6 +305,31 @@ function criarFalso(agora) {
       if (nome === u.nome) return { ok: true, mudou: false };
       u.nome = nome;
       return { ok: true, mudou: true };
+    },
+    '/interno/usuario/acesso': async (c) => {
+      const u = usuario(c.usuarioId), a = acessoPedido(c);
+      if (u.papel === a.papel && u.perfil === a.perfil && u.areas === a.areas) return { ok: true, mudou: false };
+      if (u.papel === 'admin' && a.papel !== 'admin' && u.ativo && !administradores(u.empresaId, u.id)) throw new Erro(409, 'A empresa precisa de pelo menos um administrador ativo. Torne outra pessoa administradora antes.');
+      Object.assign(u, a);
+      const para = acessoDe(u);
+      return { ok: true, mudou: true, perfil: para.perfil, perfilNome: para.perfilNome };
+    },
+    '/interno/perfil': async (c) => {
+      const nome = textoPuro(c.nome, 3, 60, 'Nome do perfil'), descricao = textoPuro(c.descricao, 0, 200, 'Descrição'), areas = areasDe(c.areas), id = String(c.id || '');
+      const atual = id ? criados.find((p) => p.id === id) : null, igual = (n) => n.toLocaleLowerCase('pt-BR') === nome.toLocaleLowerCase('pt-BR');
+      if (id && !atual) throw new Erro(404, 'Este perfil não existe mais.');
+      if (['Administrador', Acessos.NOME_PROPRIO].some(igual) || perfis().some((p) => p.id !== id && igual(p.nome))) throw new Erro(409, 'Já existe um perfil com este nome.');
+      if (atual) { Object.assign(atual, { nome, descricao, areas }); return { ok: true, id, mudou: true }; }
+      const p = { id: `d${++seqPerfil}`, nome, descricao, pronto: false, areas };
+      criados.push(p);
+      return { ok: true, id: p.id, mudou: true };
+    },
+    '/interno/perfil/apagar': async (c) => {
+      const p = criados.find((x) => x.id === String(c.id || '')), n = p ? [...usuarios.values()].filter((u) => u.perfil === p.id).length : 0;
+      if (!p) throw new Erro(404, 'Este perfil não existe mais.');
+      if (n) throw new Erro(409, `Ainda há ${n === 1 ? '1 pessoa' : `${n} pessoas`} com este perfil no Portal. Troque o perfil delas antes de apagar.`);
+      criados.splice(criados.indexOf(p), 1);
+      return { ok: true, nome: p.nome };
     },
     '/interno/usuario/email': async (c) => {
       const u = usuario(c.usuarioId), email = emailDe(c.email);

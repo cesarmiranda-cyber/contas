@@ -42,7 +42,7 @@ table{width:100%;border-collapse:collapse}th{font-size:11.5px;text-transform:upp
 .st{display:flex;gap:6px;flex-wrap:wrap}.st span{flex:1;min-width:120px;text-align:center;padding:6px;border-radius:8px;background:var(--cz2);font-size:12.5px;color:var(--mt)}.st span.ok{background:var(--vd2);color:var(--vd);font-weight:600}.st span.on{background:var(--az);color:#fff;font-weight:600}
 #toast{position:fixed;right:18px;bottom:18px;background:#1b2333;color:#fff;padding:11px 16px;border-radius:10px;max-width:420px;display:none;z-index:9;box-shadow:0 6px 24px rgba(0,0,0,.25)}#toast.e{background:var(--vm)}
 #login{min-height:100vh;display:grid;place-items:center;background:var(--nv);padding:20px}#login .cx{background:#fff;border-radius:14px;padding:28px;width:100%;max-width:400px}
-#dlg{position:fixed;inset:0;background:rgba(15,29,58,.45);display:grid;place-items:center;z-index:10;padding:12px;overflow-y:auto}#dlg[hidden]{display:none}#dlg .cd{width:100%;max-width:460px;margin:0}
+[hidden]{display:none!important}#dlg{position:fixed;inset:0;background:rgba(15,29,58,.45);display:grid;place-items:center;z-index:10;padding:12px;overflow-y:auto}#dlg[hidden]{display:none}#dlg .cd{width:100%;max-width:460px;margin:0}
 .ct{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 10px}.lm{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #f0f2f5}.lm>span{min-width:0;overflow-wrap:anywhere}
 .qr{display:block;width:200px;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid var(--ln);border-radius:8px;margin:8px 0}.cods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace}.cods span{background:var(--cz2);border-radius:6px;padding:5px 8px;text-align:center}.chave{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;background:var(--cz2);border-radius:6px;padding:6px 8px;display:block}#login .cx .bt.lg{width:100%;text-align:left;margin-top:8px;white-space:normal}
 #ajuda details{border-top:1px solid #f0f2f5;padding:9px 0}#ajuda summary{cursor:pointer;font-weight:600}#ajuda details[open] summary{margin-bottom:8px}#ajuda details p{margin:6px 0 0}
@@ -107,12 +107,30 @@ function sessaoTerminou(msg) { const dl = $('#dlg'); if (dl) { dl.hidden = true;
 // Listas guardadas por 1 minuto; quem pede uma lista já a caminho espera a mesma ida ao servidor.
 const VALIDADE = 60000;
 function dados(nome, novo) {
+  if (S.eu && AREA_DOS_DADOS[nome] && nivel(AREA_DOS_DADOS[nome]) === 'nao') return Promise.resolve(VAZIO_DOS_DADOS[nome] || []);
   const c = S.cache[nome];
   if (!novo && c && (c.p || Date.now() - c.em < VALIDADE)) return c.p || Promise.resolve(c.v);
   const e = { em: 0, v: c && c.v, p: null };
   e.p = api('/api/' + nome).then((v) => { e.v = v; e.em = Date.now(); e.p = null; return v; }, (x) => { if (S.cache[nome] === e) delete S.cache[nome]; throw x; });
   S.cache[nome] = e;
   return e.p;
+}
+// Perfil de acesso (o servidor é quem recusa; aqui a tela só não mostra o que a pessoa não usa). Área: 'nao' | 'ver' | 'total'.
+const AREA_DOS_DADOS = { prazos: 'prazos', faturas: 'faturas', chamados: 'suporte', materiais: 'suporte', comunicados: 'comunicados', monitorados: 'defesas' };
+const VAZIO_DOS_DADOS = { comunicados: { naoLidos: [], anteriores: [] }, monitorados: { cnpj: '', itens: [] } };
+const nivel = (area) => (S.eu && S.eu.areas ? S.eu.areas[area] : 'total');
+const AREA_DA_TELA = { nova: 'indicacoes', incidental: 'indicacoes', consulta: 'defesas', defesa: 'defesas', prazos: 'prazos', prazo: 'prazos', faturas: 'faturas', suporte: 'suporte', comunicados: 'comunicados' };
+const abreTela = (t) => (['carteira', 'caso'].includes(t) ? nivel('indicacoes') !== 'nao' || nivel('defesas') !== 'nao' : !AREA_DA_TELA[t] || (['nova', 'incidental', 'defesa'].includes(t) ? nivel(AREA_DA_TELA[t]) === 'total' : nivel(AREA_DA_TELA[t]) !== 'nao'));
+const doCaso = (id) => { const c = S.caso && String(S.caso.id) === String(id) ? S.caso.dados : (guardado('casos') || []).find((x) => String(x.id) === String(id)); return nivel(c && c.defesa ? 'defesas' : 'indicacoes'); };
+// O que grava, por área: some da tela de quem só consulta. Ação de caso olha a área daquele caso.
+const GRAVA = { prazos: ['ciencia', 'anexarprazo', 'entregar', 'movimento', 'baixa', 'maisprazo'], suporte: ['chamado', 'responder'], defesas: ['monitorado', 'remover-mon', 'defesa'], indicacoes: ['incidental', 'rascunho'] };
+const GRAVA_CASO = ['acao', 'nao', 'recusar', 'anexar', 'nsa', 'enviar', 'observacao'];
+function podar(cx, aberta) {
+  if (!S.eu || S.eu.admin || !S.eu.areas) return;
+  const some = (e) => { const f = e.closest('form'); (e.tagName === 'FORM' ? e : f && f !== cx && e.type === 'submit' ? f : e).remove(); };
+  for (const [area, nomes] of Object.entries(GRAVA)) if (nivel(area) !== 'total') for (const n of nomes) cx.querySelectorAll(`[data-a="${n}"],[data-f="${n}"]`).forEach(some);
+  for (const n of GRAVA_CASO) cx.querySelectorAll(`[data-a="${n}"],[data-f="${n}"]`).forEach((e) => { if (doCaso(e.dataset.id || aberta) !== 'total') some(e); });
+  cx.querySelectorAll('a[href^="#"]').forEach((a) => { if (!abreTela(a.getAttribute('href').slice(1).split('/')[0])) { if (a.matches('.bt,.cd') || a.closest('.tabs')) a.remove(); else a.removeAttribute('href'); } });
 }
 const guardado = (nome) => S.cache[nome] && S.cache[nome].v;
 // Serviços, procedimentos, motivos e destinos: só as telas que usam esperam por eles (o painel abre sem).
@@ -244,7 +262,7 @@ const MENU = [['', [['painel', 'Painel']]], ['INDICAÇÕES', [['nova', 'Nova ind
 function moldura() {
   const ini = S.eu.empresa.split(/\s+/).filter((p) => p.length > 2).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || 'PR';
   $('#raiz').innerHTML = `<div id="app"><nav id="menu"><div class="lg">DEXSATA<small>PORTAL DO PARCEIRO</small></div><input type="search" id="bmenu" placeholder="Buscar no menu" aria-label="Buscar no menu">
-  ${MENU.map(([g, itens]) => `${g ? `<div class="gr">${g}</div>` : ''}${itens.filter((i) => !i[3] || S.eu.admin).map(([h, n, b]) => `<a href="#${h}" data-m="${h}"><span>${n}</span>${b ? `<i data-b="${b}" hidden></i>` : ''}</a>`).join('')}`).join('')}
+  ${MENU.map(([g, itens]) => [g, itens.filter((i) => (!i[3] || S.eu.admin) && abreTela(i[0]))]).filter(([, itens]) => itens.length).map(([g, itens]) => `${g ? `<div class="gr">${g}</div>` : ''}${itens.map(([h, n, b]) => `<a href="#${h}" data-m="${h}"><span>${n}</span>${b ? `<i data-b="${b}" hidden></i>` : ''}</a>`).join('')}`).join('')}
   <div class="pe"><span class="av">${esc(ini)}</span><div><b title="${esc(S.eu.empresa)}">${esc(S.eu.empresa)}</b><small>Parceira${S.eu.codigo ? ' · ' + esc(S.eu.codigo) : ''}</small><br>${(S.eu.outrasEmpresas || []).length ? '<button data-a="trocar-empresa">Trocar de empresa</button> · ' : ''}<button data-a="sair">Sair</button></div></div></nav>
   <main id="tela"></main></div>`;
 }
@@ -294,20 +312,20 @@ T.painel = async () => {
   const filtros = { todas: () => true, anuencia: (c) => c.etapa === 'Aguardando anuência do cliente', aceitas: (c) => /Aprovada|processo ativo|êxito/.test(c.etapa) && c.etapaTipo !== 'P', reprovadas: reprovada, outras: (c) => c.etapaTipo === 'P' && !reprovada(c) };
   const todasF = ind.filter(filtros[f]), lista = todasF.slice(0, 12), h = new Date().getHours(), al = alertas(casos, prazos, faturas);
   // As respostas da DEXSATA vêm depois, sem segurar a abertura: quando chegam, só os alertas e o sino são redesenhados.
-  dados('novidades', true).then(() => { if (!$('#alertas') || !S.eu) return; const a = alertas(casos, prazos, faturas); $('#alertas').innerHTML = a.html; $('#nsino').textContent = a.n + lidos; }, () => {});
+  dados('novidades', true).then(() => { if (!$('#alertas') || !S.eu) return; const a = alertas(casos, prazos, faturas); $('#alertas').innerHTML = a.html; podar($('#alertas')); $('#nsino').textContent = a.n + lidos; }, () => {});
   const k = [['Em andamento', ind.filter(emAndamento).length], ['Pendentes de análise', ind.filter((c) => ['Com o advogado · conferência', 'Aguardando distribuição', 'Aguardando precificação'].includes(c.etapa)).length], ['Reprovadas', ind.filter(reprovada).length],
     ['Processos ativos', casos.filter(ativo).length], ['Aguardando anuência', ind.filter(filtros.anuencia).length], ['Indicações no mês / total', `${ind.filter((c) => dia(c.enviadoEm).startsWith(mes)).length} / ${ind.filter((c) => c.enviadoEm).length}`]];
   return topo(`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${esc(S.eu.nome.split(' ')[0])}`, esc(S.eu.empresa) + ' · ' + new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
-    `<form data-f="buscar" class="fl"><input type="search" name="q" placeholder="Buscar cliente, CPF ou nº da solicitação" style="width:300px" aria-label="Buscar"></form><button class="bt" data-a="sino" title="Avisos">🔔 <span id="nsino">${al.n + lidos}</span></button>`) +
+    `<form data-f="buscar" class="fl"${abreTela('carteira') ? '' : ' hidden'}><input type="search" name="q" placeholder="Buscar cliente, CPF ou nº da solicitação" style="width:300px" aria-label="Buscar"></form><button class="bt" data-a="sino" title="Avisos">🔔 <span id="nsino">${al.n + lidos}</span></button>`) +
   `<div id="mural">${lidos ? mural.naoLidos.map(comunicadoHtml).join('') : ''}</div>` +
   `<div class="cd az"><b>Conformidade.</b> A parceira indica; quem contrata é o cliente, direto com o escritório e com anuência expressa. É proibido prometer resultados ou obter vantagem sobre honorários.</div>
   <div id="alertas">${al.html}</div>
   <div class="g3" style="margin-bottom:16px"><a class="cd" href="#nova" style="margin:0"><h2>Indicar cliente</h2><span class="mt">Revisional de veículos, empréstimos, imóveis, agronegócio e mais.</span></a><a class="cd" href="#consulta" style="margin:0"><h2>Defesas · Consulta CPF/CNPJ</h2><span class="mt">Processos contra a empresa e sócios, e pedido de defesa.</span></a><a class="cd" href="#incidental" style="margin:0"><h2>Indicação incidental</h2><span class="mt">Novo pedido para um cliente que já está na sua carteira.</span></a></div>
-  <div class="g6" style="margin-bottom:16px">${k.map(([n, v]) => `<div class="kp"><b>${v}</b><span>${n}</span></div>`).join('')}</div>
-  <div class="cd"><div class="fl sp"><h2>Minhas indicações</h2><div class="chips fl">${[['todas', 'Todas'], ['anuencia', 'Aguardando anuência'], ['aceitas', 'Aceitas'], ['reprovadas', 'Reprovadas'], ['outras', 'Outras encerradas']].map(([v, n]) => `<button class="${f === v ? 'on' : ''}" data-a="filtro" data-t="painel" data-v="${v}">${n}</button>`).join('')}</div></div>
+  <div class="g6" style="margin-bottom:16px"${abreTela('carteira') ? '' : ' hidden'}>${k.map(([n, v]) => `<div class="kp"><b>${v}</b><span>${n}</span></div>`).join('')}</div>
+  <div class="cd"${nivel('indicacoes') === 'nao' ? ' hidden' : ''}><div class="fl sp"><h2>Minhas indicações</h2><div class="chips fl">${[['todas', 'Todas'], ['anuencia', 'Aguardando anuência'], ['aceitas', 'Aceitas'], ['reprovadas', 'Reprovadas'], ['outras', 'Outras encerradas']].map(([v, n]) => `<button class="${f === v ? 'on' : ''}" data-a="filtro" data-t="painel" data-v="${v}">${n}</button>`).join('')}</div></div>
   ${lista.length ? `<div class="tb"><table><tr><th>Nº</th><th>Cliente</th><th>Serviço</th><th>Enviado</th><th>Status</th><th>Prazo</th></tr>${lista.map((c) => `<tr class="lk" data-a="abrir" data-id="${c.id}" data-r="${c.etapa === 'Rascunho' ? 'nova' : 'caso'}"><td><a href="#${c.etapa === 'Rascunho' ? 'nova' : 'caso'}/${c.id}">${esc(c.numero)}</a></td><td>${esc(c.cliente)}<div class="mt pq">${esc(c.cpf)}</div></td><td>${esc(c.tese)}</td><td>${dt(c.enviadoEm)}</td><td>${chip(c)}</td><td>${c.limiteProtocolo && c.etapaTipo === 'A' && !c.protocoladoEm ? faltam(c.limiteProtocolo) : '—'}</td></tr>`).join('')}</table></div><div class="dr" style="margin-top:8px">${todasF.length > lista.length ? `<span class="mt pq">Mostrando ${lista.length} de ${todasF.length} · </span>` : ''}<a href="#carteira">Ver todas →</a></div>` : vazio('Nenhuma indicação nesta visão. <a href="#nova">Indicar um cliente</a>')}</div>
-  <div class="g2"><div class="cd"><h2>Fase processual em tempo real</h2>${casos.filter(ativo).slice(0, 6).map((c) => `<div class="fl sp" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><div><a href="#caso/${c.id}">${esc(c.cliente || c.autor)}</a><div class="mt pq">${esc(c.processo || c.numero)}</div></div><div class="dr"><span class="ch">${esc(c.fase || 'Distribuído')}</span><div class="mt pq">${dt(c.faseEm || c.ultimaMovimentacao)}</div></div></div>`).join('') || vazio('Nenhum processo ativo ainda.')}</div>
-  <div class="cd"><div class="fl sp"><h2>Minhas faturas</h2><a href="#faturas">Ver todas →</a></div>${faturas.slice(0, 4).map((x) => `<div class="fl sp" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><div>${esc(x.titulo)}<div class="mt pq">vence ${dt(x.vencimento)}</div></div><div class="dr"><b>${rs(x.valor)}</b><br>${chip(x)}</div></div>`).join('') || vazio('Nenhuma fatura emitida.')}</div></div>`;
+  <div class="g2"><div class="cd"${abreTela('carteira') ? '' : ' hidden'}><h2>Fase processual em tempo real</h2>${casos.filter(ativo).slice(0, 6).map((c) => `<div class="fl sp" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><div><a href="#caso/${c.id}">${esc(c.cliente || c.autor)}</a><div class="mt pq">${esc(c.processo || c.numero)}</div></div><div class="dr"><span class="ch">${esc(c.fase || 'Distribuído')}</span><div class="mt pq">${dt(c.faseEm || c.ultimaMovimentacao)}</div></div></div>`).join('') || vazio('Nenhum processo ativo ainda.')}</div>
+  <div class="cd"${nivel('faturas') === 'nao' ? ' hidden' : ''}><div class="fl sp"><h2>Minhas faturas</h2><a href="#faturas">Ver todas →</a></div>${faturas.slice(0, 4).map((x) => `<div class="fl sp" style="padding:7px 0;border-bottom:1px solid #f0f2f5"><div>${esc(x.titulo)}<div class="mt pq">vence ${dt(x.vencimento)}</div></div><div class="dr"><b>${rs(x.valor)}</b><br>${chip(x)}</div></div>`).join('') || vazio('Nenhuma fatura emitida.')}</div></div>`;
 };
 
 /* ---- nova indicação (4 passos) ---- */
@@ -552,7 +570,8 @@ const AJUDA = [
     ['Ver avisos e materiais', ['Os avisos da DEXSATA ficam em [[Comunicados]]: leia e clique em [[Marcar como lido]].', 'Modelos e guias ficam em [[Materiais]], na tela [[Suporte DEXSATA]].']],
   ]],
   ['equipe', 'Usuários da sua empresa', 1, [
-    ['Criar um usuário', ['Abra [[Equipe]] e preencha [[Nome completo]] e [[E-mail]] em [[Novo usuário]].', 'Marque [[Administrador]] só para quem vai cuidar dos usuários e dos documentos monitorados.', 'Clique em [[Criar e gerar link]] e envie o link à pessoa por um canal seguro. Ele vale 72 horas e serve uma vez.']],
+    ['Criar um usuário', ['Abra [[Equipe]] e preencha [[Nome completo]] e [[E-mail]] em [[Novo usuário]].', 'Escolha o [[Perfil de acesso]]: Administrador, só para quem vai cuidar da equipe; Completo, Só consulta, Indicações, Defesas ou Financeiro; ou [[Personalizado]], para marcar área por área.', 'Clique em [[Criar e gerar link]] e envie o link à pessoa por um canal seguro. Ele vale 72 horas e serve uma vez.']],
+    ['Mudar o que a pessoa vê e faz', ['Em [[Equipe]], clique em [[Acesso]] na linha da pessoa.', 'Escolha o perfil e clique em [[Salvar]]. Vale no próximo clique dela.'], 'O administrador não muda o próprio acesso: peça a outro administrador ou à DEXSATA.'],
     ['Resolver problemas de acesso', ['Esqueceu a senha ou o link venceu: [[Novo link]].', 'Nome ou e-mail errado: [[Editar]].', 'Perdeu o celular do código: [[Desativar dois passos]].', 'Saiu da empresa: [[Bloquear]].']],
   ]],
   ['conta', 'Sua conta e segurança', 0, [
@@ -573,7 +592,7 @@ function filtrarAjuda(texto) {
   $('#ajuda-nada').hidden = !!n;
 }
 T.ajuda = async () => topo('Ajuda', 'Passo a passo de cada tela do Portal') + `<input type="search" id="bajuda" placeholder="O que você quer fazer? Ex.: indicar, citação, senha" aria-label="Buscar na ajuda" maxlength="80" style="margin-bottom:16px">
-  <div id="ajuda">${AJUDA.filter((a) => !a[2] || S.eu.admin).map(([h, n, , guias]) => `<div class="cd"><div class="fl sp"><h2>${n}</h2><a class="pq" href="#${h}">Abrir esta tela →</a></div>${guias.map(([p, passos, obs]) => `<details><summary>${p}</summary><ol class="pa">${passos.map((x) => `<li>${passoAjuda(x)}</li>`).join('')}</ol>${obs ? `<p class="pq mt">${passoAjuda(obs)}</p>` : ''}</details>`).join('')}</div>`).join('')}</div>
+  <div id="ajuda">${AJUDA.filter((a) => (!a[2] || S.eu.admin) && abreTela(a[0])).map(([h, n, , guias]) => `<div class="cd"><div class="fl sp"><h2>${n}</h2><a class="pq" href="#${h}">Abrir esta tela →</a></div>${guias.map(([p, passos, obs]) => `<details><summary>${p}</summary><ol class="pa">${passos.map((x) => `<li>${passoAjuda(x)}</li>`).join('')}</ol>${obs ? `<p class="pq mt">${passoAjuda(obs)}</p>` : ''}</details>`).join('')}</div>`).join('')}</div>
   <div id="ajuda-nada" hidden>${vazio('Nada com essas palavras. Tente uma palavra só ou abra um chamado no Suporte DEXSATA.')}</div>`;
 
 /* ---- comunicados da DEXSATA ---- */
@@ -586,18 +605,28 @@ T.comunicados = async () => {
 };
 
 /* ---- equipe e conta ---- */
+// O perfil de acesso (e, no "Personalizado", o nível de cada área): no "Novo usuário" e no botão "Acesso" da equipe.
+function escolhaDeAcesso(u) {
+  const { perfis, modelo } = S.perfis, vale = perfis.find((p) => p.id === u.perfil);
+  const ops = [['admin', 'Administrador', 'Usa todas as áreas e cuida da equipe.'], ...perfis.map((p) => [p.id, p.nome, p.descricao]), ['proprio', 'Personalizado', 'Você escolhe o que a pessoa faz em cada área.']];
+  const areas = u.perfil === 'proprio' ? u.areas : (vale || perfis[0]).areas;
+  return `<div data-acesso><label class="c" style="margin-top:8px">Perfil de acesso</label><select name="perfil" data-perfil aria-label="Perfil de acesso">${ops.map(([v, n, d]) => `<option value="${esc(v)}" data-d="${esc(d)}" ${v === u.perfil ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+  <p class="mt pq" data-perfil-d>${esc((ops.find((o) => o[0] === u.perfil) || ops[1])[2])}</p>
+  <div data-areas ${u.perfil === 'proprio' ? '' : 'hidden'}>${modelo.map((a) => `<label class="c" style="margin-top:6px">${esc(a.nome)}</label><select name="area-${a.id}" aria-label="${esc(a.nome)}">${a.niveis.map((n) => `<option value="${n.id}" ${areas[a.id] === n.id ? 'selected' : ''}>${esc(n.nome)}</option>`).join('')}</select>`).join('')}</div></div>`;
+}
+const acessoDoForm = (f) => ({ perfil: f.perfil.value, ...(f.perfil.value === 'proprio' ? { areas: Object.fromEntries(S.perfis.modelo.map((a) => [a.id, f[`area-${a.id}`].value])) } : {}) });
 T.equipe = async () => {
   if (!S.eu.admin) throw new Error('Somente o administrador da sua empresa acessa a equipe.');
-  const [eq, at] = await Promise.all([dados('equipe', true), dados('atividade', true)]);
-  S.equipe = eq;
+  const [eq, at, pa] = await Promise.all([dados('equipe', true), dados('atividade', true), dados('equipe/perfis', true)]);
+  S.equipe = eq; S.perfis = pa;
   const pedidos = eq.filter((u) => u.pedidoSenhaEm && u.ativo);
   const situacao = (u) => `<span class="ch ${!u.ativo ? 'p' : u.comSenha ? 'g' : 'a'}">${!u.ativo ? 'Bloqueado' : u.comSenha ? 'Ativo' : 'Aguardando senha'}</span>${u.pedidoSenhaEm && u.ativo ? `<div style="margin-top:4px"><span class="ch a">Pediu nova senha em ${dth(u.pedidoSenhaEm)}</span></div>` : ''}`;
   const acoes = (u) => u.eu ? `<span class="mt pq">você${u.pedidoSenhaEm ? ' · a DEXSATA ou outro administrador gera o seu link' : ''}</span>`
-    : `${u.pedidoSenhaEm && u.ativo ? `<button class="bt s p" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Gerar novo link</button>` : `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Novo link</button>`}<button class="bt s" data-a="editar-usuario" data-id="${u.id}">Editar</button>${u.doisPassos ? `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="desativar-dois-passos">Desativar dois passos</button>` : ''}<button class="bt s ${u.ativo ? 'r' : ''}" data-a="equipe" data-id="${u.id}" data-ac="${u.ativo ? 'bloquear' : 'reativar'}">${u.ativo ? 'Bloquear' : 'Reativar'}</button>`;
+    : `${u.pedidoSenhaEm && u.ativo ? `<button class="bt s p" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Gerar novo link</button>` : `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="novo-link">Novo link</button>`}<button class="bt s" data-a="acesso-usuario" data-id="${u.id}">Acesso</button><button class="bt s" data-a="editar-usuario" data-id="${u.id}">Editar</button>${u.doisPassos ? `<button class="bt s" data-a="equipe" data-id="${u.id}" data-ac="desativar-dois-passos">Desativar dois passos</button>` : ''}<button class="bt s ${u.ativo ? 'r' : ''}" data-a="equipe" data-id="${u.id}" data-ac="${u.ativo ? 'bloquear' : 'reativar'}">${u.ativo ? 'Bloquear' : 'Reativar'}</button>`;
   return topo('Equipe', 'Usuários da sua empresa no portal') + (pedidos.length ? `<div class="cd am"><b>${pedidos.length === 1 ? '1 pessoa pediu' : `${pedidos.length} pessoas pediram`} uma nova senha.</b> <span class="pq">Gere um novo link e envie à pessoa por um canal seguro: com ele, ela cria uma senha nova. ${pedidos.some((u) => u.eu) ? 'O seu pedido é resolvido pela DEXSATA ou por outro administrador.' : ''}</span></div>` : '') +
-  `<div class="col"><div><div class="cd"><h2>Usuários</h2><div class="tb"><table><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th>Dois passos</th><th></th></tr>${eq.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${u.papel === 'admin' ? 'Administrador' : 'Usuário'}</td><td>${situacao(u)}</td><td>${u.doisPassos ? '<span class="ch g">Ativo</span>' : '<span class="ch z">Não</span>'}</td><td><div class="fl">${acoes(u)}</div></td></tr>`).join('')}</table></div><div id="link"></div></div>
+  `<div class="col"><div><div class="cd"><h2>Usuários</h2><div class="tb"><table><tr><th>Nome</th><th>E-mail</th><th>Perfil de acesso</th><th>Situação</th><th>Dois passos</th><th></th></tr>${eq.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${esc(u.perfilNome)}</td><td>${situacao(u)}</td><td>${u.doisPassos ? '<span class="ch g">Ativo</span>' : '<span class="ch z">Não</span>'}</td><td><div class="fl">${acoes(u)}</div></td></tr>`).join('')}</table></div><div id="link"></div></div>
   <div class="cd"><h2>Atividade recente</h2><div class="tb" style="max-height:340px;overflow:auto"><table><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Alvo</th></tr>${at.map((a) => `<tr><td>${dth(a.quando)}</td><td>${esc(a.quem)}</td><td>${esc(a.acao)}</td><td>${esc(a.alvo || '')}</td></tr>`).join('')}</table></div></div></div>
-  <form class="cd" data-f="usuario"><h2>Novo usuário</h2><label class="c">Nome completo</label><input type="text" name="nome" required minlength="3" maxlength="120"><label class="c" style="margin-top:8px">E-mail</label><input type="email" name="email" required><label style="display:block;margin:10px 0"><input type="checkbox" name="admin"> Administrador</label><button class="bt p">Criar e gerar link</button><p class="mt pq">O link de criação de senha vale 72 horas e só pode ser usado uma vez. Envie-o à pessoa por um canal seguro.</p></form></div>`;
+  <form class="cd" data-f="usuario"><h2>Novo usuário</h2><label class="c">Nome completo</label><input type="text" name="nome" required minlength="3" maxlength="120"><label class="c" style="margin-top:8px">E-mail</label><input type="email" name="email" required>${escolhaDeAcesso({ perfil: 'completo', areas: {} })}<button class="bt p" style="margin-top:10px">Criar e gerar link</button><p class="mt pq">O link de criação de senha vale 72 horas e só pode ser usado uma vez. Envie-o à pessoa por um canal seguro.</p></form></div>`;
 };
 T.conta = async () => {
   return topo('Minha conta', esc(S.eu.email)) + `<div class="col"><div><form class="cd" data-f="nome"><h2>Seu nome</h2><label class="c" for="conta-nome">Nome completo</label><input type="text" id="conta-nome" name="nome" required minlength="3" maxlength="120" value="${esc(S.eu.nome)}" autocomplete="name"><p class="mt pq">É o nome que aparece no histórico das suas ações no Portal.</p><button class="bt p">Salvar nome</button></form>
@@ -617,7 +646,10 @@ async function rota() {
   $('#menu').classList.remove('ab');
   if (!t.innerHTML) t.innerHTML = vazio('Carregando…');
   t.style.opacity = '.55';
-  try { const h = await T[tela](...args.map(decodificar)); if (minha === vez && typeof h === 'string' && t.isConnected) { t.innerHTML = h; selos(); } }
+  try {
+    if (!abreTela(tela)) throw new Error('O seu perfil não tem acesso a esta área. Fale com o administrador da sua empresa.');
+    const h = await T[tela](...args.map(decodificar)); if (minha === vez && typeof h === 'string' && t.isConnected) { t.innerHTML = h; podar(t, ['caso', 'nova', 'defesa'].includes(tela) ? args[0] : ''); selos(); }
+  }
   catch (e) { if (minha === vez && S.eu && t.isConnected) t.innerHTML = topo('Não foi possível abrir', '') + `<div class="cd vm">${esc(mensagem(e))}</div><a class="bt" href="#painel">Voltar ao painel</a>`; }
   if (minha === vez) { t.style.opacity = ''; document.body.dataset.pronto = '1'; }
 }
@@ -643,6 +675,13 @@ const AC = {
       <label class="c">Empresa</label><select name="conta" required>${l.map((e) => `<option value="${esc(e.conta)}">${esc(e.empresa)}</option>`).join('')}</select>
       <label class="c" style="margin-top:10px">Senha</label><input type="password" name="senha" required autocomplete="current-password">
       <div class="fl" style="justify-content:flex-end;margin-top:12px"><button type="button" class="bt" data-a="fechar">Voltar</button><button class="bt p">Entrar nesta empresa</button></div></form>`;
+    dl.hidden = false; dl.querySelector('select').focus();
+  },
+  'acesso-usuario': (d) => {
+    const u = (S.equipe || []).find((x) => String(x.id) === String(d.id)); if (!u) return;
+    const dl = $('#dlg');
+    dl.innerHTML = `<form class="cd" data-f="acesso-usuario" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><input type="hidden" name="id" value="${esc(u.id)}"><h2 id="dlg-t">Acesso de ${esc(u.nome)}</h2>${escolhaDeAcesso(u)}
+      <p class="mt pq">A mudança vale no próximo clique da pessoa.</p><div class="fl" style="justify-content:flex-end;margin-top:12px"><button type="button" class="bt" data-a="fechar">Voltar</button><button class="bt p">Salvar</button></div></form>`;
     dl.hidden = false; dl.querySelector('select').focus();
   },
   'editar-usuario': (d) => {
@@ -719,6 +758,10 @@ const FM = {
     await trocouEmpresa(r);
   },
   'trocar-codigo': async (f) => { let r; try { r = await api('/api/entrar/codigo', { entrada: S.entrada, codigo: campos(f).codigo }); } catch (e) { if (e.status === 429 || /tempo para concluir/.test(e.message || '')) { AC.fechar(); aviso(mensagem(e), true); return; } throw e; } await trocouEmpresa(r); },
+  'acesso-usuario': async (f) => {
+    const r = await api('/api/equipe/acesso', { id: Number(campos(f).id), ...acessoDoForm(f) });
+    AC.fechar(); aviso(r.mudou ? `Acesso alterado para ${r.perfilNome}.` : 'Nada mudou.'); await redesenhar('equipe');
+  },
   'editar-usuario': async (f) => {
     const c = campos(f), u = (S.equipe || []).find((x) => String(x.id) === String(c.id)); if (!u) return;
     if (c.email.toLowerCase() !== u.email && !confirm(`Trocar o e-mail de ${u.nome} para ${c.email}? As sessões abertas da pessoa são encerradas.`)) return;
@@ -755,12 +798,12 @@ const FM = {
   avisos: async (f) => { const p = {}; f.querySelectorAll('input[type=checkbox]').forEach((i) => { p[i.name] = i.checked; }); S.cache.avisos = { em: Date.now(), v: S.eu.avisos = await api('/api/avisos', p) }; aviso('Preferências salvas.'); },
   chamado: async (f) => { const c = campos(f); const r = await api('/api/chamados', { ...c, chave: chave(f), casoId: Number(c.casoId) || 0 }); limpar('chamados'); aviso(`Chamado ${r.numero} aberto.`); ir('suporte/' + r.id); },
   responder: async (f) => { const c = campos(f); await api('/api/chamado/responder', { id: Number(c.id), texto: c.texto, chave: chave(f) }); await redesenhar('chamados'); },
-  usuario: async (f) => { const c = campos(f); const r = await api('/api/equipe', { nome: c.nome, email: c.email, admin: f.admin.checked }); await rota(); mostrarLink(r.convite); },
+  usuario: async (f) => { const c = campos(f); const r = await api('/api/equipe', { nome: c.nome, email: c.email, ...acessoDoForm(f) }); await rota(); mostrarLink(r.convite); },
   senha: async (f) => { const c = campos(f); if (c.nova !== c.nova2) throw new Error('As senhas novas não são iguais.'); await api('/api/senha', { atual: c.atual, nova: c.nova }); f.reset(); aviso('Senha trocada.'); },
 };
 let ocupado = false;
 async function executar(fn, ...a) { if (ocupado) return; ocupado = true; try { await fn(...a); } catch (e) { if (!e.sessao && !e.desistiu) aviso(mensagem(e), true); } finally { ocupado = false; } }
-const IMEDIATAS = ['aceite', 'menu', 'recusar', 'fechar', 'trocar-empresa', 'editar-usuario', 'esqueci', 'voltar-entrar', 'dp-cancelar'];   // não esperam a vez: só mudam estado da tela
+const IMEDIATAS = ['aceite', 'menu', 'recusar', 'fechar', 'trocar-empresa', 'editar-usuario', 'acesso-usuario', 'esqueci', 'voltar-entrar', 'dp-cancelar'];   // não esperam a vez: só mudam estado da tela
 document.addEventListener('click', (ev) => {
   if (ev.target.closest('#menu a[href]')) $('#menu').classList.remove('ab');   // no celular, tocar na tela atual também fecha o menu
   const el = ev.target.closest('[data-a]'); if (!el || !AC[el.dataset.a]) return;
@@ -781,6 +824,11 @@ document.addEventListener('change', async (ev) => {
   if (el.name === 'tese' && el.form?.dataset.f === 'incidental') { const s = el.form.procedimento; s.disabled = !S.op.comProcedimento.includes(el.value); if (s.disabled) s.value = ''; }
   if (el.name === 'audiencia' && el.form?.dataset.f === 'defesa') { const x = el.form.audienciaEm; x.hidden = !el.checked; x.required = el.checked; }
   if (el.name === 'ar' && el.form?.dataset.f === 'defesa') $('#przdef').innerHTML = el.value ? `<div class="cd vm pq"><b>Prazo de defesa correndo:</b> AR recebido em ${dt(el.value)}. A contestação vence em 15 dias úteis, sem contar o recesso da Justiça (20/12 a 20/01); a data exata aparece ao salvar e é confirmada pelo advogado.</div>` : '';
+  if (el.matches('[data-perfil]')) {
+    const cx = el.closest('[data-acesso]'), p = S.perfis.perfis.find((x) => x.id === el.value);
+    cx.querySelector('[data-perfil-d]').textContent = el.selectedOptions[0].dataset.d; cx.querySelector('[data-areas]').hidden = el.value !== 'proprio';
+    if (p) S.perfis.modelo.forEach((a) => { el.form[`area-${a.id}`].value = p.areas[a.id]; });   // o Personalizado parte do último perfil escolhido
+  }
   if (el.closest('[data-f=fcarteira]') && el.tagName === 'SELECT') { if (el.form.requestSubmit) el.form.requestSubmit(); else executar(FM.fcarteira, el.form); }
 });
 window.addEventListener('hashchange', () => { if (!$('#dlg').hidden) AC.fechar(); if (/^#convite=/.test(location.hash)) return telaConvite(location.hash.slice(9)); rota(); });

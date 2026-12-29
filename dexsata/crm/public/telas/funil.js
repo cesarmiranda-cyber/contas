@@ -198,7 +198,7 @@ function cartaoDosDesqualificados(q) {
 }
 
 function telaFunil(d) {
-  const cadastro = ['diretor', 'coord_tecnico', 'coord_adm', 'comercial'].includes(DX.eu.perfil)
+  const cadastro = DX.podeAbrir('cadastro')
     ? ui.botao({ rotulo: '+ Cadastro manual', href: DX.rota('cadastro', { tese: 'Trabalhista' }) }) : '';
   return H`${ui.cabecalho({
     sobre: 'Tese trabalhista · leads do tráfego pago do escritório', titulo: 'Funil trabalhista',

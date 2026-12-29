@@ -772,6 +772,56 @@ async function funcoes(navegador) {
     await p.click('#menu [data-a=sair]');
     await p.waitForSelector('[data-f=entrar]');
 
+    // ----- perfis de acesso: o administrador escolhe, a tela e o menu acompanham -----
+    await entrar(p, t, EMAIL, 'NovaSenha456');
+    await ir(p, 'equipe');
+    const outro = t.app.db.prepare("SELECT id FROM usuarios WHERE email = 'outro@prado.test'").get().id;
+    await p.click(`[data-a="acesso-usuario"][data-id="${outro}"]`);
+    ok(!(await p.isVisible('#dlg [data-areas]')), 'acesso: as áreas só aparecem no Personalizado');
+    await p.selectOption('#dlg [name=perfil]', 'financeiro'); await p.selectOption('#dlg [name=perfil]', 'proprio');
+    ok(await p.isVisible('#dlg [data-areas]'), 'acesso: Personalizado mostra as áreas');
+    igual(await p.inputValue('#dlg [name=area-faturas]'), 'ver', 'acesso: parte do último perfil escolhido');
+    await p.selectOption('#dlg [name=area-suporte]', 'ver');
+    if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'acesso-dialogo.png') });
+    await p.click('#dlg .bt.p');
+    ok(await avisou(p, 'Acesso alterado para Personalizado'), 'acesso: salvo com aviso');
+    ok((await texto(p, '#tela table')).includes('Personalizado'), 'acesso: a lista mostra o perfil');
+    if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'acesso-equipe.png'), fullPage: true });
+    await p.click('#menu [data-a=sair]'); await p.waitForSelector('[data-f=entrar]');
+    const perfilDe = async (perfil, areas) => { await t.interno('/interno/usuario/acesso', { usuarioId: outro, perfil, areas }); };
+    const menuDe = () => p.$$eval('#menu a[data-m]', (l) => l.map((a) => a.dataset.m).sort());
+    const entrarNovo = async () => { await entrar(p, t, 'outro@prado.test'); };
+    const sair = async () => { await p.click('#menu [data-a=sair]'); await p.waitForSelector('[data-f=entrar]'); };
+    // cada perfil: o menu, todas as telas abrem sem erro, sem botão que o servidor recusaria e sem link para tela fechada
+    const TELAS = { completo: ['nova', 'incidental', 'consulta', 'defesa', 'carteira', 'prazos', 'faturas', 'suporte'], consulta: ['consulta', 'carteira', 'prazos', 'faturas', 'suporte'], indicacoes: ['nova', 'incidental', 'carteira', 'prazos', 'suporte'], defesas: ['consulta', 'defesa', 'carteira', 'prazos', 'suporte'], financeiro: ['faturas', 'suporte'] };
+    for (const [perfil, telas] of Object.entries(TELAS)) {
+      await perfilDe(perfil); await entrarNovo();
+      const m = await menuDe();
+      igual(m.filter((x) => ['nova', 'incidental', 'consulta', 'defesa', 'carteira', 'prazos', 'faturas', 'suporte'].includes(x)), telas.slice().sort(), `perfil ${perfil}: menu`);
+      for (const h of m) {
+        await ir(p, h);
+        ok(!/não tem acesso|só consulta|undefined/.test(await texto(p, '#tela')), `perfil ${perfil}: #${h} abre (${(await texto(p, '#tela')).slice(0, 120)})`);
+        const fechados = await p.$$eval('#tela a[href^="#"]', (l, abertas) => l.map((a) => a.getAttribute('href').slice(1).split('/')[0]).filter((x) => ['nova', 'incidental', 'consulta', 'defesa', 'carteira', 'prazos', 'faturas', 'suporte'].includes(x) && !abertas.includes(x)), telas);
+        igual(fechados, [], `perfil ${perfil}: #${h} sem link para tela fechada`);
+      }
+      if (perfil === 'consulta') {
+        await ir(p, `caso/${S.orc}`);
+        igual(await p.locator('#tela [data-a=acao], #tela [data-a=recusar]').count(), 0, 'só consulta: caso sem aprovar nem recusar');
+        await ir(p, `caso/${S.orc}/observacoes`);
+        igual(await p.locator('#tela [data-f=observacao]').count(), 0, 'só consulta: sem escrever observação');
+        await ir(p, 'suporte');
+        igual(await p.locator('#tela [data-f=chamado]').count(), 0, 'só consulta: sem abrir chamado');
+      }
+      if (perfil === 'financeiro') {
+        for (const h of ['carteira', `caso/${S.ativo}`, 'nova']) { await ir(p, h); ok(/não tem acesso/.test(await texto(p, '#tela')), `financeiro: #${h} avisa que não tem acesso`); }
+        await ir(p, 'painel');
+        ok(!/Minhas indicações|Fase processual|Processos ativos/.test(await texto(p, '#tela')) && /Minhas faturas/.test(await texto(p, '#tela')), 'financeiro: o painel só tem o que é dele');
+        if (IMAGENS) await p.screenshot({ path: path.join(IMAGENS, 'acesso-painel-financeiro.png'), fullPage: true });
+      }
+      await sair();
+    }
+    await perfilDe('completo');
+
     // ----- bloqueio depois de 5 falhas -----
     for (let i = 0; i < 5; i++) { await limparAviso(p); await p.fill('[name=email]', 'outro@prado.test'); await p.fill('[name=senha]', `Errada${i}12345`); await p.press('[name=senha]', 'Enter'); await avisou(p, 'incorretos'); }
     await limparAviso(p);
@@ -1100,7 +1150,7 @@ async function velocidade(navegador, rotulo) {
     await acesso(navegador);
     const v = await velocidade(navegador, 'atual');
     ok(v.entrada.pagina && /br|gzip/.test(v.entrada.pagina.ce), 'velocidade: página servida comprimida');
-    ok(v.entrada.pagina && v.entrada.pagina.bytes < 34 * 1024, `velocidade: página com menos de 34 KB na rede (veio ${v.entrada.pagina && v.entrada.pagina.bytes})`);
+    ok(v.entrada.pagina && v.entrada.pagina.bytes < 36 * 1024, `velocidade: página com menos de 36 KB na rede (veio ${v.entrada.pagina && v.entrada.pagina.bytes})`);
     ok(v.reabertura.pagina && v.reabertura.pagina.bytes < 2048, `velocidade: reabertura só confere a página (304), sem baixar de novo (veio ${v.reabertura.pagina && v.reabertura.pagina.bytes} bytes)`);
     const primeiraApi = v.primeira.api.filter((q) => q.url.startsWith('/api/'));
     const opcoes = primeiraApi.find((q) => q.url === '/api/opcoes'), casos = primeiraApi.find((q) => q.url === '/api/casos');

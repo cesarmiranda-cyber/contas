@@ -496,7 +496,7 @@ test('interno/usuarios, interno/convite e interno/usuario/situacao', async (t) =
   const l = (await s.interno('/interno/usuarios', {})).corpo;
   assert.deepEqual(l.parceiras.map((p) => [p.empresaId, p.nome, p.situacao, p.exigeDoisPassos]), [[41, 'Parceira 41', 'ativa', false], [42, 'Parceira 42', 'ativa', false]]);
   const ana = l.usuarios.find((u) => u.email === 'ana@a.test'), bia = l.usuarios.find((u) => u.email === 'bia@b.test');
-  assert.deepEqual(Object.keys(ana).sort(), ['ativo', 'comSenha', 'conviteValidoAte', 'convitePendente', 'criadoEm', 'doisPassos', 'email', 'empresaId', 'id', 'nome', 'papel', 'pedidoSenhaEm', 'ultimoAcesso'].sort(), 'sem senha, resumo, código de convite nem chave do app');
+  assert.deepEqual(Object.keys(ana).sort(), ['areas', 'perfil', 'perfilNome', 'ativo', 'comSenha', 'conviteValidoAte', 'convitePendente', 'criadoEm', 'doisPassos', 'email', 'empresaId', 'id', 'nome', 'papel', 'pedidoSenhaEm', 'ultimoAcesso'].sort(), 'sem senha, resumo, código de convite nem chave do app');
   assert.ok(!/totp|segredo|v1\./.test(JSON.stringify(l)));
   assert.ok(!JSON.stringify(l).includes(a.convite) && !/scrypt|:[0-9a-f]{64,}/.test(JSON.stringify(l)));
   assert.equal(ana.comSenha, true); assert.equal(ana.convitePendente, false); assert.ok(ana.ultimoAcesso);
@@ -668,11 +668,11 @@ test('migração: o banco da 0.3.4 passa a e-mail único por empresa, sem perder
       const db = s.app.db;
       for (const [tabela, linhas] of Object.entries(antes)) {
         const agora = db.prepare(`SELECT * FROM ${tabela} ORDER BY rowid`).all().map((l) => ({ ...l }));
-        if (tabela === 'usuarios') assert.deepEqual(agora.map((l) => ({ ...l, totp_segredo: undefined, totp_pendente: undefined, totp_ativo_em: undefined, totp_passo: undefined })).map((l) => JSON.parse(JSON.stringify(l))), linhas, `vez ${vez}: usuarios iguais`);
+        if (tabela === 'usuarios') assert.deepEqual(agora.map((l) => ({ ...l, totp_segredo: undefined, totp_pendente: undefined, totp_ativo_em: undefined, totp_passo: undefined, perfil: undefined, areas: undefined })).map((l) => JSON.parse(JSON.stringify(l))), linhas, `vez ${vez}: usuarios iguais`);
         else if (tabela === 'parceiras') assert.deepEqual(agora.map(({ exige_dois_passos: _x, ...l }) => l), linhas, `vez ${vez}: parceiras iguais`);
         else assert.deepEqual(agora.slice(0, linhas.length), linhas, `vez ${vez}: ${tabela} preservada`);
       }
-      assert.ok(db.prepare('SELECT * FROM usuarios').all().every((u) => u.totp_segredo === null && u.totp_passo === -1));
+      assert.ok(db.prepare('SELECT * FROM usuarios').all().every((u) => u.totp_segredo === null && u.totp_passo === -1 && u.perfil === 'completo' && u.areas === ''));
       assert.ok(db.prepare('SELECT * FROM parceiras').all().every((p) => p.exige_dois_passos === 0));
       const indices = db.prepare('PRAGMA index_list(usuarios)').all().map((i) => [i.name, i.unique, db.prepare(`PRAGMA index_info("${i.name}")`).all().map((c) => c.name).join(',')]);
       assert.ok(!indices.some(([, u, c]) => u && c === 'email'), `vez ${vez}: sem UNIQUE só no e-mail ${JSON.stringify(indices)}`);
@@ -1257,4 +1257,88 @@ test('ajuda: os nomes citados no passo a passo existem na página e todo o menu 
   const cobertas = AJUDA.map((a) => a[0]);
   assert.deepEqual(menu.filter((m) => !['ajuda', 'comunicados'].includes(m) && !cobertas.includes(m)), []);
   assert.deepEqual(cobertas.filter((c) => !menu.includes(c)), []);
+});
+
+// ---------- perfis de acesso ----------
+const Acessos = require('../lib/acessos-portal');
+async function comEquipe(t) {
+  const b = bancada(), s = await subir(b.bx); t.after(() => s.fechar());
+  const admin = { Cookie: await s.entrar(501, 'ana@prado.test') };
+  const criar = async (email, acesso) => {
+    const c = await s.chamar('/api/equipe', { nome: 'Pessoa Teste', email, ...acesso }, admin); assert.equal(c.status, 200, JSON.stringify(c.corpo));
+    await s.chamar('/api/convite', { token: c.corpo.convite, senha: 'SenhaForte123' });
+    return { id: c.corpo.id, h: { Cookie: (await s.chamar('/api/entrar', { email, senha: 'SenhaForte123' })).cookie } };
+  };
+  return { ...b, s, admin, criar, crm: (c, corpo) => s.chamar(c, corpo, { 'X-DX-Interno': SEGREDO }) };
+}
+const LEITURAS = { indicacoes: [], defesas: ['/api/monitorados'], prazos: ['/api/prazos'], faturas: ['/api/faturas'], suporte: ['/api/chamados', '/api/materiais'], comunicados: ['/api/comunicados'] };
+const GRAVACOES = { indicacoes: ['/api/indicacoes'], defesas: ['/api/defesas', '/api/defesas/corrigir', '/api/monitorados'], prazos: ['/api/prazo/ciencia', '/api/prazo/movimento', '/api/prazo/anexar', '/api/prazo/entregar', '/api/prazo/baixa', '/api/prazo/mais-prazo'], suporte: ['/api/chamados', '/api/chamado/responder'] };
+
+test('perfis de acesso: cada perfil pronto lê e grava só o que tem, em todas as rotas de área', async (t) => {
+  const c = await comEquipe(t);
+  for (const p of Acessos.PRONTOS) {
+    const u = await c.criar(`${p.id}@prado.test`, { perfil: p.id });
+    const eu = (await c.s.chamar('/api/eu', null, u.h)).corpo;
+    assert.deepEqual([eu.perfil, eu.perfilNome, eu.admin, eu.areas], [p.id, p.nome, false, { ...p.areas }]);
+    for (const [area, l] of Object.entries(LEITURAS)) for (const r of l) assert.equal((await c.s.chamar(r, null, u.h)).status, p.areas[area] === 'nao' ? 403 : 200, `${p.id} lê ${r}`);
+    for (const [area, l] of Object.entries(GRAVACOES)) for (const r of l) {
+      const x = await c.s.chamar(r, { id: 1 }, u.h);
+      const recusado = x.status === 403 && /O seu perfil/.test(x.corpo.erro);
+      assert.equal(recusado, p.areas[area] !== 'total', `${p.id} grava ${r}: ${x.status} ${x.corpo && x.corpo.erro}`);
+    }
+    for (const r of ['/api/equipe', '/api/equipe/perfis', '/api/atividade']) assert.equal((await c.s.chamar(r, null, u.h)).status, 403);
+    assert.equal((await c.s.chamar('/api/equipe/acesso', { id: u.id, perfil: 'admin' }, u.h)).status, 403, 'ninguém se promove');
+  }
+});
+
+test('perfis de acesso: indicação e defesa são separadas caso a caso, na lista, no caso aberto, no documento e na ação', async (t) => {
+  const c = await comEquipe(t);
+  const ind = casoRascunho(c.f, 501), def = casoRascunho(c.f, 501, { UF_CRM_DX_TESE: c.f.lista('TESE', 'Defesa da empresa') });
+  const soInd = await c.criar('ind@prado.test', { perfil: 'indicacoes' }), soDef = await c.criar('def@prado.test', { perfil: 'defesas' }), fin = await c.criar('fin@prado.test', { perfil: 'financeiro' }), ve = await c.criar('ve@prado.test', { perfil: 'consulta' });
+  const lista = async (u) => (await c.s.chamar('/api/casos', null, u.h)).corpo.map((x) => x.id).sort();
+  const [i, d] = [Number(ind.ID || ind), Number(def.ID || def)];
+  assert.deepEqual([await lista(soInd), await lista(soDef), await lista(fin), await lista(ve)], [[i], [d], [], [i, d].sort()]);
+  for (const [u, meu, outro] of [[soInd, i, d], [soDef, d, i]]) {
+    assert.equal((await c.s.chamar(`/api/caso?id=${meu}`, null, u.h)).status, 200);
+    assert.equal((await c.s.chamar(`/api/caso?id=${outro}`, null, u.h)).status, 403);
+    assert.equal((await c.s.chamar(`/api/caso/documento?id=${outro}&item=x`, null, u.h)).status, 403);
+    for (const r of ['/api/caso/acao', '/api/caso/anexar', '/api/caso/nao-se-aplica', '/api/caso/observacao', '/api/caso/rascunho', '/api/indicacao/enviar']) assert.equal((await c.s.chamar(r, { id: outro, acao: 'cancelar' }, u.h)).status, 403, r);
+  }
+  assert.equal((await c.s.chamar(`/api/caso?id=${i}`, null, fin.h)).status, 403);
+  assert.equal((await c.s.chamar(`/api/caso?id=${i}`, null, ve.h)).status, 200);
+  assert.match((await c.s.chamar('/api/caso/acao', { id: i, acao: 'cancelar' }, ve.h)).corpo.erro, /só consulta/);
+  assert.equal((await c.s.chamar('/api/caso/acao', { id: i, acao: 'cancelar' }, soInd.h)).status, 200);
+});
+
+test('perfis de acesso: personalizado, troca que vale na hora, sempre um administrador, e o perfil criado pela DEXSATA', async (t) => {
+  const c = await comEquipe(t), eq = (corpo) => c.s.chamar('/api/equipe/acesso', corpo, c.admin);
+  const u = await c.criar('livre@prado.test', { perfil: 'proprio', areas: { faturas: 'ver', prazos: 'ver' } });
+  assert.deepEqual([(await c.s.chamar('/api/prazos', null, u.h)).status, (await c.s.chamar('/api/prazo/ciencia', { id: 1 }, u.h)).status, (await c.s.chamar('/api/chamados', null, u.h)).status], [200, 403, 403]);
+  assert.equal((await eq({ id: u.id, perfil: 'financeiro' })).corpo.perfilNome, 'Financeiro');
+  assert.equal((await c.s.chamar('/api/prazos', null, u.h)).status, 403, 'a sessão aberta já segue o perfil novo');
+  assert.equal((await eq({ id: u.id, perfil: 'financeiro' })).corpo.mudou, false);
+  for (const ruim of [{ perfil: 'x' }, { perfil: 'd9' }, { perfil: 'proprio' }, { perfil: 'proprio', areas: {} }, { perfil: 'proprio', areas: { faturas: 'total' } }, { perfil: 'proprio', areas: { cofre: 'ver' } }]) assert.equal((await eq({ id: u.id, ...ruim })).status, 400, JSON.stringify(ruim));
+  const eu = (await c.s.chamar('/api/equipe', null, c.admin)).corpo.find((x) => x.eu);
+  assert.equal((await eq({ id: eu.id, perfil: 'consulta' })).status, 400, 'o próprio acesso não se muda');
+  assert.equal((await c.crm('/interno/usuario/acesso', { usuarioId: eu.id, perfil: 'consulta' })).status, 409, 'tem de restar um administrador');
+  assert.equal((await eq({ id: u.id, perfil: 'admin' })).status, 200);
+  assert.equal((await c.crm('/interno/usuario/acesso', { usuarioId: eu.id, perfil: 'consulta' })).status, 200, 'com outro administrador, pode');
+  assert.equal((await c.s.chamar('/api/equipe', null, c.admin)).status, 403, 'e deixa de administrar na hora');
+  // criado pela DEXSATA: aparece para a parceira, muda para todos e não se apaga em uso
+  const p = (await c.crm('/interno/perfil', { nome: 'Recepção', areas: { suporte: 'total' } })).corpo;
+  assert.equal((await c.crm('/interno/perfil', { nome: 'recepção', areas: { suporte: 'ver' } })).status, 409);
+  assert.equal((await c.crm('/interno/perfil', { nome: 'Nada', areas: {} })).status, 400);
+  assert.equal((await c.crm('/interno/perfil', { id: 'completo', nome: 'Outro nome', areas: { suporte: 'ver' } })).status, 404, 'os prontos não mudam');
+  assert.ok((await c.s.chamar('/api/equipe/perfis', null, u.h)).corpo.perfis.some((x) => x.id === p.id && x.nome === 'Recepção'));
+  assert.equal((await c.crm('/interno/usuario/acesso', { usuarioId: eu.id, perfil: p.id })).status, 200);
+  assert.equal((await c.s.chamar('/api/faturas', null, c.admin)).status, 403);
+  await c.crm('/interno/perfil', { id: p.id, nome: 'Recepção', areas: { suporte: 'total', faturas: 'ver' } });
+  assert.equal((await c.s.chamar('/api/faturas', null, c.admin)).status, 200, 'mudar o perfil vale para quem já o usa');
+  assert.equal((await c.crm('/interno/perfil/apagar', { id: p.id })).status, 409);
+  await c.crm('/interno/usuario/acesso', { usuarioId: eu.id, perfil: 'completo' });
+  assert.equal((await c.crm('/interno/perfil/apagar', { id: p.id })).status, 200);
+  assert.ok(c.s.db.prepare("SELECT COUNT(*) AS n FROM auditoria WHERE acao = 'usuario.acesso'").get().n >= 4);
+  // de outra empresa, nem sabe que existe
+  const outro = { Cookie: await c.s.entrar(502, 'lia@lima.test') };
+  assert.equal((await c.s.chamar('/api/equipe/acesso', { id: u.id, perfil: 'consulta' }, outro)).status, 404);
 });

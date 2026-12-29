@@ -153,7 +153,7 @@ function cartaoFoco() {
   const f = d.foco, k = f.caso, a = f.acordo;
   const links = ui.fila([
     ui.botao({ rotulo: 'Voltar ao calendário', icone: 'calendario', href: DX.rota('acordos'), tipo: 'texto', pequeno: true }),
-    DX.nivel('leads') ? ui.botao({ rotulo: 'Abrir a pasta trabalhista', icone: 'pasta', href: DX.rota('trabalhista', k.id), tipo: 'texto', pequeno: true }) : null,
+    DX.podeAbrir('trabalhista') ? ui.botao({ rotulo: 'Abrir a pasta trabalhista', icone: 'pasta', href: DX.rota('trabalhista', k.id), tipo: 'texto', pequeno: true }) : null,
     f.podeCancelar ? ui.botao({ rotulo: 'Cancelar acordo', tipo: 'perigo', pequeno: true, acao: 'acordos.cancelar' }) : null,
   ]);
   const titulo = `Parcelas do acordo · ${k.cliente || k.numero}`;

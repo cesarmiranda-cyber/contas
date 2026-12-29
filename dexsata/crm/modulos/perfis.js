@@ -6,6 +6,8 @@
 // A aba "Acesso ao Portal" (#perfis/portal) tem rotas próprias, só da diretoria (perfil diretor em uso): /api/perfis/portal…
 const R = require('../../lib/regras');
 const D = require('../dominio');
+const Acessos = require('../dominio/acessos');
+const AcessosPortal = require('../../lib/acessos-portal');
 const Estrutura = require('../estrutura');
 const IDS = require('../../bitrix/ids.json');
 const { Erro } = D;
@@ -80,7 +82,7 @@ async function pendencias(ctx, id) {
   });
   return { prazos, followups, casos: lidos.ok ? lidos.dados.indicacoes + lidos.dados.trabalhista : null, leads: lidos.ok ? lidos.dados.comercial : null };
 }
-const linhaDe = (ctx, id) => ctx.db.get('SELECT bitrix_id, nome, perfil, ativo, atua_advogado FROM colaboradores WHERE bitrix_id = ?', id);
+const linhaDe = (ctx, id) => ctx.db.get('SELECT bitrix_id, nome, perfil, ativo, atua_advogado, perfil_acesso, ajustes FROM colaboradores WHERE bitrix_id = ?', id);
 const outrosDiretores = (ctx, id) => ctx.db.get("SELECT COUNT(*) AS n FROM colaboradores WHERE perfil = 'diretor' AND ativo = 1 AND bitrix_id <> ?", id).n;
 const ULTIMO_DIRETOR = 'Tem de restar ao menos uma pessoa ativa na diretoria: dê o perfil de diretoria a outra pessoa antes.';
 // A gestão (rota { gestao: true }) é da diretoria e do administrador do Bitrix24; a diretoria em si, só de quem é diretor de verdade
@@ -97,14 +99,15 @@ const SO_DIRETORIA_BLOQUEADO = 'Só a diretoria dá perfil a quem foi bloqueado 
 
 async function colaboradores(ctx) {
   const eu = String(ctx.u.id);
-  const linhas = ctx.db.all('SELECT bitrix_id, nome, perfil, ativo, atua_advogado, criado_em, alterado_em FROM colaboradores');
+  const linhas = ctx.db.all('SELECT bitrix_id, nome, perfil, ativo, atua_advogado, criado_em, alterado_em, perfil_acesso, ajustes FROM colaboradores');
   const bitrix = await doBitrix(() => ctx.bx.usuarios());
   const doBanco = new Map(linhas.map((l) => [String(l.bitrix_id), l])), vistos = new Set();
   // Bloqueado vem antes de "sem perfil": a linha bloqueada sem perfil (POST /api/perfis/bloquear de quem não tinha linha) não entra.
   const pessoa = (id, u, l) => {
-    const perfil = l ? perfilValido(l.perfil) : '';
+    const perfil = l ? perfilValido(l.perfil) : '', acesso = perfil ? Acessos.daPessoa(ctx.db, l) : null, ajustes = perfil && perfil !== 'diretor' ? Object.keys(Acessos.lerTelas(l.ajustes)).length : 0;
     return {
-      id, nome: (u && u.nome) || (l && l.nome) || `Usuário ${id}`, cargo: u ? u.cargo : '', noBitrix: !!u, perfil, perfilNome: perfil ? R.PERFIS[perfil] : '',
+      id, nome: (u && u.nome) || (l && l.nome) || `Usuário ${id}`, cargo: u ? u.cargo : '', noBitrix: !!u, perfil, perfilNome: perfil ? acesso.nome : '',
+      perfilAcesso: acesso ? acesso.id : '', ajustes,
       situacao: l && !l.ativo ? 'bloqueado' : !perfil ? 'sem_perfil' : 'ativo', desde: l ? l.criado_em : '', alteradoEm: (l && l.alterado_em) || '', voce: id === eu,
       podeAtuar: podeAtuar(perfil), atuaAdvogado: !!(l && l.atua_advogado) && podeAtuar(perfil),
     };
@@ -118,10 +121,34 @@ async function colaboradores(ctx) {
   return {
     bitrix: bitrix.ok ? { ok: true } : { ok: false, erro: bitrix.erro },
     // diretoria: quem pede dá e tira a diretoria e mexe no acesso de quem é (ou pode ser) dela — a tela não oferece o resto
-    perfis: R.INTERNOS.map((id) => ({ id, nome: R.PERFIS[id] })), pessoas, diretoria: daDiretoria(ctx),
+    perfis: Acessos.perfis(ctx.db).map((p) => ({ id: p.id, nome: p.nome, descricao: p.descricao })), pessoas, diretoria: daDiretoria(ctx), editaTelas: ctx.u.perfil === 'diretor' && daDiretoria(ctx),
     resumo: { comAcesso: conta('ativo'), bloqueados: conta('bloqueado'), semPerfil: conta('sem_perfil'), diretores: pessoas.filter((p) => p.situacao === 'ativo' && p.perfil === 'diretor').length },
   };
 }
+
+// ---------- perfis de acesso (dominio/acessos.js) ----------
+// O que a aba Permissões mostra e edita: as telas com as opções de cada uma, e cada perfil com a opção em vigor em cada tela.
+const pessoasNoPerfil = (ctx, id) => ctx.db.all("SELECT nome, perfil, perfil_acesso FROM colaboradores WHERE perfil <> '' ORDER BY nome COLLATE NOCASE")
+  .filter((c) => (c.perfil_acesso || c.perfil) === id).map((c) => c.nome);
+const catalogo = () => Acessos.TELAS.map((t) => ({
+  id: t.id, grupo: t.grupo, nome: t.nome, opcoes: t.opcoes.map((o) => ({ id: o.id, rotulo: o.rotulo })),
+  padrao: Object.fromEntries(Acessos.NATIVOS.map((p) => [p, Acessos.padraoDe(p, t.id)])),
+}));
+const bases = () => Acessos.NATIVOS.map((id) => ({ id, nome: R.PERFIS[id] }));
+function acessos(ctx) {
+  return {
+    podeEditar: ctx.u.perfil === 'diretor' && daDiretoria(ctx), telas: catalogo(), bases: bases(),
+    perfis: Acessos.perfis(ctx.db).map((p) => ({ ...p, baseNome: R.PERFIS[p.base], mudadas: Object.keys(p.telas).length, emVigor: Acessos.emVigor(Acessos.resolver(p)), pessoas: pessoasNoPerfil(ctx, p.id) })),
+  };
+}
+// O antes e o depois, tela a tela, para a auditoria: { 'Meus prazos': 'Acesso completo → Sem acesso' }.
+function oQueMudou(antes, depois) {
+  const r = {};
+  for (const t of Acessos.TELAS) if (antes[t.id] !== depois[t.id]) r[t.nome] = `${Acessos.opcaoDe(t.id, antes[t.id]).rotulo} → ${Acessos.opcaoDe(t.id, depois[t.id]).rotulo}`;
+  return r;
+}
+// Sobra no banco só o que sai do padrão (assim o "padrão" acompanha o perfil base).
+const semPadrao = (base, telas) => Object.fromEntries(Object.entries(telas).filter(([t, o]) => o !== Acessos.padraoDe(base, t)));
 
 // ---------- termos de conformidade ----------
 // "Termos aceitos em" chega no fuso do portal do Bitrix24: o instante vale como está, e o dia do aceite é o de Brasília.
@@ -386,6 +413,18 @@ function emailDe(v) {
 const SITUACOES_PORTAL = ['ativa', 'suspensa', 'encerrada'];
 const textoDoPortal = (v, max) => (typeof v === 'string' ? D.texto(v.slice(0, max * 2), 'Texto', { max: max * 2, linha: true }).slice(0, max) : '');
 const instanteDoPortal = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) ? v : '');
+const ID_PERFIL_PORTAL = /^(d[1-9]\d{0,8}|[a-z]{3,20})$/;
+const acessoDoPortal = (u) => ({
+  perfil: ID_PERFIL_PORTAL.test(String(u.perfil)) ? String(u.perfil) : '', perfilNome: textoDoPortal(u.perfilNome, 60) || (u.papel === 'admin' ? 'Administrador' : 'Usuário'),
+  areas: AcessosPortal.lerAreas(JSON.stringify(objeto(u.areas) ? u.areas : {})),
+});
+const modeloDoPortal = () => AcessosPortal.AREAS.map((a) => ({ id: a.id, nome: a.nome, niveis: AcessosPortal.niveisDa(a).map((n) => ({ id: n, nome: n === 'total' ? a.total : AcessosPortal.NIVEIS.find((x) => x.id === n).nome })) }));
+// O acesso pedido na tela, conferido aqui também: 'admin', um perfil do Portal ou 'proprio' com as áreas.
+function acessoPedido(c) {
+  const perfil = String(c.perfil || '');
+  if (!ID_PERFIL_PORTAL.test(perfil)) throw new Erro(400, 'Perfil de acesso: escolha um.');
+  return perfil === AcessosPortal.PROPRIO ? { perfil, areas: AcessosPortal.conferirAreas(c.areas, (st, m) => new Erro(st, m)) } : { perfil };
+}
 // A lista vem de outro servidor: só passa o que tem o formato esperado, cada campo conferido.
 function listaDoPortal(r) {
   if (!objeto(r) || !Array.isArray(r.parceiras) || !Array.isArray(r.usuarios)) throw new Erro(502, D.portal.TEXTOS.resposta);
@@ -397,13 +436,17 @@ function listaDoPortal(r) {
     const email = textoDoPortal(u.email, 254).toLowerCase();
     return {
       id: u.id, empresaId: u.empresaId, nome: textoDoPortal(u.nome, 120), email, paraEmail: emailEstrito(email) ? email : '',
-      papel: u.papel === 'admin' ? 'admin' : 'usuario', ativo: u.ativo === true, comSenha: u.comSenha === true,
+      papel: u.papel === 'admin' ? 'admin' : 'usuario', ...acessoDoPortal(u), ativo: u.ativo === true, comSenha: u.comSenha === true,
       criadoEm: instanteDoPortal(u.criadoEm), ultimoAcesso: instanteDoPortal(u.ultimoAcesso),
       convitePendente: u.convitePendente === true, conviteValidoAte: instanteDoPortal(u.conviteValidoAte),
       doisPassos: u.doisPassos === true, pedidoSenhaEm: instanteDoPortal(u.pedidoSenhaEm),
     };
   });
-  return { parceiras, usuarios };
+  // Portal de antes da 0.5.0 (ainda não publicado): não manda os perfis, e a tela não oferece mudar o acesso.
+  const perfis = Array.isArray(r.perfis) ? r.perfis.filter((p) => objeto(p) && ID_PERFIL_PORTAL.test(String(p.id))).map((p) => ({
+    id: String(p.id), nome: textoDoPortal(p.nome, 60), descricao: textoDoPortal(p.descricao, 200), pronto: p.pronto === true, areas: AcessosPortal.lerAreas(JSON.stringify(objeto(p.areas) ? p.areas : {})),
+  })) : null;
+  return { parceiras, usuarios, perfis };
 }
 async function acessoPortal(ctx) {
   const cli = D.portal.cliente(ctx);
@@ -412,7 +455,7 @@ async function acessoPortal(ctx) {
     doBitrix(async () => (await ctx.bx.empresas({ COMPANY_TYPE: IDS.tipoEmpresaParceira })).map((e) => ({ id: Number(e.id), nome: String(e.nome || '') }))),
     cli.chamar('/interno/usuarios', {}, { idempotente: true }),
   ]);
-  const { parceiras, usuarios } = listaDoPortal(bruto);
+  const { parceiras, usuarios, perfis } = listaDoPortal(bruto);
   const noPortal = new Map(parceiras.map((p) => [p.empresaId, p]));
   const doBitrixPorId = new Map((bitrix.ok ? bitrix.dados : []).map((e) => [e.id, e]));
   const empresas = (bitrix.ok ? bitrix.dados : []).map((e) => ({ id: e.id, nome: e.nome, parceiro: true }));
@@ -432,6 +475,7 @@ async function acessoPortal(ctx) {
   return {
     exemplo: cli.exemplo, portal: cli.url, bitrix: bitrix.ok ? { ok: true } : { ok: false, erro: bitrix.erro },
     empresas, usuarios: lista,
+    acesso: perfis ? { modelo: modeloDoPortal(), perfis: perfis.map((p) => ({ ...p, usuarios: usuarios.filter((u) => u.perfil === p.id).length })) } : null,
     resumo: {
       liberadas: parceiras.length, suspensas: parceiras.filter((p) => p.situacao !== 'ativa').length, ativos: conta('ativo'), aguardando: conta('aguardando'), bloqueados: conta('bloqueado'),
       // "Esqueci minha senha" no Portal: pedidos em aberto (só de quem está ativo; resolve quando a pessoa cria a nova senha)
@@ -479,7 +523,7 @@ module.exports = (app) => {
       const lidos = await doBitrix(() => termos(ctx));
       const ultima = ctx.db.get('SELECT MAX(quando) AS quando FROM auditoria');
       return {
-        aba, ...mapa(), termos: lidos.ok ? { ok: true, ...lidos.dados.resumo } : { ok: false, erro: lidos.erro },
+        aba, ...mapa(), acessos: acessos(ctx), termos: lidos.ok ? { ok: true, ...lidos.dados.resumo } : { ok: false, erro: lidos.erro },
         auditoria: { total: ctx.db.get('SELECT COUNT(*) AS n FROM auditoria').n, ultima: (ultima && ultima.quando) || '' },
       };
     }
@@ -502,16 +546,16 @@ module.exports = (app) => {
   app.post('/api/perfis/portal/liberar', DIRETORIA, async (ctx) => {
     const empresaId = Number(idDe(ctx.corpo.empresaId, 'Empresa parceira'));
     const nome = nomeCompletoDe(ctx.corpo.nome);
-    const email = emailDe(ctx.corpo.email);
+    const email = emailDe(ctx.corpo.email), acesso = vazio(ctx.corpo.perfil) || ctx.corpo.perfil === 'admin' ? {} : acessoPedido(ctx.corpo);
     const cli = D.portal.cliente(ctx);
     const e = await ctx.bx.empresa(empresaId);
     if (!e) throw new Erro(404, 'Empresa não encontrada no Bitrix24.');
     if (e.tipo !== IDS.tipoEmpresaParceira) throw new Erro(400, `${e.nome || 'Esta empresa'} não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro no Bitrix24 e tente de novo.`);
     return D.umPorVez(`portal:empresa:${empresaId}`, async () => {
-      const r = await cli.chamar('/interno/parceira', { empresaId, nome, email });
+      const r = await cli.chamar('/interno/parceira', { empresaId, nome, email, ...acesso });
       if (!objeto(r) || !Number.isSafeInteger(r.id)) throw new Erro(502, D.portal.TEXTOS.resposta);
       const link = cli.link(r.convite);
-      ctx.auditar('portal.liberar', `empresa:${empresaId}`, { empresa: e.nome, nome, email, usuarioId: r.id, exemplo: cli.exemplo || undefined });
+      ctx.auditar('portal.liberar', `empresa:${empresaId}`, { empresa: e.nome, nome, email, usuarioId: r.id, perfil: acesso.perfil || 'admin', exemplo: cli.exemplo || undefined });
       return { ok: true, usuarioId: r.id, link, validoAte: validoAteDe(r), nome, email, paraEmail: email, empresa: e.nome };
     });
   });
@@ -569,6 +613,32 @@ module.exports = (app) => {
   });
 
   // Corrigir o nome de quem usa o Portal (a mesma regra da liberação).
+  // O que a pessoa vê e faz no Portal: administrador, um dos perfis ou as áreas escolhidas só para ela. Vale no próximo clique dela.
+  app.post('/api/perfis/portal/acesso', DIRETORIA, async (ctx) => {
+    const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário')), acesso = acessoPedido(ctx.corpo), cli = D.portal.cliente(ctx);
+    const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/acesso', { usuarioId, ...acesso }, { idempotente: true }));
+    const mudou = !!(objeto(r) && r.mudou), perfilNome = mudou ? textoDoPortal(r.perfilNome, 60) : '';
+    if (mudou) ctx.auditar('portal.acesso', `portal-usuario:${usuarioId}`, { perfil: perfilNome, ...(acesso.areas ? { areas: acesso.areas } : {}) });
+    return { ok: true, mudou, perfilNome };
+  });
+  // Perfis do Portal criados pela diretoria: aparecem para todas as parceiras, na tela Equipe e aqui.
+  app.post('/api/perfis/portal/perfil', DIRETORIA, async (ctx) => {
+    const nome = D.texto(ctx.corpo.nome, 'Nome do perfil', { min: 3, max: 60, linha: true }).replace(/\s+/g, ' '), descricao = D.texto(vazio(ctx.corpo.descricao) ? '' : ctx.corpo.descricao, 'Descrição', { max: 200, linha: true });
+    const id = vazio(ctx.corpo.id) ? '' : String(ctx.corpo.id), areas = AcessosPortal.conferirAreas(ctx.corpo.areas, (st, m) => new Erro(st, m)), cli = D.portal.cliente(ctx);
+    if (id && !/^d[1-9]\d{0,8}$/.test(id)) throw new Erro(400, 'Os perfis prontos não mudam: crie um novo.');
+    const r = await D.umPorVez('portal:perfis', () => cli.chamar('/interno/perfil', { id, nome, descricao, areas }));
+    if (!objeto(r) || typeof r.id !== 'string') throw new Erro(502, D.portal.TEXTOS.resposta);
+    if (r.mudou) ctx.auditar(id ? 'portal.perfil-mudar' : 'portal.perfil-criar', `portal-perfil:${r.id}`, { nome, areas });
+    return { ok: true, id: r.id, nome };
+  });
+  app.post('/api/perfis/portal/perfil-apagar', DIRETORIA, async (ctx) => {
+    const id = String(ctx.corpo.id || ''), cli = D.portal.cliente(ctx);
+    if (!/^d[1-9]\d{0,8}$/.test(id)) throw new Erro(400, 'Os perfis prontos não são apagados.');
+    const r = await D.umPorVez('portal:perfis', () => cli.chamar('/interno/perfil/apagar', { id }));
+    ctx.auditar('portal.perfil-apagar', `portal-perfil:${id}`, { nome: textoDoPortal(objeto(r) ? r.nome : '', 60) });
+    return { ok: true };
+  });
+
   app.post('/api/perfis/portal/nome', DIRETORIA, async (ctx) => {
     const usuarioId = Number(idDe(ctx.corpo.usuarioId, 'Usuário')), nome = nomeCompletoDe(ctx.corpo.nome), cli = D.portal.cliente(ctx);
     const r = await D.umPorVez(`portal:usuario:${usuarioId}`, () => cli.chamar('/interno/usuario/nome', { usuarioId, nome }, { idempotente: true }));
@@ -700,13 +770,92 @@ module.exports = (app) => {
   // continua bloqueado (desbloquear é outra ação). A diretoria só a diretoria dá ou tira, e ninguém troca o próprio perfil:
   // só quem ainda não tem perfil do escritório (o administrador do Bitrix24, que entra como diretoria) se cadastra. Quem foi
   // bloqueado sem perfil também é só com a diretoria.
+  // ---------- perfis de acesso: criar, mudar e apagar (só a diretoria, no próprio perfil) ----------
+  // id vazio cria; id de um perfil do escritório guarda só as telas dele (nome e base não mudam); id "p3" muda o perfil criado.
+  // Trocar o base de um perfil criado leva junto quem está nele.
+  app.post('/api/perfis/acesso-salvar', DIRETORIA, async (ctx) => {
+    const c = ctx.corpo, telas = Acessos.conferirTelas(c.telas), id = vazio(c.id) ? '' : String(c.id);
+    if (id === 'diretor') throw new Erro(400, 'A diretoria abre todas as telas, sempre: esse perfil não se personaliza.');
+    return ctx.db.tx(() => {
+      const antes = id ? Acessos.perfil(ctx.db, id) : null;
+      if (id && !antes) throw new Erro(404, 'Este perfil não existe mais. Atualize a tela.');
+      const nativo = !!antes && antes.nativo, base = nativo ? id : umDe(c.base, Acessos.NATIVOS, 'Perfil de partida');
+      const nome = nativo ? antes.nome : D.texto(c.nome, 'Nome do perfil', { min: 3, max: 60, linha: true }).replace(/\s+/g, ' ');
+      const descricao = nativo ? '' : D.texto(vazio(c.descricao) ? '' : c.descricao, 'Descrição', { max: 200, linha: true });
+      if (!nativo && Acessos.perfis(ctx.db).some((p) => p.id !== id && p.nome.toLocaleLowerCase('pt-BR') === nome.toLocaleLowerCase('pt-BR'))) throw new Erro(409, 'Nome do perfil: já existe um perfil com este nome.');
+      const guardar = semPadrao(base, telas);
+      const depois = Acessos.emVigor(Acessos.resolver({ id, nome, base, telas: guardar }));
+      if (Acessos.TELAS.every((t) => depois[t.id] === 'nenhum')) throw new Erro(400, 'Telas: deixe pelo menos uma tela liberada. Para tirar todo o acesso de alguém, use "Bloquear" em Colaboradores.');
+      const jaTem = id ? ctx.db.get('SELECT id FROM perfis_acesso WHERE id = ?', id) : null;
+      const campos = { nome, descricao, base, telas: JSON.stringify(guardar) };
+      let fica = id;
+      if (jaTem) ctx.db.upd('perfis_acesso', id, { ...campos, alterado_em: ctx.agora() });
+      else {
+        if (!id) {
+          // o número não volta: o perfil apagado não empresta o id a outro (a auditoria continua dizendo de quem falava)
+          const seq = Number((ctx.db.get("SELECT v FROM config WHERE k = 'perfis_acesso.seq'") || {}).v || 0) + 1;
+          ctx.db.run("INSERT INTO config (k, v) VALUES ('perfis_acesso.seq', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", String(seq));
+          fica = `p${seq}`;
+        }
+        ctx.db.ins('perfis_acesso', { id: fica, ...campos, criado_em: ctx.agora(), criado_por: ctx.u.nome });
+      }
+      if (antes && antes.base !== base) ctx.db.run('UPDATE colaboradores SET perfil = ?, alterado_em = ? WHERE perfil_acesso = ?', base, ctx.agora(), id);
+      if (antes && !podeAtuar(base)) ctx.db.run('UPDATE colaboradores SET atua_advogado = 0 WHERE perfil_acesso = ?', id);
+      const mudou = antes ? oQueMudou(Acessos.emVigor(Acessos.resolver(antes)), depois) : oQueMudou(Object.fromEntries(Acessos.TELAS.map((t) => [t.id, Acessos.padraoDe(base, t.id)])), depois);
+      ctx.auditar(antes ? 'perfis.acesso-mudar' : 'perfis.acesso-criar', `perfil:${fica}`, { nome, ...(antes && antes.nome !== nome ? { nomeAntes: antes.nome } : {}), base, ...(antes && antes.base !== base ? { baseAntes: antes.base } : {}), telas: mudou });
+      return { ok: true, id: fica, nome };
+    });
+  });
+  // Perfil criado: apaga (só sem ninguém nele). Perfil do escritório: volta ao padrão.
+  app.post('/api/perfis/acesso-apagar', DIRETORIA, async (ctx) => {
+    const id = String(ctx.corpo.id || '');
+    return ctx.db.tx(() => {
+      const p = Acessos.perfil(ctx.db, id);
+      if (!p) throw new Erro(404, 'Este perfil não existe mais. Atualize a tela.');
+      if (!p.nativo) {
+        const quem = pessoasNoPerfil(ctx, id);
+        if (quem.length) throw new Erro(409, `Ainda ${quem.length === 1 ? 'há 1 pessoa' : `há ${quem.length} pessoas`} neste perfil (${quem.slice(0, 5).join(', ')}${quem.length > 5 ? '…' : ''}). Troque o perfil em Colaboradores antes de apagar.`);
+      } else if (!Object.keys(p.telas).length) return { ok: true, mudou: false };
+      ctx.db.run('DELETE FROM perfis_acesso WHERE id = ?', id);
+      ctx.auditar(p.nativo ? 'perfis.acesso-padrao' : 'perfis.acesso-apagar', `perfil:${id}`, { nome: p.nome, base: p.base, telas: p.telas });
+      return { ok: true, mudou: true };
+    });
+  });
+  // As exceções de uma pessoa: o que ela tem diferente do perfil dela. Lista vazia = nenhuma exceção.
+  app.get('/api/perfis/acesso-pessoa', DIRETORIA, async (ctx) => {
+    const c = linhaDe(ctx, idDe(ctx.q.get('id'), 'Pessoa'));
+    if (!c || !perfilValido(c.perfil)) throw new Erro(404, 'Esta pessoa ainda não tem perfil no CRM.');
+    const semAjustes = Acessos.daPessoa(ctx.db, { ...c, ajustes: '' });
+    return { id: String(c.bitrix_id), nome: c.nome, perfil: { id: semAjustes.id, nome: semAjustes.nome, base: semAjustes.base }, telas: catalogo(), doPerfil: Acessos.emVigor(semAjustes), ajustes: Acessos.lerTelas(c.ajustes), podeEditar: daDiretoria(ctx) && c.perfil !== 'diretor' };
+  });
+  app.post('/api/perfis/acesso-pessoa', DIRETORIA, async (ctx) => {
+    const id = idDe(ctx.corpo.id, 'Pessoa'), telas = Acessos.conferirTelas(ctx.corpo.telas);
+    return ctx.db.tx(() => {
+      const c = linhaDe(ctx, id);
+      if (!c || !perfilValido(c.perfil)) throw new Erro(404, 'Esta pessoa ainda não tem perfil no CRM.');
+      if (c.perfil === 'diretor') throw new Erro(400, 'Quem é da diretoria abre todas as telas, sempre: não há exceção a fazer.');
+      const doPerfil = Acessos.emVigor(Acessos.daPessoa(ctx.db, { ...c, ajustes: '' })), antes = Acessos.emVigor(Acessos.daPessoa(ctx.db, c));
+      const guardar = Object.fromEntries(Object.entries(telas).filter(([t, o]) => o !== doPerfil[t])), texto = Object.keys(guardar).length ? JSON.stringify(guardar) : '';
+      const depois = { ...doPerfil, ...guardar };
+      if (Acessos.TELAS.every((t) => depois[t.id] === 'nenhum')) throw new Erro(400, 'Telas: deixe pelo menos uma tela liberada. Para tirar todo o acesso da pessoa, use "Bloquear".');
+      if (texto === c.ajustes) return { ok: true, mudou: false };
+      ctx.db.upd('colaboradores', id, { ajustes: texto, alterado_em: ctx.agora() });
+      ctx.auditar('perfis.acesso-pessoa', `colaborador:${id}`, { nome: c.nome, telas: oQueMudou(antes, depois) });
+      return { ok: true, mudou: true, excecoes: Object.keys(guardar).length };
+    });
+  });
+
+  // perfil: um dos perfis do escritório ou o id de um perfil criado ("p3"): a pessoa fica com o perfil base dele e com as telas dele.
+  // Trocar de perfil tira as exceções que a pessoa tinha no anterior.
   app.post('/api/perfis/colaborador', GESTAO, async (ctx) => {
-    const id = idDe(ctx.corpo.id, 'Pessoa'), perfil = umDe(ctx.corpo.perfil, R.INTERNOS, 'Perfil');
+    const id = idDe(ctx.corpo.id, 'Pessoa'), escolhido = typeof ctx.corpo.perfil === 'string' ? Acessos.perfil(ctx.db, ctx.corpo.perfil) : null;
+    if (!escolhido) throw new Erro(400, 'Perfil: valor inválido.');
+    const perfil = escolhido.base, criado = escolhido.nativo ? '' : escolhido.id;
     const pessoa = (await ctx.bx.usuarios()).find((u) => u.id === id);
     if (!pessoa) throw new Erro(404, 'Esta pessoa não está entre os usuários ativos do Bitrix24.');
     return ctx.db.tx(() => {
       const antes = linhaDe(ctx, id), de = antes && antes.perfil ? antes.perfil : null;
-      if (antes && antes.perfil === perfil) return { ok: true, mudou: false };
+      if (antes && antes.perfil === perfil && (antes.perfil_acesso || '') === criado) return { ok: true, mudou: false };
       if ((perfil === 'diretor' || de === 'diretor') && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA);
       // dar um perfil comum a quem a diretoria bloqueou sem perfil e depois desbloquear desfaria o bloqueio que só ela desfaz
       if (antes && !antes.ativo && talvezDiretoria(antes) && !daDiretoria(ctx)) throw new Erro(403, SO_DIRETORIA_BLOQUEADO);
@@ -714,9 +863,9 @@ module.exports = (app) => {
         throw new Erro(400, de === 'diretor' ? 'Você não pode tirar o seu próprio perfil de diretoria. Peça a outra pessoa da diretoria.' : 'Você não pode trocar o seu próprio perfil. Peça à diretoria.');
       }
       if (de === 'diretor' && antes.ativo && !outrosDiretores(ctx, id)) throw new Erro(400, ULTIMO_DIRETOR);
-      if (antes) ctx.db.upd('colaboradores', id, { nome: pessoa.nome, perfil, alterado_em: ctx.agora(), ...(podeAtuar(perfil) ? {} : { atua_advogado: 0 }) });
-      else ctx.db.ins('colaboradores', { bitrix_id: id, nome: pessoa.nome, perfil, ativo: 1, criado_em: ctx.agora(), criado_por: ctx.u.nome });
-      ctx.auditar(de ? 'perfis.trocar' : 'perfis.conceder', `colaborador:${id}`, { nome: pessoa.nome, de, para: perfil });
+      if (antes) ctx.db.upd('colaboradores', id, { nome: pessoa.nome, perfil, perfil_acesso: criado, ajustes: '', alterado_em: ctx.agora(), ...(podeAtuar(perfil) ? {} : { atua_advogado: 0 }) });
+      else ctx.db.ins('colaboradores', { bitrix_id: id, nome: pessoa.nome, perfil, perfil_acesso: criado, ativo: 1, criado_em: ctx.agora(), criado_por: ctx.u.nome });
+      ctx.auditar(de ? 'perfis.trocar' : 'perfis.conceder', `colaborador:${id}`, { nome: pessoa.nome, de: antes && antes.perfil_acesso ? antes.perfil_acesso : de, para: escolhido.id, ...(criado ? { perfil: escolhido.nome } : {}), ...(antes && antes.ajustes ? { excecoesTiradas: Acessos.lerTelas(antes.ajustes) } : {}) });
       return { ok: true, mudou: true };
     });
   });

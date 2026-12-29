@@ -11,7 +11,12 @@ const { DatabaseSync } = require('node:sqlite');
 const TABELAS = `
 CREATE TABLE IF NOT EXISTS colaboradores (
   bitrix_id TEXT PRIMARY KEY, nome TEXT NOT NULL, perfil TEXT NOT NULL, ativo INTEGER NOT NULL DEFAULT 1,
-  criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, alterado_em TEXT, atua_advogado INTEGER NOT NULL DEFAULT 0
+  criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, alterado_em TEXT, atua_advogado INTEGER NOT NULL DEFAULT 0,
+  perfil_acesso TEXT NOT NULL DEFAULT '', ajustes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS perfis_acesso (
+  id TEXT PRIMARY KEY NOT NULL, nome TEXT NOT NULL, descricao TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, telas TEXT NOT NULL DEFAULT '{}',
+  criado_em TEXT NOT NULL, criado_por TEXT NOT NULL, alterado_em TEXT
 );
 CREATE TABLE IF NOT EXISTS auditoria (
   id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, quem_id TEXT NOT NULL, quem_nome TEXT NOT NULL,

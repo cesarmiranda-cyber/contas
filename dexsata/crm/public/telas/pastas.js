@@ -141,7 +141,7 @@ function semAcesso() {
   return H`${ui.cabecalho({ sobre: 'Operação', titulo: 'Pastas dos clientes' })}
   ${ui.cartao({ corpo: ui.vazio('As pastas das indicações são do advogado do caso e das coordenações. Seu perfil não tem acesso a elas.', {
     titulo: 'Seu perfil não acessa estas pastas', icone: 'cadeado',
-    acoes: DX.nivel('leads') ? ui.botao({ rotulo: 'Ir para a Pasta trabalhista', icone: 'pasta', href: DX.rota('trabalhista') }) : null,
+    acoes: DX.podeAbrir('trabalhista') ? ui.botao({ rotulo: 'Ir para a Pasta trabalhista', icone: 'pasta', href: DX.rota('trabalhista') }) : null,
   }) })}`;
 }
 

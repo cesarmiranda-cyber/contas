@@ -50,6 +50,7 @@
  *                                  depois da troca que trouxe a pessoa até ela.
  *  DX.titulo(texto)                troca o título do documento depois de carregar.    DX.titulo('Réplica · Ana C. Prado')
  *  DX.podeAbrir(rota)              a pessoa vê este item do menu? (a tela Ajuda mostra só o que ela usa)   DX.podeAbrir('dre')
+ *  DX.perfilEm(rota)               o perfil que vale naquela tela (acesso personalizado muda por tela).   DX.perfilEm('dre') → 'financeiro'
  *  DX.selos()                      atualiza já os selos do menu (depois de POST isso acontece sozinho).
  *
  * ───────────────────────────── AÇÕES E FORMULÁRIOS ─────────────────────────────
@@ -351,6 +352,7 @@ function montar(alvo, h) {
   if (!el) return null;
   el.innerHTML = html;
   observarNotas(el);
+  fecharLinks(el);
   // Quem confere os campos é a casca: o erro sai em português, embaixo de cada campo, igual em todo formulário (o balão do
   // navegador vem no idioma do navegador e some sozinho). Formulário que a tela já escreveu com novalidate fica como está.
   for (const f of el.querySelectorAll('form[data-f]:not([novalidate])')) { f.noValidate = true; f.setAttribute('data-dx-confere', ''); }
@@ -1668,11 +1670,26 @@ let eu = null;
 let menuPorCima = false;                 // janela estreita: menu aberto por cima da tela, sem empurrar
 const janelaEstreita = window.matchMedia('(max-width: 1099.98px)');
 
+// Acesso personalizado (Perfis e permissões): em cada tela mexida vale outro perfil (eu.telas[rota] = { perfil, niveis, soVer }) ou
+// nenhum (null = tela fechada). DX.eu.perfil e DX.eu.niveis respondem pela tela aberta; o menu olha o perfil da pessoa (euBase).
+let euBase = { perfil: '', niveis: {} };
+// Acesso personalizado: link para tela que a pessoa não abre vira texto; se é botão, some.
+const MENU_DA_FICHA = { pasta: 'pastas', prazo: 'prazos' };
+function fecharLinks(el) {
+  if (!eu || !eu.telas || !Object.keys(eu.telas).length) return;
+  for (const a of el.querySelectorAll('a[href^="#"]')) {
+    const nome = lerHash(a.getAttribute('href')).nome, item = itemDoMenu(tem(MENU_DA_FICHA, nome) ? MENU_DA_FICHA[nome] : nome);
+    if (!item || ve(item)) continue;
+    if (a.classList.contains('dx-bt')) a.remove(); else a.removeAttribute('href');
+  }
+}
+const personalizada = (rotaDoItem) => (eu && eu.telas && tem(eu.telas, rotaDoItem) ? eu.telas[rotaDoItem] : undefined);
 function ve(item) {
   if (!eu) return false;
+  if (personalizada(item.rota) !== undefined) return !!personalizada(item.rota);
   if (item.todos) return true;
-  if (item.perfis && item.perfis.includes(eu.perfil)) return true;
-  if (item.modulos && item.modulos.some((m) => eu.niveis && eu.niveis[m])) return true;
+  if (item.perfis && item.perfis.includes(euBase.perfil)) return true;
+  if (item.modulos && item.modulos.some((m) => euBase.niveis && euBase.niveis[m])) return true;
   // a gestão é o servidor que dá (DX.eu.gestao); ser administrador do Bitrix24 não basta aqui se o servidor disse que não
   return !!(item.gestao && eu.gestao && !eu.como && !eu.persona);
 }
@@ -1832,6 +1849,11 @@ function congelar(o) {
   return o;
 }
 function definirEu(d) {
+  euBase = { perfil: d.perfil, niveis: d.niveis };
+  if (d.telas && Object.keys(d.telas).length) {
+    const daqui = () => (rotaAtual && personalizada(rotaAtual.menu)) || euBase;
+    Object.defineProperties(d, { perfil: { get: () => daqui().perfil, enumerable: true }, niveis: { get: () => daqui().niveis, enumerable: true } });
+  }
   eu = congelar(d);
   // o servidor só aceita esses modos da diretoria: se ele não aplicou, a chave guardada não vale nada e sai
   if (!eu.demo) { sessao.guardar(K.demo, ''); sessao.guardar(K.persona, ''); } else if (!eu.persona) sessao.guardar(K.persona, '');
@@ -2108,7 +2130,8 @@ async function navegar(op) {
   main.removeAttribute('aria-busy');
   try {
     if (falha) throw falha;
-    if (h != null) montar(main, h);
+    const minhaTela = personalizada(rotaAtual.menu);                 // acesso só de consulta: o servidor recusa gravar, e a tela avisa
+    if (h != null) montar(main, minhaTela && minhaTela.soVer && rotaAtual.menu !== 'simulacao' ? H`${nota('Nesta tela o seu acesso é só de consulta: dá para ver e baixar, mas não para mudar.')}${h}` : h);
     else if (main.querySelector('[data-dx-esqueleto]')) montar(main, null);
   } catch (e) {
     if (ehDefeito(e)) console.error(e);
@@ -2238,6 +2261,8 @@ const DX = {
     return !acaoPedida || acaoPedida === 'ver' ? true : acaoPedida === 'editar' ? NIVEIS_QUE_EDITAM.includes(n) : n === 'total';
   },
   nivel: (modulo) => (eu && eu.niveis && eu.niveis[modulo]) || '',
+  // o perfil que vale numa tela (o da pessoa, ou o que a diretoria escolheu para ela)
+  perfilEm: (rotaDoItem) => { const t = rotaDoItem && personalizada(rotaDoItem); return t ? t.perfil : euBase.perfil; },
   podeAbrir: (rotaDoItem) => { const it = itemDoMenu(rotaDoItem); return !!it && ve(it); },
   conexao: (nome) => !!(eu && eu.conexoes && eu.conexoes[nome] === true),
   hoje,

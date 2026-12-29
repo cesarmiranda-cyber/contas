@@ -463,6 +463,17 @@ const TOPICOS = [
       'Para mudar depois, use [[Trocar perfil]]. Para tirar o acesso, [[Bloquear]].',
       'Coordenação técnica ou diretoria que também cuida de casos: ative [[Também atua como advogado(a)]].',
     ] },
+    { t: 'Criar ou mudar um perfil de acesso', quem: 'D', passos: [
+      'Na aba [[Permissões]], em [[Perfis de acesso]], clique em [[Novo perfil]]. Para mudar um que já existe, use [[Personalizar]]; para partir de um parecido, [[Duplicar]].',
+      'Dê o [[Nome do perfil]] e escolha em [[Parte do perfil]] o que mais se parece com ele.',
+      'Em cada tela, escolha: sem acesso, só consulta, só o que é da pessoa ou acesso completo. [[Fechar todas]] e [[Liberar todas]] adiantam o trabalho.',
+      'Clique em [[Criar perfil]]. Use [[Ver como]] para conferir o que a pessoa vai ver.',
+      'Na aba [[Colaboradores]], dê o perfil a quem precisa em [[Dar perfil]] ou [[Trocar perfil]].',
+    ], obs: 'Mudou um perfil? Vale para todas as pessoas que o usam, já no próximo clique delas. A diretoria sempre abre tudo.' },
+    { t: 'Abrir ou fechar uma tela só para uma pessoa', quem: 'D', passos: [
+      'Na aba [[Colaboradores]], clique em [[Telas]] na linha da pessoa.',
+      'Mude só as telas diferentes do perfil dela e clique em [[Salvar]].',
+    ], obs: 'Trocar o perfil da pessoa apaga as exceções dela.' },
     { t: 'Ajustar as regras do escritório', passos: [
       'Abra a aba [[Parâmetros]] e clique em [[Alterar]] na regra: dias para protocolar, multa, juros, honorários e outras.',
       'Em [[Automações]], ligue só o que quiser que o CRM faça sozinho. Leia a descrição antes.',
@@ -483,9 +494,15 @@ const TOPICOS = [
     { t: 'Criar o usuário de uma parceira', passos: [
       'Em [[Perfis e permissões]], abra a aba [[Acesso ao Portal]].',
       'Em [[Liberar acesso]], escolha a [[Empresa parceira]] e preencha [[Nome completo]] e [[E-mail]].',
+      'Escolha o [[Perfil de acesso]]. A primeira pessoa da empresa tem de ser administradora.',
       'Clique em [[Liberar acesso]] e depois em [[Copiar link]].',
       'Envie o link à pessoa. Ela cria a própria senha e entra no Portal.',
     ], obs: 'O link vale 72 horas, serve uma vez e só aparece na hora. O login do Portal é separado do Bitrix24.' },
+    { t: 'Escolher o que a pessoa vê no Portal', passos: [
+      'Em [[Quem tem acesso]], clique em [[Acesso]] na linha da pessoa.',
+      'Escolha um perfil pronto ou [[Personalizado…]] para marcar área por área.',
+      'Para criar um perfil que sirva a todas as parceiras, use [[Novo perfil do Portal]] em [[Perfis do Portal]].',
+    ], obs: 'O administrador da parceira também escolhe o perfil da equipe dele, na tela Equipe do Portal.' },
     { t: 'Resolver problemas de acesso', passos: [
       'Esqueceu a senha ou o link venceu: [[Novo convite]].',
       'Perdeu o celular do código: [[Tirar dois passos]].',
@@ -507,10 +524,11 @@ const TOPICOS = [
 // ───────────── o que esta pessoa vê ─────────────
 const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const limpo = (s) => s.replace(/\[\[|\]\]/g, '');
-const daPessoa = (quem) => !quem || quem.includes(LETRA[DX.eu && DX.eu.perfil] || '?');
+// em cada tela vale o perfil que a pessoa tem nela (acesso personalizado)
+const daPessoa = (quem, rota) => !quem || quem.includes(LETRA[DX.eu && DX.perfilEm(rota)] || '?');
 function topicosDaPessoa() {
-  return TOPICOS.filter((t) => daPessoa(t.quem) && (!t.rota || DX.podeAbrir(t.rota)))
-    .map((t) => Object.assign({}, t, { guias: t.guias.filter((g) => daPessoa(g.quem)) }))
+  return TOPICOS.filter((t) => daPessoa(t.quem, t.rota) && (!t.rota || DX.podeAbrir(t.rota)))
+    .map((t) => Object.assign({}, t, { guias: t.guias.filter((g) => daPessoa(g.quem, t.rota)) }))
     .filter((t) => t.guias.length);
 }
 // "[[Botão]]" vira negrito; o resto é texto comum (DX.H escapa).

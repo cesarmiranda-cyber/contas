@@ -233,7 +233,7 @@ function formFiltros(d) {
 function telaDoPainel(d) {
   const monit = d.aba === 'monitorados', ativ = d.aba === 'atividade';
   const temCartao = d.colunas.some((c) => c.total);
-  const cadastro = ['diretor', 'coord_tecnico', 'coord_adm'].includes(DX.eu.perfil) && d.aba === 'casos' ? ui.botao({ rotulo: '+ Cadastro manual', href: DX.rota('cadastro') }) : '';
+  const cadastro = DX.podeAbrir('cadastro') && d.aba === 'casos' ? ui.botao({ rotulo: '+ Cadastro manual', href: DX.rota('cadastro') }) : '';
   return H`${ui.cabecalho({
     sobre: 'Operação · tudo o que as parceiras enviam pelo Portal do Parceiro', titulo: 'Funil de indicações',
     acoes: H`${cadastro}${ui.botao({ rotulo: 'Pastas dos clientes', tipo: 'primario', href: DX.rota('pastas') })}`,

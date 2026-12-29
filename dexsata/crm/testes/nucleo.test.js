@@ -2439,7 +2439,7 @@ test('/api/eu: o retrato completo, para cada perfil', async (t) => {
     const r = await a.get('/api/eu', { usuario: id });
     assert.equal(r.status, 200, perfil);
     assert.deepEqual(r.corpo, {
-      versao: '0.2.0', id: String(id), nome: NOMES[id], admin: false, perfil, perfilNome: PERFIL_NOME[perfil], perfilReal: perfil,
+      versao: '0.2.0', id: String(id), nome: NOMES[id], admin: false, perfil, perfilNome: PERFIL_NOME[perfil], perfilReal: perfil, perfilAcesso: perfil, telas: {},
       niveis: NIVEIS[perfil],
       gestao: perfil === 'diretor', podeDemo: perfil === 'diretor',
       demo: false, como: false, persona: '', personas: [],
@@ -2646,6 +2646,8 @@ test('node crm/server.js como programa principal: módulos, telas e dados de exe
   fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'origem.js'), path.join(raiz, 'lib', 'origem.js'));
   fs.copyFileSync(path.join(__dirname, '..', '..', 'lib', 'rede.js'), path.join(raiz, 'lib', 'rede.js'));
   for (const nome of ['server.js', 'banco.js']) fs.copyFileSync(path.join(__dirname, '..', nome), path.join(crm, nome));
+  fs.mkdirSync(path.join(crm, 'dominio'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'dominio', 'acessos.js'), path.join(crm, 'dominio', 'acessos.js'));
   fs.writeFileSync(path.join(crm, 'bitrix.js'), "'use strict';\nexports.criar = (webhook) => ({ nome: webhook ? 'com webhook' : 'sem webhook', async dic() { return {}; }, async negocios() { return []; } });\n");
   fs.writeFileSync(path.join(crm, 'demo.js'), `'use strict';
 const Banco = require('./banco');

@@ -11,10 +11,11 @@ const { enderecoDe } = require('../lib/origem');
 const { soDigitos, docValido } = R;
 const Bitrix = require('./bitrix');
 const TOTP = require('./totp');
+const Acessos = require('../lib/acessos-portal');
 const QR = require('./qr');
 const IDS = require('../bitrix/ids.json');
 
-const VERSAO = '0.4.2';
+const VERSAO = '0.5.0';
 const ACEITES = ['cliente_ciente', 'sem_promessa', 'sem_vantagem', 'sem_valores'];
 const AVISOS_PADRAO = { prazoNovo: true, prazoVencendo: true, orcamento: true, faseProcessual: true, fatura: true, resposta: true, anuencia: true };
 const MAX_PDF = 10 * 1024 * 1024;
@@ -87,9 +88,10 @@ const tabelaUsuarios = (nome) => `CREATE TABLE IF NOT EXISTS ${nome} (
       id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL REFERENCES parceiras(empresa_id), nome TEXT NOT NULL,
       email TEXT NOT NULL, senha TEXT, papel TEXT NOT NULL DEFAULT 'usuario', ativo INTEGER NOT NULL DEFAULT 1,
       falhas INTEGER NOT NULL DEFAULT 0, bloqueado_ate TEXT, criado_em TEXT NOT NULL, criado_por TEXT NOT NULL,
-      totp_segredo TEXT, totp_pendente TEXT, totp_ativo_em TEXT, totp_passo INTEGER NOT NULL DEFAULT -1
+      totp_segredo TEXT, totp_pendente TEXT, totp_ativo_em TEXT, totp_passo INTEGER NOT NULL DEFAULT -1,
+      perfil TEXT NOT NULL DEFAULT 'completo', areas TEXT NOT NULL DEFAULT ''
     )`;
-const COLUNAS_USUARIOS = ['id', 'empresa_id', 'nome', 'email', 'senha', 'papel', 'ativo', 'falhas', 'bloqueado_ate', 'criado_em', 'criado_por', 'totp_segredo', 'totp_pendente', 'totp_ativo_em', 'totp_passo'];
+const COLUNAS_USUARIOS = ['id', 'empresa_id', 'nome', 'email', 'senha', 'papel', 'ativo', 'falhas', 'bloqueado_ate', 'criado_em', 'criado_por', 'totp_segredo', 'totp_pendente', 'totp_ativo_em', 'totp_passo', 'perfil', 'areas'];
 // Migração do banco das versões até 0.3.4 (idempotente: roda a cada subida e só mexe no que falta):
 // 1. colunas novas (parceiras.exige_dois_passos; usuarios.totp_*) por ALTER TABLE ADD COLUMN;
 // 2. usuarios.email deixa de ser UNIQUE sozinho: o SQLite não tira restrição de coluna, então a tabela é recriada (o roteiro de
@@ -100,7 +102,9 @@ function migrar(db) {
   const colunas = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
   if (!colunas('parceiras').includes('exige_dois_passos')) db.exec('ALTER TABLE parceiras ADD COLUMN exige_dois_passos INTEGER NOT NULL DEFAULT 0');
   const tem = colunas('usuarios');
-  for (const [c, def] of [['totp_segredo', 'TEXT'], ['totp_pendente', 'TEXT'], ['totp_ativo_em', 'TEXT'], ['totp_passo', 'INTEGER NOT NULL DEFAULT -1']]) if (!tem.includes(c)) db.exec(`ALTER TABLE usuarios ADD COLUMN ${c} ${def}`);
+  for (const [c, def] of [['totp_segredo', 'TEXT'], ['totp_pendente', 'TEXT'], ['totp_ativo_em', 'TEXT'], ['totp_passo', 'INTEGER NOT NULL DEFAULT -1'],
+    // perfil de acesso (lib/acessos-portal.js): quem já existia continua com o acesso completo
+    ['perfil', "TEXT NOT NULL DEFAULT 'completo'"], ['areas', "TEXT NOT NULL DEFAULT ''"]]) if (!tem.includes(c)) db.exec(`ALTER TABLE usuarios ADD COLUMN ${c} ${def}`);
   const soEmail = db.prepare('PRAGMA index_list(usuarios)').all().some((i) => i.unique && db.prepare(`PRAGMA index_info("${String(i.name).replace(/"/g, '""')}")`).all().map((c) => c.name).join(',') === 'email');
   if (soEmail) {
     const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'usuarios'").get();
@@ -162,6 +166,7 @@ function criarApp(opcoes = {}) {
     CREATE TABLE IF NOT EXISTS sessoes (token TEXT PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id), expira_em TEXT NOT NULL, criada_em TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS aceites (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, negocio_id INTEGER NOT NULL, termo TEXT NOT NULL, quando TEXT NOT NULL, ip TEXT);
     CREATE TABLE IF NOT EXISTS auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, empresa_id INTEGER, usuario_id INTEGER, quem TEXT NOT NULL, acao TEXT NOT NULL, alvo TEXT, detalhe TEXT, ip TEXT);
+    CREATE TABLE IF NOT EXISTS perfis_acesso (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, descricao TEXT NOT NULL DEFAULT '', areas TEXT NOT NULL, criado_em TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS avisos (usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id), prefs TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS comunicados (
       id INTEGER PRIMARY KEY AUTOINCREMENT, chave TEXT UNIQUE, titulo TEXT NOT NULL, texto TEXT NOT NULL, alvo TEXT NOT NULL,
@@ -207,10 +212,46 @@ function criarApp(opcoes = {}) {
     return token;
   }
   // O e-mail é único só dentro da empresa: a mesma pessoa pode ter uma conta em cada parceira.
-  function criarUsuario(empresaId, nome, email, papel, autor) {
+  // ---------- perfis de acesso (lib/acessos-portal.js) ----------
+  const perfilCriado = (l) => ({ id: `d${l.id}`, nome: l.nome, descricao: l.descricao, pronto: false, areas: Acessos.lerAreas(l.areas) });
+  const perfisDeAcesso = () => [...Acessos.PRONTOS, ...q('SELECT id, nome, descricao, areas FROM perfis_acesso ORDER BY nome COLLATE NOCASE, id').all().map(perfilCriado)];
+  function perfilDeAcesso(id) {
+    const m = /^d([1-9]\d{0,8})$/.exec(String(id));
+    if (!m) return Acessos.doPronto(id) || null;
+    const l = q('SELECT id, nome, descricao, areas FROM perfis_acesso WHERE id = ?').get(Number(m[1]));
+    return l ? perfilCriado(l) : null;
+  }
+  // { perfil, perfilNome, areas } de um usuário. O administrador tem tudo; perfil que não existe mais fica sem acesso às áreas.
+  function acessoDe(u) {
+    if (u.papel === 'admin') return { perfil: 'admin', perfilNome: 'Administrador', areas: Acessos.TUDO };
+    if (u.perfil === Acessos.PROPRIO) return { perfil: Acessos.PROPRIO, perfilNome: Acessos.NOME_PROPRIO, areas: Acessos.lerAreas(u.areas) };
+    const p = perfilDeAcesso(u.perfil);
+    return p ? { perfil: p.id, perfilNome: p.nome, areas: p.areas } : { perfil: '', perfilNome: 'Sem perfil', areas: Acessos.NADA };
+  }
+  // O acesso pedido numa tela: 'admin', um perfil que existe, ou 'proprio' com as áreas. Devolve o que se grava em usuarios.
+  function acessoPedido(corpo) {
+    const perfil = String(corpo.perfil || '');
+    if (perfil === 'admin') return { papel: 'admin', perfil: 'completo', areas: '' };
+    if (perfil === Acessos.PROPRIO) return { papel: 'usuario', perfil, areas: JSON.stringify(Acessos.conferirAreas(corpo.areas, (st, m) => new Erro(st, m))) };
+    if (!perfilDeAcesso(perfil)) throw new Erro(400, 'Escolha o perfil de acesso.');
+    return { papel: 'usuario', perfil, areas: '' };
+  }
+  const administradores = (empresaId, menos) => q("SELECT COUNT(*) AS n FROM usuarios WHERE empresa_id = ? AND papel = 'admin' AND ativo = 1 AND id <> ?").get(empresaId, menos).n;
+  // Muda o perfil de acesso de alguém (o administrador da parceira, em Equipe, ou a DEXSATA, pelo CRM). Vale no próximo clique da pessoa.
+  function mudarAcesso(alvo, corpo, autor, ctx) {
+    const a = acessoPedido(corpo), antes = q('SELECT papel, perfil, areas, ativo FROM usuarios WHERE id = ?').get(alvo.id);
+    if (antes.papel === a.papel && antes.perfil === a.perfil && antes.areas === a.areas) return { ok: true, mudou: false };
+    if (antes.papel === 'admin' && a.papel !== 'admin' && antes.ativo && !administradores(alvo.empresa_id, alvo.id)) throw new Erro(409, 'A empresa precisa de pelo menos um administrador ativo. Torne outra pessoa administradora antes.');
+    q('UPDATE usuarios SET papel = ?, perfil = ?, areas = ? WHERE id = ?').run(a.papel, a.perfil, a.areas, alvo.id);
+    const de = acessoDe(antes), para = acessoDe(a);
+    auditar(autor, 'usuario.acesso', `usuario:${alvo.id}`, { de: de.perfilNome, para: para.perfilNome, areas: para.areas }, ctx.ip);
+    return { ok: true, mudou: true, perfil: para.perfil, perfilNome: para.perfilNome };
+  }
+
+  function criarUsuario(empresaId, nome, email, acesso, autor) {
     nome = nomeCompleto(nome); email = emailDe(email);
     if (q('SELECT 1 FROM usuarios WHERE empresa_id = ? AND email = ?').get(empresaId, email)) throw new Erro(409, 'Já existe um usuário com este e-mail nesta empresa.');
-    const r = q('INSERT INTO usuarios (empresa_id, nome, email, papel, criado_em, criado_por) VALUES (?,?,?,?,?,?)').run(empresaId, nome, email, papel, agora(), autor);
+    const r = q('INSERT INTO usuarios (empresa_id, nome, email, papel, perfil, areas, criado_em, criado_por) VALUES (?,?,?,?,?,?,?,?)').run(empresaId, nome, email, acesso.papel, acesso.perfil, acesso.areas, agora(), autor);
     return { id: Number(r.lastInsertRowid), convite: novoConvite(Number(r.lastInsertRowid)) };
   }
 
@@ -279,14 +320,51 @@ function criarApp(opcoes = {}) {
   function sessao(req) {
     const m = LER_COOKIE.exec(req.headers.cookie || '');
     if (!m) throw new Erro(401, 'Entre com seu e-mail e senha.');
-    const s = q(`SELECT s.token, s.expira_em, u.id, u.nome, u.email, u.papel, u.ativo, u.empresa_id AS empresaId, u.totp_segredo IS NOT NULL AS totp,
+    const s = q(`SELECT s.token, s.expira_em, u.id, u.nome, u.email, u.papel, u.ativo, u.perfil, u.areas, u.empresa_id AS empresaId, u.totp_segredo IS NOT NULL AS totp,
         p.nome AS empresa, p.situacao, p.exige_dois_passos AS exige
       FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id JOIN parceiras p ON p.empresa_id = u.empresa_id WHERE s.token = ?`).get(hash(m[1]));
     if (!s || s.expira_em < agora() || !s.ativo) throw new Erro(401, 'Sua sessão terminou. Entre de novo.');
     if (s.situacao !== 'ativa') throw new Erro(403, 'O acesso desta empresa ao portal está suspenso. Fale com a DEXSATA.');
-    return { id: s.id, nome: s.nome, email: s.email, papel: s.papel, empresaId: s.empresaId, empresa: s.empresa, tokenHash: s.token, totp: !!s.totp, exige: !!s.exige };
+    return { id: s.id, nome: s.nome, email: s.email, papel: s.papel, ...acessoDe(s), empresaId: s.empresaId, empresa: s.empresa, tokenHash: s.token, totp: !!s.totp, exige: !!s.exige };
   }
+  const MODELO_DE_ACESSO = Acessos.AREAS.map((a) => ({ id: a.id, nome: a.nome, niveis: Acessos.niveisDa(a).map((n) => ({ id: n, nome: n === 'total' ? a.total : Acessos.NIVEIS.find((x) => x.id === n).nome })) }));
   const exigeAdmin = (u) => { if (u.papel !== 'admin') throw new Erro(403, 'Somente o administrador da sua empresa pode fazer isto.'); };
+  const SEM_AREA = 'O seu perfil não tem acesso a esta área. Fale com o administrador da sua empresa.', SO_CONSULTA = 'O seu perfil só consulta esta área. Fale com o administrador da sua empresa.';
+  function exigeArea(u, area, minimo) {
+    const n = u.areas[area];
+    if (n === 'nao') throw new Erro(403, SEM_AREA);
+    if (!Acessos.alcanca(n, minimo)) throw new Erro(403, SO_CONSULTA);
+  }
+  // Um caso é de "Indicações" ou de "Defesas" conforme a tese dele. Só pergunta ao Bitrix24 quando os dois níveis são diferentes.
+  async function exigeCaso(u, id, minimo) {
+    if (u.areas.indicacoes === u.areas.defesas) return exigeArea(u, 'indicacoes', minimo);
+    if (u.areas.indicacoes === 'nao' && u.areas.defesas === 'nao') return exigeArea(u, 'indicacoes', minimo);
+    return exigeArea(u, (await bx.resumoCaso(u.empresaId, id)).defesa ? 'defesas' : 'indicacoes', minimo);
+  }
+  // A área de cada rota: [área, nível mínimo]; 'caso' olha a tese do caso pedido; null = não é de uma área (conta, equipe, ou a rota
+  // filtra o que devolve). Rota sem linha aqui derruba a partida: ninguém cria rota nova sem dizer quem entra.
+  const caso = (minimo) => ['caso', minimo];
+  const AREA_DA_ROTA = {
+    'GET /api/eu': null, 'POST /api/sair': null, 'POST /api/senha': null, 'POST /api/conta/nome': null, 'POST /api/dois-passos/iniciar': null, 'POST /api/dois-passos/ativar': null,
+    'POST /api/dois-passos/desativar': null, 'POST /api/trocar-empresa': null, 'GET /api/opcoes': null, 'GET /api/avisos': null, 'POST /api/avisos': null, 'POST /api/caso/lido': null,
+    'GET /api/equipe': null, 'GET /api/equipe/perfis': null, 'POST /api/equipe': null, 'POST /api/equipe/situacao': null, 'POST /api/equipe/nome': null, 'POST /api/equipe/email': null, 'POST /api/equipe/acesso': null, 'GET /api/atividade': null,
+    'GET /api/casos': null, 'GET /api/novidades': null,
+    'GET /api/caso': caso('ver'), 'GET /api/caso/documento': caso('ver'), 'POST /api/caso/rascunho': caso('total'), 'POST /api/caso/anexar': caso('total'), 'POST /api/caso/nao-se-aplica': caso('total'),
+    'POST /api/indicacao/enviar': caso('total'), 'POST /api/caso/acao': caso('total'), 'POST /api/caso/observacao': caso('total'),
+    'GET /api/cpf': ['indicacoes', 'total'], 'POST /api/indicacoes': ['indicacoes', 'total'],
+    'POST /api/defesas': ['defesas', 'total'], 'POST /api/defesas/corrigir': ['defesas', 'total'], 'GET /api/monitorados': ['defesas', 'ver'], 'POST /api/monitorados': ['defesas', 'total'], 'POST /api/monitorados/remover': ['defesas', 'total'],
+    'GET /api/prazos': ['prazos', 'ver'], 'GET /api/prazo': ['prazos', 'ver'], 'GET /api/prazo/arquivo': ['prazos', 'ver'], 'POST /api/prazo/ciencia': ['prazos', 'total'], 'POST /api/prazo/movimento': ['prazos', 'total'],
+    'POST /api/prazo/anexar': ['prazos', 'total'], 'POST /api/prazo/entregar': ['prazos', 'total'], 'POST /api/prazo/baixa': ['prazos', 'total'], 'POST /api/prazo/mais-prazo': ['prazos', 'total'],
+    'GET /api/faturas': ['faturas', 'ver'],
+    'GET /api/chamados': ['suporte', 'ver'], 'GET /api/chamado': ['suporte', 'ver'], 'POST /api/chamados': ['suporte', 'total'], 'POST /api/chamado/responder': ['suporte', 'total'], 'GET /api/materiais': ['suporte', 'ver'], 'GET /api/material': ['suporte', 'ver'],
+    'GET /api/comunicados': ['comunicados', 'ver'], 'POST /api/comunicados/lido': ['comunicados', 'ver'],
+  };
+  async function conferirArea(u, chave, corpo, qs) {
+    const regra = AREA_DA_ROTA[chave];
+    if (!regra || u.papel === 'admin') return;
+    if (regra[0] === 'caso') await exigeCaso(u, chave.startsWith('GET ') ? qs.get('id') : corpo.id, regra[1]); else exigeArea(u, ...regra);
+  }
+  const casosDe = async (u) => (await bx.casos(u.empresaId)).filter((c) => u.areas[c.defesa ? 'defesas' : 'indicacoes'] !== 'nao');
   const cookie = (valor, segundos) => `${NOME_COOKIE}=${valor}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${segundos}${SEGURO ? '; Secure' : ''}`;
 
   // ---------- entrada: e-mail + senha → (empresa) → (código do app) → sessão ----------
@@ -553,7 +631,7 @@ function criarApp(opcoes = {}) {
       // as outras empresas em que o mesmo e-mail tem conta ativa (para "Trocar de empresa"): só o nome da empresa
       const outras = q(`SELECT u.id AS conta, p.nome AS empresa FROM usuarios u JOIN parceiras p ON p.empresa_id = u.empresa_id
         WHERE u.email = ? AND u.id <> ? AND u.ativo = 1 AND u.senha IS NOT NULL AND p.situacao = 'ativa' ORDER BY p.nome`).all(u.email, u.id);
-      return { versao: VERSAO, nome: u.nome, email: u.email, avisos: avisosDe(u), empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin',
+      return { versao: VERSAO, nome: u.nome, email: u.email, avisos: avisosDe(u), empresa: e.nome || u.empresa, codigo: e.codigo || '', admin: u.papel === 'admin', perfil: u.perfil, perfilNome: u.perfilNome, areas: u.areas,
         doisPassos: { ativo: u.totp, exigido: u.exige, disponivel: !!CHAVE, codigosRestantes: u.totp ? codigosRestantes(u.id) : 0 }, outrasEmpresas: outras };
     },
     'POST /api/sair': async (u, _c, _q, ctx) => { q('DELETE FROM sessoes WHERE token = ?').run(u.tokenHash); ctx.cookie = cookie('', 0); return { ok: true }; },
@@ -629,14 +707,16 @@ function criarApp(opcoes = {}) {
     },
 
     'GET /api/opcoes': async () => ({ ...(await bx.opcoes()), aceites: ACEITES }),
-    'GET /api/casos': async (u) => bx.casos(u.empresaId),
-    'GET /api/caso': async (u, _c, qs) => { const c = await bx.caso(u.empresaId, qs.get('id')); viu(u, c.id, [], c.etapa, `${c.fase}|${c.faseEm}`); return c; },
+    'GET /api/casos': async (u) => casosDe(u),
+    'GET /api/caso': async (u, _c, qs) => { const c = await bx.caso(u.empresaId, qs.get('id')); viu(u, c.id, [], c.etapa, `${c.fase}|${c.faseEm}`); return u.areas.prazos === 'nao' ? { ...c, prazos: [] } : c; },
     // A mensagem do caso só conta como vista na aba Observações. Só altera a linha da própria pessoa, que nasce ao abrir o caso.
     'POST /api/caso/lido': async (u, corpo) => { const n = Number(corpo.msg); if (Number.isSafeInteger(n) && n > 0) q('UPDATE vistos SET msg = max(msg, ?) WHERE usuario_id = ? AND negocio_id = ?').run(n, u.id, Number(corpo.id) || 0); return { ok: true }; },
     // Novidades do painel: respostas da DEXSATA ainda não vistas (últimos 30 dias) e o que esta pessoa já viu de cada caso.
     'GET /api/novidades': async (u) => {
       const vistos = Object.fromEntries(q('SELECT negocio_id AS id, msg, etapa, fase FROM vistos WHERE usuario_id = ?').all(u.id).map(({ id, ...v }) => [id, v]));
-      const l = await respostasDe(u.empresaId), limite = Date.now() - 30 * 86400000;
+      const semCasos = u.areas.indicacoes === 'nao' || u.areas.defesas === 'nao', meus = semCasos ? new Set((await casosDe(u)).map((c) => c.id)) : null;
+      const daArea = (r) => (r.tipo === 'chamado' ? u.areas.suporte !== 'nao' : r.tipo === 'prazo' ? u.areas.prazos !== 'nao' : !meus || meus.has(r.id));
+      const l = (await respostasDe(u.empresaId)).filter(daArea), limite = Date.now() - 30 * 86400000;
       return { respostas: l.filter((r) => r.msg > (vistos[r.id]?.msg || 0) && !(Date.parse(r.quando) < limite)).map(({ msg, ...r }) => r), vistos };
     },
     'GET /api/cpf': async (u, _c, qs) => {
@@ -815,13 +895,13 @@ function criarApp(opcoes = {}) {
     // equipe: o administrador só enxerga e altera usuários da PRÓPRIA empresa
     'GET /api/equipe': async (u) => {
       exigeAdmin(u);
-      return q(`SELECT u.id, u.nome, u.email, u.papel, u.ativo, u.senha IS NOT NULL AS comSenha, u.criado_em AS criadoEm, u.totp_segredo IS NOT NULL AS doisPassos,
+      return q(`SELECT u.id, u.nome, u.email, u.papel, u.perfil, u.areas, u.ativo, u.senha IS NOT NULL AS comSenha, u.criado_em AS criadoEm, u.totp_segredo IS NOT NULL AS doisPassos,
           (SELECT MAX(s.pedido_em) FROM pedidos_senha s WHERE s.usuario_id = u.id AND s.resolvido_em IS NULL) AS pedidoSenhaEm
-        FROM usuarios u WHERE u.empresa_id = ? ORDER BY u.nome`).all(u.empresaId).map((x) => ({ ...x, doisPassos: !!x.doisPassos, eu: x.id === u.id, pedidoSenhaEm: x.pedidoSenhaEm || '' }));
+        FROM usuarios u WHERE u.empresa_id = ? ORDER BY u.nome`).all(u.empresaId).map((x) => ({ ...x, ...acessoDe(x), doisPassos: !!x.doisPassos, eu: x.id === u.id, pedidoSenhaEm: x.pedidoSenhaEm || '' }));
     },
     'POST /api/equipe': async (u, corpo, _q, ctx) => {
       exigeAdmin(u);
-      const r = criarUsuario(u.empresaId, corpo.nome, corpo.email, corpo.admin === true ? 'admin' : 'usuario', u.email);
+      const r = criarUsuario(u.empresaId, corpo.nome, corpo.email, acessoPedido({ perfil: corpo.perfil || (corpo.admin === true ? 'admin' : 'completo'), areas: corpo.areas }), u.email);
       auditar(u, 'usuario.criado', `usuario:${r.id}`, { email: String(corpo.email).toLowerCase() }, ctx.ip);
       return r;
     },
@@ -860,8 +940,13 @@ function criarApp(opcoes = {}) {
       const alvo = colegaDe(u, corpo.id, false);
       return trocarEmail(alvo, corpo.email, u, ctx);
     },
+    'GET /api/equipe/perfis': async (u) => { exigeAdmin(u); return { perfis: perfisDeAcesso(), modelo: MODELO_DE_ACESSO }; },
+    // O perfil de acesso de um colega (o próprio administrador não muda o seu: outro administrador ou a DEXSATA muda).
+    'POST /api/equipe/acesso': async (u, corpo, _q, ctx) => { exigeAdmin(u); return mudarAcesso(colegaDe(u, corpo.id, false), corpo, u, ctx); },
     'GET /api/atividade': async (u) => { exigeAdmin(u); return q('SELECT quando, quem, acao, alvo FROM auditoria WHERE empresa_id = ? ORDER BY id DESC LIMIT 200').all(u.empresaId); },
   };
+
+  for (const chave of Object.keys(rotas)) if (!Object.hasOwn(AREA_DA_ROTA, chave)) throw new Error(`Rota sem área de acesso: ${chave}`);
 
   // ---------- rotas internas: só o CRM DEXSATA, com o segredo combinado (DX_INTERNO_TOKEN nos dois servidores) ----------
   // O segredo vem no cabeçalho X-DX-Interno (o que o CRM usa) ou como "Authorization: Bearer" (o canal "external API" do Vibe).
@@ -883,13 +968,15 @@ function criarApp(opcoes = {}) {
       try { e = await bx.empresa(empresaId); } catch (erro) { if (erro.naoExiste) throw new Erro(400, 'Esta empresa não existe no Bitrix24.'); throw erro; }
       // Só empresa do tipo Parceiro entra no Portal: o tipo é o do Bitrix24 agora, não o que o CRM achava antes.
       if (e.tipo !== IDS.tipoEmpresaParceira) throw new Erro(400, 'Esta empresa não é do tipo Parceiro no Bitrix24. Mude o tipo da empresa para Parceiro e tente de novo.');
+      const acesso = acessoPedido({ perfil: corpo.perfil || 'admin', areas: corpo.areas });
       return emTransacao(() => {
         const p = q('SELECT situacao FROM parceiras WHERE empresa_id = ?').get(empresaId);
         if (p && p.situacao !== 'ativa') throw new Erro(409, 'O acesso desta empresa ao Portal está suspenso. Reative a empresa antes de liberar novos usuários.');
         if (!p) q('INSERT INTO parceiras (empresa_id, nome, criada_em) VALUES (?,?,?)').run(empresaId, e.nome || `Empresa ${empresaId}`, agora());
-        const r = criarUsuario(empresaId, corpo.nome, corpo.email, 'admin', CRM.nome);
+        if (acesso.papel !== 'admin' && !administradores(empresaId, 0)) throw new Erro(409, 'Esta empresa ainda não tem administrador ativo no Portal: o primeiro acesso tem de ser de administrador.');
+        const r = criarUsuario(empresaId, corpo.nome, corpo.email, acesso, CRM.nome);
         if (!p) auditar({ empresaId, ...CRM }, 'parceira.liberada', `empresa:${empresaId}`, null, ctx.ip);
-        auditar({ empresaId, ...CRM }, 'usuario.criado', `usuario:${r.id}`, { email: String(corpo.email).trim().toLowerCase(), papel: 'admin' }, ctx.ip);
+        auditar({ empresaId, ...CRM }, 'usuario.criado', `usuario:${r.id}`, { email: String(corpo.email).trim().toLowerCase(), papel: acesso.papel, perfil: acessoDe(acesso).perfilNome }, ctx.ip);
         return { ...r, validoAte: q('SELECT expira_em FROM convites WHERE token = ?').get(hash(r.convite)).expira_em };
       });
     },
@@ -917,15 +1004,15 @@ function criarApp(opcoes = {}) {
       const empresaId = corpo.empresaId === undefined || corpo.empresaId === null || corpo.empresaId === '' ? 0 : idPositivo(corpo.empresaId, 'empresaId');
       const parceiras = q('SELECT empresa_id AS empresaId, nome, situacao, criada_em AS criadaEm, exige_dois_passos AS exige FROM parceiras WHERE (? = 0 OR empresa_id = ?) ORDER BY nome').all(empresaId, empresaId);
       const agoraIso = agora();
-      const usuarios = q(`SELECT u.id, u.empresa_id AS empresaId, u.nome, u.email, u.papel, u.ativo, u.criado_em AS criadoEm, u.senha IS NOT NULL AS comSenha,
+      const usuarios = q(`SELECT u.id, u.empresa_id AS empresaId, u.nome, u.email, u.papel, u.perfil, u.areas, u.ativo, u.criado_em AS criadoEm, u.senha IS NOT NULL AS comSenha,
           u.totp_segredo IS NOT NULL AS doisPassos,
           (SELECT MAX(a.quando) FROM auditoria a WHERE a.usuario_id = u.id AND a.acao = 'login.ok') AS ultimoAcesso,
           (SELECT MAX(c.expira_em) FROM convites c WHERE c.usuario_id = u.id AND c.usado_em IS NULL AND c.expira_em > ?) AS conviteAte,
           (SELECT MAX(s.pedido_em) FROM pedidos_senha s WHERE s.usuario_id = u.id AND s.resolvido_em IS NULL) AS pedidoSenhaEm
         FROM usuarios u WHERE (? = 0 OR u.empresa_id = ?) ORDER BY u.nome, u.id`).all(agoraIso, empresaId, empresaId)
-        .map((u) => ({ id: u.id, empresaId: u.empresaId, nome: u.nome, email: u.email, papel: u.papel, ativo: !!u.ativo, criadoEm: u.criadoEm, comSenha: !!u.comSenha,
+        .map((u) => ({ id: u.id, empresaId: u.empresaId, nome: u.nome, email: u.email, papel: u.papel, ...acessoDe(u), ativo: !!u.ativo, criadoEm: u.criadoEm, comSenha: !!u.comSenha,
           ultimoAcesso: u.ultimoAcesso || '', convitePendente: !!u.conviteAte, conviteValidoAte: u.conviteAte || '', doisPassos: !!u.doisPassos, pedidoSenhaEm: u.pedidoSenhaEm || '' }));
-      return { parceiras: parceiras.map((p) => ({ empresaId: p.empresaId, nome: p.nome, situacao: p.situacao, criadaEm: p.criadaEm, exigeDoisPassos: !!p.exige })), usuarios };
+      return { parceiras: parceiras.map((p) => ({ empresaId: p.empresaId, nome: p.nome, situacao: p.situacao, criadaEm: p.criadaEm, exigeDoisPassos: !!p.exige })), usuarios, perfis: perfisDeAcesso() };
     },
     // ---- comunicados às parceiras (mural) ----
     // Criar: a chave (do CRM) faz o pedido repetido devolver o mesmo comunicado, sem criar outro (o CRM pode repetir com segurança).
@@ -1043,6 +1130,31 @@ function criarApp(opcoes = {}) {
       auditar({ empresaId: u.empresa_id, ...CRM }, 'usuario.nome', `usuario:${u.id}`, { de: u.nome, para: nome }, ctx.ip);
       return { ok: true, mudou: true };
     },
+    // ---- perfis de acesso: o de um usuário, e os criados pela DEXSATA (aparecem para todas as parceiras) ----
+    'POST /interno/usuario/acesso': async (corpo, ctx) => {
+      const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId'));
+      return mudarAcesso(u, corpo, { empresaId: u.empresa_id, ...CRM }, ctx);
+    },
+    'POST /interno/perfil': async (corpo) => {
+      const nome = textoPuro(corpo.nome, 3, 60, 'Nome do perfil', true), descricao = textoPuro(corpo.descricao, 0, 200, 'Descrição', true);
+      const areas = JSON.stringify(Acessos.conferirAreas(corpo.areas, (st, m) => new Erro(st, m))), id = String(corpo.id || '');
+      const atual = id ? perfilDeAcesso(id) : null;
+      if (id && (!atual || atual.pronto)) throw new Erro(404, 'Este perfil não existe mais.');
+      const igual = (n) => n.toLocaleLowerCase('pt-BR') === nome.toLocaleLowerCase('pt-BR');
+      if (['Administrador', Acessos.NOME_PROPRIO].some(igual) || perfisDeAcesso().some((p) => p.id !== id && igual(p.nome))) throw new Erro(409, 'Já existe um perfil com este nome.');
+      if (!id) return { ok: true, id: `d${q('INSERT INTO perfis_acesso (nome, descricao, areas, criado_em) VALUES (?,?,?,?)').run(nome, descricao, areas, agora()).lastInsertRowid}`, mudou: true };
+      const mudou = atual.nome !== nome || atual.descricao !== descricao || JSON.stringify(atual.areas) !== areas;
+      if (mudou) q('UPDATE perfis_acesso SET nome = ?, descricao = ?, areas = ? WHERE id = ?').run(nome, descricao, areas, Number(id.slice(1)));
+      return { ok: true, id, mudou };
+    },
+    'POST /interno/perfil/apagar': async (corpo) => {
+      const p = perfilDeAcesso(String(corpo.id || ''));
+      if (!p || p.pronto) throw new Erro(404, 'Este perfil não existe mais.');
+      const n = q('SELECT COUNT(*) AS n FROM usuarios WHERE perfil = ?').get(p.id).n;
+      if (n) throw new Erro(409, `Ainda há ${n === 1 ? '1 pessoa' : `${n} pessoas`} com este perfil no Portal. Troque o perfil delas antes de apagar.`);
+      q('DELETE FROM perfis_acesso WHERE id = ?').run(Number(p.id.slice(1)));
+      return { ok: true, nome: p.nome };
+    },
     'POST /interno/usuario/email': async (corpo, ctx) => {
       const u = usuarioDoCrm(idPositivo(corpo.usuarioId, 'usuarioId'));
       return trocarEmail({ id: u.id, empresa_id: u.empresa_id, email: u.email }, corpo.email, { empresaId: u.empresa_id, ...CRM }, ctx);
@@ -1157,6 +1269,7 @@ function criarApp(opcoes = {}) {
         const u = sessao(req);
         // empresa que exige os dois passos e pessoa sem eles: só o necessário para ativar (ou sair, ou trocar de empresa)
         if (u.exige && !u.totp && !LIVRES_SEM_DOIS_PASSOS.has(chave)) throw Object.assign(new Erro(403, 'Sua empresa exige a confirmação em dois passos. Ative-a para continuar.'), { extra: { ativarDoisPassos: true } });
+        await conferirArea(u, chave, corpo, url.searchParams);
         resultado = await rotas[chave](u, corpo, url.searchParams, ctx);
       } else throw new Erro(404, 'Endereço não encontrado.');
       if (resultado && resultado.arquivo) {

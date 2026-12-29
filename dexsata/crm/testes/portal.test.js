@@ -279,7 +279,7 @@ test('caminho feliz: liberar, convite, bloquear, reativar, suspender — auditad
   const aud = auditoria(a);
   assert.deepEqual(aud.map((l) => `${l.acao} ${l.alvo}`), [`portal.liberar empresa:${revisa}`, 'portal.convite portal-usuario:31', 'portal.bloquear portal-usuario:31', 'portal.reativar portal-usuario:31', `portal.suspender-empresa empresa:${revisa}`]);
   assert.ok(aud.every((l) => !String(l.detalhe).includes(TOKEN) && !String(l.detalhe).includes(outro) && !String(l.detalhe).includes(SEGREDO)), 'nem o link nem o segredo na auditoria');
-  assert.deepEqual(JSON.parse(aud[0].detalhe), { empresa: 'Revisa Mais Consultoria', nome: 'Ana Souza', email: 'ana@x.test', usuarioId: 31 });
+  assert.deepEqual(JSON.parse(aud[0].detalhe), { empresa: 'Revisa Mais Consultoria', nome: 'Ana Souza', email: 'ana@x.test', usuarioId: 31, perfil: 'admin' });
 });
 
 test('clique dobrado em "Liberar": uma liberação de cada vez por empresa — a segunda espera a primeira', async (t) => {

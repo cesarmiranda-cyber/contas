@@ -16,7 +16,8 @@ const arquivoNovo = () => path.join(PASTA, `b${++serie}.db`);
 
 // Seção 6 do contrato, escrita aqui de novo de propósito: se o esquema do banco.js mudar sem o contrato, o teste acusa.
 const ESQUEMA = {
-  colaboradores: ['bitrix_id', 'nome', 'perfil', 'ativo', 'criado_em', 'criado_por', 'alterado_em', 'atua_advogado'],
+  colaboradores: ['bitrix_id', 'nome', 'perfil', 'ativo', 'criado_em', 'criado_por', 'alterado_em', 'atua_advogado', 'perfil_acesso', 'ajustes'],
+  perfis_acesso: ['id', 'nome', 'descricao', 'base', 'telas', 'criado_em', 'criado_por', 'alterado_em'],
   auditoria: ['id', 'quando', 'quem_id', 'quem_nome', 'acao', 'alvo', 'detalhe'],
   config: ['k', 'v'],
   prazos: ['id', 'caso_id', 'funil', 'cliente', 'processo', 'parceira', 'tese', 'tipo', 'nivel', 'prioridade', 'auto', 'advogado_id', 'advogado_nome',
@@ -288,10 +289,10 @@ test('v0.1.0: o arquivo de produção abre sem perder nada e ganha as tabelas no
   const db = Banco.abrir(arquivo);
   try {
     assert.deepEqual(tabelasDe(db), Object.keys(ESQUEMA).sort(), 'tabelas novas criadas');
-    assert.deepEqual(db.all('SELECT * FROM colaboradores ORDER BY bitrix_id'), antes.colaboradores.map((c) => ({ ...c, atua_advogado: 0 })), 'ninguém vira advogado sozinho');
+    assert.deepEqual(db.all('SELECT * FROM colaboradores ORDER BY bitrix_id'), antes.colaboradores.map((c) => ({ ...c, atua_advogado: 0, perfil_acesso: '', ajustes: '' })), 'ninguém vira advogado sozinho');
     assert.deepEqual(db.all('SELECT * FROM auditoria ORDER BY id'), antes.auditoria);
-    assert.deepEqual(colunasDe(db, 'colaboradores').slice(0, -1), antes.colunasColaboradores, 'colaboradores só ganhou a coluna atua_advogado, no fim');
-    assert.equal(colunasDe(db, 'colaboradores').at(-1).name, 'atua_advogado');
+    assert.deepEqual(colunasDe(db, 'colaboradores').slice(0, -3), antes.colunasColaboradores, 'colaboradores só ganhou colunas no fim');
+    assert.deepEqual(colunasDe(db, 'colaboradores').slice(-3).map((c) => c.name), ['atua_advogado', 'perfil_acesso', 'ajustes']);
     assert.deepEqual(colunasDe(db, 'auditoria'), antes.colunasAuditoria, 'auditoria não mudou de forma');
     // A numeração da auditoria continua de onde parou.
     const id = db.ins('auditoria', { quando: '2026-12-12T12:00:00.000Z', quem_id: '1', quem_nome: 'Diretoria DEXSATA', acao: 'teste.migracao' });
@@ -310,7 +311,7 @@ test('v0.1.0: o arquivo de produção abre sem perder nada e ganha as tabelas no
   }
 
   // No arquivo, a auditoria é a mesma de antes e colaboradores só ganhou a coluna (nada foi recriado).
-  const depois = retrato(arquivo), semColuna = (x) => JSON.stringify(x).replace(/, \\?"atua_advogado\\?" INTEGER NOT NULL DEFAULT 0/, '');
+  const depois = retrato(arquivo), semColuna = (x) => JSON.stringify(x).replace(/, \\?"atua_advogado\\?" INTEGER NOT NULL DEFAULT 0/, '').replace(/, \\?"(perfil_acesso|ajustes)\\?" TEXT NOT NULL DEFAULT ''/g, '');
   assert.equal(semColuna(depois.sqlDasTabelas), semColuna(antes.sqlDasTabelas));
   assert.deepEqual(depois.auditoria.slice(0, 3), antes.auditoria);
 });

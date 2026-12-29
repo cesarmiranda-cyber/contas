@@ -60,16 +60,16 @@ test('as rotas do módulo são só estas, todas da gestão (as do Portal, só da
   const a = await cena(t);
   const rotas = a.app.rotas.filter((r) => r.modulo === 'perfis');
   assert.deepEqual(rotas.map((r) => `${r.metodo} ${r.caminho}`).sort(), [
-    'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/copia', 'GET /api/perfis/painel', 'GET /api/perfis/pendencias', 'GET /api/perfis/portal',
+    'GET /api/perfis/acesso-pessoa', 'GET /api/perfis/auditoria-exportar', 'GET /api/perfis/cep', 'GET /api/perfis/cnpj', 'GET /api/perfis/copia', 'GET /api/perfis/painel', 'GET /api/perfis/pendencias', 'GET /api/perfis/portal',
     'GET /api/perfis/portal/comunicados', 'GET /api/perfis/portal/materiais', 'GET /api/perfis/portal/material',
-    'POST /api/perfis/atua-advogado', 'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
-    'POST /api/perfis/portal/comunicado', 'POST /api/perfis/portal/comunicado-encerrar', 'POST /api/perfis/portal/convite',
+    'POST /api/perfis/acesso-apagar', 'POST /api/perfis/acesso-pessoa', 'POST /api/perfis/acesso-salvar', 'POST /api/perfis/atua-advogado', 'POST /api/perfis/bloquear', 'POST /api/perfis/colaborador', 'POST /api/perfis/desbloquear', 'POST /api/perfis/parametro',
+    'POST /api/perfis/portal/acesso', 'POST /api/perfis/portal/comunicado', 'POST /api/perfis/portal/comunicado-encerrar', 'POST /api/perfis/portal/convite',
     'POST /api/perfis/portal/dois-passos-empresa', 'POST /api/perfis/portal/dois-passos-usuario', 'POST /api/perfis/portal/email', 'POST /api/perfis/portal/empresa', 'POST /api/perfis/portal/liberar',
-    'POST /api/perfis/portal/material-apagar', 'POST /api/perfis/portal/material-enviar', 'POST /api/perfis/portal/nome', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
+    'POST /api/perfis/portal/material-apagar', 'POST /api/perfis/portal/material-enviar', 'POST /api/perfis/portal/nome', 'POST /api/perfis/portal/perfil', 'POST /api/perfis/portal/perfil-apagar', 'POST /api/perfis/portal/usuario', 'POST /api/perfis/termos-vencimento',
   ]);
   // Acesso ao Portal e materiais do Portal (crm/testes/portal.test.js): o perfil diretor em uso, não a gestão
   for (const r of rotas) {
-    assert.deepEqual(r.regra, r.caminho.startsWith('/api/perfis/portal') ? { perfis: ['diretor'] } : { gestao: true }, r.caminho);
+    assert.deepEqual(r.regra, (r.caminho.startsWith('/api/perfis/portal') || r.caminho.startsWith('/api/perfis/acesso-')) ? { perfis: ['diretor'] } : { gestao: true }, r.caminho);
     if (r.caminho === '/api/perfis/portal/material-enviar') assert.equal(r.corpoMax, 14_500_000, 'material de até 10 MB, em base64');
   }
   assert.deepEqual(a.app.rotinas.filter((r) => r.nome.startsWith('perfis')).map((r) => [r.nome, r.cadaMin]), [['perfis.copia', 60]], 'a única rotina é a cópia de segurança, que não toca no Bitrix24');
@@ -173,7 +173,7 @@ test('colaboradores: usuários ativos do Bitrix24 cruzados com a tabela; quem sa
   assert.equal(d.pessoas.length, 12);
   assert.deepEqual(d.pessoas.map((p) => p.situacao), [...Array(10).fill('ativo'), 'bloqueado', 'sem_perfil']);
   const de = (id) => d.pessoas.find((p) => p.id === String(id));
-  assert.deepEqual(de(901), { id: '901', nome: 'Diretoria', cargo: 'Diretoria', noBitrix: true, perfil: 'diretor', perfilNome: 'Diretoria', situacao: 'ativo', desde: AGORA, alteradoEm: '', voce: true, podeAtuar: true, atuaAdvogado: false });
+  assert.deepEqual(de(901), { id: '901', nome: 'Diretoria', cargo: 'Diretoria', noBitrix: true, perfil: 'diretor', perfilAcesso: 'diretor', ajustes: 0, perfilNome: 'Diretoria', situacao: 'ativo', desde: AGORA, alteradoEm: '', voce: true, podeAtuar: true, atuaAdvogado: false });
   assert.deepEqual([de(905).perfil, de(905).voce, de(905).noBitrix], ['advogado', false, true]);
   assert.deepEqual([de(950).situacao, de(950).noBitrix, de(950).nome], ['bloqueado', false, 'Dr. Fábio Nunes']);
   assert.deepEqual([de(999).situacao, de(999).perfil, de(999).perfilNome, de(999).desde], ['sem_perfil', '', '', '']);

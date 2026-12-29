@@ -225,3 +225,50 @@ test('de ponta a ponta: o CRM exige dois passos da empresa → a parceira é obr
   assert.deepEqual(crm.db.all("SELECT acao FROM auditoria WHERE acao LIKE 'portal.%' ORDER BY id").map((l) => l.acao),
     ['portal.liberar', 'portal.exigir-dois-passos', 'portal.desativar-dois-passos', 'portal.dispensar-dois-passos', 'portal.nome', 'portal.email']);
 });
+
+// Perfis de acesso do Portal pelo CRM: as mesmas respostas do Portal de verdade e do Portal de mentira do exemplo.
+async function perfisDoPortal(pedir, empresaId) {
+  const lista = async () => (await pedir('GET', '/api/perfis/portal')).corpo, post = (c, corpo) => pedir('POST', `/api/perfis/portal/${c}`, corpo);
+  const d0 = await lista();
+  assert.deepEqual(d0.acesso.perfis.filter((p) => p.pronto).map((p) => p.id), ['completo', 'consulta', 'indicacoes', 'defesas', 'financeiro']);
+  assert.equal(d0.acesso.modelo.length, 6);
+  const semAdmin = await post('liberar', { empresaId, nome: 'Zeca Souza', email: 'zeca@ponta.test', perfil: 'financeiro' });
+  assert.deepEqual([semAdmin.status, /primeiro acesso/.test(semAdmin.corpo.erro)], [409, true], JSON.stringify(semAdmin.corpo));
+  const adm = await post('liberar', { empresaId, nome: 'Paula Ponta', email: 'paula@ponta.test', perfil: 'admin' });
+  assert.equal(adm.status, 200, JSON.stringify(adm.corpo));
+  const novo = await post('perfil', { nome: 'Recepção', descricao: 'Balcão', areas: { suporte: 'total', comunicados: 'ver' } });
+  assert.match(novo.corpo.id, /^d\d+$/, JSON.stringify(novo.corpo));
+  assert.equal((await post('perfil', { nome: 'recepção', areas: { suporte: 'ver' } })).status, 409);
+  for (const ruim of [{ nome: 'Outro', areas: {} }, { nome: 'Outro', areas: { faturas: 'total' } }, { nome: 'Outro' }, { id: 'completo', nome: 'Outro', areas: { suporte: 'ver' } }]) assert.equal((await post('perfil', ruim)).status, 400, JSON.stringify(ruim));
+  const z = await post('liberar', { empresaId, nome: 'Zeca Souza', email: 'zeca@ponta.test', perfil: novo.corpo.id });
+  assert.equal(z.status, 200, JSON.stringify(z.corpo));
+  const id = z.corpo.usuarioId, um = async () => (await lista()).usuarios.find((u) => u.id === id);
+  let u = await um();
+  assert.deepEqual([u.perfil, u.perfilNome, u.areas.suporte, u.areas.faturas], [novo.corpo.id, 'Recepção', 'total', 'nao']);
+  assert.equal((await post('perfil-apagar', { id: novo.corpo.id })).status, 409);
+  assert.deepEqual((await post('acesso', { usuarioId: id, perfil: 'proprio', areas: { faturas: 'ver' } })).corpo, { ok: true, mudou: true, perfilNome: 'Personalizado' });
+  u = await um();
+  assert.deepEqual([u.perfil, u.areas.faturas, u.areas.suporte], ['proprio', 'ver', 'nao']);
+  assert.deepEqual((await post('acesso', { usuarioId: id, perfil: 'consulta' })).corpo.perfilNome, 'Só consulta');
+  assert.equal((await post('acesso', { usuarioId: id, perfil: 'consulta' })).corpo.mudou, false);
+  for (const perfil of ['', 'x', 'd99', 'inventado']) assert.equal((await post('acesso', { usuarioId: id, perfil })).status, 400, perfil);
+  assert.equal((await post('acesso', { usuarioId: adm.corpo.usuarioId, perfil: 'consulta' })).status, 409, 'a empresa não fica sem administrador');
+  assert.equal((await post('perfil', { id: novo.corpo.id, nome: 'Recepção 2', areas: { suporte: 'ver' } })).corpo.nome, 'Recepção 2');
+  assert.equal((await post('perfil-apagar', { id: novo.corpo.id })).status, 200);
+  assert.equal((await post('perfil-apagar', { id: novo.corpo.id })).status, 404);
+  assert.equal((await post('perfil-apagar', { id: 'completo' })).status, 400);
+}
+test('perfis de acesso do Portal pelo CRM, com o Portal de verdade; só a diretoria, e tudo auditado', async (t) => {
+  const portal = await subirPortal(t), crm = await subirCrm(t, portal.base), revisa = crm.empresas['Revisa Mais Consultoria'];
+  portal.f.empresas.set(revisa, { ID: revisa, TITLE: 'Revisa Mais Consultoria', COMPANY_TYPE: 'PARTNER' });
+  await perfisDoPortal((m, c, corpo) => (m === 'GET' ? crm.get(c) : crm.post(c, corpo)), revisa);
+  for (const c of ['acesso', 'perfil', 'perfil-apagar']) assert.equal((await crm.post(`/api/perfis/portal/${c}`, {}, { usuario: 902 })).status, 403);
+  assert.deepEqual([...new Set(crm.db.all("SELECT acao FROM auditoria WHERE acao LIKE 'portal.%'").map((l) => l.acao))].sort(), ['portal.acesso', 'portal.liberar', 'portal.perfil-apagar', 'portal.perfil-criar', 'portal.perfil-mudar']);
+});
+test('perfis de acesso do Portal no modo de exemplo: o Portal de mentira responde igual', async (t) => {
+  const crm = await montar({ modulos: ['perfis'] }); t.after(() => crm.fechar());
+  const demo = { demo: true }, d = (await crm.get('/api/perfis/portal', demo)).corpo;
+  const livre = d.empresas.find((e) => !e.liberada);
+  assert.ok(livre, JSON.stringify(d).slice(0, 300));
+  await perfisDoPortal((m, c, corpo) => (m === 'GET' ? crm.get(c, demo) : crm.post(c, corpo, demo)), livre.id);
+});

@@ -13,6 +13,15 @@ DX.css(`
 .perfis-legenda > span { display: inline-flex; align-items: center; gap: 7px; color: #475467; font-size: 12.5px; }
 .perfis-mapa td:first-child { min-width: 200px; }
 .perfis-mapa :is(th, td):not(:first-child) { min-width: 82px; }
+.perfis-telas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px 20px; align-items: start; }
+.perfis-grupo { min-width: 0; margin: 0; padding: 10px 14px 12px; border: 1px solid var(--ln2); border-radius: 10px; }
+.perfis-grupo legend { padding: 0 6px; color: var(--nv); font-weight: 600; font-size: 13.5px; }
+.perfis-tela { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 4px 12px; align-items: center; padding: 6px 0; }
+.perfis-tela-n { min-width: 0; font-size: 13.5px; }
+.perfis-tela.fechada .perfis-tela-n { color: #667085; }
+.perfis-tela select { width: 100%; }
+@container tela (max-width: 520px) { .perfis-tela { grid-template-columns: minmax(0, 1fr); } }
+.perfis-areas[hidden] { display: none; }
 .perfis-texto { margin: 0; }
 .perfis-texto + .perfis-texto { margin-top: 6px; }
 .perfis-acoes { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
@@ -92,6 +101,129 @@ const achar = (lista, id) => (lista || []).find((x) => String(x.id) === String(i
 const link = (rotulo, aba, q) => ui.botao({ rotulo, href: DX.rota('perfis', aba, q || {}), tipo: 'texto', pequeno: true, icone: 'seta' });
 const semBitrix = (erro) => ui.erro(erro, { titulo: 'O Bitrix24 não respondeu' });
 
+/* ───────────── Perfis de acesso: a lista e o editor ───────────── */
+
+const pessoasDe = (p) => (p.pessoas.length ? fmt.plural(p.pessoas.length, 'pessoa') : 'ninguém');
+function cartaoAcessos(a) {
+  const abertas = (p) => a.telas.filter((t) => p.base === 'diretor' || p.emVigor[t.id] !== 'nenhum').length;
+  const acoes = (p) => H`<div class="perfis-acoes">
+    ${ui.botao({ rotulo: a.podeEditar ? 'Personalizar' : 'Ver telas', href: DX.rota('perfis', 'perfil', p.id), pequeno: true })}
+    ${a.podeEditar ? ui.botao({ rotulo: 'Duplicar', href: DX.rota('perfis', 'perfil', 'novo', { de: p.id }), pequeno: true, titulo: 'Cria um perfil novo a partir deste' }) : ''}
+    ${a.podeEditar ? ui.botao({ rotulo: 'Ver como', acao: 'dx.modo.como', dados: { valor: p.id }, pequeno: true, titulo: 'Abre o CRM com o menu e as permissões deste perfil' }) : ''}
+    ${a.podeEditar && p.nativo && p.mudadas ? ui.botao({ rotulo: 'Voltar ao padrão', acao: 'perfis.acesso-apagar', dados: { id: p.id }, pequeno: true }) : ''}
+    ${a.podeEditar && !p.nativo ? ui.botao({ rotulo: 'Apagar', acao: 'perfis.acesso-apagar', dados: { id: p.id }, tipo: 'perigo', pequeno: true }) : ''}
+  </div>`;
+  return ui.cartao({
+    classe: 'perfis-acessos', titulo: 'Perfis de acesso', sub: 'Escolha as telas de cada perfil e o que a pessoa pode fazer em cada uma. Crie quantos perfis precisar.',
+    acoes: a.podeEditar ? ui.botao({ rotulo: 'Novo perfil', icone: 'mais-circulo', tipo: 'primario', href: DX.rota('perfis', 'perfil', 'novo') }) : null,
+    corpo: ui.tabela({
+      colunas: [
+        { rotulo: 'Perfil', forte: true, celula: (p) => H`${p.nome}${p.nativo ? '' : H` ${ui.chip('criado aqui', 'azul')}`}${p.nativo && p.mudadas ? H` ${ui.chip('personalizado', 'laranja')}` : ''}`,
+          sub: (p) => p.descricao || (p.nativo ? '' : `a partir de ${p.baseNome}`) },
+        { rotulo: 'Telas liberadas', celula: (p) => (p.base === 'diretor' ? 'todas, sempre' : `${abertas(p)} de ${a.telas.length}`) },
+        { rotulo: 'Quem usa', celula: pessoasDe, sub: (p) => (p.pessoas.length ? DX.juntarTexto([p.pessoas.slice(0, 3).join(', '), p.pessoas.length > 3 ? '…' : '']) : '') },
+        { rotulo: 'Ações', alinhar: 'direita', celula: (p) => (p.base === 'diretor' ? H`<span class="dx-mt dx-pq">não se personaliza</span>` : acoes(p)) },
+      ],
+      linhas: a.perfis, altura: false,
+    }),
+  });
+}
+DX.acao('perfis.acesso-apagar', async ({ id }) => {
+  const p = achar(dados.acessos.perfis, id);
+  if (!p) return;
+  const texto = p.nativo ? `${p.nome} volta ao acesso padrão do escritório em todas as telas. Vale para ${pessoasDe(p)} já no próximo clique.` : `Apagar o perfil ${p.nome}? Isso não pode ser desfeito.`;
+  if (!(await DX.confirmar(texto, p.nativo ? { titulo: 'Voltar ao padrão', botao: 'Voltar ao padrão' } : { titulo: 'Apagar perfil', botao: 'Apagar', perigo: true }))) return;
+  await DX.api('/api/perfis/acesso-apagar', { id });
+  DX.aviso(p.nativo ? `${p.nome} voltou ao padrão.` : `Perfil ${p.nome} apagado.`);
+  await DX.recarregar();
+});
+
+// O que o editor aberto mostra: { tipo: 'perfil' | 'pessoa', telas, escolhas: { tela: opcao }, padrao(tela) }.
+let editor = null;
+const rotuloDaOpcao = (t, id) => (t.opcoes.find((o) => o.id === id) || {}).rotulo || '';
+function telasDoEditor() {
+  const grupos = Array.from(new Set(editor.telas.map((t) => t.grupo)));
+  return H`${grupos.map((g) => H`<fieldset class="perfis-grupo"><legend>${g}</legend>${editor.telas.filter((t) => t.grupo === g).map((t) => {
+    const padrao = editor.padrao(t), escolha = editor.escolhas[t.id] || '', vale = escolha || padrao;
+    return H`<label class="perfis-tela${vale === 'nenhum' ? ' fechada' : ''}${escolha ? ' mudada' : ''}"><span class="perfis-tela-n">${t.nome}${escolha ? H` ${ui.chip('mudou', 'laranja')}` : ''}</span>
+      <select class="dx-entrada" data-a="perfis.editor-tela" data-tela="${t.id}" aria-label="${t.nome}"${DX.attrs({ disabled: !editor.podeEditar })}>
+        <option value="">${editor.rotuloPadrao}: ${rotuloDaOpcao(t, padrao)}</option>
+        ${t.opcoes.filter((o) => o.id !== padrao).map((o) => H`<option${DX.attrs({ value: o.id, selected: o.id === escolha })}>${o.rotulo}</option>`)}
+      </select></label>`;
+  })}</fieldset>`)}`;
+}
+const redesenharEditor = () => DX.montar('#perfis-telas', telasDoEditor());
+DX.acao('perfis.editor-tela', ({ tela, valor }, el) => {
+  if (valor) editor.escolhas[tela] = valor; else delete editor.escolhas[tela];
+  redesenharEditor();
+  const novo = document.querySelector(`#perfis-telas select[data-tela="${tela}"]`);
+  if (novo && el) novo.focus();
+});
+DX.acao('perfis.editor-base', ({ valor }) => { editor.base = valor; for (const t of editor.telas) if (editor.escolhas[t.id] === editor.padrao(t)) delete editor.escolhas[t.id]; redesenharEditor(); });
+// Atalhos: abrir ou fechar tudo de uma vez e depois ajustar tela a tela.
+DX.acao('perfis.editor-todas', ({ como }) => {
+  editor.escolhas = {};
+  if (como !== 'padrao') for (const t of editor.telas) {
+    const opcao = como === 'nenhum' ? 'nenhum' : t.opcoes[t.opcoes.length - 1].id;
+    if (opcao !== editor.padrao(t)) editor.escolhas[t.id] = opcao;
+  }
+  redesenharEditor();
+});
+const atalhos = () => (editor.podeEditar ? ui.fila([
+  ui.botao({ rotulo: 'Fechar todas', acao: 'perfis.editor-todas', dados: { como: 'nenhum' }, pequeno: true }),
+  ui.botao({ rotulo: 'Liberar todas', acao: 'perfis.editor-todas', dados: { como: 'tudo' }, pequeno: true }),
+  ui.botao({ rotulo: 'Voltar ao padrão', acao: 'perfis.editor-todas', dados: { como: 'padrao' }, pequeno: true }),
+]) : null);
+
+function telaEditorPerfil(d, id, de) {
+  const a = d.acessos, novo = id === 'novo', origem = achar(a.perfis, novo ? de || 'advogado' : id);
+  const voltar = ui.botao({ rotulo: 'Voltar', href: DX.rota('perfis') });
+  if (!origem || (!novo && origem.base === 'diretor') || (novo && !a.podeEditar)) {
+    return ui.vazio(origem && origem.base === 'diretor' ? 'A diretoria abre todas as telas, sempre: esse perfil não se personaliza.' : novo && origem ? 'Só a diretoria cria perfis.' : 'Este perfil não existe mais.', { titulo: 'Nada para mudar aqui', acoes: voltar });
+  }
+  const base = origem.base === 'diretor' ? 'coord_tecnico' : origem.base;
+  editor = { tipo: 'perfil', id: novo ? '' : id, nome: origem.nome, telas: a.telas, base, escolhas: Object.assign({}, origem.telas), podeEditar: a.podeEditar, rotuloPadrao: 'Padrão', padrao: (t) => t.padrao[editor.base] };
+  const nativo = !novo && origem.nativo;
+  return ui.cartao({
+    titulo: novo ? 'Novo perfil' : origem.nome,
+    sub: novo ? (de ? `Começa igual a ${origem.nome}: mude o que for diferente.` : 'Dê um nome, escolha de qual perfil ele parte e ajuste as telas.')
+      : nativo ? `Perfil do escritório, usado por ${pessoasDe(origem)}. O que mudar aqui vale para todas elas.` : `Criado aqui, usado por ${pessoasDe(origem)}. O que mudar vale para todas elas.`,
+    corpo: H`<form data-f="perfis.acesso-salvar" class="dx-pilha">
+      ${nativo ? '' : ui.campos([
+        { rotulo: 'Nome do perfil', nome: 'nome', obrigatorio: true, min: 3, max: 60, valor: novo ? '' : origem.nome, dica: 'Ex.: Estagiário(a), Recepção, Financeiro júnior' },
+        { rotulo: 'Parte do perfil', nome: 'base', tipo: 'selecao', obrigatorio: true, valor: base, opcoes: a.bases.map((b) => ({ valor: b.id, rotulo: b.nome })), atributos: { 'data-a': 'perfis.editor-base' }, ajuda: 'Define o padrão de cada tela e as listas em que a pessoa aparece (advogados, comerciais).' },
+        { rotulo: 'Descrição', nome: 'descricao', max: 200, valor: novo ? '' : origem.descricao, dica: 'Para que serve este perfil (opcional)' },
+      ])}
+      ${atalhos()}<div id="perfis-telas" class="perfis-telas">${telasDoEditor()}</div>
+      ${ui.fila([a.podeEditar ? ui.botao({ rotulo: novo ? 'Criar perfil' : 'Salvar', tipo: 'primario', enviar: true }) : null, voltar])}
+    </form>`,
+  });
+}
+DX.form('perfis.acesso-salvar', async (c, form) => {
+  let r;
+  try { r = await DX.api('/api/perfis/acesso-salvar', { id: editor.id, nome: c.nome, descricao: c.descricao, base: c.base, telas: editor.escolhas }); } catch (e) {
+    if (/^Nome do perfil/.test(e.message)) return DX.erroCampo(form, 'nome', e.message.replace(/^Nome do perfil: /, ''));
+    throw e;
+  }
+  DX.aviso(editor.id ? `${r.nome}: acesso atualizado.` : `Perfil ${r.nome} criado. Agora dê o perfil a alguém em Colaboradores.`);
+  DX.ir(DX.rota('perfis'));
+});
+
+function telaEditorPessoa(d) {
+  const voltar = ui.botao({ rotulo: 'Voltar', href: DX.rota('perfis', 'colaboradores') });
+  editor = { tipo: 'pessoa', id: d.id, nome: d.nome, telas: d.telas, escolhas: Object.assign({}, d.ajustes), podeEditar: d.podeEditar, rotuloPadrao: 'Do perfil', padrao: (t) => d.doPerfil[t.id] };
+  return ui.cartao({
+    titulo: d.nome, sub: `Perfil ${d.perfil.nome}. Mude aqui só o que for diferente para esta pessoa; o resto acompanha o perfil.`,
+    corpo: H`<form data-f="perfis.acesso-pessoa" class="dx-pilha">${atalhos()}<div id="perfis-telas" class="perfis-telas">${telasDoEditor()}</div>
+      ${ui.fila([d.podeEditar ? ui.botao({ rotulo: 'Salvar', tipo: 'primario', enviar: true }) : null, voltar])}</form>`,
+  });
+}
+DX.form('perfis.acesso-pessoa', async () => {
+  const r = await DX.api('/api/perfis/acesso-pessoa', { id: editor.id, telas: editor.escolhas });
+  DX.aviso(!r.mudou ? 'Nada mudou.' : r.excecoes ? `${editor.nome}: ${fmt.plural(r.excecoes, 'tela diferente', 'telas diferentes')} do perfil.` : `${editor.nome} segue o perfil, sem exceções.`);
+  DX.ir(DX.rota('perfis', 'colaboradores'));
+});
+
 /* ───────────── Permissões (página 25) ───────────── */
 
 function telaPermissoes(d) {
@@ -102,6 +234,8 @@ function telaPermissoes(d) {
       : DX.juntar([fmt.plural(t.total, 'parceira'), `${t.emDia} em dia`, t.vencendo ? `${t.vencendo} vencendo` : '', t.vencido ? fmt.plural(t.vencido, 'vencido') : '', t.nunca ? `${t.nunca} sem aceite` : ''], ' · ');
   const resumoAuditoria = a.total ? `${fmt.plural(a.total, 'ação registrada', 'ações registradas')} · a última ${fmt.ha(a.ultima)}` : 'Nenhuma ação registrada ainda.';
   return [
+    cartaoAcessos(d.acessos),
+    H`<p class="perfis-texto dx-mt">O mapa abaixo é o padrão dos perfis do escritório, por módulo. O que foi personalizado aparece acima, em cada perfil.</p>`,
     H`<div class="perfis-legenda">${d.niveis.map((n) => H`<span>${nivel(n.id)}${n.explicacao}</span>`)}</div>`,
     // a tabela é filha direta do corpo do cartão: assim ela vai de borda a borda, como na página 25
     ui.cartao({ classe: 'perfis-mapa', corpo: ui.tabela({
@@ -142,10 +276,11 @@ function telaColaboradores(d) {
     if (p.voce) return H`<div class="perfis-acoes">${marca(p)}<span class="perfis-voce dx-mt dx-pq">Outra pessoa da diretoria é quem muda o seu acesso.</span></div>`;
     const perfil = p.noBitrix && (d.diretoria || !daDiretoria(p))
       ? ui.botao({ rotulo: p.perfil ? 'Trocar perfil' : 'Dar perfil', acao: p.perfil ? 'perfis.trocar' : 'perfis.dar', dados: { id: p.id }, pequeno: true }) : '';
+    const telas = d.editaTelas && p.perfil && p.perfil !== 'diretor' ? ui.botao({ rotulo: 'Telas', href: DX.rota('perfis', 'pessoa', p.id), pequeno: true, titulo: 'Exceções só desta pessoa, tela a tela' }) : '';
     const acesso = !d.diretoria && daDiretoria(p) ? soDiretoria : p.situacao === 'bloqueado'
       ? ui.botao({ rotulo: 'Desbloquear', acao: 'perfis.desbloquear', dados: { id: p.id }, pequeno: true })
       : ui.botao({ rotulo: 'Bloquear', acao: 'perfis.bloquear', dados: { id: p.id }, tipo: 'perigo', pequeno: true });
-    return H`<div class="perfis-acoes">${marca(p)}${perfil}${acesso}</div>`;
+    return H`<div class="perfis-acoes">${marca(p)}${perfil}${telas}${acesso}</div>`;
   };
   const acoesSemPerfil = (p) => H`<div class="perfis-acoes">
     ${p.noBitrix ? ui.botao({ rotulo: 'Dar perfil', acao: 'perfis.dar', dados: { id: p.id }, tipo: 'primario', pequeno: true }) : ''}
@@ -164,7 +299,7 @@ function telaColaboradores(d) {
       corpo: ui.tabela({
         colunas: [
           pessoa,
-          { rotulo: 'Perfil', celula: (p) => (p.perfil ? H`${ui.chip(p.perfilNome, p.perfil === 'diretor' ? 'azul' : 'cinza')}${p.atuaAdvogado ? H` ${ui.chip('também atua como advogado(a)', 'verde')}` : ''}` : H`<span class="dx-mt">sem perfil</span>`) },
+          { rotulo: 'Perfil', celula: (p) => (p.perfil ? H`${ui.chip(p.perfilNome, p.perfil === 'diretor' ? 'azul' : 'cinza')}${p.atuaAdvogado ? H` ${ui.chip('também atua como advogado(a)', 'verde')}` : ''}${p.ajustes ? H` ${ui.chip(fmt.plural(p.ajustes, 'exceção', 'exceções'), 'laranja')}` : ''}` : H`<span class="dx-mt">sem perfil</span>`) },
           { rotulo: 'Situação', celula: (p) => H`${p.situacao === 'bloqueado' ? ui.chip('Bloqueado', 'vermelho') : ui.chip('Ativo', 'verde')}${p.noBitrix || !d.bitrix.ok ? '' : H` ${ui.chip('fora do Bitrix24', 'laranja')}`}` },
           { rotulo: 'Desde', celula: (p) => fmt.data(p.desde), sub: (p) => (p.alteradoEm ? `alterado em ${fmt.data(p.alteradoEm)}` : '') },
           { rotulo: 'Ações', alinhar: 'direita', celula: acoes },
@@ -203,8 +338,8 @@ async function escolherPerfil(id, titulo, botao, feito) {
   const p = achar(dados.pessoas, id);
   if (!p) return;
   const fica = p.perfil ? await oQueFica(p) : '';
-  const r = await DX.perguntar(`${titulo} · ${p.nome}`, [{ nome: 'perfil', rotulo: 'Perfil', tipo: 'selecao', opcoes: opcoesDePerfil(), valor: p.perfil, obrigatorio: true }], {
-    botao, texto: `${fica ? `${fica} ` : ''}${'O perfil define o que a pessoa vê e faz no CRM, conforme o mapa da aba Permissões. A mudança vale no próximo acesso dela e fica na auditoria.'}`,
+  const r = await DX.perguntar(`${titulo} · ${p.nome}`, [{ nome: 'perfil', rotulo: 'Perfil', tipo: 'selecao', opcoes: opcoesDePerfil(), valor: p.perfilAcesso || p.perfil, obrigatorio: true }], {
+    botao, texto: `${fica ? `${fica} ` : ''}${'O perfil define o que a pessoa vê e faz no CRM, conforme a aba Permissões. A mudança vale no próximo clique dela e fica na auditoria.'}`,
     enviar: (v) => DX.api('/api/perfis/colaborador', { id: p.id, perfil: v.perfil }),
   });
   if (!r) return;
@@ -562,7 +697,71 @@ async function comPortal(fazer, { avisar = true } = {}) {
     }
   }
 }
-const papelDe = (u) => (u.papel === 'admin' ? 'Administrador da empresa' : 'Usuário');
+const papelDe = (u) => (u.papel === 'admin' ? 'Administrador da empresa' : u.perfilNome || 'Usuário');
+
+// Escolha do acesso no Portal: o perfil e, no "Personalizado", o nível de cada área (os campos area-… só valem com ele).
+const opcoesPortal = () => [{ valor: 'admin', rotulo: 'Administrador (tudo, e cuida da equipe)' }, ...dados.acesso.perfis.map((p) => ({ valor: p.id, rotulo: p.nome })), { valor: 'proprio', rotulo: 'Personalizado…' }];
+const camposDasAreas = (areas) => ui.campos(dados.acesso.modelo.map((a) => ({ rotulo: a.nome, nome: `area-${a.id}`, tipo: 'selecao', vazio: false, valor: areas[a.id], opcoes: a.niveis.map((n) => ({ valor: n.id, rotulo: n.nome })) })));
+const areasDoForm = (c) => Object.fromEntries(dados.acesso.modelo.map((a) => [a.id, c[`area-${a.id}`]]));
+const acessoDoForm = (c) => Object.assign({ perfil: c.perfil }, c.perfil === 'proprio' ? { areas: areasDoForm(c) } : {});
+const campoPerfilPortal = (valor) => ({ rotulo: 'Perfil de acesso', nome: 'perfil', tipo: 'selecao', opcoes: opcoesPortal(), valor, obrigatorio: true, atributos: { 'data-a': 'perfis.portal.perfil-escolhido' }, ajuda: 'O que a pessoa vê e faz no Portal.' });
+const caixaDasAreas = (perfil, areas) => H`<div class="perfis-areas"${DX.attrs({ hidden: perfil !== 'proprio' })}>${camposDasAreas(areas)}</div>`;
+DX.acao('perfis.portal.perfil-escolhido', ({ valor }, el) => {
+  const p = achar(dados.acesso.perfis, valor), cx = el.form && el.form.querySelector('.perfis-areas');
+  if (!cx) return;
+  cx.hidden = valor !== 'proprio';
+  if (p) for (const a of dados.acesso.modelo) el.form.elements[`area-${a.id}`].value = p.areas[a.id];       // o Personalizado parte do último perfil escolhido
+});
+DX.acao('perfis.portal.acesso', ({ id }) => {
+  const u = achar(dados.usuarios, id);
+  if (!u) return;
+  DX.modal(`Acesso ao Portal · ${u.nome}`, H`<form data-f="perfis.portal.acesso" class="dx-pilha"><input type="hidden" name="usuarioId" value="${u.id}">
+    ${ui.campos([campoPerfilPortal(u.perfil)])}${caixaDasAreas(u.perfil, u.areas)}${ui.fila([ui.botao({ rotulo: 'Salvar', tipo: 'primario', enviar: true })])}</form>`, { largura: 'media' });
+});
+DX.form('perfis.portal.acesso', async (c) => {
+  const u = achar(dados.usuarios, c.usuarioId);
+  if (!u) return;
+  const r = await comPortal(() => DX.api('/api/perfis/portal/acesso', Object.assign({ usuarioId: u.id }, acessoDoForm(c))));
+  DX.fecharModal();
+  DX.aviso(r.mudou ? `${u.nome}: acesso ${r.perfilNome} no Portal, já no próximo clique.` : 'Nada mudou.');
+  await DX.recarregar();
+});
+function cartaoPerfisPortal(d) {
+  if (!d.acesso) return null;
+  const nivel = (a, n) => (n === 'nao' ? H`<span class="dx-mt">—</span>` : ui.chip(n === 'total' ? 'Completo' : 'Consulta', n === 'total' ? 'verde' : 'cinza'));
+  return ui.cartao({
+    titulo: 'Perfis do Portal', sub: 'O que cada perfil vê e faz. Os que você criar aparecem para todas as parceiras, na tela Equipe delas.',
+    acoes: ui.botao({ rotulo: 'Novo perfil do Portal', icone: 'mais-circulo', acao: 'perfis.portal.perfil', pequeno: true }),
+    corpo: ui.tabela({
+      colunas: [{ rotulo: 'Perfil', forte: true, chave: 'nome', sub: (p) => p.descricao }, ...d.acesso.modelo.map((a) => ({ rotulo: a.nome, alinhar: 'centro', celula: (p) => nivel(a, p.areas[a.id]) })), { rotulo: 'Usuários', alinhar: 'centro', celula: (p) => fmt.numero(p.usuarios) },
+        { rotulo: 'Ações', alinhar: 'direita', celula: (p) => (p.pronto ? H`<div class="perfis-acoes">${ui.botao({ rotulo: 'Duplicar', acao: 'perfis.portal.perfil', dados: { de: p.id }, pequeno: true })}</div>` : H`<div class="perfis-acoes">${ui.botao({ rotulo: 'Editar', acao: 'perfis.portal.perfil', dados: { id: p.id }, pequeno: true })}${ui.botao({ rotulo: 'Apagar', acao: 'perfis.portal.perfil-apagar', dados: { id: p.id }, tipo: 'perigo', pequeno: true })}</div>`) }],
+      linhas: d.acesso.perfis, altura: false,
+    }),
+  });
+}
+DX.acao('perfis.portal.perfil', ({ id, de }) => {
+  const p = achar(dados.acesso.perfis, id || de) || dados.acesso.perfis[0];
+  DX.modal(id ? `Perfil do Portal · ${p.nome}` : 'Novo perfil do Portal', H`<form data-f="perfis.portal.perfil" class="dx-pilha"><input type="hidden" name="id" value="${id || ''}">
+    ${ui.campos([{ rotulo: 'Nome do perfil', nome: 'nome', obrigatorio: true, min: 3, max: 60, valor: id ? p.nome : '' }, { rotulo: 'Descrição', nome: 'descricao', max: 200, valor: id ? p.descricao : '', dica: 'Opcional: aparece para o administrador da parceira' }])}
+    ${camposDasAreas(p.areas)}${ui.fila([ui.botao({ rotulo: id ? 'Salvar' : 'Criar perfil', tipo: 'primario', enviar: true })])}</form>`, { largura: 'media' });
+});
+DX.form('perfis.portal.perfil', async (c, form) => {
+  let r;
+  try { r = await comPortal(() => DX.api('/api/perfis/portal/perfil', { id: c.id, nome: c.nome, descricao: c.descricao, areas: areasDoForm(c) })); } catch (e) {
+    if (e.status === 409) return DX.erroCampo(form, 'nome', e.message);
+    throw e;
+  }
+  DX.fecharModal();
+  DX.aviso(c.id ? `${r.nome}: perfil atualizado para todos que o usam.` : `Perfil ${r.nome} criado no Portal.`);
+  await DX.recarregar();
+});
+DX.acao('perfis.portal.perfil-apagar', async ({ id }) => {
+  const p = achar(dados.acesso.perfis, id);
+  if (!p || !(await DX.confirmar(`Apagar o perfil ${p.nome} do Portal? Isso não pode ser desfeito.`, { titulo: 'Apagar perfil', botao: 'Apagar', perigo: true }))) return;
+  await comPortal(() => DX.api('/api/perfis/portal/perfil-apagar', { id }));
+  DX.aviso(`Perfil ${p.nome} apagado.`);
+  await DX.recarregar();
+});
 
 function telaPortal(d) {
   const r = d.resumo;
@@ -573,9 +772,10 @@ function telaPortal(d) {
     ${ui.campos([
       { rotulo: 'Empresa parceira', nome: 'empresaId', tipo: 'selecao', opcoes, vazio: opcoes.length ? 'Escolha a empresa' : 'Nenhuma empresa parceira para liberar', obrigatorio: true,
         ajuda: 'Só empresas do tipo Parceiro no Bitrix24.' },
-      { rotulo: 'Nome completo', nome: 'nome', obrigatorio: true, min: 3, max: 120, ajuda: 'Quem vai administrar o acesso da empresa no Portal.' },
-      { rotulo: 'E-mail', nome: 'email', tipo: 'email', obrigatorio: true, max: 254, ajuda: 'É o login dele no Portal.' },
-    ])}
+      { rotulo: 'Nome completo', nome: 'nome', obrigatorio: true, min: 3, max: 120, ajuda: d.acesso ? 'A primeira pessoa da empresa tem de ser administradora.' : 'Quem vai administrar o acesso da empresa no Portal.' },
+      { rotulo: 'E-mail', nome: 'email', tipo: 'email', obrigatorio: true, max: 254, ajuda: 'É o login da pessoa no Portal.' },
+      d.acesso ? campoPerfilPortal('admin') : null,
+    ])}${d.acesso ? caixaDasAreas('admin', d.acesso.perfis[0].areas) : ''}
     ${ui.fila([ui.botao({ rotulo: 'Liberar acesso', tipo: 'primario', icone: 'cadeado', enviar: true, desabilitado: !opcoes.length })])}
   </form>`;
   const empresaUsuario = (u) => H`${u.empresa}${u.empresaSituacao !== 'ativa' ? H` ${ui.chip('empresa suspensa', 'vermelho')}` : ''}`;
@@ -589,6 +789,7 @@ function telaPortal(d) {
     const empresaAtiva = u.empresaSituacao === 'ativa';
     return H`<div class="perfis-acoes">
       ${u.ativo && empresaAtiva ? ui.botao({ rotulo: 'Novo convite', acao: 'perfis.portal.convite', dados: { id: u.id }, icone: 'enviar', pequeno: true, tipo: u.pedidoSenhaEm ? 'primario' : undefined, titulo: 'Gera um novo link de criação de senha; o anterior deixa de valer' }) : ''}
+      ${d.acesso ? ui.botao({ rotulo: 'Acesso', acao: 'perfis.portal.acesso', dados: { id: u.id }, pequeno: true, titulo: 'O que a pessoa vê e faz no Portal' }) : ''}
       ${ui.botao({ rotulo: 'Editar', acao: 'perfis.portal.editar', dados: { id: u.id }, pequeno: true, titulo: 'Corrigir o nome ou o e-mail de entrada' })}
       ${u.doisPassos ? ui.botao({ rotulo: 'Tirar dois passos', acao: 'perfis.portal.dois-passos-usuario', dados: { id: u.id }, pequeno: true, titulo: 'Para quem perdeu o celular: entra só com a senha (ou ativa de novo, se a empresa exige)' }) : ''}
       ${u.ativo ? ui.botao({ rotulo: 'Bloquear', acao: 'perfis.portal.usuario', dados: { id: u.id, op: 'bloquear' }, tipo: 'perigo', pequeno: true })
@@ -627,6 +828,7 @@ function telaPortal(d) {
         vazio: 'Ninguém tem acesso ao Portal ainda. Libere o acesso de uma empresa parceira acima: a pessoa recebe o link e cria a própria senha.',
       }),
     }),
+    cartaoPerfisPortal(d),
     ui.cartao({
       titulo: 'Empresas no Portal',
       sub: 'Suspender tira o acesso de todos os usuários da empresa de uma vez, sem apagar nada; reativar devolve. Exigir a confirmação em dois passos leva cada pessoa da empresa a ativar o código do celular (app autenticador) logo depois de entrar.',
@@ -835,7 +1037,7 @@ DX.form('perfis.portal.liberar', async (c, form) => {
   if (nome.split(' ').length < 2) return DX.erroCampo(form, 'nome', 'Informe nome e sobrenome.');
   let r;
   try {
-    r = await comPortal(() => DX.api('/api/perfis/portal/liberar', { empresaId: c.empresaId, nome, email: String(c.email || '').trim() }));
+    r = await comPortal(() => DX.api('/api/perfis/portal/liberar', Object.assign({ empresaId: c.empresaId, nome, email: String(c.email || '').trim() }, dados.acesso ? acessoDoForm(c) : {})));
   } catch (e) {
     if (e.status === 409 && /e-mail/i.test(e.message)) return DX.erroCampo(form, 'email', `${e.message} Use outro e-mail ou, na tabela, gere um novo convite para essa pessoa.`);
     if (e.status === 400 && /^E-mail/.test(e.message)) return DX.erroCampo(form, 'email', e.message);
@@ -951,7 +1153,8 @@ DX.tela('perfis', {
   titulo: 'Perfis e permissões', menu: 'perfis',
   abrir: async ({ args, q }) => {
     const abas = abasVisiveis();
-    const aba = abas.some((a) => a.id === args[0]) ? args[0] : 'permissoes';
+    const editando = ['perfil', 'pessoa'].includes(args[0]) && args[1] ? args[0] : '';
+    const aba = editando ? (editando === 'pessoa' ? 'colaboradores' : 'permissoes') : abas.some((a) => a.id === args[0]) ? args[0] : 'permissoes';
     let selos = {};
     const moldura = (corpo) => ui.pilha([
       ui.cabecalho(CABECALHOS[aba]),
@@ -959,6 +1162,7 @@ DX.tela('perfis', {
       corpo,
     ]);
     let d;
+    if (editando === 'pessoa') return moldura(telaEditorPessoa(await DX.api(DX.url('/api/perfis/acesso-pessoa', { id: args[1] }))));
     if (aba === 'portal') {
       const pMateriais = lerMateriais();
       pMateriais.catch(() => {});        // a recusa é tratada no await de baixo
@@ -979,6 +1183,7 @@ DX.tela('perfis', {
       return moldura([ui.erro(e.message, { titulo: 'Filtro inválido', tentar: false }), ui.fila([ui.botao({ rotulo: 'Limpar filtros', href: DX.rota('perfis', 'auditoria') })])]);
     }
     dados = d;
+    if (editando) return moldura(telaEditorPerfil(d, args[1], q.de));
     return moldura(TELAS[aba](d));
   },
 });

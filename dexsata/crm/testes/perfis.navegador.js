@@ -820,6 +820,92 @@ async function diretoria() {
   } finally { await n.fechar(); }
 }
 
+// ───────────── Perfis de acesso: criar, ajustar tela a tela, dar a alguém, exceção de uma pessoa, ver como, apagar; e os do Portal ─────────────
+async function acessos() {
+  const n = await comExemplo({ persona: 901, rota: '#perfis', modulos: ['perfis', 'faturas'] });
+  const p = n.pagina, m = n.exemplo, sel = (t) => p.locator(`#perfis-telas select[data-tela="${t}"]`);
+  const doPerfil = async (nome) => (await linhas(n, 'Perfis de acesso')).find((l) => primeira(l.celulas[0]).startsWith(nome));
+  try {
+    c.igual((await linhas(n, 'Perfis de acesso')).length, 6, 'perfis de acesso: os seis do escritório');
+    c.ok((await doPerfil('Diretoria')).acoes.length === 0, 'perfis de acesso: a diretoria não se personaliza');
+    await imagem(n, 'acessos-lista.png');
+    await n.ir('#perfis/perfil/novo');
+    c.igual(await quantos(n, '#perfis-telas select'), 16, 'novo perfil: as 16 telas');
+    await p.locator('select[name="base"]').selectOption('advogado');
+    await p.locator('[data-a="perfis.editor-todas"][data-como="nenhum"]').click();
+    c.igual(await quantos(n, '#perfis-telas .perfis-tela.fechada'), 16, 'novo perfil: "Fechar todas"');
+    await sel('prazos').selectOption('ver'); await sel('pastas').selectOption('ver'); await sel('faturas').selectOption('ver');
+    c.igual(await quantos(n, '#perfis-telas .perfis-tela.fechada'), 13, 'novo perfil: três telas abertas');
+    c.ok(await semTransbordo(n), 'novo perfil: nada transborda');
+    await p.locator('input[name="nome"]').fill('Advogado(a)');
+    await p.locator('form[data-f="perfis.acesso-salvar"] button[type=submit]').click();
+    c.ok(await comTexto(n, '[data-campo="nome"]', 'nome'), 'novo perfil: nome repetido avisa no campo');
+    c.igual(m.db.get('SELECT COUNT(*) AS n FROM perfis_acesso').n, 0, 'novo perfil: e não grava');
+    await p.locator('input[name="nome"]').fill('Estagiário(a)');
+    await imagem(n, 'acessos-editor.png');
+    await eRefaz(n, () => p.locator('form[data-f="perfis.acesso-salvar"] button[type=submit]').dblclick());
+    c.ok(await comTexto(n, 'main#tela', 'Estagiário(a)'), 'novo perfil: aparece na lista');
+    c.igual(m.db.get('SELECT COUNT(*) AS n FROM perfis_acesso').n, 1, 'novo perfil: o clique duplo não cria dois');
+    c.igual((await doPerfil('Estagiário(a)')).celulas[1], '3 de 16', 'novo perfil: 3 de 16 telas');
+
+    // dar o perfil e abrir uma exceção
+    await n.ir('#perfis/colaboradores');
+    await p.locator('[data-a="perfis.trocar"][data-id="905"]').click();
+    await p.locator('.dx-modal select').selectOption('p1');
+    await eRefaz(n, () => enviar(n));
+    c.igual({ ...m.db.get("SELECT perfil, perfil_acesso FROM colaboradores WHERE bitrix_id = '905'") }, { perfil: 'advogado', perfil_acesso: 'p1' }, 'dar perfil criado: gravado');
+    await n.ir('#perfis/pessoa/905');
+    c.ok((await texto(n, 'main#tela')).includes('Perfil Estagiário(a)'), 'exceção: mostra o perfil da pessoa');
+    await sel('dre').selectOption('ver');
+    await eRefaz(n, () => p.locator('form[data-f="perfis.acesso-pessoa"] button[type=submit]').click());
+    c.igual(JSON.parse(m.db.get("SELECT ajustes FROM colaboradores WHERE bitrix_id = '905'").ajustes), { dre: 'ver' }, 'exceção: gravada');
+    c.ok(/1 exceção/.test(await texto(n, 'main#tela')), 'exceção: a lista de colaboradores avisa');
+    await imagem(n, 'acessos-colaboradores.png');
+
+    // ver como: o menu só tem o que o perfil abre, e a tela só de consulta avisa e não grava
+    await n.ir('#perfis');
+    await Promise.all([p.waitForNavigation({ timeout: 15000 }).catch(() => null), p.locator('[data-a="dx.modo.como"][data-valor="p1"]').click()]);
+    await n.pronto();
+    const menu = await p.$$eval('nav#menu a[href^="#"]', (l) => l.map((a) => a.getAttribute('href').slice(1)));
+    c.igual(menu.filter((x) => x !== 'ajuda').sort(), ['faturas', 'pastas', 'prazos'], 'ver como: o menu do perfil criado');
+    await n.ir('#faturas');
+    c.ok(/só de consulta|só consulta/i.test(await texto(n, 'main#tela')), 'ver como: a tela avisa que é só consulta');
+    c.igual(await p.evaluate(() => DX.api('/api/faturas/nova', {}).then(() => 200, (e) => e.status)), 403, 'ver como: e o servidor não deixa gravar');
+    await imagem(n, 'acessos-ver-como.png');
+    c.igual(await quantos(n, 'main#tela a[href^="#acordos"], main#tela a[href^="#dre"]'), 0, 'ver como: sem link para tela fechada');
+    await n.ir('#dre');
+    c.ok((await texto(n, 'main#tela')).includes('Esta tela não está disponível'), 'ver como: tela fechada');
+    await p.evaluate(() => { sessionStorage.clear(); });
+  } finally { await n.fechar(); }
+
+  // os perfis do Portal e o acesso de cada pessoa
+  const q = await comExemplo({ persona: 901, rota: '#perfis/portal' });
+  const g = q.pagina;
+  try {
+    c.igual((await linhas(q, 'Perfis do Portal')).length, 5, 'perfis do Portal: os cinco prontos');
+    await g.locator('[data-a="perfis.portal.perfil"]').first().click();
+    await g.locator('.dx-modal input[name="nome"]').fill('Recepção');
+    for (const a of ['indicacoes', 'defesas', 'prazos', 'faturas']) await g.locator(`.dx-modal select[name="area-${a}"]`).selectOption('nao');
+    await eRefaz(q, () => enviar(q));
+    c.ok((await linhas(q, 'Perfis do Portal')).some((l) => primeira(l.celulas[0]) === 'Recepção'), 'perfis do Portal: criado');
+    const d = await listaDoPortal(q), u = d.usuarios.find((x) => x.perfil !== 'admin') || d.usuarios[0];
+    await g.locator(`[data-a="perfis.portal.acesso"][data-id="${u.id}"]`).click();
+    c.ok(!(await g.locator('.dx-modal .perfis-areas').isVisible()), 'acesso no Portal: as áreas só aparecem no Personalizado');
+    await g.locator('.dx-modal select[name="perfil"]').selectOption('consulta');
+    await g.locator('.dx-modal select[name="perfil"]').selectOption('proprio');
+    c.ok(await g.locator('.dx-modal .perfis-areas').isVisible(), 'acesso no Portal: Personalizado mostra as áreas');
+    c.igual(await g.locator('.dx-modal select[name="area-prazos"]').inputValue(), 'ver', 'acesso no Portal: parte do último perfil escolhido');
+    await imagem(q, 'acessos-portal-modal.png');
+    await g.locator('.dx-modal select[name="area-faturas"]').selectOption('nao');
+    await enviar(q);
+    if (u.perfil === 'admin' && await erroNoModal(q, 'administrador')) c.ok(true, 'acesso no Portal: a empresa não fica sem administrador');
+    else { await semModal(q); const v = (await listaDoPortal(q)).usuarios.find((x) => x.id === u.id); c.igual([v.perfil, v.areas.faturas, v.areas.prazos], ['proprio', 'nao', 'ver'], 'acesso no Portal: gravado'); }
+    await q.ir('#perfis/portal');
+    c.ok(await semTransbordo(q), 'perfis do Portal: nada transborda');
+    await imagem(q, 'acessos-portal.png');
+  } finally { await q.fechar(); }
+}
+
 // ───────────── CRM sem dados de exemplo: cada aba vazia com dignidade ─────────────
 async function vazio() {
   const n = await abrir({ real: true, usuario: 901, rota: '#perfis', modulos: MODULOS });
@@ -1076,6 +1162,7 @@ async function semAcesso(usuario, perfil) {
 (async () => {
   try {
     await diretoria();
+    await acessos();
     await vazio();
     await semBitrix();
     await adminComOutroPerfil();
