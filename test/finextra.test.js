@@ -35,10 +35,10 @@ test('conciliação: sugestões por valor, data e nome; repetidas não entram; b
   assert.equal(X.sugestoes({ ...linha, valor: 965 }, conta, { pagar, receber })[0].id, 'rc_1');   // cartão: valor líquido
   assert.equal(X.sugestoes({ ...linha, valor: 777 }, conta, { pagar, receber }).length, 0);
   const p = parseOfx(ofx([[-1, -10, 'TARIFA', 'A'], [-1, -10, 'TARIFA', 'A'], [-1, -10, 'TARIFA', 'B']]));
-  const { novas, repetidas } = X.novasLinhas(p, 'cc1', [{ contaId: 'cc1', fitid: 'B' }]);
+  const { novas, repetidas } = X.novasLinhas(p, 'cc1', [{ ...p.linhas[2], contaId: 'cc1' }]);
   assert.equal(novas.length, 1); assert.equal(repetidas, 2);                           // A repetida no próprio arquivo, B já importada
-  assert.deepEqual(X.baixaPorExtrato(pagar[0], { ...linha, valor: -1520 }), { data: D, contaId: 'cc1', obs: 'Conciliado com o extrato: PAG BOLETO IMOBILIARIA SUL', valor: 1500, juros: 20 });
-  assert.equal(X.baixaPorExtrato(receber[0], { ...linha, valor: 965 }).desconto, 35);
+  assert.deepEqual(X.baixaPorExtrato(pagar[0], { ...linha, valor: -1520 }), { data: D, contaId: 'cc1', obs: 'Conciliado com o extrato: PAG BOLETO IMOBILIARIA SUL', valor: 1500, juros: 20, taxa: 0, conciliado: true });
+  assert.equal(X.baixaPorExtrato(receber[0], { ...linha, valor: 965 }).taxa, 35);
   assert.equal(X.baixaPorExtrato(pagar[0], { ...linha, valor: -1000 }).valor, 1000);
   assert.equal(X.baixaPorExtrato(pagar[0], { ...linha, valor: -1000 }, { modo: 'desconto' }).desconto, 500);
 });
