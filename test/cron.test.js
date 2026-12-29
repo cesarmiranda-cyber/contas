@@ -129,7 +129,7 @@ test('lista de conferência: carga mensal ligada aos clientes, edição e histó
   const api = createCronApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil: createBxFunil({ bitrix }), store: { log() {} }, dir, confSeedFile: seed });
   const call = async (m, p, b) => { const u = new URL('http://x/api/cron' + p); return (await api.handle(m, u.pathname, u, async () => b || {})).json; };
   assert.equal(api.dados().conferencia.length, 3); assert.ok(api.dados().consultoras.some(c => c.nome === 'Tais'));
-  const meses = await call('GET', '/conferencia/meses'); assert.equal(meses[0].mes, '2026-10');
+  const meses = await call('GET', '/conferencia/meses'); assert.equal(meses.find(m => m.linhas).mes, '2026-10');
   const lst = await call('GET', '/conferencia?mes=2026-10'); assert.equal(lst.total, 1); assert.equal(lst.itens[0].marcadas, 2); assert.match(lst.itens[0].restricao, /terça ou quinta/);
   const id = lst.itens[0].id, up = await call('PUT', '/conferencia/' + id, { semanas: [true, true, true, true, true], obs: 'ok' }); assert.equal(up.marcadas, 5);
   assert.equal((await call('GET', `/clientes/${lst.itens[0].clienteId}/conferencia`)).length, 2);   // set + out
