@@ -121,11 +121,11 @@ test('contrato: vencimento, dias e marcos de aviso', () => {
 test('roteador Asaas: usa a chave da empresa dentro de as() e a padrão fora', async () => {
   const mk = name => ({ enabled: true, name, who() { return this.name; }, activePayments: async () => [{ id: name }] });
   const base = mk('base'), emp = mk('e1');
-  const r = createAsaasRouter({ base, clientFor: id => (id === 'e1' ? emp : null), allClients: () => [emp] });
+  const r = createAsaasRouter({ base, clientFor: id => (id === 'e1' ? emp : null), idsComChave: () => ['e1'] });
   assert.equal(r.who(), 'base');
   assert.equal(await r.as('e1', async () => { await null; return r.who(); }), 'e1');
   assert.equal(await r.as('e2', async () => r.who()), 'base');                  // empresa sem chave -> conta padrão
-  assert.deepEqual((await r.activePayments()).map(p => p.id), ['base', 'e1']);
+  assert.deepEqual((await r.activePayments()).map(p => p.id), ['e1', 'base']);
 });
 
 // ---------- API com Bitrix falso ----------

@@ -14,7 +14,7 @@ const TIPO_ID = c => String(300 + R.TIPOS.findIndex(t => t.code === c));
 const today = R.todayBR();
 const in10 = R.addMonths(today, 1);
 
-function world(initial = []) {
+function world(initial = [], contas = null) {
   const deals = [...initial];
   const companies = {};
   const comments = [];
@@ -90,7 +90,8 @@ function world(initial = []) {
     async updatePayment(id, b) { updates.push([id, b]); Object.assign(pays[id], b); return pays[id]; },
   };
   const store = createStore(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-')));
-  const svc = createService({ bitrix, asaas, store });
+  const multi = contas ? contas({ bitrix, asaas }) : {};   // várias contas Asaas: { asaas: roteador, empresas }
+  const svc = createService({ bitrix, asaas, store, ...multi });
   return { deals, comments, pays, subs, asaas, svc, store, customers, cancelled, updates, gets, calls, installments, receipts, refunds, links, deletedLinks, subUpdates, subCancelled, created, opts };
 }
 

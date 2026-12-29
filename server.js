@@ -36,7 +36,7 @@ const asaasBase = createAsaas({});
 const fin = createFinStore(DATA_DIR);
 const empresas = createEmpresas({ fin, secrets, bitrix, createAsaas });
 // Multiempresa: cada empresa pode ter a própria chave do Asaas; quem não tem usa a conta padrão.
-const asaas = createAsaasRouter({ base: asaasBase, clientFor: id => empresas.clientFor(id), allClients: () => empresas.allClients() });
+const asaas = createAsaasRouter({ base: asaasBase, clientFor: id => empresas.clientFor(id), idsComChave: () => empresas.comChave() });
 const svc = createService({ bitrix, asaas, store, empresas });
 const { createBkApi } = require('./lib/bkApi');
 const { createCronApi } = require('./lib/cronApi');
@@ -104,9 +104,9 @@ const routes = {
     svc.invalidate();
     return store.setConfig(p);
   },
-  'POST /api/gerar': async (_, body) => svc.gerar(body),
+  'POST /api/gerar': async (_, body) => svc.gerar({ ...body, extra: await svc.camposEmpresa(body.empresaId) }),
   'POST /api/cobrar': async (_, body) => svc.cobrar.nova(body),
-  'GET /api/links': async () => store.links,
+  'GET /api/links': async () => store.links.map(l => ({ ...l, empresa: (l.empresaId && empresas.get(l.empresaId)?.nome) || '' })),
   'GET /api/assinaturas': async (u) => svc.cobrar.assinaturas({ status: ['ACTIVE', 'INACTIVE', 'EXPIRED'].includes(u.searchParams.get('status')) ? u.searchParams.get('status') : undefined }),
   'GET /api/carteiras': async () => store.wallets,
   'POST /api/carteiras': async (_, b) => {

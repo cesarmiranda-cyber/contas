@@ -74,7 +74,7 @@ test('assinatura: ciclo, término e máximo vão ao Asaas; gerir valor e cancela
   assert.equal(master.UF_CRM_CR_ASSINATURA, sub.id); assert.equal(master.STAGE_ID, R.STAGES.contrato);
   assert.equal(w.deals.filter(d => d.UF_CRM_CR_ORIGEM == master.ID).length, 1);                        // 1ª cobrança já virou card
   w.customers.cus_1 = { id: 'cus_1', name: 'ACME Ltda' };
-  const lista = await w.svc.cobrar.assinaturas();
+  const lista = (await w.svc.cobrar.assinaturas()).itens;
   assert.equal(lista.length, 1); assert.equal(lista[0].cliente, 'ACME Ltda'); assert.equal(lista[0].dealId, +master.ID);
   const novoVenc = addDays(venc, 30);
   await w.svc.cobrar.editarAssinatura(sub.id, { valor: 300, vencimento: novoVenc, atualizarPendentes: true });
