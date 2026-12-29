@@ -1,7 +1,7 @@
 'use strict';
 /* Conversas do WhatsApp, laboratório por voz, orçamento, sugestão de técnico, resumo e perguntas. */
 const hora = s => { if (!s) return ''; const h0 = agora().slice(0, 10); return s.slice(0, 10) === h0 ? s.slice(11, 16) : `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}`; };
-const foneBR = t => { const d = String(t || '').replace(/^55(?=\d{10,11}$)/, ''); return d.replace(/^(\d\d)(\d{4,5})(\d{4})$/, '($1) $2-$3'); };
+const foneBR = t => { const d = String(t || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, ''); return d.replace(/^(\d\d)(\d{4,5})(\d{4})$/, '($1) $2-$3'); };
 const nomeConv = s => (s.nome && !/^\+?[\d\s()-]+$/.test(s.nome) ? s.nome : foneBR(s.telefone) || 'Sem nome');
 let C = null;   // tela de conversas: { lista, id, tempo }
 
@@ -111,7 +111,7 @@ function mostrarTeste(r, arqs) {
     if (med.value.trim() && !String(c.valoresMedidos || '').includes(med.value.trim())) c.valoresMedidos = [c.valoresMedidos, med.value.trim()].filter(Boolean).join('\n');
     E.sujo = true; if (!await gravar()) return; E.testeTxt = ''; f();
     for (const a of arqs || []) try { const [b, n] = await reduzir(a), v = await api('POST', `/api/os/${E.os.id}/arquivo/laudoArq`, { nome: n, base64: await emBase64(b) }); E.os.arquivos = v.arquivos; E.os.versao = v.versao; } catch (e) { avisar(`Resultado salvo, mas a folha não foi anexada: ${e.message}`, true); }
-    editor(); $('#s-laudo').scrollIntoView(); avisar('Resultado do teste salvo na OS.');
+    editor(); irSecao('laudo'); avisar('Resultado do teste salvo na OS.');
   }) }, 'Salvar na OS'));
 }
 
@@ -122,7 +122,7 @@ async function iaOrcamento(b) {
     const l = [...r.servicos.map(x => ({ k: 'servicos', x, on: true })), ...r.pecas.map(x => ({ k: 'pecas', x, on: true }))], tot = h('b', { class: 'num' }), soma = () => { tot.textContent = brl(l.filter(y => y.on).reduce((t, y) => t + y.x.qtd * y.x.valor, 0)); }; soma();
     const item = x => { const i = E.os.itens.findIndex(y => y.id === x.itemId); return i < 0 ? '' : ` · item ${i + 1}`; };
     modal('Orçamento sugerido', [!l.length && h('p', { class: 'nota' }, 'Nenhuma linha da tabela serve para o que está anotado. Preencha o resultado do teste e o laudo.'), l.map(y => h('label', { class: 'chk orc' }, h('input', { type: 'checkbox', checked: true, onchange: e => { y.on = e.target.checked; soma(); } }), h('span', null, `${y.x.qtd} × ${y.x.descricao}`, h('small', null, `${y.k === 'pecas' ? 'Peça' : 'Serviço'}${item(y.x)}`)), h('span', { class: 'num' }, brl(y.x.qtd * y.x.valor)))), r.semPreco.length > 0 && h('p', { class: 'nota' }, `Falta preço na tabela: ${r.semPreco.join('; ')}.`), l.length > 0 && h('p', { class: 'orct' }, 'Total sugerido ', tot), h('p', { class: 'nota i' }, 'Preços da tabela da oficina. Confira antes de enviar ao cliente.')],
-      f => l.length > 0 && h('button', { class: 'b p', type: 'button', onclick: () => { for (const y of l.filter(z => z.on)) E.os[y.k].push({ ...linhaNova(y.k), ...y.x }); E.sujo = true; f(); editor(); $('#s-valores').scrollIntoView(); avisar('Orçamento lançado. Falta salvar a OS.'); } }, 'Lançar na OS'));
+      f => l.length > 0 && h('button', { class: 'b p', type: 'button', onclick: () => { for (const y of l.filter(z => z.on)) E.os[y.k].push({ ...linhaNova(y.k), ...y.x }); E.sujo = true; f(); editor(); irSecao('valores'); avisar('Orçamento lançado. Falta salvar a OS.'); } }, 'Lançar na OS'));
   });
 }
 function botaoSugerir() {

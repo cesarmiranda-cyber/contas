@@ -15,6 +15,9 @@ function h(tag, at, ...filhos) {
   if (tag === 'select' && at?.value !== undefined) e.value = at.value;
   return e;
 }
+// Ícones de traço, desenhados aqui: nada vem de fora.
+const TR = { volta: 'M15 5l-7 7 7 7', zap: 'M4 20l1.4-4.2A8 8 0 1 1 8.4 18.7L4 20zM9 11h6M9 14h4', imprime: 'M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z', mais: 'M5 11v2M12 11v2M19 11v2', soma: 'M12 5v14M5 12h14', copia: 'M9 9h11v11H9zM5 15H4V4h11v1', lixo: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', edita: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', fone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A15 15 0 0 1 4 5a1 1 0 0 1 1-1z', carta: 'M3 6h18v12H3zM3 7l9 7 9-7', doc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6', pessoa: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', local: 'M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', camera: 'M4 8h4l2-3h4l2 3h4v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z', tarefa: 'M4 5h16v15H4zM8 12l3 3 5-6', fora: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6' };
+function ic(n) { const N = 'http://www.w3.org/2000/svg', v = document.createElementNS(N, 'svg'), p = document.createElementNS(N, 'path'); v.setAttribute('viewBox', '0 0 24 24'); v.setAttribute('class', 'ic'); v.setAttribute('aria-hidden', 'true'); p.setAttribute('d', TR[n]); v.append(p); return v; }
 const brl = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dBR = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '';
 const dhBR = s => s ? `${dBR(s)} ${s.slice(11, 16)}` : '';
@@ -49,6 +52,7 @@ addEventListener('beforeunload', e => { if (E?.sujo) e.preventDefault(); });
 
 /* ---------- topo ---------- */
 function topo() {
+  document.body.classList.toggle('na-os', !!E?.os.id);
   const aba = (id, t) => h('button', { type: 'button', 'aria-current': tela === id && !E ? 'page' : null, onclick: () => sair(() => ir(id)) }, t);
   let tm;
   $('#topo').replaceChildren(
@@ -157,6 +161,8 @@ function totais() {
   if ($('#res-end')) $('#res-end').textContent = resumoEnd(c);
   $('#res-nova')?.replaceChildren(...resumoNova());
   if ($('#totmob')) $('#totmob').textContent = brl(t.total);
+  const av = $('#sujo'); if (av) { av.textContent = E.sujo ? 'Há alterações para salvar' : 'Tudo salvo'; av.classList.toggle('sim', E.sujo); }
+  if ($('#cap-total')) $('#cap-total').textContent = brl(t.total);
   document.querySelectorAll('[data-salvar]').forEach(b => { b.disabled = !!E.os.id && !E.sujo; });
 }
 /* campo ligado a obj[k] */
@@ -188,7 +194,7 @@ const APELIDO = { OSQ_RECEBIDO: 'NEW', OSQ_AVALIACAO: 'PREPARATION', OSQ_COTACAO
 const cod = id => { const c = String(id).split(':').pop(); return APELIDO[c] || c; };
 const FASES = [['Recebida', ['NEW']], ['Avaliação', ['PREPARATION', 'CLIENT']], ['Autorização', ['OSQ_AUTORIZACAO', 'OSQ_AUTORIZADO']], ['Serviço', ['OSQ_PEDIR_PECAS', 'OSQ_PECAS', 'OSQ_PRODUCAO', 'OSQ_FINAL', 'OSQ_EMBALAGEM', 'OSQ_LAUDOS', 'OSQ_GARANTIA']], ['Pronta', ['OSQ_PRONTO', 'OSQ_DEVOLUCAO']], ['Entregue', ['SUCCESS']]];
 const PROXIMO = { NEW: [['PREPARATION', 'Enviar para avaliação do técnico']], PREPARATION: [['OSQ_AUTORIZACAO', 'Pedir autorização ao cliente'], ['CLIENT', 'Cotar peças antes']], CLIENT: [['OSQ_AUTORIZACAO', 'Pedir autorização ao cliente']], OSQ_AUTORIZACAO: [['OSQ_AUTORIZADO', 'Cliente autorizou'], ['OSQ_DEVOLUCAO', 'Cliente não autorizou']], OSQ_AUTORIZADO: [['OSQ_PRODUCAO', 'Iniciar o serviço'], ['OSQ_PEDIR_PECAS', 'Precisa pedir peças']], OSQ_PEDIR_PECAS: [['OSQ_PECAS', 'Peças pedidas']], OSQ_PECAS: [['OSQ_PRODUCAO', 'Peças chegaram: iniciar']], OSQ_PRODUCAO: [['OSQ_FINAL', 'Passar para a fase final']], OSQ_FINAL: [['OSQ_EMBALAGEM', 'Enviar para embalagem'], ['OSQ_LAUDOS', 'Falta o laudo']], OSQ_EMBALAGEM: [['OSQ_PRONTO', 'Pronta para retirada'], ['OSQ_LAUDOS', 'Falta o laudo']], OSQ_LAUDOS: [['OSQ_PRONTO', 'Pronta para retirada']], OSQ_GARANTIA: [['OSQ_PRODUCAO', 'Iniciar o serviço']], OSQ_PRONTO: [['SUCCESS', 'Cliente retirou']], OSQ_DEVOLUCAO: [['FAIL', 'Cliente retirou a peça'], ['OSQ_AUTORIZADO', 'Mudou de ideia: autorizou']] };
-function fases(o) { const i = FASES.findIndex(f => f[1].includes(cod(o.stageId))); return i < 0 ? null : h('ol', { class: 'fases', 'aria-label': 'Andamento da OS' }, FASES.map(([n], k) => h('li', { class: k < i ? 'feita' : k === i ? 'atual' : '', 'aria-current': k === i ? 'step' : null }, h('i', null), n))); }
+function fases(o) { const i = FASES.findIndex(f => f[1].includes(cod(o.stageId))); return i < 0 ? null : h('ol', { class: 'fases', 'aria-label': 'Andamento da OS' }, FASES.map(([n], k) => h('li', { class: k < i ? 'feita' : k === i ? 'atual' : '', 'aria-current': k === i ? 'step' : null, 'data-f': n }, h('i', null), n))); }
 function proximo(o) {
   const l = (PROXIMO[cod(o.stageId)] || []).map(([c, t]) => [S.etapas.find(e => cod(e.id) === c), t]).filter(x => x[0]); if (!l.length || !pode('status')) return null;
   return h('div', { class: 'prox' }, h('span', null, 'Próximo passo'), l.map(([e, t], i) => h('button', { class: `b${i ? '' : ' p'}`, type: 'button', onclick: ev => { const b = ev.currentTarget; status({ value: e.id, set disabled(v) { b.disabled = v; } }); } }, t)));
@@ -288,6 +294,33 @@ function iaMensagem(waN) {
   modal('Mensagem para o cliente', [h('label', null, 'O que você quer dizer?', ped), h('div', { class: 'tags', style: 'margin-bottom:12px' }, h('button', { class: 'b', type: 'button', 'data-t': 'Escrevendo…', onclick: ev => ocupado(ev.currentTarget, async () => { const r = await api('POST', '/api/ia/mensagem', { id: o.id, pedido: ped.value }); msg.value = r.mensagem; nota.replaceChildren(notaConferir(r.conferir) || ''); arruma(); }) }, 'Escrever com IA'), ditar(ped)), nota, h('label', null, 'Mensagem', msg)], () => link);
 }
 
+/* ---------- tela da OS: cabeçalho e abas ---------- */
+const ABA_DE = { cliente: 'geral', os: 'geral', itens: 'itens', laudo: 'itens', servicos: 'orc', pecas: 'orc', vendas: 'orc', valores: 'orc', fotos: 'fotos', hist: 'hist' };
+function mostrarAba(a) { if (!E) return; E.aba = a; const ed = $('.ed[data-aba]'); if (!ed) return; ed.dataset.aba = a; document.querySelectorAll('.guias [role=tab]').forEach(b => { const on = b.dataset.g === a; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) { const p = b.parentElement; p.scrollLeft = b.offsetLeft - (p.clientWidth - b.offsetWidth) / 2; } }); document.querySelectorAll('[role=tabpanel]').forEach(p => { p.hidden = p.dataset.g !== a; }); }
+function irSecao(k) { mostrarAba(ABA_DE[k]); $('#s-' + k)?.scrollIntoView(); }
+function menu(rot, icone, ...f) { return h('details', { class: 'menu' }, h('summary', { class: 'b' }, ic(icone), h('span', null, rot)), h('div', { onclick: ev => { ev.currentTarget.parentElement.open = false; } }, f)); }
+addEventListener('click', e => document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(e.target)) m.open = false; }));
+addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach(m => { m.open = false; m.firstChild.focus(); }); });
+function capa(o, et, trav, waN) {
+  const c = o.campos, d = dias(c.statusDesde || o.movida), item = (t, i, fn) => h('button', { type: 'button', onclick: fn }, ic(i), t), fato = (t, ...v) => h('div', null, h('dt', null, t), h('dd', null, v)), at = atrasada(o);
+  const zap = !waN ? h('button', { class: 'b', disabled: true, title: 'Informe o telefone do cliente' }, ic('zap'), 'WhatsApp')
+    : S.ia && pode('status') ? h('button', { class: 'b', type: 'button', onclick: async () => { if (E.sujo && !await gravar().catch(e => { avisar(e.message, true); })) return; abrirZap(waN); } }, ic('zap'), 'WhatsApp')
+      : h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://wa.me/${waN}?text=${encodeURIComponent(msgWa(o, et))}` }, ic('zap'), 'WhatsApp');
+  return h('header', { class: 'capa' },
+    h('div', { class: 'cbar' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir(tela === 'quadro' ? 'quadro' : 'lista')) }, ic('volta'), h('span', null, 'Voltar')), h('div', { class: 'cac' }, zap,
+      menu('Imprimir', 'imprime', item('Recebimento', 'doc', () => imprimir('recibo')), item('Orçamento', 'doc', () => imprimir('orcamento')), item('Laudo', 'doc', () => imprimir('laudo'))),
+      menu('Mais', 'mais', pode('tarefa') && !trav && item('Criar tarefa para o técnico', 'tarefa', () => tarefa()), h('a', { target: '_blank', rel: 'noopener', href: `https://${S.portal}/crm/type/${S.spa}/details/${o.id}/` }, ic('fora'), 'Abrir no Bitrix')))),
+    h('div', { class: 'cid' }, h('div', null, h('h1', null, h('span', { class: 'num' }, `OS ${c.numero || o.id}`), h('i', null, ' · '), c.clienteNome || 'Sem cliente'), h('p', null, [c.veiculo, contagem(c.itensTxt)].filter(Boolean).join(' · ') || 'Veículo não informado'), h('div', { class: 'tags' }, h('span', { class: 'tag et', cor: et.cor }, h('i'), et.nome), selos(o))),
+      h('dl', { class: 'fatos' }, fato('Técnico', c.tecnico ? nomeU(c.tecnico) : 'A definir'), h('div', { class: at ? 'mal' : '' }, h('dt', null, 'Previsão'), h('dd', { class: 'num' }, c.previsao ? dBR(c.previsao).slice(0, 5) : 'Sem data')), fato('Nesta etapa', d < 1 ? 'Desde hoje' : `${d} ${d === 1 ? 'dia' : 'dias'}`), h('div', null, h('dt', null, 'Total'), h('dd', { class: 'num', id: 'cap-total' })))),
+    fases(o));
+}
+function abas(o, salva) {
+  const G = [['geral', 'Atendimento'], ['itens', 'Itens e laudo', 'itens', o.itens.length], ['orc', 'Orçamento'], ['fotos', 'Fotos', 'fotos', Object.values(o.arquivos).reduce((t, a) => t + a.length, 0)], ['hist', 'Histórico']];
+  return h('div', { class: 'faixa-g' }, h('div', { class: 'guias', role: 'tablist', 'aria-label': 'Partes da OS', onkeydown: e => { const i = G.findIndex(g => g[0] === E.aba), n = { ArrowRight: i + 1, ArrowLeft: i - 1 }[e.key]; if (n === undefined) return; e.preventDefault(); mostrarAba(G[(n + G.length) % G.length][0]); $('.guias [aria-selected=true]').focus(); } },
+    G.map(([g, t, k, n]) => h('button', { type: 'button', role: 'tab', 'data-g': g, id: 'g-' + g, 'aria-controls': 'p-' + g, onclick: () => { mostrarAba(g); const y = $('.faixa-g').offsetTop - ($('#topo').offsetHeight || 0); if (scrollY > y) scrollTo(0, y); } }, t, k && h('span', { class: 'num', 'data-n': k }, n || '')))), salva && h('div', { class: 'gsalva' }, h('small', { id: 'sujo', role: 'status' }), salva()));
+}
+const folhaAba = (g, ...f) => h('div', { role: 'tabpanel', id: 'p-' + g, 'data-g': g, 'aria-labelledby': 'g-' + g }, f);
+
 function secao(id, t, ...f) { return h('section', { class: 'sec', id: 's-' + id }, h('header', null, h('h2', null, t), f[0]), f.slice(1)); }
 function editor() {
   const o = E.os, c = o.campos, et = etapa(o.stageId), nova = !o.id, trav = et.papel === 'cancelada', no = a => trav || !pode(a);
@@ -296,22 +329,28 @@ function editor() {
   const statusOp = S.etapas.filter(e => e.papel !== 'cancelada' || pode('cancelar') || e.id === o.stageId);
   topo();
   if (nova && E.guiado) return guiada(no);
-  $('#tela').replaceChildren(...[
-    h('div', { class: 'barra' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir(tela === 'quadro' ? 'quadro' : 'lista')) }, 'Voltar'), h('h1', null, nova ? 'Nova OS' : `OS ${c.numero || o.id}`, !nova && c.clienteNome ? ` · ${c.clienteNome}` : ''), nova ? h('button', { class: 'b x n', type: 'button', onclick: () => { localStorage.removeItem('osq-completa'); E.guiado = true; editor(); } }, 'Preencher em 3 passos') : selos(o)),
-    !nova && fases(o),
-    !nova && h('div', { id: 'b-zap' }), trav && h('p', { class: 'nota e' }, `OS cancelada. Motivo: ${c.motivoCancel || 'não informado'}`), !nova && S.eu.papel === 'leitura' && h('p', { class: 'nota i' }, 'Você está em modo de leitura. Peça ao administrador para definir seu perfil em Configurações.'),
+  const botao = (nova || S.eu.papel !== 'leitura') && !trav && (() => h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar'));
+  const rodape = h('div', { class: 'salvar' }, h('b', { class: 'num', id: 'totmob' }), botao && botao());
+  if (nova) $('#tela').replaceChildren(
+    h('div', { class: 'barra' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir(tela === 'quadro' ? 'quadro' : 'lista')) }, ic('volta'), 'Voltar'), h('h1', null, 'Nova OS'), h('button', { class: 'b x n', type: 'button', onclick: () => { localStorage.removeItem('osq-completa'); E.guiado = true; editor(); } }, 'Preencher em 3 passos')),
     h('div', { class: 'ed' },
       h('nav', { class: 'nav', 'aria-label': 'Seções da OS' }, secs.map(([i, t, n], k) => h('a', { href: '#s-' + i, class: k ? '' : 'on', onclick: ev => { ev.preventDefault(); $('#s-' + i).scrollIntoView(); } }, t, h('span', { class: 'num', 'data-n': i }, n > 0 ? n : '')))),
-      h('div', null, nova && iaPedido(), sCliente(no('cliente')), sDados(no('cabecalho')), h('div', { id: 'b-itens' }), h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sLaudo(no('laudo')), !nova && h('div', { id: 'b-fotos' }), sValores(no), !nova && sHist()),
-      h('aside', { class: 'lado' },
-        h('div', { class: 'sec' }, !nova && !trav && proximo(o), nova ? h('span', { class: 'st', cor: et.cor }, h('i'), `Entra em “${et.nome}”`) : h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Status atual (ou escolha outro)'), h('select', { value: o.stageId, disabled: !pode('status') || trav && S.eu.papel !== 'admin', onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome)))), !nova && h('small', { style: 'color:var(--sub)' }, `Desde ${dhBR(c.statusDesde || o.movida)}`), h('div', { class: 'tot', id: 'totais' }), (nova || S.eu.papel !== 'leitura') && !trav && h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar')),
-        !nova && h('div', { class: 'sec' }, pode('tarefa') && !trav && h('button', { class: 'b', type: 'button', onclick: () => tarefa() }, 'Criar tarefa para o técnico'),
-          h('div', { class: 'duo' }, h('button', { class: 'b', type: 'button', onclick: () => imprimir('recibo') }, 'Recebimento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('orcamento') }, 'Orçamento'), h('button', { class: 'b', type: 'button', onclick: () => imprimir('laudo') }, 'Laudo'), waN ? S.ia && pode('status') ? h('button', { class: 'b', type: 'button', onclick: async () => { if (E.sujo && !await gravar().catch(e => { avisar(e.message, true); })) return; abrirZap(waN); } }, 'WhatsApp') : h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://wa.me/${waN}?text=${encodeURIComponent(msgWa(o, et))}` }, 'WhatsApp') : h('button', { class: 'b', disabled: true, title: 'Informe o telefone do cliente' }, 'WhatsApp')),
-          h('a', { class: 'b', target: '_blank', rel: 'noopener', href: `https://${S.portal}/crm/type/${S.spa}/details/${o.id}/` }, 'Abrir no Bitrix'))),
-      ),
-    h('div', { class: 'salvar' }, h('b', { class: 'num', id: 'totmob' }), (nova || S.eu.papel !== 'leitura') && !trav && h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar'))].filter(Boolean));
+      h('div', null, iaPedido(), sCliente(no('cliente')), sDados(no('cabecalho')), h('div', { id: 'b-itens' }), h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sLaudo(no('laudo')), sValores(no)),
+      h('aside', { class: 'lado' }, h('div', { class: 'sec' }, h('span', { class: 'st', cor: et.cor }, h('i'), `Entra em “${et.nome}”`), h('div', { class: 'tot', id: 'totais' }), botao && botao()))), rodape);
+  else {
+    E.aba ||= S.eu.papel === 'tecnico' ? 'itens' : 'geral';
+    $('#tela').replaceChildren(capa(o, et, trav, waN), abas(o, botao), h('div', { id: 'b-zap' }), trav ? h('p', { class: 'nota e' }, `OS cancelada. Motivo: ${c.motivoCancel || 'não informado'}`) : '', S.eu.papel === 'leitura' ? h('p', { class: 'nota i' }, 'Você está em modo de leitura. Peça ao administrador para mudar seu perfil em Configurações.') : '',
+      h('div', { class: 'ed os', 'data-aba': E.aba },
+        h('div', null, folhaAba('geral', h('div', { class: `duas${E.cliAberto || !c.clienteNome?.trim() ? ' uma' : ''}` }, sCliente(no('cliente')), sDados(no('cabecalho')))), folhaAba('itens', h('div', { id: 'b-itens' }), sLaudo(no('laudo'))), folhaAba('orc', h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sValores(no)), folhaAba('fotos', h('div', { id: 'b-fotos' })), folhaAba('hist', sHist())),
+        h('aside', { class: 'lado' },
+          h('div', { class: 'sec passo' }, !trav && proximo(o), h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Mudar para outra etapa'), h('select', { value: o.stageId, disabled: !pode('status') || trav && S.eu.papel !== 'admin', onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome))))),
+          h('div', { class: 'sec conta' }, h('div', { class: 'tot', id: 'totais' })))), rodape);
+    mostrarAba(E.aba);
+  }
   ['itens', 'servicos', 'pecas', 'vendas'].forEach(bloco); if (!nova) { fotos(); respostaCliente(); } totais(); espiar();
 }
+// A barra de cima quebra em duas linhas em telas médias: as abas grudam logo abaixo dela, na altura real.
+new ResizeObserver(() => document.documentElement.style.setProperty('--topo', `${$('#topo').offsetHeight}px`)).observe($('#topo'));
 let obs; function espiar() { obs?.disconnect(); obs = new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + x.target.id)); }), { rootMargin: '-90px 0px -65% 0px' }); document.querySelectorAll('.sec[id]').forEach(s => obs.observe(s)); }
 const msgWa = (o, e) => `Olá! Aqui é da Quality Diesel. Sobre a OS ${o.campos.numero || o.id}${o.campos.veiculo ? ` (${o.campos.veiculo})` : ''}: ${e.papel === 'pronto' ? 'seu serviço está pronto para retirada.' : e.papel === 'devolucao' ? 'sua peça está disponível para retirada, sem reparo, como combinado.' : /autoriza/i.test(e.nome) && !/n[ãa]o/i.test(e.nome) && somar().total > 0 ? `o orçamento ficou em ${brl(somar().total)}. Podemos seguir com o serviço?` : `o status atual é "${e.nome}".`}`;
 function status(sel) {
@@ -336,7 +375,8 @@ async function usarCliente(x) {
   } catch (e) { avisar(e.message, true); }
 }
 function sCliente(dis) {
-  const o = E.os, c = o.campos, lig = o.companyId || o.contactId, d = E.crm;
+  const o = E.os, c = o.campos, lig = o.companyId || o.contactId, d = E.crm, curto = !!o.id && !!c.clienteNome?.trim() && !E.cliAberto;
+  const fichar = v => { E.cliAberto = v; editor(); if (v) document.querySelector('#s-cliente [data-campo=clienteNome]')?.focus({ preventScroll: true }); };
   const buscar = async q => (await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`)).map(x => ({ ...x, sub: [x.tipo === 'company' ? 'Empresa' : 'Contato', x.telefone, x.email].filter(Boolean).join(' · ') }));
   const pe = (q, f) => h('button', { type: 'button', onclick: () => { f(); cadastrar(q, usarCliente); } }, `Cadastrar “${q}” no CRM`);
   const link = (t, id, n) => h('a', { target: '_blank', rel: 'noopener', href: `https://${S.portal}/crm/${t}/details/${id}/` }, n);
@@ -345,13 +385,13 @@ function sCliente(dis) {
   const pintarCrm = () => {
     const d = E.crm, cont = d?.contatos || [];
     cx.replaceChildren(...[
-      !dis && !lig && sugerir('Buscar no CRM', 'w12', 'Nome, telefone, CPF/CNPJ ou e-mail', buscar, usarCliente, { rodape: pe }),
-      lig && h('div', { class: 'crm' },
-        h('div', null, o.companyId ? h('p', null, 'Empresa: ', link('company', o.companyId, d?.empresaNome || c.clienteNome)) : null, o.contactId ? h('p', null, 'Contato: ', link('contact', o.contactId, cont.find(x => x.id === o.contactId)?.nome || d?.contatoNome || (o.companyId ? 'abrir' : c.clienteNome))) : null),
+      !dis && !lig && !curto && sugerir('Buscar no CRM', 'w12', 'Nome, telefone, CPF/CNPJ ou e-mail', buscar, usarCliente, { rodape: pe }),
+      lig && (!curto || cont.length > 1) && h('div', { class: 'crm' },
+        !curto && h('div', null, o.companyId ? h('p', null, 'Empresa: ', link('company', o.companyId, d?.empresaNome || c.clienteNome)) : null, o.contactId ? h('p', null, 'Contato: ', link('contact', o.contactId, cont.find(x => x.id === o.contactId)?.nome || d?.contatoNome || (o.companyId ? 'abrir' : c.clienteNome))) : null),
         cont.length > 1 && !dis && h('label', { class: 'f' }, h('span', null, 'Quem trouxe / autoriza'), h('select', { value: o.contactId || '', onchange: e => { const x = cont.find(y => y.id === +e.target.value); o.contactId = x?.id || 0; if (x) { c.contatoResp = x.nome; if (x.telefone) c.telefone = x.telefone; if (x.email) c.email = x.email; } E.sujo = true; editor(); } }, h('option', { value: '' }, 'Selecione'), cont.map(x => h('option', { value: x.id }, x.nome)))),
-        !dis && h('div', { class: 'tags' }, h('button', { class: 'b', type: 'button', onclick: () => usarCliente(o.companyId ? { tipo: 'company', id: o.companyId } : { tipo: 'contact', id: o.contactId }) }, 'Atualizar do CRM'), h('button', { class: 'b', type: 'button', onclick: () => { o.companyId = 0; o.contactId = 0; E.crm = null; E.semCrm = false; for (const k of ['clienteNome', ...DO_CRM]) c[k] = ''; E.sujo = true; editor(); document.querySelector('#s-cliente .sug input')?.focus(); } }, 'Trocar cliente'))),
+        !dis && !curto && h('div', { class: 'tags' }, h('button', { class: 'b', type: 'button', onclick: () => usarCliente(o.companyId ? { tipo: 'company', id: o.companyId } : { tipo: 'contact', id: o.contactId }) }, 'Atualizar do CRM'), h('button', { class: 'b', type: 'button', onclick: () => { o.companyId = 0; o.contactId = 0; E.crm = null; E.semCrm = false; for (const k of ['clienteNome', ...DO_CRM]) c[k] = ''; E.sujo = true; editor(); document.querySelector('#s-cliente .sug input')?.focus(); } }, 'Trocar cliente'))),
       E.achou?.length > 0 && !lig && h('p', { class: 'nota i' }, 'Já existe no CRM: ', E.achou.slice(0, 4).map((x, i) => [i ? ', ' : '', h('button', { type: 'button', onclick: () => usarCliente(x) }, x.nome)]), '. Clique para usar.'),
-      d?.anteriores?.length > 0 && h('p', { class: 'nota i' }, `${d.anteriores.length === 5 ? '5 ou mais' : d.anteriores.length} OS anterior(es) deste cliente: `, d.anteriores.map((a, i) => [i ? ', ' : '', h('button', { type: 'button', onclick: () => sair(() => abrir(a.id)) }, `OS ${a.numero} (${dBR(a.entrada)})`)]))].filter(Boolean));
+      d?.anteriores?.length > 0 && h('p', { class: 'nota i' }, `${d.anteriores.length === 1 ? 'Outra OS deste cliente' : d.anteriores.length === 5 ? 'Últimas OS deste cliente' : `Outras ${d.anteriores.length} OS deste cliente`}: `, d.anteriores.map((a, i) => [i ? ', ' : '', h('button', { type: 'button', onclick: () => sair(() => abrir(a.id)) }, `OS ${a.numero} (${dBR(a.entrada)})`)]))].filter(Boolean));
   };
   const cx = h('div', { id: 'b-crm' }); E.pintarCrm = pintarCrm; pintarCrm();
   // Digitou telefone, documento ou e-mail completo: procura sozinho no CRM.
@@ -380,7 +420,13 @@ function sCliente(dis) {
   };
   const com = (f, fn) => { f.querySelector('input').addEventListener('change', e => fn(e.target.value, e.target)); return f; };
   const auto = (...a) => { const f = fx(...a); f.querySelector('input').addEventListener('change', e => procurar(e.target.value, e.target)); return f; };
-  return secao('cliente', 'Cliente', h('span', { class: `tag ${lig ? 'o' : 'a'}` }, lig ? 'Vinculado ao CRM' : 'Ainda não ligado ao CRM'), cx,
+  if (curto) {
+    const li = (i, v, href) => v && h('li', null, ic(i), href ? h('a', { href }, v) : h('span', null, v)), so = String(c.telefone || '').replace(/[^\d+]/g, '');
+    return secao('cliente', 'Cliente', !dis && h('button', { class: 'b s', type: 'button', onclick: () => fichar(true) }, ic('edita'), 'Editar'),
+      h('div', { class: 'perfil' }, h('i', { 'aria-hidden': 'true' }, iniciais(c.clienteNome)), h('div', null, h('b', null, c.clienteNome), lig ? h('small', null, 'No CRM: ', link(o.companyId ? 'company' : 'contact', o.companyId || o.contactId, 'abrir cadastro')) : h('small', { class: 'falta' }, 'Ainda não ligado ao CRM'))),
+      h('ul', { class: 'meios' }, li('fone', foneBR(c.telefone), `tel:${so}`), li('fone', foneBR(c.telefone2)), li('carta', c.email, `mailto:${c.email}`), li('doc', c.cpfCnpj), li('pessoa', c.contatoResp && `${c.contatoResp} autoriza`), li('local', resumoEnd(c)), li('edita', c.obsCliente)), cx);
+  }
+  return secao('cliente', 'Cliente', [h('span', { class: `tag ${lig ? 'o' : 'a'}` }, lig ? 'Vinculado ao CRM' : 'Ainda não ligado ao CRM'), !!o.id && c.clienteNome?.trim() && h('button', { class: 'b s', type: 'button', onclick: () => fichar(false) }, 'Fechar edição')], cx,
     h('div', { class: 'g' }, fx(c, 'clienteNome', 'Nome / Razão social', '', { dis, w: 'w8' }), com(fx(c, 'cpfCnpj', 'CPF/CNPJ', '', { dis, w: 'm12', ph: 'CNPJ preenche o resto' }), async (v, el) => { await procurar(v, el); receita(v); }), auto(c, 'telefone', 'Telefone / WhatsApp', 'tel', { dis, w: 'w6 m12' }), auto(c, 'email', 'E-mail', 'email', { dis, w: 'w6 m12' }),
       fx(c, 'contatoResp', 'Quem autoriza o serviço', '', { dis, w: 'w12' }),
       det('end', 'Endereço e mais dados', h('small', { id: 'res-end' }, resumoEnd(c)), com(fx(c, 'endCep', 'CEP', '', { dis, ph: 'Preenche o endereço', w: 'w3' }), correio), fx(c, 'endRua', 'Rua', '', { dis, w: 'w7 m12' }), fx(c, 'endNumero', 'Número', '', { dis, w: 'w2' }), fx(c, 'endBairro', 'Bairro', '', { dis }), fx(c, 'endCidade', 'Cidade', '', { dis }), fx(c, 'endUf', 'UF', '', { dis }),
@@ -410,10 +456,10 @@ const DEF = {
 function bloco(k) {
   const o = E.os, D = DEF[k], trav = etapa(o.stageId).papel === 'cancelada', edita = !trav && (pode(k) || k === 'itens' && pode('itensTecnico')), inclui = !trav && pode(k);
   const inc = copia => { const n = copia || linhaNova(k); o[k].push(n); E.aberta[n.id] = true; sujar(); bloco(k); const l = document.getElementById('l-' + n.id); l?.scrollIntoView({ block: 'nearest' }); l?.querySelector('select,input')?.focus({ preventScroll: true }); };
-  $('#b-' + k).replaceChildren(secao(k, D.t, inclui && h('button', { class: 'b s', type: 'button', onclick: () => inc() }, D.add), !o[k].length && h('p', { style: 'color:var(--sub)' }, D.vazio), o[k].map((l, i) => {
+  $('#b-' + k).replaceChildren(secao(k, D.t, inclui && h('button', { class: 'b s', type: 'button', onclick: () => inc() }, ic('soma'), D.add), !o[k].length && h('p', { class: 'nada' }, D.vazio), o[k].map((l, i) => {
     const ab = E.aberta[l.id] ?? (!o.id || !l.tipo && k === 'itens'), tit = h('button', { class: 'ab', type: 'button', 'aria-expanded': String(ab), onclick: () => { E.aberta[l.id] = !ab; bloco(k); } }, D.res(l));
     const upd = () => tit.replaceChildren(...D.res(l).flat().filter(Boolean));
-    return h('div', { class: 'lin', id: 'l-' + l.id, oninput: () => setTimeout(upd), onchange: () => setTimeout(upd) }, h('header', null, h('span', { class: 'k num' }, i + 1), tit, inclui && k === 'itens' && h('button', { class: 'b s', type: 'button', title: 'Cria outro item igual, sem a série', onclick: () => inc({ ...l, id: novoId().slice(0, 10), serie: '', resultado: '', laudo: '', destino: '' }) }, 'Duplicar'), inclui && h('button', { class: 'b x s', type: 'button', onclick: () => { o[k] = o[k].filter(x => x !== l); sujar(); bloco(k); } }, 'Remover')), ab && h('div', { class: 'g' }, CAMPOSL[k](l, !edita, !inclui)));
+    return h('div', { class: 'lin', id: 'l-' + l.id, oninput: () => setTimeout(upd), onchange: () => setTimeout(upd) }, h('header', null, h('span', { class: 'k num' }, i + 1), tit, inclui && k === 'itens' && h('button', { class: 'b s ico', type: 'button', title: 'Duplicar: cria outro item igual, sem a série', 'aria-label': `Duplicar item ${i + 1}`, onclick: () => inc({ ...l, id: novoId().slice(0, 10), serie: '', resultado: '', laudo: '', destino: '' }) }, ic('copia')), inclui && h('button', { class: 'b x s ico', type: 'button', title: 'Remover', 'aria-label': `Remover ${i + 1}`, onclick: () => { o[k] = o[k].filter(x => x !== l); sujar(); bloco(k); } }, ic('lixo'))), ab && h('div', { class: 'g' }, CAMPOSL[k](l, !edita, !inclui)));
   })));
   if (k === 'itens') o.itens.forEach(l => pintarSerie(l));
   const nn = document.querySelector(`[data-n=${k}]`); if (nn) { nn.textContent = o[k].length || ''; espiar(); }
@@ -436,13 +482,14 @@ function pintarSerie(l) {
 function sLaudo(dis) { const c = E.os.campos; return secao('laudo', 'Laudo técnico', S.ia && E.os.id && !dis && h('button', { class: 'b s', type: 'button', 'data-t': 'Escrevendo…', onclick: ev => iaLaudo(ev.currentTarget) }, 'Organizar com IA'), S.ia && E.os.id && !dis && bancada(), h('div', { class: 'g' }, fx(c, 'laudo', 'Laudo', 'area', { dis, w: 'w12' }), fx(c, 'valoresMedidos', 'Valores medidos / códigos de calibração', 'area', { dis, w: 'w6 m12' }), fx(c, 'recomendacao', 'Recomendação ao cliente', 'area', { dis, w: 'w6 m12', ph: 'Trocar, reparar, monitorar…' }))); }
 function sValores(no) {
   const c = E.os.campos, pg = no('pagamento'), orc = no('orcamento');
-  return secao('valores', 'Orçamento e pagamento', S.ia && E.os.id && !orc && h('button', { class: 'b s', type: 'button', 'data-t': 'Montando…', onclick: ev => iaOrcamento(ev.currentTarget) }, 'Montar orçamento com IA'), h('div', { class: 'g' }, fx(c, 'orcAprovado', 'Orçamento aprovado', 'chk', { dis: orc, ao: v => { if (v && !c.orcData) c.orcData = agora(); editor(); $('#s-valores').scrollIntoView(); } }), c.orcAprovado && [fx(c, 'orcPor', 'Quem aprovou', '', { dis: orc }), fx(c, 'orcData', 'Aprovado em', 'datetime-local', { dis: orc })]),
+  return secao('valores', 'Orçamento e pagamento', S.ia && E.os.id && !orc && h('button', { class: 'b s', type: 'button', 'data-t': 'Montando…', onclick: ev => iaOrcamento(ev.currentTarget) }, 'Montar orçamento com IA'), h('div', { class: 'g' }, fx(c, 'orcAprovado', 'Orçamento aprovado', 'chk', { dis: orc, ao: v => { if (v && !c.orcData) c.orcData = agora(); editor(); irSecao('valores'); } }), c.orcAprovado && [fx(c, 'orcPor', 'Quem aprovou', '', { dis: orc }), fx(c, 'orcData', 'Aprovado em', 'datetime-local', { dis: orc })]),
     h('div', { class: 'g', style: 'margin-top:12px' }, fx(c, 'outros', 'Deslocamento / outros', 'din', { dis: no('valores') }), fx(c, 'desconto', 'Desconto total', 'din', { dis: no('desconto'), dica: pode('desconto') ? '' : 'Só o administrador concede' }), fx(c, 'statusPgto', 'Status do pagamento', 'sel', { dis: pg, op: S.listas.statusPgto }), fx(c, 'formaPgto', 'Forma de pagamento', 'sel', { dis: pg, op: S.listas.formaPgto }), fx(c, 'sinal', 'Adiantamento / sinal', 'din', { dis: pg }), fx(c, 'sinalData', 'Data do adiantamento', 'date', { dis: pg })));
 }
 function sHist() { return secao('hist', 'Histórico de status', null, h('ol', { class: 'hist' }, [...E.os.historico].reverse().map(x => h('li', null, h('span', { class: 'num' }, dhBR(x.em)), h('div', null, h('b', null, S.etapas.find(e => e.id === x.para)?.nome || x.nome), ` por ${x.por}`))))); }
 function fotos() {
-  const o = E.os, trav = etapa(o.stageId).papel === 'cancelada', g = (k, t, perm) => h('div', { style: 'margin-bottom:16px' }, h('p', { style: 'font-weight:600;margin-bottom:7px' }, t), h('div', { class: 'fotos' }, (o.arquivos[k] || []).map((a, i) => { const u = `/api/os/${o.id}/arquivo/${k}/${a.id}`, img = h('img', { src: u, alt: `${t} ${i + 1}`, loading: 'lazy', onerror: () => img.replaceWith(`Documento ${i + 1}`) }); return h('a', { href: u, target: '_blank', rel: 'noopener' }, img); }), !trav && pode(perm) && h('label', null, 'Adicionar', h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', 'aria-label': `Adicionar: ${t}`, onchange: ev => enviar(k, ev.target) })), (trav || !pode(perm)) && !(o.arquivos[k] || []).length && h('span', { style: 'color:var(--sub)' }, 'Nenhum arquivo')));
-  $('#b-fotos').replaceChildren(secao('fotos', 'Fotos e documentos', null, g('fotosEntrada', 'Entrada', 'fotos'), g('fotosProcesso', 'Processo', 'fotos'), g('fotosEntrega', 'Entrega', 'fotos'), g('laudoArq', 'Teste de bancada', 'laudo'), g('autorizacaoArq', 'Autorização do cliente', 'fotos')));
+  const o = E.os, trav = etapa(o.stageId).papel === 'cancelada', g = (k, t, perm) => h('div', { class: 'album' }, h('h3', null, t, (o.arquivos[k] || []).length > 0 && h('span', { class: 'num' }, o.arquivos[k].length)), h('div', { class: 'fotos' }, (o.arquivos[k] || []).map((a, i) => { const u = `/api/os/${o.id}/arquivo/${k}/${a.id}`, img = h('img', { src: u, alt: `${t} ${i + 1}`, loading: 'lazy', onerror: () => img.replaceWith(`Documento ${i + 1}`) }); return h('a', { href: u, target: '_blank', rel: 'noopener' }, img); }), !trav && pode(perm) && h('label', null, h('span', null, 'Adicionar'), ic('camera'), h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', 'aria-label': `Adicionar: ${t}`, onchange: ev => enviar(k, ev.target) })), (trav || !pode(perm)) && !(o.arquivos[k] || []).length && h('span', { style: 'color:var(--sub)' }, 'Nenhum arquivo')));
+  $('#b-fotos').replaceChildren(secao('fotos', 'Fotos e documentos', null, h('div', { class: 'albuns' }, g('fotosEntrada', 'Entrada', 'fotos'), g('fotosProcesso', 'Processo', 'fotos'), g('fotosEntrega', 'Entrega', 'fotos'), g('laudoArq', 'Teste de bancada', 'laudo'), g('autorizacaoArq', 'Autorização do cliente', 'fotos'))));
+  const nn = document.querySelector('[data-n=fotos]'); if (nn) nn.textContent = Object.values(o.arquivos).reduce((t, a) => t + a.length, 0) || '';
 }
 async function reduzir(f) {
   if (!/^image\/(jpeg|png|webp)/.test(f.type)) return [f, f.name];
@@ -452,7 +499,7 @@ async function reduzir(f) {
 async function enviar(k, inp) {
   const ed = E, arqs = [...inp.files], rot = inp.parentElement; inp.disabled = true; let n = 0;
   // Um por vez: o Bitrix regrava o campo inteiro a cada anexo.
-  for (const f of arqs) { rot.firstChild.textContent = `Enviando ${++n} de ${arqs.length}`; try { const [b, nome] = await reduzir(f); if (b.size > 10 * 1024 * 1024) throw new Error(`${f.name}: acima de 10 MB.`); const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(new Error(`${f.name}: não foi possível ler.`)); r.readAsDataURL(b); }); const os = await api('POST', `/api/os/${ed.os.id}/arquivo/${k}`, { nome, base64: b64 }); ed.os.arquivos = os.arquivos; ed.os.versao = os.versao; } catch (e) { avisar(e.message, true); } }
+  for (const f of arqs) { rot.firstElementChild.textContent = `Enviando ${++n} de ${arqs.length}`; try { const [b, nome] = await reduzir(f); if (b.size > 10 * 1024 * 1024) throw new Error(`${f.name}: acima de 10 MB.`); const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(new Error(`${f.name}: não foi possível ler.`)); r.readAsDataURL(b); }); const os = await api('POST', `/api/os/${ed.os.id}/arquivo/${k}`, { nome, base64: b64 }); ed.os.arquivos = os.arquivos; ed.os.versao = os.versao; } catch (e) { avisar(e.message, true); } }
   if (E === ed) fotos();
 }
 
@@ -465,7 +512,7 @@ async function gravar() {
 }
 // Aponta o primeiro campo faltando, na tela, antes de enviar.
 function conferir() {
-  const o = E.os, marca = (k, l, campo, msg) => { if (E.guiado && !o.id && k in PASSO_DE && PASSO_DE[k] !== E.passo) irPasso(PASSO_DE[k], false); if (l) { E.aberta[l.id] = true; bloco(k); } const el = document.querySelector(`${l ? '#l-' + l.id : '#s-' + k} [data-campo="${campo}"]`); el?.classList.add('ruim'); el?.focus(); el?.scrollIntoView({ block: 'center' }); return msg; };
+  const o = E.os, marca = (k, l, campo, msg) => { if (E.guiado && !o.id && k in PASSO_DE && PASSO_DE[k] !== E.passo) irPasso(PASSO_DE[k], false); if (o.id) mostrarAba(ABA_DE[k]); if (l) { E.aberta[l.id] = true; bloco(k); } const el = document.querySelector(`${l ? '#l-' + l.id : '#s-' + k} [data-campo="${campo}"]`); el?.classList.add('ruim'); el?.focus(); el?.scrollIntoView({ block: 'center' }); return msg; };
   if (!o.campos.clienteNome?.trim()) return marca('cliente', null, 'clienteNome', 'Informe o cliente.');
   if (pode('itens')) for (const [i, l] of o.itens.entries()) { if (!l.tipo) return marca('itens', l, 'tipo', `Item ${i + 1}: escolha o tipo.`); if (SERIAL.includes(l.tipo) && !l.semSerie && !norm(l.serie)) return marca('itens', l, 'serie', `Item ${i + 1}: informe o número de série ou marque "Sem série visível".`); if (SERIAL.includes(l.tipo) && l.semSerie && (l.semSerieMotivo || '').trim().length < 3) return marca('itens', l, 'semSerieMotivo', `Item ${i + 1}: diga por que está sem série visível.`); }
   for (const [k, n] of [['servicos', 'Serviço'], ['pecas', 'Peça'], ['vendas', 'Venda']]) if (pode(k)) for (const [i, l] of o[k].entries()) { if (!l.descricao?.trim()) return marca(k, l, 'descricao', `${n} ${i + 1}: falta a descrição.`); for (const c of ['qtd', 'valor', 'desconto']) if (typeof l[c] === 'string' && l[c]) return marca(k, l, c, `${n} ${i + 1}: "${l[c]}" não é um número.`); if (k === 'pecas' && !l.produtoId && (l.avulsaMotivo || '').trim().length < 3) return marca(k, l, 'avulsaMotivo', `Peça ${i + 1}: justifique a peça fora do cadastro.`); }

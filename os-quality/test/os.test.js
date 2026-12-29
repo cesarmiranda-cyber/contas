@@ -332,3 +332,8 @@ test('sem perfil não vê nada; não autorizada fica no quadro até a retirada',
   const f = await app.as.resumo(true); assert.deepEqual([f.abertas, f.devolucao.length, f.atrasadas.length, f.hoje.length], [1, 1, 0, 0]);
   await api(1, 'POST', `/api/os/${o.id}/status`, { stageId: et('Não autorizado / devolvido sem reparo') }); assert.equal((await app.as.resumo(true)).abertas, 0);
 });
+
+test('as telas dividem o mesmo escopo: nenhum nome repetido entre os arquivos', () => {
+  const vm = require('node:vm'), le = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  assert.doesNotThrow(() => new vm.Script(`${le('inteligente.js')}\n${le('app.js')}`));
+});
