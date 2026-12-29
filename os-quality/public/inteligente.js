@@ -20,7 +20,7 @@ function painel(chatId, { os, depois } = {}) {
   const poe = (t, fim) => { txt.value = t; txt.rows = Math.min(12, t.split('\n').length + 2); chave = novoId(); b.aoEnviar = fim || null; txt.focus(); };
   const ia = S.ia && os && h('button', { class: 'b', type: 'button', 'data-t': 'Escrevendo…', onclick: ev => ocupado(ev.currentTarget, async () => { const r = await api('POST', '/api/ia/mensagem', { id: os.id, pedido: txt.value }); poe(r.mensagem); nota.replaceChildren(notaConferir(r.conferir) || ''); }) }, 'Escrever com IA');
   const orc = os && somar().total > 0 && pode('orcamento') && h('button', { class: 'b', type: 'button', onclick: () => poe(textoOrcamento(os), () => aguardar(os)) }, 'Colocar orçamento');
-  return h('div', { class: 'painel' }, rol, nota, txt, h('div', { class: 'tags' }, b, ia, orc, S.ia && ditar(txt)));
+  return h('div', { class: 'painel' }, rol, nota, txt, h('div', { class: 'tags envia' }, ia, orc, S.ia && ditar(txt), b));
 }
 // Texto do orçamento sai dos valores da OS, não da IA.
 function textoOrcamento(o) {
@@ -53,25 +53,27 @@ async function respostaCliente() {
 }
 
 /* ---------- tela Conversas ---------- */
+const avatar = n => h('i', { class: 'av', 'aria-hidden': 'true' }, /^[(+\d]/.test(n) || n === 'Sem nome' ? ic('pessoa') : iniciais(n));
 async function conversas(manter) {
-  if (!manter) { C = { id: 0, filtro: '' }; $('#tela').replaceChildren(h('p', { class: 'vazio' }, 'Carregando as conversas do WhatsApp…')); }
+  if (!manter) { C = { id: 0, filtro: '', so: '' }; $('#tela').replaceChildren(h('p', { class: 'vazio' }, 'Carregando as conversas do WhatsApp…')); }
   const meu = C; let d; try { d = await api('GET', '/api/conversas'); } catch (e) { if (tela === 'conversas' && !E && !manter) $('#tela').replaceChildren(h('div', { class: 'vazio' }, h('p', null, e.message), h('button', { class: 'b', type: 'button', onclick: () => conversas() }, 'Tentar de novo'))); return; }
   if (tela !== 'conversas' || E || C !== meu) return; C.lista = d.lista; if (d.velha) setTimeout(() => { if (C === meu && tela === 'conversas' && !E) conversas(true); }, 3000);
   if (!manter) {
     const lista = h('div', { id: 'cv-lista' }), f = h('input', { type: 'search', placeholder: 'Nome ou telefone', 'aria-label': 'Filtrar conversas', oninput: () => { C.filtro = f.value; pintarConversas(); } });
-    $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Conversas'), h('span', { class: 'tag o' }, d.canal)), h('div', { class: 'conv', id: 'cv' }, h('div', { class: 'cv-esq' }, f, lista), h('div', { id: 'cv-dir', class: 'sec' }, h('p', { class: 'vazio' }, 'Escolha uma conversa para ler, responder ou abrir a OS.'))));
+    $('#tela').replaceChildren(cabeca('Conversas', d.canal), h('div', { class: 'conv', id: 'cv' }, h('div', { class: 'cv-esq' }, f, h('div', { class: 'seg', role: 'group', 'aria-label': 'Mostrar' }, [['', 'Todas'], ['espera', 'Esperando resposta']].map(([k, t]) => h('button', { type: 'button', 'data-so': k, onclick: () => { C.so = k; pintarConversas(); } }, t, h('span', { class: 'num' })))), lista), h('div', { id: 'cv-dir', class: 'sec' }, h('div', { class: 'vazio' }, ic('zap'), h('p', null, 'Escolha uma conversa para ler, responder ou abrir a OS.')))));
     C.tm = setInterval(() => { if (C !== meu || tela !== 'conversas' || E) return clearInterval(meu.tm); if (!document.hidden) conversas(true); }, 30000);
   }
   pintarConversas();
 }
 function pintarConversas() {
-  const q = norm(C.filtro), l = C.lista.filter(s => !q || norm(s.nome).includes(q) || norm(s.telefone).includes(q));
-  $('#cv-lista')?.replaceChildren(...(l.length ? l.map(s => h('button', { type: 'button', class: s.espera ? 'espera' : '', 'aria-current': s.chatId === C.id ? 'true' : null, onclick: () => abrirConversa(s) }, h('span', null, h('b', null, nomeConv(s)), h('small', { class: 'num' }, hora(s.em))), h('small', null, s.ultima || (s.aberta ? 'Em atendimento' : 'Encerrada')), s.espera && h('span', { class: 'tag a' }, 'Esperando resposta'))) : [h('p', { class: 'vazio' }, 'Nenhuma conversa com esse filtro.')]));
+  const q = norm(C.filtro), es = C.lista.filter(s => s.espera), l = (C.so ? es : C.lista).filter(s => !q || norm(s.nome).includes(q) || norm(s.telefone).includes(q));
+  document.querySelectorAll('.cv-esq [data-so]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.so === C.so)); b.lastChild.textContent = b.dataset.so ? es.length || '' : ''; });
+  $('#cv-lista')?.replaceChildren(...(l.length ? l.map(s => { const n = nomeConv(s); return h('button', { type: 'button', class: s.espera ? 'espera' : '', 'aria-current': s.chatId === C.id ? 'true' : null, onclick: () => abrirConversa(s) }, avatar(n), h('span', { class: 'cv-t' }, h('b', null, n), h('small', { class: 'num' }, hora(s.em))), h('small', { class: 'cv-u' }, s.ultima || (s.aberta ? 'Em atendimento' : 'Encerrada')), s.espera && h('span', { class: 'tag a' }, 'Esperando resposta')); }) : [h('p', { class: 'vazio' }, C.so && !q ? 'Ninguém esperando resposta.' : 'Nenhuma conversa com esse filtro.')]));
 }
 function abrirConversa(s) {
   C.id = s.chatId; pintarConversas(); $('#cv').classList.add('aberta'); const osd = h('div', { class: 'tags cv-os' }); let visto = '';
   const depois = r => { const k = JSON.stringify(r.os); if (k === visto) return; visto = k; osd.replaceChildren(...r.os.map(o => h('button', { class: 'b s', type: 'button', onclick: () => abrir(o.id) }, `OS ${o.numero}: ${o.status}`))); };
-  $('#cv-dir').replaceChildren(h('header', { class: 'cv-top' }, h('button', { class: 'b cv-volta', type: 'button', onclick: () => { C.id = 0; $('#cv').classList.remove('aberta'); pintarConversas(); } }, 'Voltar'), h('div', null, h('h2', null, nomeConv(s)), h('small', { class: 'num' }, foneBR(s.telefone))), S.ia && pode('criar') && h('button', { class: 'b p', type: 'button', 'data-t': 'Lendo a conversa…', onclick: ev => osDaConversa(ev.currentTarget, s) }, 'Criar OS desta conversa')), osd, painel(s.chatId, { depois }));
+  $('#cv-dir').replaceChildren(h('header', { class: 'cv-top' }, h('button', { class: 'b cv-volta', type: 'button', onclick: () => { C.id = 0; $('#cv').classList.remove('aberta'); pintarConversas(); } }, 'Voltar'), avatar(nomeConv(s)), h('div', null, h('h2', null, nomeConv(s)), h('small', { class: 'num' }, foneBR(s.telefone))), S.ia && pode('criar') && h('button', { class: 'b p', type: 'button', 'data-t': 'Lendo a conversa…', onclick: ev => osDaConversa(ev.currentTarget, s) }, 'Criar OS desta conversa')), osd, painel(s.chatId, { depois }));
 }
 const osDaConversa = (b, s) => ocupado(b, async () => {
   const r = await api('POST', `/api/conversas/${s.chatId}/rascunho`); if (tela !== 'conversas' || E) return;
@@ -143,12 +145,11 @@ function faixaResumo() {
   return cx;
 }
 function assistente() {
-  const per = h('input', { id: 'as-p', placeholder: 'Ex.: quantos bicos reprovaram este mês?', 'aria-label': 'Pergunta' }), res = h('div', { id: 'as-r', 'aria-live': 'polite' }), dia = h('div', null, h('p', { class: 'vazio' }, 'Montando o resumo…'));
+  const per = h('input', { id: 'as-p', placeholder: 'Ex.: quantos bicos reprovaram este mês?', 'aria-label': 'Pergunta' }), res = h('div', { id: 'as-r', 'aria-live': 'polite', class: 'sec' }), dia = h('div', null, h('p', { class: 'vazio' }, 'Montando o resumo…'));
   const b = h('button', { class: 'b p', type: 'submit', 'data-t': 'Procurando…' }, 'Perguntar'), faz = () => ocupado(b, async () => { const r = await api('POST', '/api/ia/pergunta', { texto: per.value }); if (res.isConnected) res.replaceChildren(...respostaPergunta(r)); });
-  const mostra = r => { const g = (t, l, cl) => l.length > 0 && h('section', { class: 'sec' }, h('h2', null, t, ' ', h('span', { class: `tag ${cl}` }, l.length)), h('ul', { class: 'los' }, l.slice(0, 8).map(x => linhaOs(x))), l.length > 8 && h('small', null, `e mais ${l.length - 8}`)); dia.replaceChildren(...[!r.abertas && h('p', { class: 'vazio' }, 'Nenhuma OS em aberto.'), r.prioridades.length > 0 && h('section', { class: 'sec ia' }, h('h2', null, 'Fazer primeiro'), h('ol', { class: 'los' }, r.prioridades.map(x => linhaOs(x, x.acao)))), h('div', { class: 'dias' }, g('Atrasadas', r.atrasadas, 'e'), g('Entregar hoje', r.hoje, 'a'), g('Esperando autorização', r.autorizacao, 'a'), g('Paradas', r.paradas, 'a'), g('Prontas sem retirar', r.prontas, 'o'), g('Para devolver', r.devolucao, 'a'), g('Sem técnico', r.semTecnico, 'i'))].filter(Boolean)); };
+  const mostra = r => { const g = (t, l, cl) => l.length > 0 && h('section', { class: 'sec' }, h('h2', null, t, ' ', h('span', { class: `tag ${cl}` }, l.length)), h('ul', { class: 'los' }, l.slice(0, 8).map(x => linhaOs(x))), l.length > 8 && h('small', null, `e mais ${l.length - 8}`)); dia.replaceChildren(...[!r.abertas && h('p', { class: 'vazio' }, 'Nenhuma OS em aberto.'), r.prioridades.length > 0 && h('section', { class: 'prim' }, h('h2', null, 'Fazer primeiro'), h('ol', null, r.prioridades.map(x => linhaOs(x, x.acao)))), h('div', { class: 'dias' }, g('Atrasadas', r.atrasadas, 'e'), g('Entregar hoje', r.hoje, 'a'), g('Esperando autorização', r.autorizacao, 'a'), g('Paradas', r.paradas, 'a'), g('Prontas sem retirar', r.prontas, 'o'), g('Para devolver', r.devolucao, 'a'), g('Sem técnico', r.semTecnico, 'i'))].filter(Boolean)); };
   const puxa = f => api('GET', `/api/resumo${f ? '?fresco=1' : ''}`).then(r => { if (dia.isConnected) mostra(r); }).catch(e => dia.replaceChildren(h('p', { class: 'vazio' }, e.message)));
-  $('#tela').replaceChildren(h('div', { class: 'barra' }, h('h1', null, 'Assistente'), h('button', { class: 'b', type: 'button', 'data-t': 'Atualizando…', onclick: ev => ocupado(ev.currentTarget, () => puxa(true)) }, 'Atualizar')),
-    S.ia ? h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Pergunte sobre as OS'), h('form', { class: 'perg', onsubmit: e => { e.preventDefault(); faz(); } }, per, b), h('div', { class: 'tags' }, ['Quais OS estão paradas?', 'Quantos bicos reprovaram este mês?', 'Quanto temos em aberto por técnico?'].map(t => h('button', { class: 'b s', type: 'button', onclick: () => { per.value = t; faz(); } }, t))), res) : '', dia); puxa();
+  $('#tela').replaceChildren(cabeca('Assistente', 'O que precisa de atenção hoje', h('button', { class: 'b', type: 'button', 'data-t': 'Atualizando…', onclick: ev => ocupado(ev.currentTarget, () => puxa(true)) }, 'Atualizar'), S.ia && [h('form', { class: 'perg', onsubmit: e => { e.preventDefault(); faz(); } }, per, b), h('div', { class: 'tags sugs' }, ['Quais OS estão paradas?', 'Quantos bicos reprovaram este mês?', 'Quanto temos em aberto por técnico?'].map(t => h('button', { class: 'b s', type: 'button', onclick: () => { per.value = t; faz(); } }, t)))]), res, dia); puxa();
 }
 function respostaPergunta(r) {
   const n = v => (v === null ? 'Sem dados' : r.medida === 'valor' ? brl(v) : r.medida === 'dias até ficar pronta' ? `${String(v).replace('.', ',')} dias em média` : r.medida === 'itens' ? `${v} ${v === 1 ? 'peça' : 'peças'}` : `${v} OS`), max = Math.max(...r.grupos.map(g => g.valor), 1);
@@ -156,12 +157,13 @@ function respostaPergunta(r) {
 }
 
 /* ---------- configurações ---------- */
-function configInteligente(c) {
-  const canal = h('select', { disabled: true, 'aria-label': 'Canal do WhatsApp' }, h('option', null, 'Carregando…')), chk = (k, t) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c[k], 'data-auto': k, onchange: e => { c[k] = e.target.checked; } }), t);
+function configInteligente(c, chk) {
+  const canal = h('select', { disabled: true, 'aria-label': 'Canal do WhatsApp' }, h('option', null, 'Carregando…')), quem = h('small'), nomes = () => { quem.textContent = c.resumoPara.map(nomeU).join(', ') || 'ninguém'; }; nomes();
   api('GET', '/api/canais').then(r => { canal.replaceChildren(...(r.atual ? [] : [h('option', { value: '' }, 'Escolha')]), ...r.lista.map(x => h('option', { value: x.id }, x.nome))); canal.value = r.atual || ''; canal.disabled = false; canal.onchange = () => { c.canalNovo = +canal.value; }; }).catch(e => canal.replaceChildren(h('option', null, e.message)));
-  return [h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'WhatsApp'), h('label', { class: 'f', style: 'max-width:320px' }, h('span', null, 'Canal aberto do Bitrix'), canal), h('p', { style: 'color:var(--sub)' }, 'O app mostra só as conversas deste canal.'), chk('avisaResposta', 'Avisar o responsável quando o cliente responder ao orçamento')),
-    h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Resumo do dia'), chk('resumoAtivo', 'Enviar o resumo no Bitrix, de segunda a sexta'), h('label', { class: 'f', style: 'max-width:210px' }, h('span', null, 'A partir das'), h('input', { type: 'time', value: c.resumoHora, oninput: e => { c.resumoHora = e.target.value; } })), h('details', { class: 'det' }, h('summary', null, 'Quem recebe', h('small', null, c.resumoPara.map(nomeU).join(', ') || 'ninguém')), h('div', null, S.usuarios.map(u => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.resumoPara.includes(u.id), onchange: e => { c.resumoPara = c.resumoPara.filter(x => x !== u.id).concat(e.target.checked ? u.id : []); } }), u.nome))))),
-    h('section', { class: 'sec', style: 'margin-bottom:16px' }, h('h2', null, 'Tabela de preços'), h('p', { style: 'color:var(--sub);margin-bottom:10px' }, S.precos ? `${S.precos} ${S.precos === 1 ? 'preço cadastrado' : 'preços cadastrados'}. A IA monta o orçamento com eles.` : 'Cadastre mão de obra e peças para a IA montar o orçamento.'), h('button', { class: 'b', type: 'button', onclick: ev => ocupado(ev.currentTarget, editarPrecos) }, 'Abrir a tabela'))];
+  return {
+    zap: h('section', { class: 'sec' }, h('h2', null, 'WhatsApp'), h('label', { class: 'f' }, h('span', null, 'Canal aberto do Bitrix'), canal, h('small', null, 'O app mostra só as conversas deste canal.')), chk('avisaResposta', 'Avisar o responsável', 'Quando o cliente responder ao orçamento')),
+    resumo: h('section', { class: 'sec' }, h('h2', null, 'Resumo do dia'), chk('resumoAtivo', 'Enviar o resumo no Bitrix', 'De segunda a sexta'), h('label', { class: 'f curto' }, h('span', null, 'A partir das'), h('input', { type: 'time', value: c.resumoHora, oninput: e => { c.resumoHora = e.target.value; } })), h('details', { class: 'det' }, h('summary', null, 'Quem recebe', quem), h('div', { class: 'quemr' }, S.usuarios.map(u => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: c.resumoPara.includes(u.id), onchange: e => { c.resumoPara = c.resumoPara.filter(x => x !== u.id).concat(e.target.checked ? u.id : []); nomes(); } }), u.nome))))),
+    precos: h('section', { class: 'sec' }, h('h2', null, 'Tabela de preços'), h('p', { class: 'expl' }, S.precos ? `${S.precos} ${S.precos === 1 ? 'preço cadastrado' : 'preços cadastrados'}. A IA monta o orçamento com eles.` : 'Cadastre mão de obra e peças para a IA montar o orçamento.'), h('button', { class: 'b', type: 'button', onclick: ev => ocupado(ev.currentTarget, editarPrecos) }, 'Abrir a tabela')) };
 }
 async function editarPrecos() {
   const l = await api('GET', '/api/precos'), cx = h('div', { class: 'precos' }), cola = h('textarea', { rows: 4, placeholder: 'Copie do Excel e cole aqui. Ex.: Teste de bico   80,00' });
