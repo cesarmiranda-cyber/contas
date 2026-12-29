@@ -53,7 +53,7 @@ const { createBitrixLogin } = require('./lib/bitrixLogin');
 const bxLogin = createBitrixLogin({ bitrix, secrets, auth, log: (t, m) => store.log(t, m) });
 const bx = createBxEmpresas({ bitrix }), funil = createBxFunil({ bitrix }), cnpjApi = require('./lib/cnpj').createCnpj();
 const cronApi = createCronApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'cron-outubro.json'), confSeedFile: path.join(__dirname, 'seed', 'cron-conferencia.json'), ia, gestores: () => (demApi.dados().config.gestorIds || []) });
-const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, ia, visitasDe: () => cronApi.sinais(), atrasosDe: () => finApi.atrasosPorEmpresa(), excluir: id => bkApi.empresaIds().has(String(id)) });
+const carApi = createCarteiraApi({ bitrix, bx, funil, cnpjApi, store, dir: DATA_DIR, areasDe: u => auth.areasDe(u), autentique, ia, visitasDe: () => cronApi.sinais(), atrasosDe: () => finApi.atrasosPorEmpresa(), excluir: id => bkApi.empresaIds().has(String(id)), avisaContrato: (...a) => finApi.avisaContrato(...a) });
 const bkApiRef = {};
 const demApi = createDemandasApi({ bitrix, bx, funil, fin, ia, bk: { unidades: () => (bkApiRef.v ? bkApiRef.v.unidades() : []) }, store, dir: DATA_DIR, cnpjApi });
 const bkApi = createBkApi({ fin, empresas, bitrix, bx, funil, cnpjApi, store, ia, dir: DATA_DIR, seedFile: path.join(__dirname, 'seed', 'bk-unidades.json') });

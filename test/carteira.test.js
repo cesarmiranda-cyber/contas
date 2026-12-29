@@ -75,8 +75,8 @@ test('carteira: contrato enviado para assinatura, andamento atualizado e negóci
   const api = createCarteiraApi({ bitrix, bx: createBxEmpresas({ bitrix }), funil, store: { log() {} }, dir, autentique, areasDe: u => u.areas || ['contratos'] });
   const call = async (m, p, b, user) => { const u = new URL('http://x/api/car' + p); return (await api.handle(m, u.pathname, u, async () => b || {}, user)).json; };
   await api.sincronizar(); await call('PUT', '/clientes/1', { contrato: { inicio: '2026-01-01', fim: '2027-01-01', dealId: '50' } });
-  const x = await call('POST', '/clientes/1/assinaturas', { nome: 'Contrato A', pdf: Buffer.from('%PDF-1.4 x').toString('base64'), signatarios: [{ email: 'a@x.com' }], sandbox: true });
-  assert.equal(x.estado, 'pendente'); assert.equal(enviados[0].sandbox, true); assert.ok(Buffer.isBuffer(enviados[0].pdf)); assert.equal(x.links[0].link, 'https://aut.ink/x');
+  const x = await call('POST', '/clientes/1/assinaturas', { nome: 'Contrato A', pdf: Buffer.from('%PDF-1.4 x').toString('base64'), signatarios: [{ email: 'a@x.com' }] });
+  assert.equal(x.estado, 'pendente'); assert.equal(enviados[0].sandbox, false); assert.ok(Buffer.isBuffer(enviados[0].pdf)); assert.equal(x.links[0].link, 'https://aut.ink/x');
   await assert.rejects(call('POST', '/clientes/1/assinaturas', { pdf: 'x', signatarios: [] }, { areas: ['clientes'] }), /contratos/);
   assert.equal((await call('GET', '/clientes/1', null, { areas: ['clientes'] })).assinaturas.length, 0);   // quem não vê contratos não vê as assinaturas
   assert.equal((await api.atualizarAssinaturas()).atualizadas, 0); estado.v = 'assinado'; assert.equal((await api.atualizarAssinaturas()).atualizadas, 1);
