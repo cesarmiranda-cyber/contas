@@ -29,7 +29,7 @@ const SEC = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://*.bitrix24.com.br https://*.bitrix24.com",
 };
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), ia = createIa() }) {
   const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), as = createAssistente({ vibe, spa, os, zap, ia, config });
@@ -179,7 +179,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       if (url.pathname === '/health') return envia(res, 200, { ok: true, chave: vibe.pronto, ia: ia.ligada });
       if (!url.pathname.startsWith('/api/')) {
         const f = url.pathname === '/' ? '/index.html' : url.pathname, ext = path.extname(f);
-        if (!/^\/[\w-]+\.(html|js|mjs|css|svg)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
+        if (!/^\/[\w-]+\.(html|js|mjs|css|svg|webp)$/.test(f)) return envia(res, 404, { erro: 'Não encontrado.' });
         const d = await tela(f); if (!d) return envia(res, 404, { erro: 'Não encontrado.' });
         const cab = { ...SEC, 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache', ETag: d.tag, Vary: 'Accept-Encoding' };
         if ((req.headers['if-none-match'] || '').includes(d.tag.slice(1, -1))) { res.writeHead(304, cab); return res.end(); }

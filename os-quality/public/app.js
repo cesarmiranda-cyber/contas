@@ -58,7 +58,7 @@ function topo() {
   const aba = (id, t) => h('button', { type: 'button', 'aria-current': tela === id && !E ? 'page' : null, onclick: () => sair(() => ir(id)) }, t);
   let tm;
   $('#topo').replaceChildren(
-    h('button', { class: 'logo', type: 'button', onclick: () => sair(() => ir('quadro')) }, h('img', { src: '/icon.svg', alt: '' }), 'OS Quality'),
+    h('button', { class: 'logo', type: 'button', onclick: () => sair(() => ir('quadro')) }, h('span', { class: 'placa' }, h('img', { src: '/logo.webp', alt: 'Original Locações', width: 350, height: 128 })), h('span', null, 'OS Quality')),
     h('nav', { class: 'abas', 'aria-label': 'Telas' }, aba('quadro', 'Quadro'), aba('lista', 'Lista'), pode('cliente') && aba('conversas', 'Conversas'), pode('status') && aba('assistente', 'Assistente'), pode('relatorios') && aba('relatorios', 'Relatórios'), pode('config') && aba('config', 'Configurações')),
     h('form', { class: 'busca', role: 'search', onsubmit: e => e.preventDefault() }, h('input', { type: 'search', value: busca, 'aria-label': 'Buscar OS', placeholder: 'Nº de série, OS, cliente, modelo ou veículo', oninput: e => { clearTimeout(tm); const v = e.target.value; tm = setTimeout(() => sair(() => { busca = v; E = null; if (tela !== 'quadro') tela = 'lista'; if (busca) tela = 'lista'; carregar(true); }), 350); } })),
     pode('criar') ? h('button', { class: 'b p', type: 'button', onclick: () => sair(() => abrirNova()) }, 'Nova OS') : '');
