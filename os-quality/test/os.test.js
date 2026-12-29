@@ -423,5 +423,22 @@ test('auditoria: relatório só soma o autorizado, datas impossíveis e OS esvaz
   // OS antiga não vira retorno por causa de uma OS aberta depois dela.
   const a = await cria({ itens: [{ tipo: 'Bico injetor', serie: 'ANT-1' }] }), b = await cria({ itens: [{ tipo: 'Bico injetor', serie: 'NOVA-9' }] });
   assert.equal((await api(1, 'PUT', `/api/os/${a.id}`, { itens: [{ ...a.itens[0], serie: 'NOVA-9' }] })).j.campos.retorno, false); assert.equal((await api(1, 'PUT', `/api/os/${b.id}`, { itens: [{ ...b.itens[0], marca: 'Bosch' }, { tipo: 'Outro', descricao: 'x', serie: 'z1z' }] })).j.campos.retorno, true);
-  await move(p.id, 'Entregue / Encerrado'); await api(1, 'PUT', `/api/os/${p.id}`, { servicos: [{ descricao: 'T', qtd: 1, valor: 450 }] }); await app.os.emDia(); assert.ok(JSON.stringify(mock.db).includes('alterada depois de encerrada'));
+  await move(p.id, 'Não autorizado / devolvido sem reparo'); await api(1, 'PUT', `/api/os/${p.id}`, { servicos: [{ descricao: 'T', qtd: 1, valor: 450 }] }); await app.os.emDia(); assert.ok(JSON.stringify(mock.db).includes('alterada depois de encerrada'));
+});
+
+test('OS entregue fica travada: só o pagamento muda, e só quem pode reabre', async t => {
+  const { api, app, mock, et } = await mundo(t), o = (await api(1, 'POST', '/api/os', nova({ servicos: [{ descricao: 'Reparo', qtd: 1, valor: 500 }], pecas: [{ descricao: 'Kit', produtoId: 32, qtd: 1, valor: 50, desconto: 5 }], vendas: [{ descricao: 'Bico', serie: 'V-1', valor: 90 }] }))).j, U = `/api/os/${o.id}`;
+  const move = (u, n, x) => api(u, 'POST', `${U}/status`, { stageId: et(n), ...x }), ler = async u => (await api(u, 'GET', U)).j;
+  await move(9, 'Entregue / Encerrado');
+  // A tela devolve a OS inteira: sem mudar nada além do pagamento, passa em qualquer perfil.
+  for (const u of [10, 1]) { const v = await ler(u), r = await api(u, 'PUT', U, { ...v, campos: { ...v.campos, statusPgto: 'Pago', formaPgto: 'Pix', sinal: u } }); assert.equal(r.s, 200, JSON.stringify(r.j)); assert.deepEqual([r.j.campos.statusPgto, r.j.campos.sinal, r.j.campos.total], ['Pago', u, 635]); }
+  const v = await ler(1);
+  for (const b of [{ campos: { laudo: 'outro' } }, { campos: { garantiaDias: 365 } }, { campos: { saida: '' } }, { campos: { orcAprovado: true, orcPor: 'x' } }, { campos: { desconto: 10 } }, { itens: v.itens.slice(1) }, { servicos: [{ ...v.servicos[0], valor: 900 }] }, { vendas: [] }, { contactId: 0 }, { assignedById: 7 }]) { const r = await api(1, 'PUT', U, b); assert.equal(r.s, 409, JSON.stringify(b)); assert.match(r.j.erro, /já foi entregue/); }
+  assert.equal((await api(7, 'PUT', U, { campos: { laudo: 'técnico' } })).s, 409); assert.equal((await api(1, 'POST', `${U}/arquivo/fotosEntrega`, { nome: 'a.png', base64: 'iVBORw0KGgo=' })).s, 409);
+  const f = await ler(1); assert.deepEqual([f.campos.laudo, f.campos.total, f.itens.length, f.campos.saida], ['', 635, 5, v.campos.saida]);
+  for (const u of [7, 9, 10]) assert.equal((await move(u, 'Em produção')).s, 403); assert.match((await move(1, 'Em produção', { conferir: true })).j.pendencias[0], /garantia são zeradas/);
+  assert.equal((await move(1, 'Em produção')).s, 200); await app.os.emDia(); assert.match(JSON.stringify(mock.db), /Entrega anterior: \d\d\/\d\d\/\d{4} \d\d:\d\d, garantia até/);
+  // Correção: com a data antiga preenchida, a garantia não recomeça.
+  assert.equal((await api(9, 'PUT', U, { campos: { entrada: '2026-11-30T08:00', previsao: '', saida: '2026-12-01T10:00' } })).s, 200); const z = (await move(9, 'Entregue / Encerrado')).j; assert.equal(z.campos.saida, '2026-12-01T10:00'); assert.equal(z.campos.garantiaAte, '2027-03-01');
+  await api(1, 'POST', '/api/papeis', { nome: 'Gerente', pode: ['reabrir'] }); await api(1, 'PUT', '/api/config', { mudaPerfis: { 9: Object.keys(app.config.dados.papeis)[0] } }); assert.equal((await move(9, 'Em produção')).s, 200);
 });

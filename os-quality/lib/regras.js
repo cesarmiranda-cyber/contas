@@ -45,7 +45,8 @@ const ACOES = [
     { id: 'pagamento', nome: 'Registrar pagamento', exige: ['verValores'] },
     { id: 'desconto', nome: 'Dar desconto', exige: ['verValores'] }] },
   { grupo: 'Especial', itens: [
-    { id: 'cancelar', nome: 'Cancelar e reabrir OS', exige: ['status'] }] },
+    { id: 'cancelar', nome: 'Cancelar OS e reabrir cancelada', exige: ['status'] },
+    { id: 'reabrir', nome: 'Reabrir OS entregue', dica: 'Depois da entrega só o pagamento muda; o resto exige reabrir', exige: ['status'] }] },
 ];
 const ACAO = new Map(ACOES.flatMap(g => g.itens).map(a => [a.id, a]));
 // Só entra o que existe, já com o que cada permissão exige. "config" fica de fora: quem configura poderia se promover.
@@ -198,6 +199,13 @@ function mesclar(atual, novo, papel) {
   return r;
 }
 
+// OS entregue: só o pagamento muda. Devolve o que gravar, ou null se mexeram em outra coisa.
+function soPagamento(atual, novo, perfil) {
+  // Os dois lados passam pela mesma limpeza: diferença de formato não conta como alteração.
+  const a = mesclar(atual, atual, perfil), b = mesclar(atual, novo, perfil), fora = CAMPOS.filter(c => c.secao !== 'pagamento' && c.tipo !== 'file' && !c.sis).map(c => c.key), fixo = x => JSON.stringify([fora.map(k => x.campos[k] || 0), LISTAS_OS.map(k => x[k]), x.assignedById, x.contactId, x.companyId]);
+  return fixo(a) === fixo(b) ? mesclar(atual, { campos: Object.fromEntries(Object.entries(novo.campos || {}).filter(([k]) => POR_KEY[k]?.secao === 'pagamento')) }, perfil) : null;
+}
+
 const somaDias = (d, n) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const linhas = a => a.map((s, i) => `${i + 1}. ${s}`).join('\n').slice(0, 9000);
 const jun = (...a) => a.filter(Boolean).join(' · ');
@@ -231,4 +239,4 @@ function calcular(os) {
 }
 const seriesDe = os => [...new Set([...os.itens.map(l => l.serie), ...os.vendas.map(l => l.serie), ...os.vendas.map(l => l.cascoSerie)].map(norm).filter(Boolean))];
 
-module.exports = { erro, cent, txt, norm, PAPEIS, FIXOS, ACOES, ACAO, limparPode, pode, perfilDe, grava, semValor, semContato, ocultar, SO_ATENDIMENTO, mesclar, calcular, seriesDe, somaDias, SERIALIZADO, LISTAS_OS, campo, POR_KEY };
+module.exports = { erro, cent, txt, norm, PAPEIS, FIXOS, ACOES, ACAO, limparPode, pode, perfilDe, grava, semValor, semContato, ocultar, SO_ATENDIMENTO, mesclar, soPagamento, calcular, seriesDe, somaDias, SERIALIZADO, LISTAS_OS, campo, POR_KEY };

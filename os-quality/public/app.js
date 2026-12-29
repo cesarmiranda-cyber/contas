@@ -349,14 +349,16 @@ function abas(o, salva) {
 const folhaAba = (g, ...f) => h('div', { role: 'tabpanel', id: 'p-' + g, 'data-g': g, 'aria-labelledby': 'g-' + g }, f);
 
 function secao(id, t, ...f) { return h('section', { class: 'sec', id: 's-' + id }, h('header', null, h('h2', null, t), f[0]), f.slice(1)); }
+// Cancelada ou entregue: itens, valores e fotos não mudam mais.
+const fechadaEd = o => ['cancelada', 'entregue'].includes(etapa(o.stageId).papel);
 function editor() {
-  const o = E.os, c = o.campos, et = etapa(o.stageId), nova = !o.id, trav = et.papel === 'cancelada', no = a => trav || !pode(a);
+  const o = E.os, c = o.campos, et = etapa(o.stageId), nova = !o.id, trav = et.papel === 'cancelada', ent = et.papel === 'entregue', no = a => trav || ent && a !== 'pagamento' || !pode(a);
   const secs = [['cliente', 'Cliente'], ['os', 'Dados da OS'], ['itens', 'Itens de entrada', o.itens.length], ['servicos', 'Mão de obra', o.servicos.length], ['pecas', 'Peças', o.pecas.length], ['vendas', 'Vendas', o.vendas.length], ['laudo', 'Laudo'], !nova && ['fotos', 'Fotos e documentos', Object.values(o.arquivos).reduce((t, a) => t + a.length, 0)], ['valores', 'Pagamento'], !nova && ['hist', 'Histórico']].filter(Boolean);
   const wa = String(c.telefone || '').replace(/\D/g, ''), waN = wa.length >= 12 ? wa : wa.length >= 10 ? '55' + wa : '';
   const statusOp = S.etapas.filter(e => e.papel !== 'cancelada' || pode('cancelar') || e.id === o.stageId);
   topo();
   if (nova && E.guiado) return guiada(no);
-  const botao = (nova || S.eu.edita) && !trav && (() => h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar'));
+  const botao = (nova || S.eu.edita) && !trav && (!ent || pode('pagamento')) && (() => h('button', { class: 'b p', type: 'button', 'data-salvar': 1, 'data-t': 'Salvando…', onclick: ev => salvar(ev.currentTarget) }, nova ? 'Abrir OS' : 'Salvar'));
   const rodape = h('div', { class: 'salvar' }, !semValor() && h('b', { class: 'num', id: 'totmob' }), botao && botao());
   if (nova) $('#tela').replaceChildren(
     h('header', { class: 'capa capan larga' }, h('div', { class: 'cbar' }, h('button', { class: 'b', type: 'button', onclick: () => sair(() => ir(tela === 'quadro' ? 'quadro' : 'lista')) }, ic('volta'), 'Voltar'), h('button', { class: 'b', type: 'button', onclick: () => { localStorage.removeItem('osq-completa'); E.guiado = true; editor(); } }, 'Preencher em 3 passos')), h('h1', null, 'Nova OS')),
@@ -366,11 +368,11 @@ function editor() {
       h('aside', { class: 'lado' }, h('div', { class: 'sec' }, h('span', { class: 'st', cor: et.cor }, h('i'), `Entra em “${et.nome}”`), h('div', { class: 'tot', id: 'totais' }), botao && botao()))), rodape);
   else {
     E.aba ||= pode('laudo') && !pode('criar') ? 'itens' : 'geral';
-    $('#tela').replaceChildren(capa(o, et, trav, waN), abas(o, botao), h('div', { id: 'b-zap' }), trav ? h('p', { class: 'nota e' }, `OS cancelada. Motivo: ${c.motivoCancel || 'não informado'}`) : '', !S.eu.edita ? h('p', { class: 'nota i' }, 'Você está em modo de leitura. Peça ao administrador para mudar seu perfil em Configurações.') : '',
+    $('#tela').replaceChildren(capa(o, et, trav, waN), abas(o, botao), h('div', { id: 'b-zap' }), trav ? h('p', { class: 'nota e' }, `OS cancelada. Motivo: ${c.motivoCancel || 'não informado'}`) : ent && S.eu.edita ? h('p', { class: 'nota i' }, `OS entregue${c.saida ? ` em ${dhBR(c.saida)}` : ''}. ${pode('pagamento') ? 'Só o pagamento pode mudar.' : 'Não pode mais ser alterada.'} ${pode('reabrir') ? 'Para corrigir outra coisa, volte a OS para uma etapa em aberto.' : 'Para corrigir algo, peça a um administrador para reabrir.'}`) : '', !S.eu.edita ? h('p', { class: 'nota i' }, 'Você está em modo de leitura. Peça ao administrador para mudar seu perfil em Configurações.') : '',
       h('div', { class: 'ed os', 'data-aba': E.aba },
         h('div', null, folhaAba('geral', h('div', { class: `duas${E.cliAberto || !c.clienteNome?.trim() ? ' uma' : ''}` }, sCliente(no('cliente')), sDados(no('cabecalho')))), folhaAba('itens', h('div', { id: 'b-itens' }), sLaudo(no('laudo'))), folhaAba('orc', h('div', { id: 'b-servicos' }), h('div', { id: 'b-pecas' }), h('div', { id: 'b-vendas' }), sValores(no)), folhaAba('fotos', h('div', { id: 'b-fotos' })), folhaAba('hist', sHist())),
         h('aside', { class: 'lado' },
-          h('div', { class: 'sec passo' }, !trav && proximo(o), h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Mudar para outra etapa'), h('select', { value: o.stageId, disabled: !pode('status') || trav && !pode('cancelar'), onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome))))),
+          h('div', { class: 'sec passo' }, !trav && proximo(o), h('label', { class: 'f', style: 'grid-column:auto' }, h('span', null, 'Mudar para outra etapa'), h('select', { value: o.stageId, disabled: !pode('status') || trav && !pode('cancelar') || ent && !pode('reabrir'), onchange: ev => status(ev.target) }, statusOp.map(e => h('option', { value: e.id }, e.nome))))),
           !semValor() && h('div', { class: 'sec conta' }, h('div', { class: 'tot', id: 'totais' })))), rodape);
     mostrarAba(E.aba);
   }
@@ -481,7 +483,7 @@ const DEF = {
   vendas: { t: 'Vendas nesta OS', add: 'Adicionar venda', vazio: 'Nenhum produto vendido nesta OS.', res: l => [h('b', null, l.descricao || 'Novo produto'), l.serie && h('span', { class: 'tag' }, `Série ${l.serie}`), h('span', { class: 'num' }, semValor() ? `${l.qtd || 0}×` : `${l.qtd || 0} × ${brl(l.valor)}`)] },
 };
 function bloco(k) {
-  const o = E.os, D = DEF[k], trav = etapa(o.stageId).papel === 'cancelada', edita = !trav && (pode(k) || k === 'itens' && pode('itensTecnico')), inclui = !trav && pode(k);
+  const o = E.os, D = DEF[k], trav = fechadaEd(o), edita = !trav && (pode(k) || k === 'itens' && pode('itensTecnico')), inclui = !trav && pode(k);
   const inc = copia => { const n = copia || linhaNova(k); o[k].push(n); E.aberta[n.id] = true; sujar(); bloco(k); const l = document.getElementById('l-' + n.id); l?.scrollIntoView({ block: 'nearest' }); l?.querySelector('select,input')?.focus({ preventScroll: true }); };
   $('#b-' + k).replaceChildren(secao(k, D.t, inclui && h('button', { class: 'b s', type: 'button', onclick: () => inc() }, ic('soma'), D.add), !o[k].length && h('p', { class: 'nada' }, D.vazio), o[k].map((l, i) => {
     const ab = E.aberta[l.id] ?? (!o.id || !l.tipo && k === 'itens'), tit = h('button', { class: 'ab', type: 'button', 'aria-expanded': String(ab), onclick: () => { E.aberta[l.id] = !ab; bloco(k); } }, D.res(l));
@@ -515,7 +517,7 @@ function sValores(no) {
 }
 function sHist() { return secao('hist', 'Histórico de status', null, h('ol', { class: 'hist' }, [...E.os.historico].reverse().map(x => h('li', null, h('span', { class: 'num' }, dhBR(x.em)), h('div', null, h('b', null, S.etapas.find(e => e.id === x.para)?.nome || x.nome), ` por ${x.por}`))))); }
 function fotos() {
-  const o = E.os, trav = etapa(o.stageId).papel === 'cancelada', g = (k, t, perm) => h('div', { class: 'album' }, h('h3', null, t, (o.arquivos[k] || []).length > 0 && h('span', { class: 'num' }, o.arquivos[k].length)), h('div', { class: 'fotos' }, (o.arquivos[k] || []).map((a, i) => { const u = `/api/os/${o.id}/arquivo/${k}/${a.id}`, img = h('img', { src: u, alt: `${t} ${i + 1}`, loading: 'lazy', onerror: () => img.replaceWith(`Documento ${i + 1}`) }); return h('a', { href: u, target: '_blank', rel: 'noopener' }, img); }), !trav && pode(perm) && h('label', null, h('span', null, 'Adicionar'), ic('camera'), h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', 'aria-label': `Adicionar: ${t}`, onchange: ev => enviar(k, ev.target) })), (trav || !pode(perm)) && !(o.arquivos[k] || []).length && h('span', { style: 'color:var(--sub)' }, 'Nenhum arquivo')));
+  const o = E.os, trav = fechadaEd(o), g = (k, t, perm) => h('div', { class: 'album' }, h('h3', null, t, (o.arquivos[k] || []).length > 0 && h('span', { class: 'num' }, o.arquivos[k].length)), h('div', { class: 'fotos' }, (o.arquivos[k] || []).map((a, i) => { const u = `/api/os/${o.id}/arquivo/${k}/${a.id}`, img = h('img', { src: u, alt: `${t} ${i + 1}`, loading: 'lazy', onerror: () => img.replaceWith(`Documento ${i + 1}`) }); return h('a', { href: u, target: '_blank', rel: 'noopener' }, img); }), !trav && pode(perm) && h('label', null, h('span', null, 'Adicionar'), ic('camera'), h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', 'aria-label': `Adicionar: ${t}`, onchange: ev => enviar(k, ev.target) })), (trav || !pode(perm)) && !(o.arquivos[k] || []).length && h('span', { style: 'color:var(--sub)' }, 'Nenhum arquivo')));
   $('#b-fotos').replaceChildren(secao('fotos', 'Fotos e documentos', null, h('div', { class: 'albuns' }, g('fotosEntrada', 'Entrada', 'fotos'), g('fotosProcesso', 'Processo', 'fotos'), g('fotosEntrega', 'Entrega', 'fotos'), g('laudoArq', 'Teste de bancada', 'laudo'), !semValor() && !semContato() && g('autorizacaoArq', 'Autorização do cliente', 'fotos'))));
   const nn = document.querySelector('[data-n=fotos]'); if (nn) nn.textContent = Object.values(o.arquivos).reduce((t, a) => t + a.length, 0) || '';
 }

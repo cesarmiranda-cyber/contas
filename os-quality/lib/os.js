@@ -252,21 +252,23 @@ function createOs({ vibe, spa, config }) {
       if (b.versao && b.versao !== atual.versao) throw erro(409, 'Outra pessoa alterou esta OS enquanto você editava. Recarregue para ver a versão atual.');
       const e = etapa(m, atual.stageId);
       if (e?.papel === 'cancelada') throw erro(409, 'Esta OS está cancelada e não pode ser alterada.');
-      const os = { ...atual, ...R.mesclar(atual, b, R.perfilDe(u)) };
+      const entregue = e?.papel === 'entregue', junto = entregue ? R.soPagamento(atual, b, R.perfilDe(u)) : R.mesclar(atual, b, R.perfilDe(u));
+      if (!junto) throw erro(409, 'Esta OS já foi entregue: só o pagamento pode mudar. Para corrigir outra coisa, peça a quem pode reabrir OS.');
+      const os = { ...atual, ...junto };
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (os.campos.orcAprovado && !atual.campos.orcAprovado) { if (!os.campos.orcData) os.campos.orcData = agoraBR(); if (!os.campos.orcPor) throw erro(400, 'Informe quem aprovou o orçamento.'); }
       if (!os.campos.orcAprovado && atual.campos.orcAprovado) os.campos.orcData = os.campos.orcPor = '';   // a próxima aprovação tem data e nome próprios
       if ((atual.itens.length || atual.vendas.length) && !os.itens.length && !os.vendas.length) throw erro(400, 'A OS precisa ter pelo menos um item ou uma venda. Para desistir dela, use o cancelamento.');
       datas(os.campos); prazos(os.campos, atual.campos); R.calcular(os);
       if (R.seriesDe(os).join() !== R.seriesDe(atual).join()) await marcarRetorno(os);
-      let aviso = await ligarCrm(os, b, u);
+      let aviso = entregue ? '' : await ligarCrm(os, b, u);
       const mudou = os.campos.orcAprovado && atual.campos.orcAprovado && os.campos.total !== atual.campos.total;
       const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, R.calcular(os), atual.historico, atual));
       const r = await conferida(m, { id, ...(await (os.campos.numero ? grava() : comNumero(m, os, grava))).data });
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) anotar(id, os.campos.orcAprovado ? `Orçamento de ${reais(os.campos.total)} aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
       if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; anotar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [R.semValor(R.perfilDe(u)) ? 'OS salva, mas o total mudou depois da aprovação do cliente. Avise o atendimento.' : `OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
-      // Garantia e conferência dependem do que foi entregue: mexer depois fica registrado.
-      if (['entregue', 'devolvida'].includes(e?.papel)) { const x = [os.campos.total !== atual.campos.total && !mudou && `total de ${reais(atual.campos.total)} para ${reais(os.campos.total)}`, os.campos.laudo !== atual.campos.laudo && 'laudo', os.campos.garantiaDias !== atual.campos.garantiaDias && `garantia de ${atual.campos.garantiaDias || 0} para ${os.campos.garantiaDias || 0} dias`, os.campos.saida !== atual.campos.saida && 'data de entrega', os.campos.itensTxt !== atual.campos.itensTxt && 'itens'].filter(Boolean); if (x.length) anotar(id, `Atenção: OS alterada depois de encerrada, por ${u.nome}: ${x.join('; ')}.`); }
+      // Devolvida sem reparo continua editável, mas mexer depois de encerrada fica registrado.
+      if (e?.papel === 'devolvida') { const x = [os.campos.total !== atual.campos.total && !mudou && `total de ${reais(atual.campos.total)} para ${reais(os.campos.total)}`, os.campos.laudo !== atual.campos.laudo && 'laudo', os.campos.garantiaDias !== atual.campos.garantiaDias && `garantia de ${atual.campos.garantiaDias || 0} para ${os.campos.garantiaDias || 0} dias`, os.campos.saida !== atual.campos.saida && 'data de entrega', os.campos.itensTxt !== atual.campos.itensTxt && 'itens'].filter(Boolean); if (x.length) anotar(id, `Atenção: OS alterada depois de encerrada, por ${u.nome}: ${x.join('; ')}.`); }
       if (!R.semValor(R.perfilDe(u))) aviso = [pagoDemais(os.campos, atual.campos), aviso].filter(Boolean).join(' ');
       return { antes: atual, os: { ...r, aviso } };
     });
@@ -292,15 +294,16 @@ function createOs({ vibe, spa, config }) {
     return trava(String(id), async () => {
       const os = ler(m, await bruto(id), true);
       if (os.stageId === stageId) return os;
-      if (conferir === true) { const p = pendencias(m, os, e, R.semValor(R.perfilDe(u))); if (p.length) return { pendencias: p }; }
-      const antes = etapa(m, os.stageId);
+      const antes = etapa(m, os.stageId), saiu = antes?.papel === 'entregue' && !e.fechada ? os.campos.saida : '', garantia = os.campos.garantiaAte, br = s => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}${s.length > 10 ? ` ${s.slice(11, 16)}` : ''}`;
+      if (antes?.papel === 'entregue' && !R.pode(R.perfilDe(u), 'reabrir')) throw erro(403, 'Esta OS já foi entregue. Seu perfil não reabre OS entregue.');
+      if (conferir === true) { const p = pendencias(m, os, e, R.semValor(R.perfilDe(u))); if (saiu) p.unshift(`A OS foi entregue em ${br(saiu)}. Ao reabrir, a data de entrega e a garantia são zeradas e recomeçam na próxima entrega. Se for só uma correção, preencha de novo “Entregue em” antes de encerrar.`); if (p.length) return { pendencias: p }; }
       if (antes?.papel === 'cancelada' && !R.pode(R.perfilDe(u), 'cancelar')) throw erro(403, 'Seu perfil não reabre uma OS cancelada.');
       const hist = entrarNaEtapa(m, os, stageId, u, agoraBR());
       if (e.papel === 'cancelada') os.campos.motivoCancel = motivo;
       R.calcular(os);
       const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, { ...gravar(m, R.calcular(os), hist), stageId });
       const r = await conferida(m, { id, ...(await (os.campos.numero ? grava() : comNumero(m, os, grava))).data });
-      anotar(id, `Status: ${antes?.nome || os.stageId} → ${e.nome}, por ${u.nome}.${motivo ? ` Motivo: ${txt(motivo, 500)}` : ''}`);
+      anotar(id, `Status: ${antes?.nome || os.stageId} → ${e.nome}, por ${u.nome}.${saiu ? ` Entrega anterior: ${br(saiu)}${garantia ? `, garantia até ${br(garantia)}` : ''}.` : ''}${motivo ? ` Motivo: ${txt(motivo, 500)}` : ''}`);
       let aviso = '';
       if (e.papel === 'pronto') aviso = await tarefaPronto(os).then(() => '', err => `Status alterado, mas a tarefa de aviso ao cliente não foi criada: ${err.message}`);
       return { ...r, aviso };
@@ -360,7 +363,7 @@ function createOs({ vibe, spa, config }) {
     if (base64.length > 14e6) throw erro(413, 'Arquivo acima de 10 MB.');
     return trava(String(id), async () => {
       const os = ler(m, await bruto(id), true), tinha = os.arquivos[key].map(a => a.id);
-      if (etapa(m, os.stageId)?.papel === 'cancelada') throw erro(409, 'Esta OS está cancelada.');
+      const pp = etapa(m, os.stageId)?.papel; if (pp === 'cancelada') throw erro(409, 'Esta OS está cancelada.'); if (pp === 'entregue') throw erro(409, 'Esta OS já foi entregue. Para anexar arquivos, ela precisa ser reaberta.');
       if (tinha.length >= 30) throw erro(400, 'Limite de 30 arquivos por seção.');
       if (!tinha.length) await vibe.post(`/v1/items/${spa}/${id}/files/${m.nome[key]}`, { fileName: nome, fileContent: base64 }, { timeout: 90000 });
       else await vibe.patch(`/v1/items/${spa}/${id}`, { [m.uf[key]]: [...tinha.map(x => ({ id: x })), [nome, base64]] }, { timeout: 90000 });
