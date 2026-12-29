@@ -486,9 +486,9 @@ test('Funil Quality: card em "Abertura de OS" vira uma OS só, com o cliente, se
   assert.equal(mock.db.coment.filter(x => x.entityType === 'deal' && x.entityId === 501 && /OS 1 aberta/.test(x.comment)).length, 1); assert.equal(mock.db.notif.filter(x => x.userId === 9).length, 1);
   // Registro do app perdido: reconhece a OS pelo Bitrix e não mexe no que a oficina já escreveu.
   const s = await api(1, 'PUT', `/api/os/${o.id}`, { ...o, campos: { ...c, defeito: 'Anotado na bancada' } }); assert.equal(s.s, 200, JSON.stringify(s.j));
-  app.config.dados.funilFeitos = {}; assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 1); assert.equal((await api(1, 'GET', `/api/os/${o.id}`)).j.campos.defeito, 'Anotado na bancada');
-  // Cliente com OS aberta à mão há pouco: não abre a segunda, avisa no card.
-  const mao = (await api(9, 'POST', '/api/os', nova())).j; n.push({ id: 504, contactId: 11, title: 'w', ...F }); assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 2); assert.equal(app.config.dados.funilFeitos[504], mao.id);
+  app.config.dados.funilOs = {}; assert.equal(await app.funil.olhar(), 0); assert.equal(os().length, 1); assert.equal((await api(1, 'GET', `/api/os/${o.id}`)).j.campos.defeito, 'Anotado na bancada');
+  // Cliente com outra OS recente: abre a nova e avisa.
+  n.push({ id: 504, contactId: 11, title: 'w', ...F }); assert.equal(await app.funil.olhar(), 1); assert.equal(os().length, 2); await new Promise(r => setTimeout(r, 50)); assert.match(mock.db.coment.find(x => x.entityId === 504).comment, /já tinha a OS 1/);
   // Passou pela etapa enquanto o app dormia; card antigo e card sem contato.
   n.push({ id: 505, contactId: 0, title: 'Cliente sem cadastro', ...F, stageId: 'C9:UC_JM1H8A', previousStageId: F.stageId, movedTime: new Date(Date.now() + 1000).toISOString() }, { id: 506, contactId: 0, title: 'antigo', ...F, stageId: 'C9:UC_JM1H8A', previousStageId: F.stageId, movedTime: '2026-01-01T00:00:00Z' });
   assert.equal(await app.funil.olhar(), 1); assert.equal(os().length, 3);
