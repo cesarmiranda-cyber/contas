@@ -18,31 +18,75 @@ const dt = (v, nome) => { v = txt(v, 40); if (!v) return ''; const m = v.match(/
 const dia = (v, nome) => { v = txt(v, 40); if (!v) return ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || !dataReal(v)) throw erro(400, `${nome}: data inválida.`); return v; };
 const idLinha = v => /^[a-z0-9]{4,16}$/.test(String(v || '')) ? String(v) : Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 
+// Tudo que um perfil pode liberar. `exige` = não funciona sem a outra permissão; ligar uma liga as que ela exige.
+const ACOES = [
+  { grupo: 'O que vê', itens: [
+    { id: 'verValores', nome: 'Ver valores', dica: 'Preços, totais, orçamento e pagamento' },
+    { id: 'verContato', nome: 'Ver contato do cliente', dica: 'Telefone, CPF/CNPJ, e-mail e endereço' },
+    { id: 'relatorios', nome: 'Ver relatórios', exige: ['verValores'] }] },
+  { grupo: 'Atendimento', itens: [
+    { id: 'criar', nome: 'Abrir OS', exige: ['cliente', 'cabecalho', 'itens'] },
+    { id: 'cliente', nome: 'Editar cliente e usar o WhatsApp', exige: ['verContato'] },
+    { id: 'cabecalho', nome: 'Editar dados da OS', dica: 'Técnico, prazo, prioridade, veículo e defeito' },
+    { id: 'itens', nome: 'Incluir e remover itens', exige: ['itensTecnico'] },
+    { id: 'tarefa', nome: 'Criar tarefas no Bitrix' }] },
+  { grupo: 'Oficina', itens: [
+    { id: 'status', nome: 'Mudar etapa e usar o assistente' },
+    { id: 'itensTecnico', nome: 'Registrar resultado dos testes' },
+    { id: 'laudo', nome: 'Preencher laudo' },
+    { id: 'servicos', nome: 'Lançar serviços', dica: 'Sem definir o preço' },
+    { id: 'fotos', nome: 'Anexar fotos' }] },
+  { grupo: 'Orçamento e pagamento', itens: [
+    { id: 'servicosValor', nome: 'Definir preço dos serviços', exige: ['servicos', 'verValores'] },
+    { id: 'pecas', nome: 'Lançar peças', exige: ['verValores'] },
+    { id: 'vendas', nome: 'Lançar vendas', exige: ['verValores'] },
+    { id: 'orcamento', nome: 'Montar e aprovar orçamento', exige: ['verValores'] },
+    { id: 'valores', nome: 'Lançar deslocamento e outros', exige: ['verValores'] },
+    { id: 'pagamento', nome: 'Registrar pagamento', exige: ['verValores'] },
+    { id: 'desconto', nome: 'Dar desconto', exige: ['verValores'] }] },
+  { grupo: 'Especial', itens: [
+    { id: 'cancelar', nome: 'Cancelar e reabrir OS', exige: ['status'] }] },
+];
+const ACAO = new Map(ACOES.flatMap(g => g.itens).map(a => [a.id, a]));
+// Só entra o que existe, já com o que cada permissão exige. "config" fica de fora: quem configura poderia se promover.
+function limparPode(l) {
+  const r = new Set(), poe = id => { if (ACAO.has(id) && !r.has(id)) { r.add(id); (ACAO.get(id).exige || []).forEach(poe); } };
+  (Array.isArray(l) ? l : []).forEach(poe); return [...ACAO.keys()].filter(id => r.has(id));
+}
+const VE = ['verValores', 'verContato'], ATENDE = [...VE, 'criar', 'status', 'cliente', 'cabecalho', 'itens', 'itensTecnico', 'servicos', 'servicosValor', 'pecas', 'fotos', 'orcamento', 'valores', 'tarefa'];
+// Perfis de fábrica. A empresa pode ajustar ou criar outros em Configurações; "admin" e "sem" não mudam.
 const PAPEIS = {
-  tecnico: { nome: 'Técnico', oculta: true, pode: ['status', 'laudo', 'fotos', 'servicos', 'itensTecnico'] },
-  atendimento: { nome: 'Atendimento', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'fotos', 'orcamento', 'valores', 'tarefa'] },
-  tecatende: { nome: 'Técnico e atendimento', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'laudo', 'fotos', 'orcamento', 'valores', 'tarefa'] },
-  administrativo: { nome: 'Administrativo', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa'] },
-  admin: { nome: 'Administrador', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'laudo', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa', 'desconto', 'cancelar', 'config'] },
-  leitura: { nome: 'Somente leitura', pode: [] },
+  tecnico: { nome: 'Técnico', pode: ['status', 'laudo', 'fotos', 'servicos', 'itensTecnico'] },
+  atendimento: { nome: 'Atendimento', pode: ATENDE },
+  tecatende: { nome: 'Técnico e atendimento', pode: [...ATENDE, 'laudo'] },
+  administrativo: { nome: 'Administrativo', pode: [...ATENDE, 'vendas', 'pagamento', 'relatorios'] },
+  leitura: { nome: 'Somente leitura', pode: VE },
+  admin: { nome: 'Administrador', pode: [...ACAO.keys(), 'config'] },
   sem: { nome: 'Sem acesso', pode: [] },
 };
-// Perfil da bancada: trabalha a OS inteira sem ver dinheiro nem dados de contato do cliente.
-const oculta = papel => !!PAPEIS[papel]?.oculta;
+const FIXOS = ['admin', 'sem'];
+// Aceita o nome de um perfil de fábrica ou o perfil já resolvido da pessoa.
+const pode = (perfil, acao) => !!(typeof perfil === 'string' ? PAPEIS[perfil] : perfil)?.pode.includes(acao);
+const perfilDe = u => u.perfil || u.papel;
+const GRAVA = ['cliente', 'cabecalho', 'itens', 'itensTecnico', 'servicos', 'pecas', 'vendas', 'laudo', 'orcamento', 'valores', 'pagamento', 'desconto'];
+const grava = perfil => GRAVA.some(a => pode(perfil, a));
+const semValor = perfil => !pode(perfil, 'verValores'), semContato = perfil => !pode(perfil, 'verContato');
 const CONTATO = ['cpfCnpj', 'telefone', 'telefone2', 'email', 'endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep'];
-// `busca` guarda telefone e CPF; os textos das listas e o comprovante de autorização trazem preço.
-const COM_VALOR = ['busca', 'servicosTxt', 'pecasTxt', 'vendasTxt', 'formaPgto', 'statusPgto', 'sinalData'];
+// Os textos das listas trazem preço; o índice `busca` guarda telefone e CPF; o comprovante de autorização costuma ter os dois.
+const COM_VALOR = ['servicosTxt', 'pecasTxt', 'vendasTxt', 'formaPgto', 'statusPgto', 'sinalData'];
 const SO_ATENDIMENTO = ['autorizacaoArq'];
 // Sempre uma cópia: a lista vem do cache, que é o mesmo para todos os perfis.
-function ocultar(os) {
-  const r = { ...os, campos: { ...os.campos } };
-  for (const c of CAMPOS) if (c.tipo === 'money' && c.key in r.campos) r.campos[c.key] = 0;
-  for (const k of [...CONTATO, ...COM_VALOR]) if (k in r.campos) r.campos[k] = '';
-  for (const k of ['servicos', 'pecas', 'vendas']) if (r[k]) r[k] = r[k].map(l => ({ ...l, valor: 0, ...('desconto' in l ? { desconto: 0 } : {}) }));
+function ocultar(os, perfil) {
+  const v = semValor(perfil), t = semContato(perfil); if (!v && !t) return os;
+  const r = { ...os, campos: { ...os.campos } }, limpa = l => { for (const k of l) if (k in r.campos) r.campos[k] = ''; };
+  if (t) limpa([...CONTATO, 'busca']);
+  if (v) {
+    limpa(COM_VALOR); for (const c of CAMPOS) if (c.tipo === 'money' && c.key in r.campos) r.campos[c.key] = 0;
+    for (const k of ['servicos', 'pecas', 'vendas']) if (r[k]) r[k] = r[k].map(l => ({ ...l, valor: 0, ...('desconto' in l ? { desconto: 0 } : {}) }));
+  }
   if (r.arquivos) { r.arquivos = { ...r.arquivos }; for (const k of SO_ATENDIMENTO) delete r.arquivos[k]; }
   return r;
 }
-const pode = (papel, acao) => !!PAPEIS[papel]?.pode.includes(acao);
 
 const SERIALIZADO = new Set(['Bico injetor', 'Bomba injetora', 'Bomba de alta']);
 const LINHA = {
@@ -185,4 +229,4 @@ function calcular(os) {
 }
 const seriesDe = os => [...new Set([...os.itens.map(l => l.serie), ...os.vendas.map(l => l.serie), ...os.vendas.map(l => l.cascoSerie)].map(norm).filter(Boolean))];
 
-module.exports = { erro, cent, txt, norm, PAPEIS, pode, oculta, ocultar, SO_ATENDIMENTO, mesclar, calcular, seriesDe, somaDias, SERIALIZADO, LISTAS_OS, campo, POR_KEY };
+module.exports = { erro, cent, txt, norm, PAPEIS, FIXOS, ACOES, ACAO, limparPode, pode, perfilDe, grava, semValor, semContato, ocultar, SO_ATENDIMENTO, mesclar, calcular, seriesDe, somaDias, SERIALIZADO, LISTAS_OS, campo, POR_KEY };

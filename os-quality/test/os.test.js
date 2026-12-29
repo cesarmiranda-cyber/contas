@@ -367,3 +367,25 @@ test('toda mudança de perfil fica registrada, com quem fez', async t => {
   assert.equal((await api(1, 'PUT', '/api/config', { acessos: [] })).j.acessos.length, 2, 'não dá para apagar pela tela');
   assert.equal((await api(10, 'PUT', '/api/config', { perfis: { 10: 'admin' } })).s, 403);
 });
+
+test('perfis da empresa: criar, ajustar, usar e excluir, com o servidor obedecendo na hora', async t => {
+  const { api, app } = await mundo(t), salva = (u, b) => api(u, 'POST', '/api/papeis', b), por = (l, n) => l.find(p => p.nome === n);
+  const r = await salva(1, { nome: 'Recepção', pode: ['criar', 'config', 'inventada', '__proto__'] }); assert.equal(r.s, 200, JSON.stringify(r.j)); const rec = por(r.j.papeis, 'Recepção');
+  assert.deepEqual([...rec.pode].sort(), ['cabecalho', 'cliente', 'criar', 'itens', 'itensTecnico', 'verContato'], 'traz o que exige e nunca "config"');
+  assert.equal((await api(1, 'PUT', '/api/config', { perfis: { ...app.config.dados.perfis, 31: rec.id } })).s, 200);
+  const o = await api(31, 'POST', '/api/os', nova({ servicos: [{ descricao: 'Teste', qtd: 1, valor: 80 }] })); assert.equal(o.s, 200, JSON.stringify(o.j)); assert.equal(o.j.campos.telefone, '+5562999990001'); assert.equal(o.j.servicos.length, 0, 'não lança serviço'); assert.ok(!('autorizacaoArq' in o.j.arquivos));
+  await api(9, 'PUT', `/api/os/${o.j.id}`, { servicos: [{ descricao: 'Teste', qtd: 1, valor: 1234.5 }] }); const v = (await api(31, 'GET', `/api/os/${o.j.id}`)).j; assert.equal(v.campos.total, 0); assert.doesNotMatch(JSON.stringify(v), /1234/); assert.equal(v.campos.telefone, '+5562999990001');
+  assert.equal((await api(31, 'POST', `/api/os/${o.j.id}/status`, { stageId: v.stageId })).s, 403); assert.equal((await api(31, 'GET', '/api/relatorios?de=2026-01-01&ate=2027-01-01')).s, 403);
+  // Vê valores, mas não o contato.
+  await salva(1, { id: rec.id, nome: 'Recepção', pode: ['pecas'] }); const w = (await api(31, 'GET', `/api/os/${o.j.id}`)).j; assert.equal(w.campos.total, 1234.5); assert.equal(w.campos.telefone, ''); assert.ok(!JSON.stringify(w).includes('999990001')); assert.equal((await api(31, 'POST', '/api/os', nova())).s, 403);
+  // Quem não é administrador não mexe em perfis, e os fixos não mudam.
+  for (const u of [7, 10, 31]) { assert.equal((await salva(u, { id: rec.id, nome: 'X1', pode: ['desconto'] })).s, 403); assert.equal((await api(u, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 403); }
+  for (const id of ['admin', 'sem']) assert.equal((await salva(1, { id, nome: 'Outro', pode: ['criar'] })).s, 400); assert.equal((await salva(1, { id: 'constructor', nome: 'Outro', pode: [] })).s, 404);
+  assert.equal((await salva(1, { nome: 'recepcao', pode: [] })).s, 400); assert.equal((await salva(1, { nome: ' ', pode: [] })).s, 400);
+  assert.equal((await api(1, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 409); await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico' } });
+  assert.equal((await api(1, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 200); assert.equal((await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico', 31: rec.id } })).s, 200); assert.equal((await api(31, 'GET', '/api/os')).s, 403, 'perfil excluído não dá acesso');
+  // Perfil de fábrica: ajusta e volta.
+  await salva(1, { id: 'tecnico', nome: 'Bancada', pode: ['laudo'] }); assert.equal((await api(7, 'GET', '/api/inicio')).j.eu.papelNome, 'Bancada'); assert.equal((await api(7, 'POST', `/api/os/${o.j.id}/status`, { stageId: v.stageId })).s, 403);
+  const z = (await api(1, 'POST', '/api/papeis/tecnico/apagar')).j; assert.equal(por(z.papeis, 'Técnico').pode.includes('status'), true); assert.match(z.acessos[0].texto, /padrão/);
+  await api(1, 'GET', '/api/inicio'); const c = (await api(1, 'GET', '/api/config')).j; assert.equal(c.visitas[1].admin, true); assert.equal(c.visitas[7].admin, false); assert.ok(c.acessos.some(a => a.perfil && /retirado: .*etapa/i.test(a.texto)));
+});

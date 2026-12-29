@@ -46,7 +46,7 @@ function createAssistente({ vibe, spa, os, zap, ia, config }) {
   }
 
   async function sugerir(b) {
-    const x = await base(), at = new Set((await os.usuarios()).map(u => u.id)), t = (cfg.tecnicos || []).filter(i => at.has(i)); if (!t.length) throw erro(400, 'Marque quem é do laboratório em Configurações → Perfis da equipe.');
+    const x = await base(), at = new Set((await os.usuarios()).map(u => u.id)), t = (cfg.tecnicos || []).filter(i => at.has(i)); if (!t.length) throw erro(400, 'Marque quem é do laboratório em Configurações → Usuários e perfis.');
     const hoje = x.agora.slice(0, 10); let garantia = false;
     for (const s of (Array.isArray(b.series) ? b.series : []).slice(0, 40)) if ((await os.porSerie(String(s), Number(b.id) || 0)).some(a => a.garantiaAte >= hoje)) garantia = true;
     return G.sugerir({ ...x, lista: x.lista.filter(o => o.id !== Number(b.id)), tecnicos: t, itens: Number(b.itens) || 1, prioridade: txt(b.prioridade, 20), garantia });

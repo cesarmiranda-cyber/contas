@@ -214,7 +214,7 @@ function createOs({ vibe, spa, config }) {
       const vazia = { campos: Object.fromEntries(CAMPOS.filter(c => c.tipo !== 'file').map(c => [c.key, ''])), itens: [], servicos: [], pecas: [], vendas: [], historico: [], assignedById: +u.id || 0, contactId: 0, companyId: 0 };
       Object.assign(vazia.campos, { prioridade: 'Normal', entrada: agoraBR(), statusPgto: 'Pendente', garantiaDias: 90 });
       // Quem abre a OS preenche tudo que o papel permite.
-      const os = { ...vazia, ...R.mesclar(vazia, b, u.papel) };
+      const os = { ...vazia, ...R.mesclar(vazia, b, R.perfilDe(u)) };
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (!os.itens.length && !os.vendas.length) throw erro(400, 'Inclua pelo menos um item de entrada ou uma venda.');
       if (!os.campos.entrada) os.campos.entrada = agoraBR();
@@ -246,7 +246,7 @@ function createOs({ vibe, spa, config }) {
       if (b.versao && b.versao !== atual.versao) throw erro(409, 'Outra pessoa alterou esta OS enquanto você editava. Recarregue para ver a versão atual.');
       const e = etapa(m, atual.stageId);
       if (e?.papel === 'cancelada') throw erro(409, 'Esta OS está cancelada e não pode ser alterada.');
-      const os = { ...atual, ...R.mesclar(atual, b, u.papel) };
+      const os = { ...atual, ...R.mesclar(atual, b, R.perfilDe(u)) };
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (os.campos.orcAprovado && !atual.campos.orcAprovado) { if (!os.campos.orcData) os.campos.orcData = agoraBR(); if (!os.campos.orcPor) throw erro(400, 'Informe quem aprovou o orçamento.'); }
       if (!os.campos.orcAprovado && atual.campos.orcAprovado) os.campos.orcData = os.campos.orcPor = '';   // a próxima aprovação tem data e nome próprios
@@ -257,7 +257,7 @@ function createOs({ vibe, spa, config }) {
       const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, R.calcular(os), atual.historico, atual));
       const r = await conferida(m, { id, ...(await (os.campos.numero ? grava() : comNumero(m, os, grava))).data });
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) anotar(id, os.campos.orcAprovado ? `Orçamento de ${reais(os.campos.total)} aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
-      if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; anotar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [R.oculta(u.papel) ? 'OS salva, mas o total mudou depois da aprovação do cliente. Avise o atendimento.' : `OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
+      if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; anotar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [R.semValor(R.perfilDe(u)) ? 'OS salva, mas o total mudou depois da aprovação do cliente. Avise o atendimento.' : `OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
       return { antes: atual, os: { ...r, aviso } };
     });
   }
@@ -278,13 +278,13 @@ function createOs({ vibe, spa, config }) {
   async function mudarStatus(id, { stageId, motivo, conferir }, u) {
     const m = await exigirMeta(), e = etapa(m, stageId);
     if (!e) throw erro(400, 'Status inexistente. Recarregue a página.');
-    if (e.papel === 'cancelada') { if (!R.pode(u.papel, 'cancelar')) throw erro(403, 'Só o administrador cancela uma OS.'); motivo = txt(motivo, 500); if (motivo.length < 5) throw erro(400, 'Descreva o motivo do cancelamento.'); }
+    if (e.papel === 'cancelada') { if (!R.pode(R.perfilDe(u), 'cancelar')) throw erro(403, 'Seu perfil não cancela OS.'); motivo = txt(motivo, 500); if (motivo.length < 5) throw erro(400, 'Descreva o motivo do cancelamento.'); }
     return trava(String(id), async () => {
       const os = ler(m, await bruto(id), true);
       if (os.stageId === stageId) return os;
-      if (conferir === true) { const p = pendencias(m, os, e, R.oculta(u.papel)); if (p.length) return { pendencias: p }; }
+      if (conferir === true) { const p = pendencias(m, os, e, R.semValor(R.perfilDe(u))); if (p.length) return { pendencias: p }; }
       const antes = etapa(m, os.stageId);
-      if (antes?.papel === 'cancelada' && u.papel !== 'admin') throw erro(403, 'Só o administrador reabre uma OS cancelada.');
+      if (antes?.papel === 'cancelada' && !R.pode(R.perfilDe(u), 'cancelar')) throw erro(403, 'Seu perfil não reabre uma OS cancelada.');
       const hist = entrarNaEtapa(m, os, stageId, u, agoraBR());
       if (e.papel === 'cancelada') os.campos.motivoCancel = motivo;
       R.calcular(os);
@@ -344,7 +344,7 @@ function createOs({ vibe, spa, config }) {
   const campoArq = k => { const c = POR_KEY[k]; if (!c || c.tipo !== 'file') throw erro(400, 'Campo de arquivo inválido.'); return c; };
   async function anexar(id, key, { nome, base64 }, u) {
     const c = campoArq(key), m = await exigirMeta();
-    if (!R.pode(u.papel, c.secao) || (R.oculta(u.papel) && R.SO_ATENDIMENTO.includes(key))) throw erro(403, 'Seu perfil não anexa arquivos nesta seção.');
+    if (!R.pode(R.perfilDe(u), c.secao) || (R.SO_ATENDIMENTO.includes(key) && (R.semValor(R.perfilDe(u)) || R.semContato(R.perfilDe(u))))) throw erro(403, 'Seu perfil não anexa arquivos nesta seção.');
     nome = txt(nome, 120).replace(/[\\/:*?"<>|]/g, '_'); if (!/\.(jpe?g|png|webp|heic|pdf|gif)$/i.test(nome)) throw erro(400, 'Envie imagem ou PDF.');
     if (typeof base64 !== 'string' || !base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw erro(400, 'Arquivo inválido.');
     if (base64.length > 14e6) throw erro(413, 'Arquivo acima de 10 MB.');
@@ -370,13 +370,13 @@ function createOs({ vibe, spa, config }) {
   // ----- cadastros -----
   const crm = createCrm({ vibe, listar });
   // Problema no CRM nunca impede de abrir ou salvar a OS: vira aviso.
-  const ligarCrm = (os, b, u) => (os.contactId || os.companyId || b.semCrm === true || !R.pode(u.papel, 'cliente') ? '' : crm.vincular(os).catch(e => { console.error(`vínculo CRM: ${e.message}`); return `OS salva, mas o vínculo com o CRM falhou: ${e.message}`; }));
+  const ligarCrm = (os, b, u) => (os.contactId || os.companyId || b.semCrm === true || !R.pode(R.perfilDe(u), 'cliente') ? '' : crm.vincular(os).catch(e => { console.error(`vínculo CRM: ${e.message}`); return `OS salva, mas o vínculo com o CRM falhou: ${e.message}`; }));
   async function usuarios() {
     if (usuariosCache) { if (Date.now() - usuariosCache.em > 300000) { usuariosCache.em = Date.now(); lerUsuarios().catch(e => console.error(`usuários: ${e.message}`)); } return usuariosCache.v; }
     return lerUsuarios();
   }
   async function lerUsuarios() {
-    const v = (await vibe.get('/v1/users?filter[active]=true&limit=500')).data.map(x => ({ id: Number(x.id), nome: [x.name, x.lastName].filter(Boolean).join(' ') || x.email || `Usuário ${x.id}` })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const v = (await vibe.get('/v1/users?filter[active]=true&limit=500')).data.map(x => ({ id: Number(x.id), nome: [x.name, x.lastName].filter(Boolean).join(' ') || x.email || `Usuário ${x.id}`, cargo: txt(x.workPosition, 80), externo: x.userType === 'extranet' })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     usuariosCache = { em: Date.now(), v }; return v;
   }
   async function produtos(q) {

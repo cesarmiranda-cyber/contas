@@ -12,7 +12,7 @@ const { createZap } = require('./lib/zap');
 const { createAssistente } = require('./lib/assistente');
 const { limparPrecos, lerPrecos } = require('./lib/gestao');
 
-const PADRAO = { perfis: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, ultimaOs: 0 };
+const PADRAO = { perfis: {}, papeis: {}, acessos: [], visitas: {}, diasParada: 3, alertaParada: true, tarefaPronto: true, tarefaTecnico: false, autoAutorizar: false, ia: true, canal: 0, tecnicos: [], precos: [], avisaResposta: true, resumoAtivo: false, resumoHora: '07:45', resumoPara: [], resumoDia: '', respostas: {}, avisadas: {}, ultimaOs: 0 };
 function criarConfig(dir) {
   const arq = path.join(dir, 'config.json'); let dados = structuredClone(PADRAO);
   if (fs.existsSync(arq)) dados = { ...dados, ...JSON.parse(fs.readFileSync(arq, 'utf8')) };   // arquivo corrompido derruba a partida: melhor que perder os perfis em silêncio
@@ -27,35 +27,65 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), ia = createIa() }) {
   const config = criarConfig(dataDir), os = createOs({ vibe, spa, config }), zap = createZap({ vibe, config }), as = createAssistente({ vibe, spa, os, zap, ia, config });
   // Identidade injetada pelo gateway da Vibecode; o navegador não consegue forjar estes cabeçalhos.
+  // Perfis de fábrica + ajustes e perfis criados pela empresa. Os fixos vêm por último: nada os sobrescreve.
+  const papeis = () => ({ ...PAPEIS, ...config.dados.papeis, admin: PAPEIS.admin, sem: PAPEIS.sem });
+  const comPerfil = u => { const t = papeis(), papel = Object.hasOwn(t, u.papel) ? u.papel : 'sem'; return { ...u, papel, perfil: t[papel] }; };
   function quem(req) {
-    if (dev) return { ...dev, papel: req.headers['x-dev-papel'] || dev.papel };
+    if (dev) return comPerfil({ ...dev, papel: req.headers['x-dev-papel'] || dev.papel });
     const id = String(req.headers['x-vibe-user-id'] || ''); if (!/^\d{1,12}$/.test(id)) return null;
     let nome = ''; try { nome = decodeURIComponent(String(req.headers['x-vibe-user-name-encoded'] || '')); } catch { /* sem nome */ }
     const portalAdmin = String(req.headers['x-vibe-user-role'] || '').toUpperCase() === 'ADMIN';
-    return { id: +id, nome: R.txt(nome, 120) || `Usuário ${id}`, papel: portalAdmin ? 'admin' : PAPEIS[config.dados.perfis[id]] ? config.dados.perfis[id] : 'sem' };
+    return comPerfil({ id: +id, nome: R.txt(nome, 120) || `Usuário ${id}`, papel: portalAdmin ? 'admin' : config.dados.perfis[id] || 'sem', portalAdmin });
   }
-  const exige = (u, a) => { if (!pode(u.papel, a)) throw erro(403, 'Seu perfil não permite esta ação.'); };
-  // Tudo que devolve uma OS passa por aqui: o perfil da bancada recebe a OS sem valores e sem contato.
-  const ve = (u, r) => (!R.oculta(u.papel) || !r ? r : Array.isArray(r.lista) ? { ...r, lista: r.lista.map(R.ocultar) } : r.campos ? R.ocultar(r) : r);
+  const exige = (u, a) => { if (!pode(u.perfil, a)) throw erro(403, 'Seu perfil não permite esta ação.'); };
+  // Tudo que devolve uma OS passa por aqui: quem não vê valores ou contato recebe a OS sem eles.
+  const ve = (u, r) => (!r || !(R.semValor(u.perfil) || R.semContato(u.perfil)) ? r : Array.isArray(r.lista) ? { ...r, lista: r.lista.map(o => R.ocultar(o, u.perfil)) } : r.campos ? R.ocultar(r, u.perfil) : r);
   const idDe = v => { if (!/^\d{1,12}$/.test(String(v))) throw erro(400, 'OS inválida.'); return String(v); };
   const comIa = (u, acao) => { exige(u, acao); if (!ia.ligada || !config.dados.ia) throw erro(503, 'A IA está desligada neste app.'); ia.freio(u.id); };
   // Quem deu ou tirou acesso de quem. Só cresce: a tela mostra, mas ninguém apaga.
   const ultimosAcessos = () => (config.dados.acessos || []).slice(-100).reverse();
   async function anotarAcessos(antes, depois, u) {
     const ids = [...new Set([...Object.keys(antes || {}), ...Object.keys(depois)])].filter(id => (antes?.[id] || 'sem') !== (depois[id] || 'sem')); if (!ids.length) return;
-    const nomes = new Map((await os.usuarios().catch(() => [])).map(x => [String(x.id), x.nome])), nome = p => PAPEIS[p || 'sem']?.nome || p;
+    const nomes = new Map((await os.usuarios().catch(() => [])).map(x => [String(x.id), x.nome])), t = papeis(), nome = p => t[p || 'sem']?.nome || 'Perfil excluído';
     config.dados.acessos = [...(config.dados.acessos || []), ...ids.map(id => ({ em: os.agoraBR(), id: +id, nome: nomes.get(id) || `Usuário ${id}`, de: nome(antes?.[id]), para: nome(depois[id]), por: u.nome, porId: u.id }))].slice(-2000);
+  }
+  const anotarPerfil = (nome, texto, u) => { config.dados.acessos = [...(config.dados.acessos || []), { em: os.agoraBR(), perfil: true, nome, texto, por: u.nome, porId: u.id }].slice(-2000); };
+  const listaPapeis = () => Object.entries(papeis()).map(([id, p]) => ({ id, nome: p.nome, pode: p.pode, fixo: R.FIXOS.includes(id), fabrica: Object.hasOwn(PAPEIS, id), ajustado: Object.hasOwn(PAPEIS, id) && Object.hasOwn(config.dados.papeis, id) }));
+  const respostaPapeis = id => ({ id, papeis: listaPapeis(), acessos: ultimosAcessos() });
+  function salvarPapel(b, u) {
+    const t = papeis(), novo = b.id === undefined || b.id === '', id = novo ? `p${crypto.randomBytes(5).toString('hex')}` : String(b.id), nome = R.txt(b.nome, 40);
+    if (!novo && !Object.hasOwn(t, id)) throw erro(404, 'Este perfil não existe mais. Recarregue a página.');
+    if (R.FIXOS.includes(id)) throw erro(400, 'Este perfil não pode ser alterado.');
+    if (nome.length < 2) throw erro(400, 'Dê um nome ao perfil.');
+    if (Object.entries(t).some(([k, p]) => k !== id && R.norm(p.nome) === R.norm(nome))) throw erro(400, 'Já existe um perfil com esse nome.');
+    if (novo && Object.keys(config.dados.papeis).length >= 40) throw erro(400, 'Limite de 40 perfis.');
+    const lista = R.limparPode(b.pode), antes = novo ? [] : t[id].pode, rot = l => l.map(a => R.ACAO.get(a)?.nome || a).join(', '), mais = lista.filter(a => !antes.includes(a)), menos = antes.filter(a => !lista.includes(a));
+    if (novo) anotarPerfil(nome, 'criado', u);
+    else { const m = [t[id].nome !== nome && `antes se chamava “${t[id].nome}”`, mais.length && `liberado: ${rot(mais)}`, menos.length && `retirado: ${rot(menos)}`].filter(Boolean); if (!m.length) return respostaPapeis(id); anotarPerfil(nome, m.join('; '), u); }
+    config.dados.papeis[id] = { nome, pode: lista }; config.gravar(); return respostaPapeis(id);
+  }
+  // Perfil de fábrica volta ao original; perfil criado só sai quando ninguém o usa.
+  function apagarPapel(id, u) {
+    if (R.FIXOS.includes(id) || !Object.hasOwn(config.dados.papeis, id)) throw erro(400, 'Não há o que desfazer neste perfil.');
+    const fabrica = Object.hasOwn(PAPEIS, id), n = Object.values(config.dados.perfis).filter(p => p === id).length;
+    if (!fabrica && n) throw erro(409, `${n === 1 ? '1 pessoa usa' : `${n} pessoas usam`} este perfil. Troque o perfil ${n === 1 ? 'dela' : 'delas'} e salve antes de excluir.`);
+    anotarPerfil(config.dados.papeis[id].nome, fabrica ? 'voltou ao padrão' : 'excluído', u); delete config.dados.papeis[id]; config.gravar(); return respostaPapeis(id);
+  }
+  // Último acesso e se é administrador do Bitrix: só dá para saber quando a pessoa entra.
+  function anotarVisita(u) {
+    const v = config.dados.visitas[u.id], em = os.agoraBR(), admin = !!u.portalAdmin; if (v && v.admin === admin && Date.parse(`${em}Z`) - Date.parse(`${v.em}Z`) < 6e5) return;
+    config.dados.visitas[u.id] = { em, admin }; config.gravar();
   }
   const rotas = [
     ['GET', /^\/api\/inicio$/, async (_, u) => {
-      const [m, usuarios] = await Promise.all([os.meta(), os.usuarios()]), p = PAPEIS[u.papel];
-      if (pode(u.papel, 'cliente')) zap.aquecer();   // a tela Conversas abre pronta
-      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode, oculta: !!p.oculta }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios, portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, precos: config.dados.precos.length, agora: os.agoraBR() };
+      const [m, usuarios] = await Promise.all([os.meta(), os.usuarios()]), p = u.perfil; anotarVisita(u);
+      if (pode(p, 'cliente')) zap.aquecer();   // a tela Conversas abre pronta
+      return { eu: { id: u.id, nome: u.nome, papel: u.papel, papelNome: p.nome, pode: p.pode, edita: R.grava(p) }, etapas: m.etapas, faltam: m.faltam.length, listas: LISTAS, usuarios, portal: m.portal, spa, diasParada: config.dados.diasParada, ia: ia.ligada && config.dados.ia, precos: config.dados.precos.length, agora: os.agoraBR() };
     }],
     ['GET', /^\/api\/os$/, async ({ q }, u) => ve(u, await os.listar({ q: q.get('q') || '', fresco: q.get('fresco') === '1' }))],
     ['POST', /^\/api\/os$/, async ({ b }, u) => { exige(u, 'criar'); return ve(u, await os.criar(b, u)); }],
     ['GET', /^\/api\/os\/(\d+)$/, async ({ p }, u) => ve(u, await os.obter(p[0]))],
-    ['PUT', /^\/api\/os\/(\d+)$/, async ({ p, b }, u) => { if (!PAPEIS[u.papel].pode.length) exige(u, 'cabecalho'); return ve(u, await os.salvar(p[0], b, u)); }],
+    ['PUT', /^\/api\/os\/(\d+)$/, async ({ p, b }, u) => { if (!R.grava(u.perfil)) exige(u, 'cabecalho'); return ve(u, await os.salvar(p[0], b, u)); }],
     ['POST', /^\/api\/os\/(\d+)\/status$/, async ({ p, b }, u) => { exige(u, 'status'); return ve(u, await os.mudarStatus(p[0], b, u)); }],
     ['POST', /^\/api\/os\/(\d+)\/tarefa$/, async ({ p, b }, u) => { exige(u, 'tarefa'); return os.criarTarefa(p[0], b, u); }],
     ['POST', /^\/api\/os\/(\d+)\/arquivo\/(\w+)$/, async ({ p, b }, u) => ve(u, await os.anexar(p[0], p[1], b, u))],
@@ -74,9 +104,9 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['POST', /^\/api\/ia\/folha$/, async ({ b }, u) => { comIa(u, 'laudo'); return ia.lerFolha((await os.obter(idDe(b.id))).itens, b.imagens); }],
     ['POST', /^\/api\/ia\/orcamento$/, async ({ b }, u) => { comIa(u, 'orcamento'); return ia.orcamento(await os.obter(idDe(b.id)), config.dados.precos); }],
     ['POST', /^\/api\/precos\/ler$/, async ({ b }, u) => { exige(u, 'config'); return lerPrecos(b.texto); }],
-    ['POST', /^\/api\/ia\/pergunta$/, async ({ b }, u) => { comIa(u, 'status'); return as.perguntar(b.texto, R.oculta(u.papel)); }],
+    ['POST', /^\/api\/ia\/pergunta$/, async ({ b }, u) => { comIa(u, 'status'); return as.perguntar(b.texto, R.semValor(u.perfil)); }],
     ['POST', /^\/api\/sugestao$/, async ({ b }, u) => { exige(u, 'cabecalho'); return as.sugerir(b); }],
-    ['GET', /^\/api\/resumo$/, async ({ q }, u) => { exige(u, 'status'); return as.resumo(q.get('fresco') === '1', R.oculta(u.papel)); }],
+    ['GET', /^\/api\/resumo$/, async ({ q }, u) => { exige(u, 'status'); return as.resumo(q.get('fresco') === '1', R.semValor(u.perfil)); }],
     ['GET', /^\/api\/precos$/, async (_, u) => { exige(u, 'orcamento'); return config.dados.precos; }],
     ['PUT', /^\/api\/precos$/, async ({ b }, u) => { exige(u, 'config'); config.dados.precos = limparPrecos(b.precos); config.gravar(); return { ok: true, total: config.dados.precos.length }; }],
     ['GET', /^\/api\/canais$/, async (_, u) => { exige(u, 'config'); return { lista: await zap.canais(), atual: (await zap.linha().catch(() => null))?.id || 0 }; }],
@@ -87,13 +117,13 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['POST', /^\/api\/conversas\/(\d+)\/rascunho$/, async ({ p }, u) => { comIa(u, 'criar'); exige(u, 'cliente'); return as.rascunho(p[0]); }],
     ['GET', /^\/api\/os\/(\d+)\/conversa$/, async ({ p }, u) => { exige(u, 'cliente'); return as.daOs(p[0], ia.ligada && config.dados.ia); }],
     ['POST', /^\/api\/os\/(\d+)\/guardar$/, async ({ p, b }, u) => { exige(u, 'cliente'); if (!['fotosEntrada', 'autorizacaoArq'].includes(b.campo)) throw erro(400, 'Campo inválido.'); const f = await zap.arquivo(idDe(b.chatId), idDe(b.arquivo)); return os.anexar(p[0], b.campo, { nome: f.nome, base64: f.buf.toString('base64') }, u); }],
-    ['GET', /^\/api\/produtos$/, async ({ q }, u) => { const l = await os.produtos(q.get('q') || ''); return R.oculta(u.papel) ? l.map(({ preco, ...x }) => x) : l; }],
+    ['GET', /^\/api\/produtos$/, async ({ q }, u) => { const l = await os.produtos(q.get('q') || ''); return R.semValor(u.perfil) ? l.map(({ preco, ...x }) => x) : l; }],
     ['GET', /^\/api\/relatorios$/, async ({ q }, u) => { exige(u, 'relatorios'); const d = k => { const v = q.get(k) || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw erro(400, 'Período inválido.'); return v; }; return os.relatorios(d('de'), d('ate')); }],
-    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, precos, respostas, resumoDia, acessos, ...c } = config.dados; return { ...c, acessos: ultimosAcessos(), iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: Object.entries(PAPEIS).map(([id, p]) => ({ id, nome: p.nome })) }; }],
+    ['GET', /^\/api\/config$/, async (_, u) => { exige(u, 'config'); const { avisadas, ultimaOs, precos, respostas, resumoDia, acessos, ...c } = config.dados; return { ...c, acessos: ultimosAcessos(), iaPronta: ia.ligada, iaUso: ia.ligada ? await ia.cota() : null, proximaOs: await os.maiorNumero().catch(() => ultimaOs) + 1, papeis: listaPapeis(), acoes: R.ACOES }; }],
     ['PUT', /^\/api\/config$/, async ({ b }, u) => {
       exige(u, 'config');
       const d = config.dados;
-      if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(PAPEIS, p) && p !== 'sem') n[id] = p; await anotarAcessos(d.perfis, n, u); d.perfis = n; }
+      if (b.perfis && typeof b.perfis === 'object') { const n = {}; for (const [id, p] of Object.entries(b.perfis)) if (/^\d{1,12}$/.test(id) && Object.hasOwn(papeis(), p) && p !== 'sem') n[id] = p; await anotarAcessos(d.perfis, n, u); d.perfis = n; }
       if (b.diasParada !== undefined) { const n = Number(b.diasParada); if (!Number.isInteger(n) || n < 1 || n > 90) throw erro(400, 'Dias para alerta: de 1 a 90.'); d.diasParada = n; }
       for (const k of ['alertaParada', 'tarefaPronto', 'tarefaTecnico', 'autoAutorizar', 'ia', 'avisaResposta', 'resumoAtivo']) if (typeof b[k] === 'boolean') d[k] = b[k];
       for (const k of ['tecnicos', 'resumoPara']) if (Array.isArray(b[k])) d[k] = [...new Set(b[k].map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 100);
@@ -106,6 +136,8 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       }
       config.gravar(); return { ok: true, acessos: ultimosAcessos() };
     }],
+    ['POST', /^\/api\/papeis$/, async ({ b }, u) => { exige(u, 'config'); return salvarPapel(b, u); }],
+    ['POST', /^\/api\/papeis\/([a-z0-9]{1,20})\/apagar$/, async ({ p }, u) => { exige(u, 'config'); return apagarPapel(p[0], u); }],
     ['POST', /^\/api\/setup$/, async ({ b }, u) => { exige(u, 'config'); const r = await setup(vibe, spa, { aplicar: b.aplicar === true }); await os.meta(true); return r; }],
   ];
   const aceitaGzip = req => /\bgzip\b/.test(req?.headers['accept-encoding'] || '');
@@ -149,7 +181,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
       const arq = req.method === 'GET' && url.pathname.match(/^\/api\/os\/(\d+)\/arquivo\/(\w+)\/(\d+)$/), zarq = req.method === 'GET' && url.pathname.match(/^\/api\/conversas\/(\d+)\/arquivo\/(\d+)$/);
       if (arq || zarq) {
         if (zarq) exige(u, 'cliente');
-        if (arq && R.oculta(u.papel) && R.SO_ATENDIMENTO.includes(arq[2])) throw erro(403, 'Seu perfil não abre este documento.');
+        if (arq && (R.semValor(u.perfil) || R.semContato(u.perfil)) && R.SO_ATENDIMENTO.includes(arq[2])) throw erro(403, 'Seu perfil não abre este documento.');
         const buf = zarq ? (await zap.arquivo(zarq[1], zarq[2])).buf : Buffer.from(await (await os.baixar(arq[1], arq[2], arq[3])).arrayBuffer());
         // O tipo vem do conteúdo, nunca do nome: um arquivo disfarçado não vira página no domínio do app.
         const hx = buf.subarray(0, 12).toString('latin1');
