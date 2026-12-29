@@ -70,7 +70,7 @@ test('permissões: técnico não mexe em cabeçalho, valores nem peças; laudo �
   const { api } = await mundo(t), o = (await api(9, 'POST', '/api/os', nova({ servicos: [{ descricao: 'Reparo', qtd: 1, valor: 300 }] }))).j;
   const itens = o.itens.map(i => ({ ...i, serie: 'TROCADA', resultado: 'Aprovado' }));
   const r = await api(7, 'PUT', `/api/os/${o.id}`, { versao: o.versao, campos: { clienteNome: 'X', laudo: 'ok', desconto: 100, sinal: 9 }, itens: itens.slice(0, 2), servicos: [{ ...o.servicos[0], valor: 1 }, { descricao: 'Limpeza', valor: 999 }], pecas: [{ descricao: 'z', avulsaMotivo: 'abc' }] });
-  assert.equal(r.s, 200, JSON.stringify(r.j)); const n = r.j;
+  assert.equal(r.s, 200, JSON.stringify(r.j)); const n = (await api(1, 'GET', `/api/os/${o.id}`)).j;   // o técnico não recebe valores: confere pelo administrador
   assert.equal(n.campos.clienteNome, 'João Exemplo'); assert.equal(n.campos.laudo, 'ok'); assert.equal(n.campos.desconto, 0); assert.equal(n.campos.sinal, 0);
   assert.equal(n.itens.length, 5); assert.equal(n.itens[0].serie, 'BA-001'); assert.equal(n.itens[0].resultado, 'Aprovado'); assert.equal(n.itens[4].resultado, '');
   assert.equal(n.campos.totalMao, 300); assert.equal(n.pecas.length, 0);
@@ -336,4 +336,34 @@ test('sem perfil não vê nada; não autorizada fica no quadro até a retirada',
 test('as telas dividem o mesmo escopo: nenhum nome repetido entre os arquivos', () => {
   const vm = require('node:vm'), le = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
   assert.doesNotThrow(() => new vm.Script(`${le('inteligente.js')}\n${le('app.js')}`));
+});
+
+test('perfil Técnico: nenhuma resposta traz valor nem contato, e salvar não apaga o que ele não vê', async t => {
+  const { api, app, et } = await mundo(t), TEL = '62987654321', CPF = '52998224725', PRECO = /1234[.,]5|1\.234,5|2469|2\.469|3703|3\.703|777[.,]7/;
+  const c0 = nova({ campos: { telefone: `+55${TEL}`, telefone2: '62912345678', cpfCnpj: CPF, email: 'cliente@exemplo.test', endRua: 'Rua Secreta', statusPgto: 'Parcial', sinal: 777.7 }, servicos: [{ descricao: 'Reparo', tipo: 'Reparo', qtd: 2, valor: 1234.5, tecnico: 7 }], pecas: [{ descricao: 'Kit', avulsaMotivo: 'fora do cadastro', qtd: 1, valor: 777.7 }] });
+  let o = (await api(10, 'POST', '/api/os', c0)).j; const id = o.id;
+  await api(10, 'POST', `/api/os/${id}/arquivo/autorizacaoArq`, { nome: 'a.png', base64: 'iVBORw0KGgo=' }); o = (await api(10, 'PUT', `/api/os/${id}`, { campos: { orcAprovado: true, orcPor: 'Maria' } })).j;
+  const arq = (await api(1, 'GET', `/api/os/${id}`)).j.arquivos.autorizacaoArq[0].id, vistos = [];
+  const tec = async (...a) => { const r = await api(7, ...a); vistos.push([a.slice(0, 2).join(' '), r]); return r; };
+  const v = (await tec('GET', `/api/os/${id}`)).j; await tec('GET', '/api/os'); await tec('GET', '/api/os?q=BI-001'); await tec('GET', '/api/resumo'); await tec('GET', '/api/serie?s=BI-001'); await tec('GET', '/api/produtos?q=bico'); await tec('GET', '/api/inicio');
+  assert.equal(v.campos.clienteNome, 'João Exemplo'); assert.equal(v.campos.orcAprovado, true); assert.equal(v.servicos[0].descricao, 'Reparo');
+  // Devolve a OS como recebeu (com zeros), mudando laudo e quantidade: os valores reais ficam.
+  const s = await tec('PUT', `/api/os/${id}`, { ...v, campos: { ...v.campos, laudo: 'Bico gasto' }, servicos: [{ ...v.servicos[0], qtd: 3 }] }); assert.equal(s.s, 200); assert.match(s.j.aviso, /total mudou/);
+  const p = await tec('POST', `/api/os/${id}/status`, { stageId: et('Entregue / Encerrado'), conferir: true }); assert.ok(p.j.pendencias.some(x => /pagamento/i.test(x)));
+  await tec('POST', `/api/os/${id}/status`, { stageId: et('Em produção') }); await tec('POST', `/api/os/${id}/arquivo/fotosProcesso`, { nome: 'b.png', base64: 'iVBORw0KGgo=' });
+  for (const [q, r] of vistos) { const x = JSON.stringify(r.j); assert.equal(r.s, 200, q); assert.ok(!x.includes(TEL.slice(2)) && !x.includes('912345678') && !x.includes(CPF) && !x.includes('cliente@exemplo') && !x.includes('Rua Secreta'), `contato em ${q}`); assert.doesNotMatch(x, PRECO, `valor em ${q}`); assert.doesNotMatch(x, /"preco"|autorizacaoArq/, q); }
+  for (const [m, u] of [['GET', `/api/os/${id}/arquivo/autorizacaoArq/${arq}`], ['POST', `/api/os/${id}/arquivo/autorizacaoArq`], ['GET', '/api/precos'], ['GET', '/api/conversas'], ['GET', `/api/os/${id}/conversa`], ['GET', '/api/clientes?q=joao'], ['GET', '/api/relatorios?de=2026-01-01&ate=2027-12-31'], ['GET', '/api/config'], ['POST', '/api/ia/mensagem']]) assert.equal((await api(7, m, u, m === 'POST' ? { nome: 'x.png', base64: 'aaaa', id } : undefined)).s, 403, u);
+  const f = (await api(1, 'GET', `/api/os/${id}`)).j; assert.deepEqual([f.campos.telefone, f.campos.cpfCnpj, f.campos.sinal, f.campos.statusPgto, f.servicos[0].valor, f.servicos[0].qtd, f.pecas[0].valor, f.campos.laudo], [`+55${TEL}`, CPF, 777.7, 'Parcial', 1234.5, 3, 777.7, 'Bico gasto']);
+  assert.equal((await api(1, 'GET', '/api/os')).j.lista[0].campos.telefone, `+55${TEL}`, 'esconder não altera o cache dos outros'); assert.ok((await api(9, 'GET', `/api/os/${id}`)).j.campos.total > 0);
+  assert.equal(app.config.dados.perfis[7], 'tecnico');
+});
+
+test('toda mudança de perfil fica registrada, com quem fez', async t => {
+  const { api, app } = await mundo(t), ler = async () => (await api(1, 'GET', '/api/config')).j.acessos;
+  assert.deepEqual(await ler(), []); const pf = { ...app.config.dados.perfis };
+  await api(1, 'PUT', '/api/config', { perfis: pf, diasParada: 5 }); assert.equal((await ler()).length, 0, 'salvar sem mudar perfil não registra');
+  await api(1, 'PUT', '/api/config', { perfis: { ...pf, 7: 'tecatende', 9: 'sem' } }); const l = await ler();
+  assert.deepEqual(l.map(a => [a.id, a.de, a.para, a.por]).sort((a, b) => a[0] - b[0]), [[7, 'Técnico', 'Técnico e atendimento', 'U1'], [9, 'Atendimento', 'Sem acesso', 'U1']]); assert.match(l[0].em, /^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+  assert.equal((await api(1, 'PUT', '/api/config', { acessos: [] })).j.acessos.length, 2, 'não dá para apagar pela tela');
+  assert.equal((await api(10, 'PUT', '/api/config', { perfis: { 10: 'admin' } })).s, 403);
 });

@@ -278,3 +278,5 @@ html{scroll-padding-top:calc(var(--topo,62px) + 14px)}
 .capan{padding:12px 14px 0;margin-bottom:18px}.capan.larga{padding:12px 14px 16px}.capan h1{font-size:25px;margin:12px 0 12px}.capan .cbar>.b,.capan .cbar .b{width:auto}.mod{padding:18px}}
 .painelc .cid:last-child{margin-bottom:0}.prim button{align-content:start}.numeros div{align-content:start}
 @media(max-width:820px){.rel td:first-child{min-width:0}.rel .sec{padding:16px 14px}.rel th,.rel td{padding:9px 4px}}
+.cfg #p-equipe{grid-template-columns:minmax(0,1fr)}.cfg .hist{max-height:340px;overflow:auto}
+@media(max-width:820px){.salvar .b:only-child{width:100%}}

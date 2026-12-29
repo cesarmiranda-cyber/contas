@@ -19,7 +19,7 @@ const dia = (v, nome) => { v = txt(v, 40); if (!v) return ''; if (!/^\d{4}-\d{2}
 const idLinha = v => /^[a-z0-9]{4,16}$/.test(String(v || '')) ? String(v) : Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 
 const PAPEIS = {
-  tecnico: { nome: 'Técnico', pode: ['status', 'laudo', 'fotos', 'servicos', 'itensTecnico'] },
+  tecnico: { nome: 'Técnico', oculta: true, pode: ['status', 'laudo', 'fotos', 'servicos', 'itensTecnico'] },
   atendimento: { nome: 'Atendimento', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'fotos', 'orcamento', 'valores', 'tarefa'] },
   tecatende: { nome: 'Técnico e atendimento', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'laudo', 'fotos', 'orcamento', 'valores', 'tarefa'] },
   administrativo: { nome: 'Administrativo', pode: ['criar', 'status', 'cliente', 'cabecalho', 'itens', 'servicos', 'servicosValor', 'pecas', 'vendas', 'fotos', 'orcamento', 'valores', 'pagamento', 'relatorios', 'tarefa'] },
@@ -27,6 +27,21 @@ const PAPEIS = {
   leitura: { nome: 'Somente leitura', pode: [] },
   sem: { nome: 'Sem acesso', pode: [] },
 };
+// Perfil da bancada: trabalha a OS inteira sem ver dinheiro nem dados de contato do cliente.
+const oculta = papel => !!PAPEIS[papel]?.oculta;
+const CONTATO = ['cpfCnpj', 'telefone', 'telefone2', 'email', 'endRua', 'endNumero', 'endBairro', 'endCidade', 'endUf', 'endCep'];
+// `busca` guarda telefone e CPF; os textos das listas e o comprovante de autorização trazem preço.
+const COM_VALOR = ['busca', 'servicosTxt', 'pecasTxt', 'vendasTxt', 'formaPgto', 'statusPgto', 'sinalData'];
+const SO_ATENDIMENTO = ['autorizacaoArq'];
+// Sempre uma cópia: a lista vem do cache, que é o mesmo para todos os perfis.
+function ocultar(os) {
+  const r = { ...os, campos: { ...os.campos } };
+  for (const c of CAMPOS) if (c.tipo === 'money' && c.key in r.campos) r.campos[c.key] = 0;
+  for (const k of [...CONTATO, ...COM_VALOR]) if (k in r.campos) r.campos[k] = '';
+  for (const k of ['servicos', 'pecas', 'vendas']) if (r[k]) r[k] = r[k].map(l => ({ ...l, valor: 0, ...('desconto' in l ? { desconto: 0 } : {}) }));
+  if (r.arquivos) { r.arquivos = { ...r.arquivos }; for (const k of SO_ATENDIMENTO) delete r.arquivos[k]; }
+  return r;
+}
 const pode = (papel, acao) => !!PAPEIS[papel]?.pode.includes(acao);
 
 const SERIALIZADO = new Set(['Bico injetor', 'Bomba injetora', 'Bomba de alta']);
@@ -170,4 +185,4 @@ function calcular(os) {
 }
 const seriesDe = os => [...new Set([...os.itens.map(l => l.serie), ...os.vendas.map(l => l.serie), ...os.vendas.map(l => l.cascoSerie)].map(norm).filter(Boolean))];
 
-module.exports = { erro, cent, txt, norm, PAPEIS, pode, mesclar, calcular, seriesDe, somaDias, SERIALIZADO, LISTAS_OS, campo, POR_KEY };
+module.exports = { erro, cent, txt, norm, PAPEIS, pode, oculta, ocultar, SO_ATENDIMENTO, mesclar, calcular, seriesDe, somaDias, SERIALIZADO, LISTAS_OS, campo, POR_KEY };

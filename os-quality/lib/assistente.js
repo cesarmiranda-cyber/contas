@@ -53,15 +53,18 @@ function createAssistente({ vibe, spa, os, zap, ia, config }) {
   }
 
   // Os números saem sempre da lista atual; só a ordem sugerida pela IA fica guardada por 20 minutos.
-  async function resumo(fresco) {
+  async function resumo(fresco, semValor) {
     const f = G.fatos(await base());
     if (!resumoCache || fresco || Date.now() - resumoCache.em > 20 * 60000) resumoCache = { em: Date.now(), v: ia.ligada && cfg.ia ? await ia.prioridades(f).catch(e => { console.error(`resumo: ${e.message}`); return []; }) : [] };
-    return { ...f, prioridades: resumoCache.v.flatMap(p => { const x = f.fila.find(y => y.id === p.id && y.status === p.status); return x ? [{ ...x, acao: p.acao }] : []; }), em: os.agoraBR() };
+    const r = { ...f, prioridades: resumoCache.v.flatMap(p => { const x = f.fila.find(y => y.id === p.id && y.status === p.status); return x ? [{ ...x, acao: p.acao }] : []; }), em: os.agoraBR() };
+    if (!semValor) return r;
+    delete r.valor; for (const [k, v] of Object.entries(r)) if (Array.isArray(v)) r[k] = v.map(({ total, ...x }) => x); return r;
   }
-  async function perguntar(texto) {
+  async function perguntar(texto, semValor) {
     const x = await base(), quem = [...new Set([...(cfg.tecnicos || []), ...x.lista.map(o => o.campos.tecnico)].filter(Boolean))].map(x.nome);
     const f = await ia.entender(texto, { hoje: x.agora.slice(0, 10), tecnicos: quem, status: x.etapas.map(e => e.nome), SITUACOES: G.SITUACOES, GRUPOS: G.GRUPOS });
-    if (!f.responde) throw erro(400, 'Só respondo sobre as ordens de serviço. Exemplo: "quais OS do Carlos estão paradas?"'); return G.consultar(f, x);
+    if (!f.responde) throw erro(400, 'Só respondo sobre as ordens de serviço. Exemplo: "quais OS do Carlos estão paradas?"'); 
+    if (semValor && f.medida === 'valor') throw erro(403, 'Seu perfil não consulta valores. Pergunte sobre quantidade, prazos ou peças.'); return G.consultar(f, x);
   }
 
   const avisar = (userId, message) => vibe.post('/v1/notifications', { userId, message });

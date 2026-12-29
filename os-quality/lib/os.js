@@ -257,13 +257,13 @@ function createOs({ vibe, spa, config }) {
       const grava = () => vibe.patch(`/v1/items/${spa}/${id}`, gravar(m, R.calcular(os), atual.historico, atual));
       const r = await conferida(m, { id, ...(await (os.campos.numero ? grava() : comNumero(m, os, grava))).data });
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) anotar(id, os.campos.orcAprovado ? `Orçamento de ${reais(os.campos.total)} aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
-      if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; anotar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [`OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
+      if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; anotar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [R.oculta(u.papel) ? 'OS salva, mas o total mudou depois da aprovação do cliente. Avise o atendimento.' : `OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
       return { antes: atual, os: { ...r, aviso } };
     });
   }
 
   // O que costuma faltar em cada passagem. Só avisa: a oficina decide se segue.
-  function pendencias(m, os, e) {
+  function pendencias(m, os, e, semValor) {
     const c = os.campos, cod = e.id.split(':').pop(), l = [];
     if (cod === 'OSQ_AUTORIZACAO' && !c.total) l.push('O orçamento ainda não tem valores.');
     if ((['OSQ_AUTORIZADO', 'OSQ_PEDIR_PECAS', 'OSQ_PECAS', 'OSQ_PRODUCAO', 'OSQ_FINAL', 'OSQ_EMBALAGEM'].includes(cod) || ['pronto', 'entregue'].includes(e.papel)) && os.itens.length && c.total > 0 && !c.orcAprovado) l.push('O orçamento não está marcado como aprovado.');
@@ -271,7 +271,7 @@ function createOs({ vibe, spa, config }) {
       const n = os.itens.filter(i => !i.resultado).length; if (n) l.push(n === 1 ? '1 item está sem resultado do teste.' : `${n} itens estão sem resultado do teste.`);
       if (os.itens.length && !c.laudo) l.push('O laudo está vazio.');
     }
-    if (e.papel === 'entregue') { if (!c.total) l.push('A OS está sem valor.'); else if (c.statusPgto !== 'Pago') l.push(`Pagamento: ${(c.statusPgto || 'Pendente').toLowerCase()} (total de ${reais(c.total)}).`); }
+    if (e.papel === 'entregue') { if (!c.total) l.push('A OS está sem valor.'); else if (c.statusPgto !== 'Pago') l.push(semValor ? 'O pagamento ainda não foi confirmado.' : `Pagamento: ${(c.statusPgto || 'Pendente').toLowerCase()} (total de ${reais(c.total)}).`); }
     return l;
   }
 
@@ -282,7 +282,7 @@ function createOs({ vibe, spa, config }) {
     return trava(String(id), async () => {
       const os = ler(m, await bruto(id), true);
       if (os.stageId === stageId) return os;
-      if (conferir === true) { const p = pendencias(m, os, e); if (p.length) return { pendencias: p }; }
+      if (conferir === true) { const p = pendencias(m, os, e, R.oculta(u.papel)); if (p.length) return { pendencias: p }; }
       const antes = etapa(m, os.stageId);
       if (antes?.papel === 'cancelada' && u.papel !== 'admin') throw erro(403, 'Só o administrador reabre uma OS cancelada.');
       const hist = entrarNaEtapa(m, os, stageId, u, agoraBR());
@@ -344,7 +344,7 @@ function createOs({ vibe, spa, config }) {
   const campoArq = k => { const c = POR_KEY[k]; if (!c || c.tipo !== 'file') throw erro(400, 'Campo de arquivo inválido.'); return c; };
   async function anexar(id, key, { nome, base64 }, u) {
     const c = campoArq(key), m = await exigirMeta();
-    if (!R.pode(u.papel, c.secao)) throw erro(403, 'Seu perfil não anexa arquivos nesta seção.');
+    if (!R.pode(u.papel, c.secao) || (R.oculta(u.papel) && R.SO_ATENDIMENTO.includes(key))) throw erro(403, 'Seu perfil não anexa arquivos nesta seção.');
     nome = txt(nome, 120).replace(/[\\/:*?"<>|]/g, '_'); if (!/\.(jpe?g|png|webp|heic|pdf|gif)$/i.test(nome)) throw erro(400, 'Envie imagem ou PDF.');
     if (typeof base64 !== 'string' || !base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw erro(400, 'Arquivo inválido.');
     if (base64.length > 14e6) throw erro(413, 'Arquivo acima de 10 MB.');
