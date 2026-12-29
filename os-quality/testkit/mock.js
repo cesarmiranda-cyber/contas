@@ -56,7 +56,11 @@ function createMock({ usuarios, contatos = [], empresas = [], produtos = [] } = 
     if (p === '/v1/openlines/sessions/search') { const l = zap.sessoes.filter(s => mock.vaza || s.configId === b.configId), o = b.offset || 0; return { data: { sessions: l.slice(o, o + b.limit), hasNextPage: l.length > o + b.limit } }; }
     if (p === '/v1/deals/search') return busca(zap.negocios, b);
     if ((x = p.match(/^\/v1\/chats\/chat(\d+)\/messages$/))) { const l = zap.msgs.filter(z => z.chatId === +x[1]); return { data: { messages: [...l].reverse(), users: [{ id: 500, name: 'João', connector: true }, { id: 9, name: 'Atendente', connector: false }, { id: 1, name: 'Edmilson', connector: false }], files: zap.arquivos.filter(f => f.chatId === +x[1]) } }; }
-    if (p === '/v1/openlines/crm/messages') { const s = zap.sessoes.find(z => z.chatId === b.chatId && z.crmEntityId === b.crmEntityId && z.crmEntityType === b.crmEntityType); if (!s) throw [404, 'ENTITY_NOT_FOUND', 'CRM chat not found']; zap.diz(b.chatId, b.userId, b.message); return { data: { chatId: b.chatId, messageId: zap.msgs.at(-1).id } }; }
+    // `preso` = vínculo da conversa (pode diferir do da sessão); `apagado` = esse negócio não existe mais.
+    const preso = z => z.preso || [z.crmEntityType, z.crmEntityId];
+    if ((x = p.match(/^\/v1\/chats\/chat(\d+)$/))) { const z = zap.sessoes.find(s => s.chatId === +x[1]); return { data: { id: z.chatId, entityData1: `Y|${String(preso(z)[0]).toUpperCase()}|${preso(z)[1]}|N|N` } }; }
+    if (p === '/v1/openlines/crm/chats') return { data: zap.sessoes.filter(z => { const t = q.get('crmEntityType'), i = +q.get('crmEntityId'); return (preso(z)[0] === t && preso(z)[1] === i && !z.apagado) || (z.crmEntityType === t && z.crmEntityId === i); }).map(z => ({ chatId: z.chatId })) };
+    if (p === '/v1/openlines/crm/messages') { const s = zap.sessoes.find(z => z.chatId === b.chatId); if (!s || (s.apagado && b.crmEntityType === 'deal')) throw [404, 'ENTITY_NOT_FOUND', 'CRM chat not found']; if (preso(s)[0] !== b.crmEntityType || preso(s)[1] !== b.crmEntityId) throw [422, 'BITRIX_ERROR', 'Chat does not belong to the CRM entity being checked']; zap.diz(b.chatId, b.userId, b.message); return { data: { chatId: b.chatId, messageId: zap.msgs.at(-1).id } }; }
     if (p === '/v1/users') return { data: usuarios };
     if (p === '/v1/contacts/search') return busca(contatos, b);
     if (p === '/v1/companies/search') return busca(empresas, b);

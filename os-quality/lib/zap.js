@@ -81,18 +81,35 @@ function createZap({ vibe, config }) {
     const r = await vibe.raw('GET', `/v1/files/${f.id}/download`, undefined, { timeout: 60000 }); if (!r.ok) throw erro(502, 'Não foi possível abrir o arquivo.');
     return { ...f, buf: Buffer.from(await r.arrayBuffer()) };
   }
+  // O Bitrix só aceita a mensagem pelo cadastro a que a conversa está presa, que pode não ser o da última sessão.
+  // Se esse negócio foi apagado, nenhum cadastro serve: devolve null e a tela oferece outro caminho.
+  const alvos = new Map(), TIPO = ['lead', 'deal', 'company', 'contact'];
+  async function alvo(s, conferir) {
+    const g = alvos.get(s.chatId); if (g && !conferir && g.n === s.n && Date.now() - g.em < 5 * 60000) return g.v;
+    if (s.tipo === 'deal' && s.ent && !conferir) return { tipo: s.tipo, ent: s.ent };
+    const [, t = '', i] = String((await vibe.get(`/v1/chats/chat${s.chatId}`)).data?.entityData1 || '').split('|'), tipo = t.toLowerCase(), ent = Number(i) || 0; let v = null;
+    if (TIPO.includes(tipo) && ent) { const l = (await vibe.get(`/v1/openlines/crm/chats?crmEntityType=${tipo}&crmEntityId=${ent}&activeOnly=false`)).data; if (Array.isArray(l) && l.some(x => Number(x.chatId) === s.chatId)) v = { tipo, ent }; }
+    if (alvos.size > 500) alvos.clear(); alvos.set(s.chatId, { em: Date.now(), n: s.n, v }); return v;
+  }
+  const travada = async s => { try { return !await alvo(s); } catch (e) { console.error(`vínculo da conversa ${s.chatId}: ${e.message}`); return false; } };
+  const SEM_VINCULO = 'O Bitrix não deixa responder esta conversa pelo app: o negócio ligado a ela foi apagado. A mensagem não foi enviada. Use “Abrir no WhatsApp” ou responda pelo Bitrix.';
   async function enviar(chatId, texto, chave, u) {
     texto = txt(texto, 4000); if (!texto) throw erro(400, 'Escreva a mensagem.'); if (!/^[a-z0-9-]{16,40}$/i.test(chave || '')) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
     if (enviadas.has(chave)) return enviadas.get(chave);
     const p = (async () => {
-      const s = await conversa(chatId); if (!s.ent || !['lead', 'deal', 'company', 'contact'].includes(s.tipo)) throw erro(409, 'Esta conversa não está ligada ao CRM. Responda pelo Bitrix.');
-      try { await vibe.post('/v1/openlines/crm/messages', { crmEntityType: s.tipo, crmEntityId: s.ent, userId: u.id, chatId: s.chatId, message: texto }); }
-      catch (e) { msgs.delete(s.chatId); if (e.http === 403) throw erro(403, 'O Bitrix não deixou você enviar por este canal. Peça para entrar na fila do canal.'); if (!e.http || e.http >= 500) throw erro(502, 'O Bitrix não confirmou o envio. Veja na conversa se a mensagem chegou antes de repetir.'); throw e; }
+      const s = await conversa(chatId); let a = await alvo(s); if (!a) throw erro(409, SEM_VINCULO);
+      const manda = () => vibe.post('/v1/openlines/crm/messages', { crmEntityType: a.tipo, crmEntityId: a.ent, userId: u.id, chatId: s.chatId, message: texto });
+      // Estas recusas acontecem antes do envio: tentar pelo vínculo certo não repete mensagem.
+      const recusou = e => e.code === 'ENTITY_NOT_FOUND' || /does not belong to the CRM entity/i.test(e.message);
+      try {
+        try { await manda(); } catch (e) { if (!recusou(e)) throw e; const b = await alvo(s, true); if (!b || (b.tipo === a.tipo && b.ent === a.ent)) { alvos.set(s.chatId, { em: Date.now(), n: s.n, v: null }); throw erro(409, SEM_VINCULO); } a = b; try { await manda(); } catch (x) { throw recusou(x) ? erro(409, SEM_VINCULO) : x; } }
+      }
+      catch (e) { msgs.delete(s.chatId); if (e.message === SEM_VINCULO) throw e; if (e.http === 403) throw erro(403, 'O Bitrix não deixou você enviar por este canal. Peça para entrar na fila do canal.'); if (!e.http || e.http >= 500) throw erro(502, 'O Bitrix não confirmou o envio. Veja na conversa se a mensagem chegou antes de repetir.'); throw e; }
       msgs.delete(s.chatId); if (pronta) for (const x of pronta.v) if (x.chatId === s.chatId) Object.assign(x, { espera: false, ultima: texto.slice(0, 90), em: deIso(new Date()) }); return { ok: true };
     })();
     enviadas.set(chave, p); if (enviadas.size > 500) enviadas.delete(enviadas.keys().next().value);
     p.catch(e => { if (e.status < 500) enviadas.delete(chave); }); return p;
   }
-  return { linha, canais, listar, aquecer, conversa, mensagens, daOs, arquivo, enviar };
+  return { linha, canais, listar, aquecer, conversa, mensagens, daOs, arquivo, enviar, travada };
 }
 module.exports = { createZap, semBB };

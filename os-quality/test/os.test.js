@@ -452,3 +452,15 @@ test('Bitrix instável: repetir o que já entrou não vira conflito e a tarefa q
   assert.match((await api(9, 'POST', `${U}/status`, { stageId: et('Pronto para retirada') })).j.aviso, /tenta de novo/); await app.os.ronda(); assert.equal(mock.db.tarefas.length, 0); assert.ok(app.config.dados.faltaTarefa[o.id]);
   vibe.post = post; await app.os.ronda(); assert.equal(mock.db.tarefas.length, 1); await app.os.ronda(); assert.equal(mock.db.tarefas.length, 1); assert.deepEqual(app.config.dados.faltaTarefa, {});
 });
+
+test('WhatsApp: usa o vínculo real da conversa e avisa quando o negócio foi apagado', async t => {
+  const caso = async muda => {
+    const w = await mundo(t, { ia: iaFalsa({}) }), z = w.mock.db.zap; Object.assign(z.sessoes.find(x => x.chatId === 901), muda);
+    const g = await w.api(9, 'GET', '/api/conversas/901'), r = await w.api(9, 'POST', '/api/conversas/901', { texto: 'Olá', chave: 'chave-do-vinculo-0001' }), d = await w.api(9, 'GET', '/api/conversas/901');
+    return [g.j.conversa.travada, r.s, z.msgs.filter(m => m.text === 'Olá').length, d.j.conversa.travada, r.j.erro || ''];
+  };
+  assert.deepEqual((await caso({ crmEntityType: 'contact', crmEntityId: 11, preso: ['deal', 77] })).slice(0, 4), [false, 200, 1, false], 'sessão diz contato, conversa presa a negócio vivo');
+  assert.deepEqual((await caso({ crmEntityType: 'deal', crmEntityId: 5, preso: ['deal', 77] })).slice(0, 4), [false, 200, 1, false], 'negócio trocado: corrige e envia uma vez só');
+  const a = await caso({ crmEntityType: 'contact', crmEntityId: 11, preso: ['deal', 77], apagado: true }); assert.deepEqual(a.slice(0, 4), [true, 409, 0, true]); assert.match(a[4], /negócio ligado a ela foi apagado/); assert.doesNotMatch(a[4], /CRM entity/);
+  const b = await caso({ crmEntityType: 'deal', crmEntityId: 77, apagado: true, preso: ['deal', 78] }); assert.deepEqual(b.slice(1, 4), [409, 0, true]);
+});

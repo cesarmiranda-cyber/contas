@@ -121,7 +121,7 @@ function createApp({ vibe, spa, dataDir, dev = null, publico = createPublico(), 
     ['GET', /^\/api\/canais$/, async (_, u) => { exige(u, 'config'); return { lista: await zap.canais(), atual: (await zap.linha().catch(() => null))?.id || 0 }; }],
     // Conversas têm dados de clientes: só quem atende.
     ['GET', /^\/api\/conversas$/, async (_, u) => { exige(u, 'cliente'); return { canal: (await zap.linha()).nome, ...await zap.listar() }; }],
-    ['GET', /^\/api\/conversas\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); const [conversa, mensagens, daqui] = await Promise.all([zap.conversa(p[0]), zap.mensagens(p[0]), as.osDaConversa(p[0])]); return { conversa, mensagens, os: daqui }; }],
+    ['GET', /^\/api\/conversas\/(\d+)$/, async ({ p }, u) => { exige(u, 'cliente'); const [conversa, mensagens, daqui] = await Promise.all([zap.conversa(p[0]), zap.mensagens(p[0]), as.osDaConversa(p[0])]); return { conversa: { ...conversa, travada: await zap.travada(conversa) }, mensagens, os: daqui }; }],
     ['POST', /^\/api\/conversas\/(\d+)$/, async ({ p, b }, u) => { exige(u, 'cliente'); const alvo = b.os ? idDe(b.os) : '', r = await zap.enviar(p[0], b.texto, b.chave, u); if (alvo) await os.comentar(alvo, `WhatsApp enviado por ${u.nome}: ${R.txt(b.texto, 500)}`); return r; }],
     ['POST', /^\/api\/conversas\/(\d+)\/rascunho$/, async ({ p }, u) => { comIa(u, 'criar'); exige(u, 'cliente'); return as.rascunho(p[0]); }],
     ['GET', /^\/api\/os\/(\d+)\/conversa$/, async ({ p }, u) => { exige(u, 'cliente'); return as.daOs(p[0], ia.ligada && config.dados.ia); }],
