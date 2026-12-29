@@ -34,7 +34,7 @@ function createFunil({ vibe, os, config, spa }) {
   }
   async function olhar() {
     if (!config.dados.funilAbre) return 0;
-    config.dados.funilDesde ||= new Date().toISOString();
+    if (!config.dados.funilDesde) { config.dados.funilDesde = new Date().toISOString(); config.anotar(); }
     const l = (await vibe.post('/v1/deals/search', { filter: { categoryId: FUNIL, stageId: { $in: [ETAPA, ...DEPOIS] } }, sort: '-id', limit: 200 })).data || []; let n = 0;
     for (const d of l) {
       // Card que passou pela etapa enquanto o app dormia também conta, desde que a passagem seja recente.
