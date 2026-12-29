@@ -190,6 +190,8 @@ function mesclar(atual, novo, papel) {
       const ruim = r[k].find(l => l.desconto > cent(l.qtd * l.valor)); if (ruim) throw erro(400, `"${ruim.descricao}": o desconto já concedido ficou maior que o valor.`);
     }
   }
+  // Serviço ligado a um item que saiu da OS fica sem item, em vez de apontar para o nada.
+  const ids = new Set(r.itens.map(l => l.id)); if (r.servicos.some(s => s.itemId && !ids.has(s.itemId))) r.servicos = r.servicos.map(s => (s.itemId && !ids.has(s.itemId) ? { ...s, itemId: '' } : s));
   r.assignedById = pode(papel, 'cabecalho') && novo.assignedById !== undefined ? num(novo.assignedById, 'Responsável', { max: 1e12 }) : atual.assignedById;
   r.contactId = pode(papel, 'cliente') && novo.contactId !== undefined ? num(novo.contactId, 'Contato', { max: 1e12 }) : atual.contactId;
   r.companyId = pode(papel, 'cliente') && novo.companyId !== undefined ? num(novo.companyId, 'Empresa', { max: 1e12 }) : atual.companyId;

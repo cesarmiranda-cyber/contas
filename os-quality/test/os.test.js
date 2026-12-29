@@ -18,7 +18,7 @@ async function mundo(t, { preparar = true, publico, ia } = {}) {
   return { mock, vibe, app, api, dir, et: n => mock.db.etapas.find(e => e.name === n).statusId };
 }
 let k = 0;
-const nova = (x = {}) => ({ chave: `chave-de-teste-${String(++k).padStart(6, '0')}`, contactId: 11, assignedById: 9, campos: { clienteNome: 'João Exemplo', telefone: '+5562999990001', veiculo: 'Hilux 2.8 2019', defeito: 'Falhando <b>& fumaça', prioridade: 'Alta', previsao: '2027-01-10', tecnico: 7, ...x.campos },
+const nova = (x = {}) => ({ chave: `chave-de-teste-${String(++k).padStart(6, '0')}`, contactId: 11, assignedById: 9, campos: { clienteNome: 'João Exemplo', telefone: '+5562999990001', veiculo: 'Hilux 2.8 2019', defeito: 'Falhando <b>& fumaça', prioridade: 'Alta', previsao: '2037-01-12', tecnico: 7, ...x.campos },
   itens: x.itens || [{ tipo: 'Bomba de alta', marca: 'Bosch', modelo: '0445 010 512', serie: 'BA-001' }, ...[1, 2, 3, 4].map(n => ({ tipo: 'Bico injetor', marca: 'Bosch', modelo: '0445 110 682', serie: `BI-00${n}` }))], servicos: x.servicos || [], pecas: x.pecas || [], vendas: x.vendas || [] });
 
 test('setup cria tudo com o tipo certo, é repetível e a simulação não grava', async t => {
@@ -37,7 +37,7 @@ test('OS com bomba e 4 bicos: uma OS, número, séries, totais e releitura fiel'
   assert.equal(r.s, 200, JSON.stringify(r.j));
   const o = r.j; assert.equal(o.campos.numero, o.id); assert.equal(o.itens.length, 5); assert.equal(o.campos.series.split('\n').length, 5);
   assert.equal(o.campos.totalMao, 400.5); assert.equal(o.campos.totalPecas, 583.6, 'desconto de quem não pode é ignorado'); assert.equal(o.campos.total, 984.1); assert.equal(o.campos.totalHoras, 1.5);
-  assert.equal(o.campos.prioridade, 'Alta'); assert.equal(o.campos.previsao, '2027-01-10'); assert.equal(o.campos.defeito, 'Falhando <b>& fumaça');
+  assert.equal(o.campos.prioridade, 'Alta'); assert.equal(o.campos.previsao, '2037-01-12'); assert.equal(o.campos.defeito, 'Falhando <b>& fumaça');
   assert.equal(o.historico.length, 1); assert.equal(mock.db.itens.size, 1); assert.equal(mock.db.itens.get(1).contactId, 11);
 });
 
@@ -279,7 +279,7 @@ test('bancada e orçamento: item certo, preço só da tabela', async t => {
 test('gestão: sugestão pela fila, consulta calculada e resumo uma vez por dia', async t => {
   const resp = {}, { api, app, mock } = await mundo(t, { ia: iaFalsa(resp) }), cfg = app.config.dados;
   assert.equal((await api(9, 'POST', '/api/sugestao', { itens: 2 })).s, 400); cfg.tecnicos = [7, 8];
-  const o = (await api(9, 'POST', '/api/os', nova({ campos: { previsao: '2026-01-05' } }))).j;
+  const o = (await api(9, 'POST', '/api/os', nova({ campos: { entrada: '2026-01-02T08:00', previsao: '2026-01-05' } }))).j;
   const s = (await api(9, 'POST', '/api/sugestao', { itens: 2, prioridade: 'Normal' })).j; assert.equal(s.tecnico, 8); assert.ok(new Date(`${s.previsao}T12:00Z`).getUTCDay() % 6);
   const its = o.itens.map((i, k) => ({ ...i, resultado: k < 3 ? 'Reprovado' : 'Aprovado' })); await api(1, 'PUT', `/api/os/${o.id}`, { versao: o.versao, itens: its });
   resp.consulta = { assunto: 'ordens de serviço', medida: 'itens', situacao: 'todas', cliente: 'joao', veiculo: '', serie: '', tecnico: '', status: '', tipoItem: 'Bico injetor', marca: '', resultado: 'Reprovado', data: 'entrada', de: '', ate: '', agrupar: 'técnico' };
@@ -324,7 +324,7 @@ test('desempenho: lista atualizada sem reler, sem dado velho nem duplicado, nume
 });
 
 test('sem perfil não vê nada; não autorizada fica no quadro até a retirada', async t => {
-  const { api, app, et } = await mundo(t), o = (await api(1, 'POST', '/api/os', nova({ campos: { previsao: '2026-01-05', tecnico: 7 } }))).j;
+  const { api, app, et } = await mundo(t), o = (await api(1, 'POST', '/api/os', nova({ campos: { entrada: '2026-01-02T08:00', previsao: '2026-01-05', tecnico: 7 } }))).j;
   for (const p of ['/api/inicio', '/api/os', `/api/os/${o.id}`, '/api/serie?s=BI-001', '/api/produtos?q=bico', `/api/os/${o.id}/arquivo/fotosEntrada/1`]) assert.equal((await api(31, 'GET', p)).s, 403, p);
   assert.equal((await api(30, 'GET', '/api/os')).s, 200); assert.equal((await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico', 31: 'leitura' } })).s, 200);
   assert.equal((await api(31, 'GET', '/api/os')).s, 200); assert.equal((await api(30, 'GET', '/api/os')).s, 403);
@@ -382,10 +382,46 @@ test('perfis da empresa: criar, ajustar, usar e excluir, com o servidor obedecen
   for (const u of [7, 10, 31]) { assert.equal((await salva(u, { id: rec.id, nome: 'X1', pode: ['desconto'] })).s, 403); assert.equal((await api(u, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 403); }
   for (const id of ['admin', 'sem']) assert.equal((await salva(1, { id, nome: 'Outro', pode: ['criar'] })).s, 400); assert.equal((await salva(1, { id: 'constructor', nome: 'Outro', pode: [] })).s, 404);
   assert.equal((await salva(1, { nome: 'recepcao', pode: [] })).s, 400); assert.equal((await salva(1, { nome: ' ', pode: [] })).s, 400);
-  assert.equal((await api(1, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 409); await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico' } });
+  await api(1, 'PUT', '/api/config', { mudaPerfis: { 9: rec.id } }); assert.equal((await api(1, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 409); await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico' } });
   assert.equal((await api(1, 'POST', `/api/papeis/${rec.id}/apagar`)).s, 200); assert.equal((await api(1, 'PUT', '/api/config', { perfis: { 7: 'tecnico', 31: rec.id } })).s, 200); assert.equal((await api(31, 'GET', '/api/os')).s, 403, 'perfil excluído não dá acesso');
   // Perfil de fábrica: ajusta e volta.
   await salva(1, { id: 'tecnico', nome: 'Bancada', pode: ['laudo'] }); assert.equal((await api(7, 'GET', '/api/inicio')).j.eu.papelNome, 'Bancada'); assert.equal((await api(7, 'POST', `/api/os/${o.j.id}/status`, { stageId: v.stageId })).s, 403);
   const z = (await api(1, 'POST', '/api/papeis/tecnico/apagar')).j; assert.equal(por(z.papeis, 'Técnico').pode.includes('status'), true); assert.match(z.acessos[0].texto, /padrão/);
   await api(1, 'GET', '/api/inicio'); const c = (await api(1, 'GET', '/api/config')).j; assert.equal(c.visitas[1].admin, true); assert.equal(c.visitas[7].admin, false); assert.ok(c.acessos.some(a => a.perfil && /retirado: .*etapa/i.test(a.texto)));
+});
+
+test('auditoria: acesso retirado não volta, perfil de quem saiu não trava a exclusão e o app abre com disco cheio', async t => {
+  const { api, app, dir, vibe } = await mundo(t), P = () => app.config.dados.perfis;
+  // Duas abas de administradores: a segunda só mexe em outra pessoa.
+  await api(1, 'PUT', '/api/config', { mudaPerfis: { 7: 'sem' } }); await api(1, 'PUT', '/api/config', { mudaPerfis: { 31: 'leitura' }, diasParada: 5 });
+  assert.equal(P()[7], undefined); assert.equal(P()[31], 'leitura'); assert.equal(P()[9], 'atendimento'); assert.equal((await api(7, 'GET', '/api/os')).s, 403);
+  assert.equal((await api(1, 'PUT', '/api/config', { mudaPerfis: { 31: 'naoexiste' } })).s, 409); assert.equal(P()[31], 'leitura'); assert.equal((await api(9, 'PUT', '/api/config', { mudaPerfis: { 9: 'admin' } })).s, 403);
+  await api(1, 'POST', '/api/papeis', { nome: 'Temporário', pode: ['criar'] }); const id = Object.keys(app.config.dados.papeis)[0];
+  await api(1, 'PUT', '/api/config', { mudaPerfis: { 99999: id, 9: id } }); assert.match((await api(1, 'POST', `/api/papeis/${id}/apagar`)).j.erro, /^1 pessoa usa/);
+  assert.notEqual((await api(9, 'POST', '/api/ia/transcrever', { base64: 'aaaa', tipo: 'audio/mpeg' })).s, 403, 'quem abre OS pode ditar');
+  await api(1, 'PUT', '/api/config', { mudaPerfis: { 9: 'atendimento' } }); assert.equal((await api(1, 'POST', `/api/papeis/${id}/apagar`)).s, 200); assert.equal(P()[99999], undefined);
+  // Configuração danificada volta à cópia anterior; sem cópia, não parte.
+  const f = path.join(dir, 'config.json'); fs.writeFileSync(f, '{"perf'); const b = createApp({ vibe, spa: 1078, dataDir: dir }); assert.equal(b.config.dados.perfis[9], 'atendimento'); assert.ok(fs.existsSync(f + '.ruim'));
+  fs.writeFileSync(f, ''); fs.writeFileSync(f + '.bak', ''); assert.throws(() => createApp({ vibe, spa: 1078, dataDir: dir }));
+  app.config.dados.visitas = {}; app.config.gravar = () => { throw new Error('ENOSPC'); };
+  assert.equal((await api(9, 'GET', '/api/inicio')).s, 200); assert.equal((await api(9, 'POST', '/api/os', nova())).s, 200); assert.equal((await api(1, 'PUT', '/api/config', { diasParada: 9 })).s, 500, 'salvar configuração avisa que falhou');
+});
+
+test('auditoria: relatório só soma o autorizado, datas impossíveis e OS esvaziada são recusadas', async t => {
+  const { api, app, mock, et } = await mundo(t), hoje = app.os.agoraBR().slice(0, 10), rel = async () => (await api(1, 'GET', `/api/relatorios?de=${hoje}&ate=${hoje}`)).j;
+  const v = { servicos: [{ descricao: 'Reparo', qtd: 1, valor: 500, tecnico: 7, inicio: `${hoje}T08:00`, fim: `${hoje}T10:00` }], vendas: [{ descricao: 'Bico novo', qtd: 1, valor: 900 }] }, prev = { previsao: '' };
+  const cria = async x => { const r = await api(1, 'POST', '/api/os', nova({ ...x, campos: { ...prev, ...x?.campos } })); assert.equal(r.s, 200, JSON.stringify(r.j)); return r.j; }, move = (id, n) => api(1, 'POST', `/api/os/${id}/status`, { stageId: et(n) });
+  const o = await cria(v); let r = await rel(); assert.deepEqual(r.tecnicos, [{ id: 7, servicos: 0, horas: 2, valor: 0 }]); assert.equal(r.vendas.length, 0);
+  await move(o.id, 'Em produção'); r = await rel(); assert.equal(r.tecnicos[0].valor, 500); assert.equal(r.vendas[0].valor, 900);
+  await move(o.id, 'Não autorizado / devolvido sem reparo'); r = await rel(); assert.equal(r.tecnicos[0].valor, 0); assert.equal(r.vendas.length, 0);
+  await api(1, 'POST', '/api/os', { ...nova({ vendas: v.vendas, campos: prev }), itens: [] }); assert.equal((await rel()).vendas[0].valor, 900, 'venda de balcão não tem orçamento');
+  for (const c of [{ previsao: '2020-01-01' }, { entrada: '2099-01-01T08:00' }]) assert.equal((await api(1, 'POST', '/api/os', nova({ campos: c }))).s, 400);
+  const p = await cria({ campos: { sinal: 900 }, servicos: [{ descricao: 'T', qtd: 1, valor: 100 }] }); assert.match(p.aviso, /já pago.*maior que o total/);
+  assert.equal((await api(1, 'PUT', `/api/os/${p.id}`, { itens: [] })).s, 400);
+  const s = await api(1, 'PUT', `/api/os/${p.id}`, { servicos: [{ descricao: 'T', qtd: 1, valor: 100, itemId: p.itens[0].id }] }); assert.equal(s.j.servicos[0].itemId, p.itens[0].id);
+  const s2 = await api(1, 'PUT', `/api/os/${p.id}`, { itens: p.itens.slice(1) }); assert.equal(s2.j.servicos[0].itemId, '');
+  // OS antiga não vira retorno por causa de uma OS aberta depois dela.
+  const a = await cria({ itens: [{ tipo: 'Bico injetor', serie: 'ANT-1' }] }), b = await cria({ itens: [{ tipo: 'Bico injetor', serie: 'NOVA-9' }] });
+  assert.equal((await api(1, 'PUT', `/api/os/${a.id}`, { itens: [{ ...a.itens[0], serie: 'NOVA-9' }] })).j.campos.retorno, false); assert.equal((await api(1, 'PUT', `/api/os/${b.id}`, { itens: [{ ...b.itens[0], marca: 'Bosch' }, { tipo: 'Outro', descricao: 'x', serie: 'z1z' }] })).j.campos.retorno, true);
+  await move(p.id, 'Entregue / Encerrado'); await api(1, 'PUT', `/api/os/${p.id}`, { servicos: [{ descricao: 'T', qtd: 1, valor: 450 }] }); await app.os.emDia(); assert.ok(JSON.stringify(mock.db).includes('alterada depois de encerrada'));
 });

@@ -163,10 +163,10 @@ function createOs({ vibe, spa, config }) {
   }
 
   // OS anteriores com exatamente esta série (entrada, venda ou casco).
-  async function porSerie(serie, menos = 0, leve = false) {
+  async function porSerie(serie, menos = 0, leve = false, antesDe = 0) {
     const s = norm(serie); if (s.length < 3) return [];
     const m = await exigirMeta(), tudo = await listar(), { lista } = tudo.cortada ? await listar({ q: s }) : tudo, fora = o => etapa(m, o.stageId)?.papel === 'cancelada';
-    const r = lista.filter(o => o.id !== +menos).filter(o => [o.campos.series, o.campos.seriesVendidas, o.campos.cascos].join('\n').split('\n').some(x => norm(x) === s))
+    const r = lista.filter(o => o.id !== +menos && (!antesDe || o.id < antesDe)).filter(o => [o.campos.series, o.campos.seriesVendidas, o.campos.cascos].join('\n').split('\n').some(x => norm(x) === s))
       .map(o => ({ id: o.id, numero: o.campos.numero || o.id, cliente: o.campos.clienteNome, entrada: o.campos.entrada, garantiaAte: fora(o) ? '' : o.campos.garantiaAte, saida: o.campos.saida, cancelada: fora(o), stageId: o.stageId, vendida: String(o.campos.seriesVendidas || '').split('\n').some(x => norm(x) === s) }));
     // Item ou venda pode ter prazo próprio, diferente do geral da OS.
     if (!leve) await Promise.all(r.filter(x => x.saida && !x.cancelada).slice(0, 10).map(async x => { const o = await obter(x.id).catch(() => null), l = o && [...o.itens, ...o.vendas].find(y => norm(y.serie) === s); if (l && l.garantiaDias !== '' && l.garantiaDias != null) x.garantiaAte = Number(l.garantiaDias) > 0 ? R.somaDias(x.saida.slice(0, 10), Number(l.garantiaDias)) : ''; }));
@@ -174,7 +174,7 @@ function createOs({ vibe, spa, config }) {
   }
   async function marcarRetorno(os) {
     const achou = [];
-    for (const s of R.seriesDe(os).slice(0, 60)) if (!achou.length) achou.push(...(await porSerie(s, os.id, true)).filter(o => !o.cancelada));
+    for (const s of R.seriesDe(os).slice(0, 60)) if (!achou.length) achou.push(...(await porSerie(s, os.id, true, os.id)).filter(o => !o.cancelada));
     os.campos.retorno = achou.length > 0;
   }
 
@@ -199,7 +199,7 @@ function createOs({ vibe, spa, config }) {
   const comNumero = (m, os, fn, visto) => trava('numero', async () => {
     // `visto` foi lido antes da fila; as OS abertas nesse meio-tempo já estão em ultimaOs.
     const n = Math.max(visto ?? await maiorNumero(m), Number(config.dados.ultimaOs) || 0) + 1; os.campos.numero = n;
-    const r = await fn(); config.dados.ultimaOs = n; config.gravar(); return r;
+    const r = await fn(); config.dados.ultimaOs = n; config.anotar(); return r;   // a OS já existe no Bitrix: falha aqui não pode parecer erro ao abrir
   });
 
   const criar = async (b, u) => automacoes(await abrirOs(b, u), null, u);
@@ -207,6 +207,12 @@ function createOs({ vibe, spa, config }) {
 
   const reais = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   function datas(c) { for (const [k, n] of [['pronto', 'A data de pronto'], ['saida', 'A data de entrega']]) if (c[k] && c.entrada && c[k] < c.entrada) throw erro(400, `${n} é anterior à entrada da OS.`); }
+  // Só confere o que mudou agora: uma OS antiga com data estranha continua podendo ser salva.
+  function prazos(c, a = {}) {
+    if (c.entrada && c.entrada !== a.entrada && c.entrada.slice(0, 10) > R.somaDias(agoraBR().slice(0, 10), 1)) throw erro(400, 'A data de entrada está no futuro.');
+    if (c.previsao && c.entrada && (c.previsao !== a.previsao || c.entrada !== a.entrada) && c.previsao < c.entrada.slice(0, 10)) throw erro(400, 'A previsão de entrega é anterior à entrada da OS.');
+  }
+  const pagoDemais = (c, a = {}) => (c.sinal > c.total && (c.sinal !== a.sinal || c.total !== a.total) ? `OS salva, mas o valor já pago (${reais(c.sinal)}) é maior que o total (${reais(c.total)}). Confira.` : '');
   async function abrirOs(b, u) {
     const m = await exigirMeta();
     const chave = String(b.chave || ''); if (!/^[a-z0-9-]{16,40}$/i.test(chave)) throw erro(400, 'Pedido sem identificador. Recarregue a página.');
@@ -218,7 +224,7 @@ function createOs({ vibe, spa, config }) {
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (!os.itens.length && !os.vendas.length) throw erro(400, 'Inclua pelo menos um item de entrada ou uma venda.');
       if (!os.campos.entrada) os.campos.entrada = agoraBR();
-      datas(os.campos);
+      datas(os.campos); prazos(os.campos);
       R.calcular(os);
       // Se uma tentativa anterior chegou a gravar (queda de rede), continua nela em vez de duplicar.
       const xmlId = `osq-${chave}`;
@@ -235,7 +241,7 @@ function createOs({ vibe, spa, config }) {
       else it = await comNumero(m, os, async () => (await vibe.post(`/v1/items/${spa}`, { ...corpo(), xmlId, categoryId: m.catId, stageId: os.stageId })).data, visto);
       const r = await conferida(m, it);
       if (!ja) anotar(r.id, `OS ${os.campos.numero} aberta por ${u.nome}.`);
-      return { ...r, aviso };
+      return { ...r, aviso: [R.semValor(R.perfilDe(u)) ? '' : pagoDemais(os.campos), aviso].filter(Boolean).join(' ') };
     });
   }
 
@@ -250,7 +256,8 @@ function createOs({ vibe, spa, config }) {
       if (!os.campos.clienteNome) throw erro(400, 'Informe o cliente.');
       if (os.campos.orcAprovado && !atual.campos.orcAprovado) { if (!os.campos.orcData) os.campos.orcData = agoraBR(); if (!os.campos.orcPor) throw erro(400, 'Informe quem aprovou o orçamento.'); }
       if (!os.campos.orcAprovado && atual.campos.orcAprovado) os.campos.orcData = os.campos.orcPor = '';   // a próxima aprovação tem data e nome próprios
-      datas(os.campos); R.calcular(os);
+      if ((atual.itens.length || atual.vendas.length) && !os.itens.length && !os.vendas.length) throw erro(400, 'A OS precisa ter pelo menos um item ou uma venda. Para desistir dela, use o cancelamento.');
+      datas(os.campos); prazos(os.campos, atual.campos); R.calcular(os);
       if (R.seriesDe(os).join() !== R.seriesDe(atual).join()) await marcarRetorno(os);
       let aviso = await ligarCrm(os, b, u);
       const mudou = os.campos.orcAprovado && atual.campos.orcAprovado && os.campos.total !== atual.campos.total;
@@ -258,6 +265,9 @@ function createOs({ vibe, spa, config }) {
       const r = await conferida(m, { id, ...(await (os.campos.numero ? grava() : comNumero(m, os, grava))).data });
       if (os.campos.orcAprovado !== atual.campos.orcAprovado) anotar(id, os.campos.orcAprovado ? `Orçamento de ${reais(os.campos.total)} aprovado por ${os.campos.orcPor} (registrado por ${u.nome}).` : `Aprovação do orçamento desfeita por ${u.nome}.`);
       if (mudou) { const t = `o total mudou de ${reais(atual.campos.total)} para ${reais(os.campos.total)} depois da aprovação do cliente`; anotar(id, `Atenção: ${t} (por ${u.nome}).`); aviso = [R.semValor(R.perfilDe(u)) ? 'OS salva, mas o total mudou depois da aprovação do cliente. Avise o atendimento.' : `OS salva, mas ${t}. Confirme o novo valor com ele.`, aviso].filter(Boolean).join(' '); }
+      // Garantia e conferência dependem do que foi entregue: mexer depois fica registrado.
+      if (['entregue', 'devolvida'].includes(e?.papel)) { const x = [os.campos.total !== atual.campos.total && !mudou && `total de ${reais(atual.campos.total)} para ${reais(os.campos.total)}`, os.campos.laudo !== atual.campos.laudo && 'laudo', os.campos.garantiaDias !== atual.campos.garantiaDias && `garantia de ${atual.campos.garantiaDias || 0} para ${os.campos.garantiaDias || 0} dias`, os.campos.saida !== atual.campos.saida && 'data de entrega', os.campos.itensTxt !== atual.campos.itensTxt && 'itens'].filter(Boolean); if (x.length) anotar(id, `Atenção: OS alterada depois de encerrada, por ${u.nome}: ${x.join('; ')}.`); }
+      if (!R.semValor(R.perfilDe(u))) aviso = [pagoDemais(os.campos, atual.campos), aviso].filter(Boolean).join(' ');
       return { antes: atual, os: { ...r, aviso } };
     });
   }
@@ -409,7 +419,7 @@ function createOs({ vibe, spa, config }) {
         if (!config.dados.alertaParada || !e || e.fechada || !(dias >= config.dados.diasParada) || !o.assignedById) continue;
         const chave = `${o.id}|${desde}`; if (config.dados.avisadas[o.id] === chave) continue;
         await vibe.post('/v1/notifications', { userId: o.assignedById, message: `OS ${o.campos.numero} (${txt(o.campos.clienteNome, 80)}) está há ${Math.floor(dias)} dias em "${e.nome}". ${link(m, o.id)}` });
-        config.dados.avisadas[o.id] = chave; config.gravar(); avisos++;
+        config.dados.avisadas[o.id] = chave; config.anotar(); avisos++;
       } catch (err) { console.error(`ronda OS ${o.id}: ${err.message}`); }
     }
     if (acertadas) sujar();
@@ -421,11 +431,14 @@ function createOs({ vibe, spa, config }) {
     const no = d => d && d.slice(0, 10) >= de && d.slice(0, 10) <= ate;
     const tec = new Map(), ven = new Map(), tempo = new Map();
     const etNome = new Map(m.etapas.map(e => [e.id, e.nome])), agora = agoraBR(), T = s => Date.parse(`${s}:00Z`);
+    // Valor só conta depois de autorizado: orçamento em aberto ou recusado não é produção nem venda. As horas contam sempre.
+    const iAut = m.etapas.findIndex(e => /:OSQ_AUTORIZACAO$/.test(e.id)), vale = o => { const p = etapa(m, o.stageId)?.papel; return !['devolvida', 'devolucao'].includes(p) && (o.campos.orcAprovado || ['pronto', 'entregue'].includes(p) || m.etapas.findIndex(e => e.id === o.stageId) > iAut); };
     for (const o of r.lista) {
       if (etapa(m, o.stageId)?.papel === 'cancelada') continue;
+      const v1 = vale(o), v2 = v1 || (!o.itens.length && !['devolvida', 'devolucao'].includes(etapa(m, o.stageId)?.papel));
       if (no(o.campos.entrada)) {
-        for (const s of o.servicos) { const t = tec.get(s.tecnico || o.campos.tecnico || 0) || { servicos: 0, horas: 0, valor: 0 }; t.servicos += s.qtd; t.horas += s.inicio && s.fim ? (T(s.fim) - T(s.inicio)) / 36e5 : 0; t.valor = R.cent(t.valor + s.qtd * s.valor); tec.set(s.tecnico || o.campos.tecnico || 0, t); }
-        for (const v of o.vendas) { const k = v.descricao, t = ven.get(k) || { qtd: 0, valor: 0, series: [] }; t.qtd += v.qtd; t.valor = R.cent(t.valor + v.qtd * v.valor - v.desconto); if (v.serie) t.series.push(v.serie); ven.set(k, t); }
+        for (const s of o.servicos) { const t = tec.get(s.tecnico || o.campos.tecnico || 0) || { servicos: 0, horas: 0, valor: 0 }; if (v1) t.servicos += s.qtd; t.horas += s.inicio && s.fim ? (T(s.fim) - T(s.inicio)) / 36e5 : 0; if (v1) t.valor = R.cent(t.valor + s.qtd * s.valor); tec.set(s.tecnico || o.campos.tecnico || 0, t); }
+        if (v2) for (const v of o.vendas) { const k = v.descricao, t = ven.get(k) || { qtd: 0, valor: 0, series: [] }; t.qtd += v.qtd; t.valor = R.cent(t.valor + v.qtd * v.valor - v.desconto); if (v.serie) t.series.push(v.serie); ven.set(k, t); }
         o.historico.forEach((h, i) => { const e = m.etapas.find(x => x.id === h.para); if (!e || e.fechada) return; const fim = o.historico[i + 1]?.em || agora, t = tempo.get(h.para) || { n: 0, h: 0 }; t.n++; t.h += Math.max(0, (T(fim) - T(h.em)) / 36e5); tempo.set(h.para, t); });
       }
     }

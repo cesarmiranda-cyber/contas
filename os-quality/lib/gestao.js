@@ -43,6 +43,7 @@ function consultar(f, { lista, etapas, agora, diasParada, nome }) {
   const os = lista.map(o => ({ o, s: situacao(o, etapas, agora, diasParada), it: o.itens.filter(itemOk) })).filter(({ o, s, it }) => {
     const c = o.campos, p = s.etapa.papel;
     if (f.situacao !== 'canceladas' && p === 'cancelada') return false;
+    if (f.medida === 'valor' && !f.status && (p === 'devolvida' || p === 'devolucao')) return false;   // orçamento recusado não é faturamento
     if (!({ abertas: s.aberta, atrasadas: s.atraso > 0, paradas: s.parada, prontas: s.pronta, entregues: p === 'entregue', canceladas: p === 'cancelada', 'garantia vigente': c.garantiaAte >= dia(agora), retorno: c.retorno, 'sem técnico': !c.tecnico && s.aberta }[f.situacao] ?? true)) return false;
     if (f.cliente && !tem(c.clienteNome, f.cliente) && !tem(c.contatoResp, f.cliente) || f.veiculo && !tem(c.veiculo, f.veiculo) || f.tecnico && !(c.tecnico && tem(nome(c.tecnico), f.tecnico)) || f.status && s.etapa.nome !== f.status || f.serie && !tem(`${c.series} ${c.seriesVendidas}`, f.serie)) return false;
     if ((f.tipoItem || f.resultado || f.marca) && !it.length) return false;
