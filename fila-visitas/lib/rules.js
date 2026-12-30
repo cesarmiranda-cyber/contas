@@ -86,6 +86,7 @@ function ehFeriado(iso) {
   const ano = +iso.slice(0, 4); if (!_moveis.has(ano)) _moveis.set(ano, feriadosMoveisDe(ano));
   return _moveis.get(ano).has(iso);
 }
+const ehDiaUtil = iso => { const dow = new Date(iso + 'T12:00:00Z').getUTCDay(); return dow !== 0 && dow !== 6 && !ehFeriado(iso); };
 function diasUteis(inicioIso, janela) {
   const out = [];
   for (let i = 0; i < janela; i++) { const d = addDays(inicioIso, i), dow = new Date(d + 'T12:00:00Z').getUTCDay(); if (dow !== 0 && dow !== 6 && !ehFeriado(d)) out.push(d); }
@@ -189,5 +190,5 @@ const chaveFila = (empresaId, seg, cargo) => `${empresaId}|${norm(seg)}|${norm(c
 
 module.exports = {
   primeiraVisitaData, primeiraVisitaClasse, primeiraVisitaEstrategica, diasMarco, addMonths, classeDe, CLASSE_NOME, diasUteis, setFeriados, ehFeriado, pascoa, espalhar, SEGMENTOS, CARGOS, CLASSES, INTERVALOS, DEFAULT_CONFIG, todayBR, hourBR, parseBR, addDays, dayDiff, sameMonth, fmtBR, isoDate,
-  mesLimite, ultimoDiaDoMes, brIso, intervalo, dataProgramada, antecipada, etapaPara, validarReprogramacao, prazoUtil, norm, chaveFila,
+  ehDiaUtil, mesLimite, ultimoDiaDoMes, brIso, intervalo, dataProgramada, antecipada, etapaPara, validarReprogramacao, prazoUtil, norm, chaveFila,
 };

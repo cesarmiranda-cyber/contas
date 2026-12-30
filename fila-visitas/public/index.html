@@ -975,6 +975,10 @@ async function registrar(id, edit = null) {
         <div id="pt_chips" class="kg-eq"></div>
         <select id="pt_sel"><option value="">➕ Adicionar participante…</option></select>
         <div class="hint">Os participantes ficam gravados no registro da visita. Você já é registrado como quem fez a visita.</div></div></div>
+      ${edit ? '' : `<div class="sec"><h4>Próxima visita</h4><div class="fld wide">
+        <label class="ck"><input type="radio" name="prox" id="px_auto" checked><span><b>Automática</b>${form.proximaAuto ? ` — ${fmt(form.proximaAuto)}` : ''}<small>Calculada pela classe da empresa (A: 30 dias, B: 60, C: 90…).</small></span></label>
+        <label class="ck"><input type="radio" name="prox" id="px_man"><span><b>Escolher a data</b><small>Marque agora quando será a próxima visita desta empresa.</small></span></label>
+        <input type="date" id="px_data" style="display:none;margin-top:6px;max-width:220px"><div class="hint" id="px_dica"></div></div></div>`}
       ${form.gestaoDisponivel ? `<div class="sec"><h4>Gestão</h4><div class="fld wide"><label>Supervisor que acompanhou a visita</label><select id="f_sup"><option value="">— ninguém acompanhou —</option>${(form.supervisores || []).map(x => `<option value="${x.id}" ${x.id === form.supervisorPadraoId && edit ? 'selected' : ''}>${esc(x.nome)}${(x.departamentos || []).length ? ' — ' + esc(x.departamentos.join(', ')) : ''}</option>`).join('')}</select>
         <div class="hint">Supervisores da estrutura de departamentos do Bitrix24. O supervisor escolhido também pode editar este registro.${!edit && form.supervisorPadraoId ? ` <a href="#" id="f_sup_sug">Escolher ${esc(((form.supervisores || []).find(x => x.id === form.supervisorPadraoId) || {}).nome || '')} (chefe do seu departamento)</a>` : ''}</div></div></div>` : ''}
       ${quando ? `<div class="sec"><div class="grid2">${campoHTML(quando)}</div></div>` : ''}
@@ -998,6 +1002,13 @@ async function registrar(id, edit = null) {
   if ($('#f_sup_sug')) $('#f_sup_sug').onclick = e => { e.preventDefault(); $('#f_sup').value = String(form.supervisorPadraoId); sujo = true; };
   const partSel = new Map((form.participantesPadrao || []).map(u => [+u, (users.find(x => +x.id === +u) || {}).nome || `Usuário ${u}`]));
   ligaParticipantes(partSel); ligaNovoContato(id, form, edit);
+  const proximaEscolhida = () => ($('#px_man') && $('#px_man').checked) ? ($('#px_data').value || '') : '';
+  if ($('#px_man')) {
+    const d = $('#px_data'), amanha = new Date(Date.now() + 864e5), max = new Date(Date.now() + 365 * 864e5), iso = x => x.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    d.min = iso(amanha); d.max = iso(max);
+    const muda = () => { d.style.display = $('#px_man').checked ? '' : 'none'; if ($('#px_man').checked) d.focus(); const dow = d.value ? new Date(d.value + 'T12:00:00').getDay() : -1; $('#px_dica').textContent = dow === 0 || dow === 6 ? 'Escolha um dia útil (segunda a sexta, fora de feriados).' : ''; };
+    $('#px_auto').onchange = $('#px_man').onchange = d.onchange = muda;
+  }
   const contatosMarcados = () => [...document.querySelectorAll('#f_contatos input:checked')].map(x => +x.value);
   // Rascunho: o que o vendedor digita fica guardado neste navegador até a visita ser salva (sobrevive a um fechamento acidental)
   const chaveRasc = edit ? `fv.rascE.${edit}` : `fv.rasc.${id}`;
@@ -1010,6 +1021,7 @@ async function registrar(id, edit = null) {
   $('#sheet').oninput = () => { if ($('#sheet').dataset.rasc !== chaveRasc) return; try { const o = {}; for (const el of camposRasc()) if (el.value) o[el.id] = el.value; localStorage.setItem(chaveRasc, JSON.stringify(o)); } catch {} };
   document.querySelectorAll('#sheet textarea').forEach(t => { const ajusta = () => { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 220) + 'px'; }; t.addEventListener('input', ajusta); ajusta(); });
   $('#ok').onclick = async () => {
+    if (!edit && $('#px_man') && $('#px_man').checked && !$('#px_data').value) { $('#er').textContent = 'Escolha a data da próxima visita ou volte para "Automática".'; $('#er').classList.add('on'); return; }
     $('#ok').disabled = true; $('#er').classList.remove('on');
     const temAnexo = Object.values(ANEXOS).some(l => l.length); if (temAnexo) $('#ok').textContent = 'Enviando anexos…';
     const campos = {};
@@ -1022,7 +1034,7 @@ async function registrar(id, edit = null) {
         $('#vr').onclick = () => verRegistro(id);
         return;
       }
-      const r = await api(`/api/cards/${id}/registrar`, { method: 'POST', body: { campos, participantes: [...partSel.keys()], supervisorId: $('#f_sup') ? ($('#f_sup').value || null) : undefined, contatoIds: contatosMarcados(), resultado: document.getElementById('f_resultado')?.value || '', dataHora: form.dataHoraKey ? campos[form.dataHoraKey] : undefined } });
+      const r = await api(`/api/cards/${id}/registrar`, { method: 'POST', body: { campos, participantes: [...partSel.keys()], proximaData: proximaEscolhida() || undefined, supervisorId: $('#f_sup') ? ($('#f_sup').value || null) : undefined, contatoIds: contatosMarcados(), resultado: document.getElementById('f_resultado')?.value || '', dataHora: form.dataHoraKey ? campos[form.dataHoraKey] : undefined } });
       try { localStorage.removeItem(chaveRasc); } catch {}
       modal(`<div class="sh-b"><div class="ok">Visita registrada${r.antecipada ? ' (antecipada)' : ''}.${r.proximaData ? ` Próxima visita: ${fmt(r.proximaData)}.` : ''}</div></div><div class="sh-f"><button class="btn pri" onclick="fecha();carrega()">Fechar</button></div>`);
     } catch (e) { $('#er').textContent = e.message; $('#er').classList.add('on'); $('#ok').disabled = false; $('#ok').textContent = edit ? 'Salvar alterações' : 'Salvar visita'; $('#er').scrollIntoView({ block: 'nearest' }); }

@@ -644,7 +644,9 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
       const doDept = uid ? await chefeDe(uid) : null, doCadastro = +((emp?.segs?.[card.segmento] || {}).supervisor) || null;
       supPadrao = [doDept, doCadastro].find(id => id && supervisores.some(x => x.id === +id)) || null;
     }
-    return { card: { id: card.id, empresa: card.empresa, segmento: card.segmento, cargo: card.cargo, data: card.data, antecipada: ant }, campos: lista, dataHoraKey: v.dataHora || null, resultadoKey: v.resultado || null, contatos, contatoPadraoId: padrao, contatoPadraoIds: padraoIds, supervisores, supervisorPadraoId: supPadrao, gestaoDisponivel: !!v.supervisor, urlEmpresa: null };
+    const claseP = emp?.segs?.[card.segmento]?.classe || card.classe;
+    let proximaAuto = null; try { proximaAuto = R.dataProgramada(store.config, { cargo: card.cargo, classe: claseP, ultima: hoje(), hoje: hoje() }) || null; } catch { /* sem classe */ }
+    return { proximaAuto, card: { id: card.id, empresa: card.empresa, segmento: card.segmento, cargo: card.cargo, data: card.data, antecipada: ant }, campos: lista, dataHoraKey: v.dataHora || null, resultadoKey: v.resultado || null, contatos, contatoPadraoId: padrao, contatoPadraoIds: padraoIds, supervisores, supervisorPadraoId: supPadrao, gestaoDisponivel: !!v.supervisor, urlEmpresa: null };
   }
 
   // card -> supervisor que acompanhou (a partir dos registros de visita)
@@ -812,7 +814,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
   // Depois de uma visita (registrada pelo app ou direto no Bitrix): finaliza o card, cria o próximo e atualiza o cadastro
   // da empresa (Última e Próxima Visita do segmento) — desde que o segmento tenha Vendedor e Classe preenchidos.
   const posVisita = args => comTrava(`empresa:${args.card.empresaId}`, () => posVisitaSemTrava(args));
-  async function posVisitaSemTrava({ card, emp, dia, uid, visita, agora }) {
+  async function posVisitaSemTrava({ card, emp, dia, uid, visita, agora, proximaData = null }) {
     invalida();
     const { map } = await campos();
     const passos = [];
@@ -823,7 +825,8 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const s = emp?.segs?.[card.segmento] || {};
     const classe = s.classe || card.classe;
     let proximo = null;
-    const novaData = R.dataProgramada(store.config, { cargo: card.cargo, classe, ultima: dia, hoje: hoje() });
+    const novaData = proximaData || R.dataProgramada(store.config, { cargo: card.cargo, classe, ultima: dia, hoje: hoje() });
+    if (proximaData) store.log('visita', `Próxima visita de ${card.empresa} (${card.segmento}/${card.cargo}) marcada manualmente para ${R.fmtBR(proximaData)} por ${uid}`, { card: card.id });
     if (novaData && emp) {
       proximo = await criarCard({ empresa: emp, seg: card.segmento, cargo: card.cargo, classe, responsavel: s[card.cargo.toLowerCase()] || card.responsavel || uid, data: novaData });
       passos.push(`próximo card ${proximo} (${R.fmtBR(novaData)})`);
@@ -863,7 +866,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
       return { fileData: [nome, b64] };
     });
   }
-  async function registrarVisita(cardId, { uid, resultado, acompanhamento, dataHora, contatoId = null, contatoIds = null, supervisorId = null, participantes = null, campos: extra = {} }) {
+  async function registrarVisita(cardId, { uid, resultado, acompanhamento, dataHora, contatoId = null, contatoIds = null, supervisorId = null, participantes = null, proximaData = null, campos: extra = {} }) {
     const { map, meta } = await campos();
     const card = await lerCard(cardId);
     if (!card) throw erro('Card da fila não encontrado.', 404);
@@ -885,6 +888,12 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const dia = R.todayBR(quando);
     const ant = R.antecipada(dia, card.data);
     const emp = await lerEmpresa(card.empresaId);
+    if (proximaData) {                                   // a pessoa escolheu quando será a próxima visita (em vez da data automática pela classe)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(proximaData)) || isNaN(new Date(proximaData + 'T12:00:00Z'))) throw erro('Data da próxima visita inválida.', 422);
+      if (proximaData <= R.todayBR(agora)) throw erro('A próxima visita precisa ser numa data futura.', 422);
+      if (proximaData > R.addDays(R.todayBR(agora), 366)) throw erro('A próxima visita pode ser marcada em até 12 meses.', 422);
+      if (!R.ehDiaUtil(proximaData)) throw erro('A próxima visita precisa cair num dia útil (não vale sábado, domingo ou feriado).', 422);
+    }
     const f = {
       title: `${card.empresa} - ${R.fmtBR(dia)}`, companyId: card.empresaId, assignedById: uid,
       [map.visita.dataHora || 'begindate']: quando.toISOString(),
@@ -924,7 +933,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     if (String(resultado || '').trim() && !map.visita.resultado) {
       await bitrix.call('crm.timeline.comment.add', { fields: { ENTITY_ID: +v.id, ENTITY_TYPE: DYN(F.ETYPE.visita), COMMENT: `Resultado: ${String(resultado).trim()}${acompanhamento ? `\nAcompanhamento: ${acompanhamento}` : ''}` } }).catch(e => store.log('aviso', `Resultado não gravado como comentário: ${e.message}`));
     }
-    const pos = await posVisita({ card, emp, dia, uid, visita: v, agora });
+    const pos = await posVisita({ card, emp, dia, uid, visita: v, agora, proximaData: proximaData || null });
     passos.push(...pos.passos);
     const proximo = pos.proximo, novaData = pos.novaData;
     const nAnexos = Object.entries(f).filter(([k]) => permitidos.get(k)?.tipo === 'arquivo').reduce((a, [, x]) => a + (Array.isArray(x) ? x.length : 1), 0);

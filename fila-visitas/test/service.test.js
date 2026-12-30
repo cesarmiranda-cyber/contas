@@ -1057,3 +1057,18 @@ test('participantes da visita (usuários do Bitrix) ficam gravados como observad
   const igual = await svc.editarRegistro(vend.id, r.visita, { uid: 10, participantes: [12] });
   assert.equal(igual.alterado, false);
 });
+
+test('próxima visita escolhida na hora do registro: valida a data e cria o card nela', async () => {
+  const { w, svc } = setup();
+  await svc.sincronizarEmpresa(1);
+  const vend = cards(w).find(c => c.title.endsWith('| Vendedor'));
+  const form = await svc.camposVisita(vend.id); assert.ok(form.proximaAuto, 'mostra a data automática');
+  await assert.rejects(svc.registrarVisita(vend.id, { uid: 10, resultado: 'ok', proximaData: '2026-05-10' }), /data futura/);
+  await assert.rejects(svc.registrarVisita(vend.id, { uid: 10, resultado: 'ok', proximaData: '2026-05-16' }), /dia útil/);      // sábado
+  await assert.rejects(svc.registrarVisita(vend.id, { uid: 10, resultado: 'ok', proximaData: '2028-05-12' }), /12 meses/);
+  await assert.rejects(svc.registrarVisita(vend.id, { uid: 10, resultado: 'ok', proximaData: 'amanha' }), /inválida/);
+  const r = await svc.registrarVisita(vend.id, { uid: 10, resultado: 'ok', proximaData: '2026-07-15' });
+  assert.equal(r.proximaData, '2026-07-15');
+  const novo = cards(w).find(c => c.id === r.proximoCard);
+  assert.equal(novo.ufCrm_data, '2026-07-15', 'card criado na data escolhida');
+});
