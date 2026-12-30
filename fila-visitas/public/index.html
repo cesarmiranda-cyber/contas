@@ -329,6 +329,7 @@ body.wide main{padding-top:12px}
 
 .cnpj-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.cnpj-box{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2,#fafafa)}.cnpj-h b{font-size:14px}.cnpj-sit{margin:8px 0;padding:6px 10px;border-radius:7px;font-size:13px}.cnpj-sit.ok{background:#e7f6ec;color:#17612f}.cnpj-sit.ruim{background:#fde8e8;color:#9b1c1c}
 .cnpj-ls{display:flex;flex-direction:column;gap:6px;margin:8px 0}.cnpj-l{display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card,#fff);cursor:pointer}.cnpj-l.ig{opacity:.65;cursor:default}.cnpj-l input{margin-top:3px;width:18px;height:18px;flex:none}.cnpj-d{font-size:13px;margin-top:3px;word-break:break-word}.cnpj-d span{color:var(--mut,#667);font-size:12px}.cnpj-d.n{color:#17612f;font-weight:600}.cnpj-ok{font-size:12px;color:#17612f;font-weight:400}.cnpj-ok2{color:#17612f;font-weight:600;margin:6px 0}.cnpj-f{display:flex;gap:8px;margin-top:8px}.cnpj-f .btn{flex:1}.cnpj-in{display:flex;gap:8px;margin-top:8px}.cnpj-in input{flex:1}.cnpj-u{margin:4px 0 0 18px;padding:0;font-size:13px}
+.novo-c{margin-top:8px}.novo-c .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}@media(max-width:560px){.novo-c .grid2{grid-template-columns:1fr}}
 .rapidobar{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:13px;background:var(--brandbg);color:var(--brand);border-radius:8px;padding:8px 12px;margin-bottom:10px}
 .rapidobar a{color:var(--brand);font-weight:600;white-space:nowrap}
 .sh-b.rapido .sec.opc{display:none}
@@ -918,6 +919,41 @@ function ligaCnpj(id) {
     };
   }
 }
+
+// ---- Participantes (usuários do Bitrix24) e cadastro de contato novo, dentro do registro da visita ----
+function ligaParticipantes(sel) {
+  const chips = $('#pt_chips'), cx = $('#pt_sel'); if (!cx) return;
+  const desenha = () => {
+    chips.innerHTML = [...sel.entries()].map(([uid, nome]) => `<span class="tag">${esc(nome)} <a href="#" data-prm="${uid}" title="Remover">✕</a></span>`).join('') || '<span class="hint">Ninguém adicionado.</span>';
+    cx.innerHTML = '<option value="">➕ Adicionar participante…</option>' + users.filter(u => !sel.has(+u.id) && +u.id !== +uid).map(u => `<option value="${u.id}">${esc(u.nome)}</option>`).join('');
+    chips.querySelectorAll('[data-prm]').forEach(a => a.onclick = e => { e.preventDefault(); sel.delete(+a.dataset.prm); sujo = true; desenha(); });
+  };
+  cx.onchange = () => { if (cx.value) { const u = users.find(x => +x.id === +cx.value); sel.set(+cx.value, u ? u.nome : `Usuário ${cx.value}`); sujo = true; desenha(); } };
+  desenha();
+}
+function ligaNovoContato(cardId, form, edit) {
+  const b = $('#nc_b'), box = $('#nc_f'); if (!b) return;
+  b.onclick = () => {
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="cnpj-box"><div class="grid2">
+      <div class="fld"><label>Nome <i>*</i></label><input id="nc_nome" maxlength="80" autocomplete="off"></div><div class="fld"><label>Sobrenome</label><input id="nc_sob" maxlength="80" autocomplete="off"></div>
+      <div class="fld"><label>Cargo</label><input id="nc_cargo" maxlength="80" autocomplete="off"></div><div class="fld"><label>Telefone (com DDD)</label><input id="nc_tel" inputmode="tel" maxlength="40" autocomplete="off"></div>
+      <div class="fld wide"><label>E-mail</label><input id="nc_mail" type="email" inputmode="email" maxlength="120" autocomplete="off"></div></div>
+      <div class="err" id="nc_er"></div><div class="cnpj-f"><button class="btn pri" id="nc_ok" type="button">Cadastrar contato no Bitrix24</button><button class="btn" id="nc_x" type="button">Cancelar</button></div></div>`;
+    box.querySelectorAll('input').forEach(i => ['input', 'change'].forEach(t => i.addEventListener(t, e => e.stopPropagation())));
+    $('#nc_x').onclick = () => { box.innerHTML = ''; }; $('#nc_nome').focus();
+    $('#nc_ok').onclick = async () => {
+      const ok = $('#nc_ok'), er = $('#nc_er'); ok.disabled = true; ok.textContent = 'Cadastrando…'; er.classList.remove('on');
+      try {
+        const { contato: c } = await api(`/api/cards/${cardId}/contatos`, { method: 'POST', body: { nome: $('#nc_nome').value, sobrenome: $('#nc_sob').value, cargo: $('#nc_cargo').value, telefone: $('#nc_tel').value, email: $('#nc_mail').value } });
+        const lista = $('#f_contatos'); const sc = $('#semcont'); if (sc) sc.remove();
+        lista.insertAdjacentHTML('beforeend', `<label class="ck"><input type="checkbox" value="${c.id}" checked><span><b>${esc(c.nome)}</b>${c.cargo ? ` <i>${esc(c.cargo)}</i>` : ''}<small>${esc([c.telefones.join(' · '), c.emails[0]].filter(Boolean).join('  |  ') || 'sem telefone')}</small></span></label>`);
+        sujo = true; box.innerHTML = `<div class="cnpj-ok2">✓ Contato cadastrado e já marcado nesta visita.</div>`;
+        setTimeout(() => { if (box.firstChild && box.firstChild.className === 'cnpj-ok2') box.innerHTML = ''; }, 3500);
+      } catch (e) { ok.disabled = false; ok.textContent = 'Cadastrar contato no Bitrix24'; er.textContent = e.message; er.classList.add('on'); }
+    };
+  };
+}
 async function registrar(id, edit = null) {
   for (const k of Object.keys(ANEXOS)) delete ANEXOS[k];
   modal('<div class="sh-b"><div class="vazio">Carregando formulário…</div></div>');
@@ -933,7 +969,12 @@ async function registrar(id, edit = null) {
   modal(`<div class="sh-h"><h3>${edit ? 'Editar registro da visita' : 'Registrar visita'}</h3><div class="chips"><span class="tag seg">${esc(c.empresa)}</span><span class="tag">${esc(c.segmento)}</span><span class="tag">${esc(c.cargo)}</span><span class="tag">Programada: ${fmt(c.data)}</span>${c.antecipada ? '<span class="tag warn">Visita antecipada</span>' : ''}${auto.filter(f => legivel(f) && !/fila|id/i.test(f.titulo)).map(f => `<span class="tag" title="${esc(f.titulo)}">${esc(f.titulo.replace(/\?$/, ''))}: ${esc(legivel(f))}</span>`).join('')}</div></div>
     <div class="sh-b">
       <div class="sec" id="cnpjbox"><h4>Cadastro da empresa</h4><div class="cnpj-top"><button class="btn sm" id="cnpjb" type="button">🔎 Consultar CNPJ na Receita</button><span class="hint" id="cnpjs">Confere e atualiza os dados da empresa no Bitrix24.</span></div><div id="cnpjr"></div></div>
-      <div class="sec"><h4>Contatos da visita</h4>${(form.contatos || []).length ? `<div class="fld wide"><label>Com quem foi a visita? <span class="hint">(marque todas as pessoas que participaram)</span></label><div id="f_contatos" class="ck-list">${form.contatos.map(c => `<label class="ck"><input type="checkbox" value="${c.id}" ${(form.contatoPadraoIds || []).includes(c.id) ? 'checked' : ''}><span><b>${esc(c.nome)}</b>${c.cargo ? ` <i>${esc(c.cargo)}</i>` : ''}<small>${esc([c.telefones.join(' · '), c.emails[0]].filter(Boolean).join('  |  ') || 'sem telefone')}</small></span></label>`).join('')}</div><div class="hint">${(form.contatoPadraoIds || []).length ? (edit ? 'Contatos já gravados neste registro.' : 'Já vêm marcados os contatos da última visita. Se o cliente mudou, ajuste: o histórico dos contatos é mantido.') : 'Escolha entre os contatos cadastrados na empresa.'}</div></div>` : '<div class="hint">Nenhum contato cadastrado nesta empresa. Cadastre o contato no Bitrix para poder escolher aqui.</div>'}</div>
+      <div class="sec"><h4>Contatos da visita</h4>${(form.contatos || []).length ? `<div class="fld wide"><label>Com quem foi a visita? <span class="hint">(marque todas as pessoas que participaram)</span></label><div id="f_contatos" class="ck-list">${form.contatos.map(c => `<label class="ck"><input type="checkbox" value="${c.id}" ${(form.contatoPadraoIds || []).includes(c.id) ? 'checked' : ''}><span><b>${esc(c.nome)}</b>${c.cargo ? ` <i>${esc(c.cargo)}</i>` : ''}<small>${esc([c.telefones.join(' · '), c.emails[0]].filter(Boolean).join('  |  ') || 'sem telefone')}</small></span></label>`).join('')}</div><div class="hint">${(form.contatoPadraoIds || []).length ? (edit ? 'Contatos já gravados neste registro.' : 'Já vêm marcados os contatos da última visita. Se o cliente mudou, ajuste: o histórico dos contatos é mantido.') : 'Escolha entre os contatos cadastrados na empresa.'}</div></div>` : '<div class="fld wide"><div id="f_contatos" class="ck-list"></div><div class="hint" id="semcont">Nenhum contato cadastrado nesta empresa. Use "Novo contato" para cadastrar agora.</div></div>'}
+        <div class="novo-c"><button class="btn sm" id="nc_b" type="button">➕ Novo contato</button><div id="nc_f"></div></div></div>
+      <div class="sec"><h4>Participantes da visita</h4><div class="fld wide"><label>Quem da equipe foi à visita <span class="hint">(usuários do Bitrix24; pode adicionar mais de um)</span></label>
+        <div id="pt_chips" class="kg-eq"></div>
+        <select id="pt_sel"><option value="">➕ Adicionar participante…</option></select>
+        <div class="hint">Os participantes ficam gravados no registro da visita. Você já é registrado como quem fez a visita.</div></div></div>
       ${form.gestaoDisponivel ? `<div class="sec"><h4>Gestão</h4><div class="fld wide"><label>Supervisor que acompanhou a visita</label><select id="f_sup"><option value="">— ninguém acompanhou —</option>${(form.supervisores || []).map(x => `<option value="${x.id}" ${x.id === form.supervisorPadraoId && edit ? 'selected' : ''}>${esc(x.nome)}${(x.departamentos || []).length ? ' — ' + esc(x.departamentos.join(', ')) : ''}</option>`).join('')}</select>
         <div class="hint">Supervisores da estrutura de departamentos do Bitrix24. O supervisor escolhido também pode editar este registro.${!edit && form.supervisorPadraoId ? ` <a href="#" id="f_sup_sug">Escolher ${esc(((form.supervisores || []).find(x => x.id === form.supervisorPadraoId) || {}).nome || '')} (chefe do seu departamento)</a>` : ''}</div></div></div>` : ''}
       ${quando ? `<div class="sec"><div class="grid2">${campoHTML(quando)}</div></div>` : ''}
@@ -955,6 +996,8 @@ async function registrar(id, edit = null) {
     }
   }
   if ($('#f_sup_sug')) $('#f_sup_sug').onclick = e => { e.preventDefault(); $('#f_sup').value = String(form.supervisorPadraoId); sujo = true; };
+  const partSel = new Map((form.participantesPadrao || []).map(u => [+u, (users.find(x => +x.id === +u) || {}).nome || `Usuário ${u}`]));
+  ligaParticipantes(partSel); ligaNovoContato(id, form, edit);
   const contatosMarcados = () => [...document.querySelectorAll('#f_contatos input:checked')].map(x => +x.value);
   // Rascunho: o que o vendedor digita fica guardado neste navegador até a visita ser salva (sobrevive a um fechamento acidental)
   const chaveRasc = edit ? `fv.rascE.${edit}` : `fv.rasc.${id}`;
@@ -973,13 +1016,13 @@ async function registrar(id, edit = null) {
     for (const f of form.campos) { const v = lerCampo(f); if (v !== undefined) campos[f.key] = v; }
     try {
       if (edit) {
-        const r = await api(`/api/cards/${id}/registros/${edit}/editar`, { method: 'POST', body: { campos, contatoIds: contatosMarcados(), supervisorId: $('#f_sup') ? ($('#f_sup').value || null) : undefined } });
+        const r = await api(`/api/cards/${id}/registros/${edit}/editar`, { method: 'POST', body: { campos, participantes: [...partSel.keys()], contatoIds: contatosMarcados(), supervisorId: $('#f_sup') ? ($('#f_sup').value || null) : undefined } });
         try { localStorage.removeItem(chaveRasc); } catch {}
         modal(`<div class="sh-b"><div class="ok">${r.alterado ? 'Registro atualizado. As alterações ficaram registradas no histórico.' : 'Nada foi alterado.'}</div></div><div class="sh-f"><button class="btn pri" id="vr">Ver o registro</button></div>`);
         $('#vr').onclick = () => verRegistro(id);
         return;
       }
-      const r = await api(`/api/cards/${id}/registrar`, { method: 'POST', body: { campos, supervisorId: $('#f_sup') ? ($('#f_sup').value || null) : undefined, contatoIds: contatosMarcados(), resultado: document.getElementById('f_resultado')?.value || '', dataHora: form.dataHoraKey ? campos[form.dataHoraKey] : undefined } });
+      const r = await api(`/api/cards/${id}/registrar`, { method: 'POST', body: { campos, participantes: [...partSel.keys()], supervisorId: $('#f_sup') ? ($('#f_sup').value || null) : undefined, contatoIds: contatosMarcados(), resultado: document.getElementById('f_resultado')?.value || '', dataHora: form.dataHoraKey ? campos[form.dataHoraKey] : undefined } });
       try { localStorage.removeItem(chaveRasc); } catch {}
       modal(`<div class="sh-b"><div class="ok">Visita registrada${r.antecipada ? ' (antecipada)' : ''}.${r.proximaData ? ` Próxima visita: ${fmt(r.proximaData)}.` : ''}</div></div><div class="sh-f"><button class="btn pri" onclick="fecha();carrega()">Fechar</button></div>`);
     } catch (e) { $('#er').textContent = e.message; $('#er').classList.add('on'); $('#ok').disabled = false; $('#ok').textContent = edit ? 'Salvar alterações' : 'Salvar visita'; $('#er').scrollIntoView({ block: 'nearest' }); }

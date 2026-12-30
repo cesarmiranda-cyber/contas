@@ -545,6 +545,30 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const r = await bitrix.call('crm.contact.list', { filter: { ID: lista }, select: SEL_CONTATO });
     return (r.result || []).map(fmtContato);
   }
+  // Cadastra um contato novo na empresa da visita, sem sair do formulário de registro.
+  async function criarContato(cardId, { uid, bearer = null, nome, sobrenome = '', cargo = '', telefone = '', email = '' }) {
+    if (!uid) throw erro('Usuário não identificado.', 401);
+    if (!await podeVerCard(bearer, cardId)) throw erro('Você não tem acesso a esta visita.', 403);
+    const card = await lerCard(cardId);
+    if (!card || !card.empresaId) throw erro('Card da fila não encontrado.', 404);
+    nome = String(nome || '').trim().slice(0, 80); sobrenome = String(sobrenome || '').trim().slice(0, 80); cargo = String(cargo || '').trim().slice(0, 80);
+    const tel = String(telefone || '').trim().slice(0, 40), mail = String(email || '').trim().toLowerCase().slice(0, 120);
+    if (nome.length < 2) throw erro('Informe o nome do contato.', 422);
+    if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) throw erro('E-mail inválido.', 422);
+    if (tel && String(tel).replace(/\D/g, '').length < 8) throw erro('Telefone inválido. Informe com DDD.', 422);
+    const igual = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const existentes = await contatosDaEmpresa(card.empresaId);
+    const dup = existentes.find(c => igual(c.nome) === igual(`${nome} ${sobrenome}`));
+    if (dup) throw erro(`Já existe o contato "${dup.nome}" nesta empresa. Marque-o na lista.`, 409);
+    const fields = { NAME: nome, LAST_NAME: sobrenome, POST: cargo, COMPANY_ID: card.empresaId, OPENED: 'Y', ASSIGNED_BY_ID: uid };
+    if (tel) fields.PHONE = [{ VALUE: tel, VALUE_TYPE: 'WORK' }];
+    if (mail) fields.EMAIL = [{ VALUE: mail, VALUE_TYPE: 'WORK' }];
+    const id = +(await bitrix.call('crm.contact.add', { fields })).result;
+    if (!id) throw erro('O Bitrix24 não criou o contato.', 502);
+    memoria.delete(`contatos:${card.empresaId}`);
+    store.log('contato', `Contato ${id} (${nome} ${sobrenome}`.trim() + `) criado na empresa ${card.empresaId} por ${uid}`, { card: +cardId, empresa: card.empresaId });
+    return { contato: (await contatosPorId([id]))[0] || { id, nome: `${nome} ${sobrenome}`.trim(), cargo, telefones: tel ? [tel] : [], emails: mail ? [mail] : [] } };
+  }
   // Histórico de contatos da empresa, a partir dos registros de visita (o log fica no Bitrix, em cada registro): do mais recente ao mais antigo.
   async function historicoContatos(empresaId) {
     const { map } = await campos();
@@ -657,10 +681,11 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const idsRec = (rec.contactIds && rec.contactIds.length ? rec.contactIds : (rec.contactId ? [rec.contactId] : [])).map(Number).filter(Boolean);
     form.contatoPadraoIds = idsRec; form.contatoPadraoId = idsRec[0] || null;
     form.supervisorPadraoId = supervisorDoRegistro(rec, map);
+    form.participantesPadrao = [].concat(rec.observers || []).map(Number).filter(Boolean);
     form.visita = { id: +rec.id, quando: rec[dh || 'begindate'] || rec.createdTime };
     return form;
   }
-  async function editarRegistro(cardId, visitaId, { uid, campos: dados = {}, contatoId, contatoIds, supervisorId, bearer = null }) {
+  async function editarRegistro(cardId, visitaId, { uid, campos: dados = {}, contatoId, contatoIds, supervisorId, participantes, bearer = null }) {
     const { map } = await campos();
     const form = await formEdicao(cardId, visitaId, { uid, bearer });
     const rec = await lerRegistro(visitaId);
@@ -701,6 +726,15 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
         if (novo && !sups.some(x => x.id === novo)) throw erro('O supervisor escolhido não está na estrutura de departamentos do Bitrix24.', 422);
         f[map.visita.supervisor] = novo || '';
         mudancas.push({ campo: 'Supervisor que acompanhou', de: atual ? await nomeUsuario(atual) : '(nenhum)', para: novo ? await nomeUsuario(novo) : '(nenhum)' });
+      }
+    }
+    if (participantes !== undefined) {
+      const atuais = [].concat(rec.observers || []).map(Number).filter(Boolean).sort((a, b) => a - b);
+      const novos = [...new Set([].concat(participantes || []).map(Number).filter(x => x))].slice(0, 20).sort((a, b) => a - b);
+      if (JSON.stringify(atuais) !== JSON.stringify(novos)) {
+        f.observers = novos;
+        const nomes = async ids => ids.length ? (await Promise.all(ids.map(nomeUsuario))).join(', ') : '(nenhum)';
+        mudancas.push({ campo: 'Participantes', de: await nomes(atuais), para: await nomes(novos) });
       }
     }
     if (!mudancas.length) return { ok: true, alterado: false };
@@ -829,7 +863,7 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
       return { fileData: [nome, b64] };
     });
   }
-  async function registrarVisita(cardId, { uid, resultado, acompanhamento, dataHora, contatoId = null, contatoIds = null, supervisorId = null, campos: extra = {} }) {
+  async function registrarVisita(cardId, { uid, resultado, acompanhamento, dataHora, contatoId = null, contatoIds = null, supervisorId = null, participantes = null, campos: extra = {} }) {
     const { map, meta } = await campos();
     const card = await lerCard(cardId);
     if (!card) throw erro('Card da fila não encontrado.', 404);
@@ -882,6 +916,11 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     const v = (await bitrix.call('crm.item.add', { entityTypeId: F.ETYPE.visita, fields: f })).result?.item;
     store.setSnapVisita(+v.id, { dt: quando.toISOString(), campo: map.visita.dataHora || 'begindate' });
     passos.push(`visita ${v.id} criada`);
+    const part = [...new Set([].concat(participantes || []).map(Number).filter(x => x && x !== +uid))].slice(0, 20);
+    if (part.length) {                                  // participantes (usuários do Bitrix24 que foram à visita): gravados como observadores do registro
+      try { await bitrix.call('crm.item.update', { entityTypeId: F.ETYPE.visita, id: +v.id, fields: { observers: part } }); passos.push(`${part.length} participante(s) gravado(s)`); }
+      catch (e) { store.log('aviso', `Participantes não gravados no registro ${v.id}: ${e.message}`); passos.push('participantes não gravados no Bitrix'); }
+    }
     if (String(resultado || '').trim() && !map.visita.resultado) {
       await bitrix.call('crm.timeline.comment.add', { fields: { ENTITY_ID: +v.id, ENTITY_TYPE: DYN(F.ETYPE.visita), COMMENT: `Resultado: ${String(resultado).trim()}${acompanhamento ? `\nAcompanhamento: ${acompanhamento}` : ''}` } }).catch(e => store.log('aviso', `Resultado não gravado como comentário: ${e.message}`));
     }
@@ -1876,6 +1915,6 @@ function createService({ bitrix, store, acesso = null, clock = () => new Date() 
     return (r.result?.items || []).slice(0, limit).map(i => ({ id: +i.id, titulo: i.title, responsavel: +i.assignedById, em: i.createdTime }));
   }
 
-  return { campos, lerEmpresa, dadosCard, marcarNaoRealizada, informarMotivo, camposVisita, formEdicao, editarRegistro, supervisoresDoBitrix, sincronizarEmpresa, sincronizarTodas, jobDiario, registrarVisita, reprogramar, corrigirVisita, varrer, listarVisitas, usuarios, departamentos, reconciliarCadastros, listarVisitasPag, encerrarNaoRealizadas, tarefasAbertas, migrarFinalizadas, reconciliarVisitas, historicoVisivel, podeVerCard, podeConfigurar, podeDashboard, acessoRestrito, dashboardDados, registroVisita, verComo, aquecer, previaNovoCiclo, avisosDoDia, listarPendencias, limparAbertas, novoCiclo, reconciliarSemClasse, podeExcluir, excluirCard, restaurarCard, gerarProximaDeExcluida, listarExcluidos, ajustarDatasIniciais, definirParticipantes, listaRamos, visitasRegistradas, isAdmin, nomeUsuario, lerCard, guardarVisitas, guardarCards, cardsAbertos };
+  return { campos, lerEmpresa, dadosCard, marcarNaoRealizada, informarMotivo, camposVisita, formEdicao, editarRegistro, supervisoresDoBitrix, sincronizarEmpresa, sincronizarTodas, jobDiario, registrarVisita, reprogramar, corrigirVisita, varrer, listarVisitas, usuarios, departamentos, reconciliarCadastros, listarVisitasPag, encerrarNaoRealizadas, tarefasAbertas, migrarFinalizadas, reconciliarVisitas, historicoVisivel, podeVerCard, podeConfigurar, podeDashboard, acessoRestrito, dashboardDados, registroVisita, criarContato, verComo, aquecer, previaNovoCiclo, avisosDoDia, listarPendencias, limparAbertas, novoCiclo, reconciliarSemClasse, podeExcluir, excluirCard, restaurarCard, gerarProximaDeExcluida, listarExcluidos, ajustarDatasIniciais, definirParticipantes, listaRamos, visitasRegistradas, isAdmin, nomeUsuario, lerCard, guardarVisitas, guardarCards, cardsAbertos };
 }
 module.exports = { createService };

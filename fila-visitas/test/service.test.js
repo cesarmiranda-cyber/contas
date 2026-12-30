@@ -1025,3 +1025,35 @@ test('backup diário do estado: cria uma vez por dia e guarda só as últimas', 
   const lido = JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir, 'backup', nomes[0]))));
   assert.equal(lido.config.x, 1);
 });
+
+test('criar contato novo na empresa da visita: valida, bloqueia duplicado e aparece na lista', async () => {
+  const { w, svc } = setup();
+  await svc.sincronizarEmpresa(1);
+  const vend = cards(w).find(c => c.title.endsWith('| Vendedor'));
+  await assert.rejects(svc.criarContato(vend.id, { uid: 10, nome: 'A' }), /nome do contato/);
+  await assert.rejects(svc.criarContato(vend.id, { uid: 10, nome: 'Ana', email: 'x' }), /E-mail inválido/);
+  await assert.rejects(svc.criarContato(vend.id, { uid: 10, nome: 'Ana', telefone: '123' }), /Telefone inválido/);
+  const r = await svc.criarContato(vend.id, { uid: 10, nome: 'Ana', sobrenome: 'Souza', cargo: 'Compras', telefone: '(22) 99999-1234', email: 'ANA@x.com' });
+  assert.equal(r.contato.nome, 'Ana Souza'); assert.equal(r.contato.cargo, 'Compras');
+  const salvo = w.contacts[r.contato.id]; assert.equal(String(salvo.COMPANY_ID), '1'); assert.equal(salvo.EMAIL[0].VALUE, 'ana@x.com');
+  await assert.rejects(svc.criarContato(vend.id, { uid: 10, nome: 'ana', sobrenome: 'souza' }), /Já existe o contato/);
+  const form = await svc.camposVisita(vend.id);
+  assert.ok(form.contatos.some(c => c.nome === 'Ana Souza'), 'novo contato já aparece no formulário');
+  const reg = await svc.registrarVisita(vend.id, { uid: 10, resultado: 'Visita feita', contatoIds: [r.contato.id] });
+  assert.ok(reg.visita);
+});
+
+test('participantes da visita (usuários do Bitrix) ficam gravados como observadores; edição registra a mudança', async () => {
+  const { w, svc } = setup();
+  await svc.sincronizarEmpresa(1);
+  const vend = cards(w).find(c => c.title.endsWith('| Vendedor'));
+  const r = await svc.registrarVisita(vend.id, { uid: 10, resultado: 'Visita feita', participantes: [10, 11, 11, 12] });
+  const v = w.items[1032][r.visita];
+  assert.deepEqual(v.observers, [11, 12], 'sem repetir e sem o próprio autor');
+  assert.ok(r.passos.some(p => /2 participante/.test(p)));
+  const e = await svc.editarRegistro(vend.id, r.visita, { uid: 10, participantes: [12] });
+  assert.ok(e.alterado && e.mudancas.some(m => m.campo === 'Participantes'));
+  assert.deepEqual(w.items[1032][r.visita].observers, [12]);
+  const igual = await svc.editarRegistro(vend.id, r.visita, { uid: 10, participantes: [12] });
+  assert.equal(igual.alterado, false);
+});

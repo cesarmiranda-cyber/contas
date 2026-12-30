@@ -232,7 +232,7 @@ const server = http.createServer(async (req, res) => {
       exige(); const ide = await quem(req, u);
       if (!ide.verificado) throw nega('Abra o app pelo Bitrix24 para editar o registro.');
       if (me[3] === 'form' && req.method === 'GET') return send(res, 200, await svc.formEdicao(+me[1], +me[2], { uid: ide.uid, bearer: ide.bearer }));
-      if (me[3] === 'editar' && req.method === 'POST') { const b = await readBody(req, 1e6); return send(res, 200, await svc.editarRegistro(+me[1], +me[2], { uid: ide.uid, bearer: ide.bearer, campos: b.campos, contatoId: b.contatoId, contatoIds: b.contatoIds, supervisorId: b.supervisorId })); }
+      if (me[3] === 'editar' && req.method === 'POST') { const b = await readBody(req, 1e6); return send(res, 200, await svc.editarRegistro(+me[1], +me[2], { uid: ide.uid, bearer: ide.bearer, campos: b.campos, contatoId: b.contatoId, contatoIds: b.contatoIds, supervisorId: b.supervisorId, participantes: b.participantes })); }
     }
     const mr = u.pathname.match(/^\/api\/cards\/(\d+)\/registro$/);
     if (mr && req.method === 'GET') { exige(); const idr = await quem(req, u); return send(res, 200, await svc.registroVisita(+mr[1], { bearer: idr.bearer, uid: idr.verificado ? idr.uid : null })); }
@@ -248,7 +248,7 @@ const server = http.createServer(async (req, res) => {
       const bc = await readBody(req, 20e3);
       return send(res, 200, await cnpjSvc.salvar(empresaId, bc.cnpj, bc.campos, idc.uid));
     }
-    let m = u.pathname.match(/^\/api\/cards\/(\d+)\/(registrar|reprogramar|participantes|excluir|restaurar|proxima|nao-realizada|motivo)$/);
+    let m = u.pathname.match(/^\/api\/cards\/(\d+)\/(registrar|reprogramar|participantes|excluir|restaurar|proxima|nao-realizada|motivo|contatos)$/);
     if (m && req.method === 'POST') {
       exige();
       const id = await quem(req, u), b = await readBody(req, m[2] === 'registrar' ? 36e6 : 1e6);
@@ -258,6 +258,7 @@ const server = http.createServer(async (req, res) => {
       if (m[2] === 'nao-realizada' || m[2] === 'motivo') { if (!id.verificado) throw nega('Abra o app pelo Bitrix24.'); const f = m[2] === 'motivo' ? svc.informarMotivo : svc.marcarNaoRealizada; return send(res, 200, await f(+m[1], { uid: id.uid, motivo: b.motivo, detalhe: b.detalhe, bearer: id.bearer })); }
       if (m[2] === 'proxima') { if (!id.verificado) throw nega('Abra o app pelo Bitrix24.'); return send(res, 200, await svc.gerarProximaDeExcluida(+m[1], { uid: id.uid })); }
       if (m[2] === 'restaurar') { if (!id.verificado) throw nega('Abra o app pelo Bitrix24.'); return send(res, 200, await svc.restaurarCard(+m[1], { uid: id.uid })); }
+      if (m[2] === 'contatos') { if (!id.verificado) throw nega('Abra o app pelo Bitrix24 para cadastrar contatos.'); return send(res, 200, await svc.criarContato(+m[1], { uid: id.uid, bearer: id.bearer, nome: b.nome, sobrenome: b.sobrenome, cargo: b.cargo, telefone: b.telefone, email: b.email })); }
       if (m[2] === 'participantes') return send(res, 200, await svc.definirParticipantes(+m[1], { ids: b.ids, uid, bearer: id.bearer }));
       return send(res, 200, m[2] === 'registrar' ? await svc.registrarVisita(+m[1], { ...b, uid }) : await svc.reprogramar(+m[1], { ...b, uid }));
     }
